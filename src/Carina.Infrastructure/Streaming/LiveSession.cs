@@ -48,6 +48,8 @@ internal sealed class LiveSession
 
     private LiveProbe probe = LiveProbe.Brief;
 
+    private bool probedAgain;
+
     private DataBroadcastSession? dataBroadcast;
 
     private Task<LiveFragmentFault?>? carrying;
@@ -255,13 +257,13 @@ internal sealed class LiveSession
         LiveStartup? reached = startup.Current;
         TimeSpan? inputProbed;
         TimeSpan? stillShown;
-        LiveProbe looked;
+        bool again;
 
         lock (gate)
         {
             inputProbed = probed;
             stillShown = stillSent;
-            looked = probe;
+            again = probedAgain;
         }
 
         logger.LogInformation(
@@ -276,7 +278,7 @@ internal sealed class LiveSession
             Milliseconds(stillShown),
             Milliseconds(reached?.At(LiveStartupSegment.InitReached)),
             Milliseconds(reached?.At(LiveStartupSegment.FirstPicture)),
-            looked is LiveProbe.Thorough);
+            again);
     }
 
     private static long? Milliseconds(TimeSpan? elapsed)
@@ -430,11 +432,12 @@ internal sealed class LiveSession
 
     private async Task<LiveJoin?> StartTranscodingAsync(CaptionOutlet asked, CancellationToken cancellationToken)
     {
+        bool fromTheFirstByte = reception.ReadsFromTheFirstByte;
         LiveProbe looking;
 
         lock (gate)
         {
-            looking = probe;
+            looking = fromTheFirstByte && !probedAgain ? LiveProbe.Brief : LiveProbe.Thorough;
         }
 
         LiveTranscoderStart started = await transcoders.StartAsync(
@@ -458,6 +461,7 @@ internal sealed class LiveSession
         {
             transcoder = running;
             captions = asked;
+            probe = looking;
             seat = reception.Take(running.Input, () => startup.Reach(LiveStartupSegment.ChannelLocked), ending.Note);
         }
 
@@ -495,13 +499,8 @@ internal sealed class LiveSession
             return new FirstBytesThenTheRest(first, running.Output);
         }
 
-        TellOfTheRetry(again, asked, looked);
+        TellOfTheRetry(again, looked);
         await LetGoOfTranscoderAsync();
-
-        lock (gate)
-        {
-            probe = again.Probe;
-        }
 
         if (await StartTranscodingAsync(again.Captions, cancellationToken) is not null)
         {
@@ -511,13 +510,18 @@ internal sealed class LiveSession
         return await OutputOrRestartAsync(cancellationToken);
     }
 
-    private void TellOfTheRetry(Retry again, CaptionOutlet asked, LiveProbe looked)
+    private void TellOfTheRetry(Retry again, LiveProbe looked)
     {
-        if (again.Captions != asked)
+        if (!again.LooksFurther)
         {
             reception.MissCaptions();
 
             return;
+        }
+
+        lock (gate)
+        {
+            probedAgain = true;
         }
 
         logger.LogInformation(
@@ -525,7 +529,7 @@ internal sealed class LiveSession
             + "and is transcoded again reading {ProbedAgainBytes} bytes before decoding.",
             Key.ToString(),
             FfmpegLiveInvocation.ProbedBytes(looked),
-            FfmpegLiveInvocation.ProbedBytes(again.Probe));
+            FfmpegLiveInvocation.ProbedBytes(LiveProbe.Thorough));
     }
 
     private static async Task<ReadOnlyMemory<byte>> FirstBytesAsync(ILiveTranscoder running, CancellationToken cancellationToken)
@@ -808,17 +812,17 @@ internal sealed class LiveSession
 
     private sealed record UnaskedEnding(LiveFragmentFault? Fault, LiveSupplyEnding? Supply, Exception? Failure);
 
-    private sealed record Retry(CaptionOutlet Captions, LiveProbe Probe)
+    private sealed record Retry(CaptionOutlet Captions, bool LooksFurther)
     {
         internal static Retry? After(string note, CaptionOutlet asked, LiveProbe looked)
         {
             if (looked is LiveProbe.Brief && FfmpegComplaints.RefusedForWantOfAStream(note))
             {
-                return new Retry(asked, LiveProbe.Thorough);
+                return new Retry(asked, true);
             }
 
             return asked is CaptionOutlet.Drawn && FfmpegComplaints.RefusedForWantOfACaptionStream(note)
-                ? new Retry(CaptionOutlet.None, looked)
+                ? new Retry(CaptionOutlet.None, false)
                 : null;
         }
     }

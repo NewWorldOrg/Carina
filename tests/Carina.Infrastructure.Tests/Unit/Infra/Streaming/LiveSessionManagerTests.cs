@@ -1880,6 +1880,31 @@ public sealed class LiveSessionManagerTests
     }
 
     [Fact]
+    public async Task ASessionThatJoinsAReadingAlreadyUnderWayLooksFurtherFromTheStartAndIsNotRaisedAgain()
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await supply.Opened[0].WriteAsync(new byte[1_000]);
+        await Eventually.Happens(() => transcoders.Raised[0].TakenIn > 0, "the reading has begun to flow");
+
+        transcoders.FindsNothingOnABriefProbe = true;
+
+        await using ILiveViewing fields = await Joined(EveryField);
+
+        Assert.Equal(2, transcoders.Started);
+        Assert.Equal([LiveProbe.Brief, LiveProbe.Thorough], transcoders.Raised.Select(raised => raised.Probing));
+        Assert.Equal(1, supply.Asked);
+
+        await transcoders.Raised[1].WriteAsync(Fmp4.Header);
+        await transcoders.Raised[1].WriteAsync(Fmp4.Fragment(1_000));
+
+        Assert.Equal(LiveChannel.CaptionHeader, (await Next(fields)).Channel);
+        Assert.Equal(LiveChannel.PictureHeader, (await Next(fields)).Channel);
+        Assert.Equal(2, transcoders.Started);
+        Assert.Empty(warnings.ProbedAgain);
+    }
+
+    [Fact]
     public async Task ATranscoderThatFindsNothingEvenLookingFurtherIsNotRaisedAgainForThat()
     {
         transcoders.FindsNothingOnAnyProbe = true;

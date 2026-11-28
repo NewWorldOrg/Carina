@@ -1161,6 +1161,9 @@ public sealed class FfmpegLiveInvocationTests
         Assert.True(FfmpegComplaints.RefusedForWantOfACaptionStream(
             "Stream specifier ':p:1040:s:0' in filtergraph description [0:p:1040:s:0]null[c] matches no streams.\nError initializing complex filters: Invalid argument"));
         Assert.False(FfmpegComplaints.RefusedForWantOfACaptionStream("Invalid data found when processing input"));
+        Assert.False(FfmpegComplaints.RefusedForWantOfACaptionStream("Stream map 'p:1040:a:0' matches no streams."));
+        Assert.False(FfmpegComplaints.RefusedForWantOfACaptionStream(
+            "Error initializing complex filters: Invalid argument\nStream map 'p:1040:v:0' matches no streams."));
         Assert.False(FfmpegComplaints.RefusedForWantOfACaptionStream(string.Empty));
     }
 
