@@ -46,6 +46,10 @@ internal sealed class LiveSession
 
     private CaptionOutlet captions;
 
+    private LiveProbe probe = LiveProbe.Brief;
+
+    private bool probedAgain;
+
     private DataBroadcastSession? dataBroadcast;
 
     private Task<LiveFragmentFault?>? carrying;
@@ -253,17 +257,19 @@ internal sealed class LiveSession
         LiveStartup? reached = startup.Current;
         TimeSpan? inputProbed;
         TimeSpan? stillShown;
+        bool again;
 
         lock (gate)
         {
             inputProbed = probed;
             stillShown = stillSent;
+            again = probedAgain;
         }
 
         logger.LogInformation(
             "A live session on {Key} showed its first picture. Milliseconds into the session: tuner secured {TunerSecuredMs}, "
             + "channel locked {ChannelLockedMs}, transcoder started {TranscoderStartedMs}, input probed {InputProbedMs}, "
-            + "still sent {StillSentMs}, first header {FirstHeaderMs}, first fragment {FirstFragmentMs}.",
+            + "still sent {StillSentMs}, first header {FirstHeaderMs}, first fragment {FirstFragmentMs}; probed again {ProbedAgain}.",
             Key.ToString(),
             Milliseconds(reached?.At(LiveStartupSegment.TunerSecured)),
             Milliseconds(reached?.At(LiveStartupSegment.ChannelLocked)),
@@ -271,7 +277,8 @@ internal sealed class LiveSession
             Milliseconds(inputProbed),
             Milliseconds(stillShown),
             Milliseconds(reached?.At(LiveStartupSegment.InitReached)),
-            Milliseconds(reached?.At(LiveStartupSegment.FirstPicture)));
+            Milliseconds(reached?.At(LiveStartupSegment.FirstPicture)),
+            again);
     }
 
     private static long? Milliseconds(TimeSpan? elapsed)
@@ -425,6 +432,14 @@ internal sealed class LiveSession
 
     private async Task<LiveJoin?> StartTranscodingAsync(CaptionOutlet asked, CancellationToken cancellationToken)
     {
+        bool fromTheFirstByte = reception.ReadsFromTheFirstByte;
+        LiveProbe looking;
+
+        lock (gate)
+        {
+            looking = fromTheFirstByte && !probedAgain ? LiveProbe.Brief : LiveProbe.Thorough;
+        }
+
         LiveTranscoderStart started = await transcoders.StartAsync(
             Key.Service,
             Key.Profile,
@@ -432,6 +447,7 @@ internal sealed class LiveSession
             Key.Placement,
             StreamAttributes.SafeSide,
             asked,
+            looking,
             cancellationToken);
 
         if (started.Transcoder is not { } running)
@@ -445,6 +461,7 @@ internal sealed class LiveSession
         {
             transcoder = running;
             captions = asked;
+            probe = looking;
             seat = reception.Take(running.Input, () => startup.Reach(LiveStartupSegment.ChannelLocked), ending.Note);
         }
 
@@ -459,41 +476,60 @@ internal sealed class LiveSession
     {
         ILiveTranscoder running;
         CaptionOutlet asked;
+        LiveProbe looked;
 
         lock (gate)
         {
             running = transcoder!;
             asked = captions;
+            looked = probe;
         }
 
         ReadOnlyMemory<byte> first = await FirstBytesAsync(running, cancellationToken);
 
-        if (!first.IsEmpty || asked is CaptionOutlet.None)
+        if (!first.IsEmpty || (asked is CaptionOutlet.None && looked is LiveProbe.Thorough))
         {
             return new FirstBytesThenTheRest(first, running.Output);
         }
 
         TranscoderExit exit = await running.Completion;
 
-        if (!FfmpegComplaints.RefusedForWantOfACaptionStream(exit.Note))
+        if (Retry.After(exit.Note, asked, looked) is not { } again)
         {
             return new FirstBytesThenTheRest(first, running.Output);
         }
 
-        reception.MissCaptions();
+        TellOfTheRetry(again, looked);
         await LetGoOfTranscoderAsync();
 
-        if (await StartTranscodingAsync(CaptionOutlet.None, cancellationToken) is not null)
+        if (await StartTranscodingAsync(again.Captions, cancellationToken) is not null)
         {
             return null;
         }
 
-        lock (gate)
+        return await OutputOrRestartAsync(cancellationToken);
+    }
+
+    private void TellOfTheRetry(Retry again, LiveProbe looked)
+    {
+        if (!again.LooksFurther)
         {
-            running = transcoder!;
+            reception.MissCaptions();
+
+            return;
         }
 
-        return new FirstBytesThenTheRest(await FirstBytesAsync(running, cancellationToken), running.Output);
+        lock (gate)
+        {
+            probedAgain = true;
+        }
+
+        logger.LogInformation(
+            "A live session on {Key} found too little of its service in the first {ProbedBytes} bytes of its input "
+            + "and is transcoded again reading {ProbedAgainBytes} bytes before decoding.",
+            Key.ToString(),
+            FfmpegLiveInvocation.ProbedBytes(looked),
+            FfmpegLiveInvocation.ProbedBytes(LiveProbe.Thorough));
     }
 
     private static async Task<ReadOnlyMemory<byte>> FirstBytesAsync(ILiveTranscoder running, CancellationToken cancellationToken)
@@ -775,6 +811,21 @@ internal sealed class LiveSession
     }
 
     private sealed record UnaskedEnding(LiveFragmentFault? Fault, LiveSupplyEnding? Supply, Exception? Failure);
+
+    private sealed record Retry(CaptionOutlet Captions, bool LooksFurther)
+    {
+        internal static Retry? After(string note, CaptionOutlet asked, LiveProbe looked)
+        {
+            if (looked is LiveProbe.Brief && FfmpegComplaints.RefusedForWantOfAStream(note))
+            {
+                return new Retry(asked, true);
+            }
+
+            return asked is CaptionOutlet.Drawn && FfmpegComplaints.RefusedForWantOfACaptionStream(note)
+                ? new Retry(CaptionOutlet.None, false)
+                : null;
+        }
+    }
 
     private sealed class Seat(ILiveViewing viewing, Action left) : ILiveViewing
     {

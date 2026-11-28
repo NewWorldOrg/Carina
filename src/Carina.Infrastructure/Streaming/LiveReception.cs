@@ -45,6 +45,8 @@ internal sealed class LiveReception
 
     private bool captionsMissing;
 
+    private bool fed;
+
     private DataBroadcastSession? dataBroadcast;
 
     private LiveSeat? dataBroadcastSeat;
@@ -95,6 +97,17 @@ internal sealed class LiveReception
             lock (gate)
             {
                 return stream?.Supply;
+            }
+        }
+    }
+
+    internal bool ReadsFromTheFirstByte
+    {
+        get
+        {
+            lock (gate)
+            {
+                return !fed;
             }
         }
     }
@@ -443,6 +456,11 @@ internal sealed class LiveReception
 
     private void Feed(ReadOnlyMemory<byte> mouthful)
     {
+        lock (gate)
+        {
+            fed = true;
+        }
+
         foreach (LiveSeat seat in Seated())
         {
             if (seat.Offer(mouthful))

@@ -18,6 +18,7 @@ public sealed class LiveTranscoderFactory(
         SoundPlacement sound,
         StreamAttributes attributes,
         CaptionOutlet captions,
+        LiveProbe probe,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(service);
@@ -41,7 +42,7 @@ public sealed class LiveTranscoderFactory(
         try
         {
             LiveTranscoderStart started =
-                await StartedAsync(service, profile, format, sound, attributes, captions, seat, cancellationToken);
+                await StartedAsync(service, profile, format, sound, attributes, captions, probe, seat, cancellationToken);
 
             handedOver = started.Running;
 
@@ -66,13 +67,14 @@ public sealed class LiveTranscoderFactory(
         SoundPlacement sound,
         StreamAttributes attributes,
         CaptionOutlet captions,
+        LiveProbe probe,
         ITranscodeSeat seat,
         CancellationToken cancellationToken)
     {
         LiveEncoderChoice chosen = await selector.ChooseAsync(cancellationToken);
         IReadOnlyList<string> invocation =
         [
-            .. FfmpegLiveInvocation.Arguments(service, profile, attributes, chosen.Encoder, machine, captions, sound, format),
+            .. FfmpegLiveInvocation.Arguments(service, profile, attributes, chosen.Encoder, machine, captions, sound, format, probe),
             .. FfmpegLiveInvocation.Delivery(),
         ];
         CaptionPipe? drawn = captions is CaptionOutlet.Drawn ? new CaptionPipe(new CaptionCanvas(attributes.Size)) : null;

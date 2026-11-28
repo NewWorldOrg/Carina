@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 
+using Carina.Broadcast.Sections;
 using Carina.BroadcastTestSupport;
 using Carina.Domain.Channels;
 using Carina.Domain.Machines;
@@ -15,6 +16,10 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Streaming;
 public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
 {
     private const int PacketLength = 188;
+
+    private const int PatPid = 0;
+
+    private const int Unreadable = -1;
 
     private const int PacketsAtATime = 40;
 
@@ -54,6 +59,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
             SoundPlacement.WholeStream(0),
             StreamAttributes.SafeSide,
             CaptionOutlet.Drawn,
+            LiveProbe.Thorough,
             CancellationToken.None);
 
         Assert.True(start.Running, start.Note);
@@ -95,6 +101,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
             SoundPlacement.WholeStream(0),
             StreamAttributes.SafeSide,
             CaptionOutlet.Drawn,
+            LiveProbe.Thorough,
             CancellationToken.None);
 
         Assert.True(start.Running, start.Note);
@@ -119,6 +126,116 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
             -(long)LivePts.Hertz / 5,
             (long)LivePts.Hertz);
     }
+
+    [Theory]
+    [MemberData(nameof(Broadcasts))]
+    public async Task ReadingBrieflyABroadcastThatOpensWithItsTablesTheLiveTranscoderOpensEveryOutputAndWritesItsFirstPictureSoonAfterItArrives(
+        string broadcast)
+    {
+        SyntheticBroadcast written = Of(broadcast) with { Length = Length, WithSuperimpose = false };
+        byte[] bytes = await File.ReadAllBytesAsync(await written.WriteAsync(Path.Combine(room, "live.m2ts")));
+        double bytesPerSecond = bytes.Length / Length.TotalSeconds;
+        int joined = (int)(JoinedPartWay.TotalSeconds * bytesPerSecond) / PacketLength * PacketLength;
+
+        LiveTranscoderStart start = await Factory().StartAsync(
+            Service,
+            LiveProfile.Hd30,
+            VideoCodec.H264,
+            SoundPlacement.WholeStream(0),
+            StreamAttributes.SafeSide,
+            CaptionOutlet.Drawn,
+            LiveProbe.Brief,
+            CancellationToken.None);
+
+        Assert.True(start.Running, start.Note);
+
+        await using ILiveTranscoder running = start.Transcoder!;
+        using CancellationTokenSource stopping = new(TimeSpan.FromSeconds(30));
+        Stopwatch since = Stopwatch.StartNew();
+        Task feeding = FeedAsync(running.Input, WithTheTablesAtTheHead(bytes, joined), bytesPerSecond, since, stopping.Token);
+        Task<TimeSpan> firstPicture = FirstPictureAsync(running.Output, since, stopping.Token);
+
+        LiveStill made = await running.Still.WaitAsync(stopping.Token);
+        TimeSpan pictured = await firstPicture;
+        bool stillWriting = !running.Completion.IsCompleted;
+
+        await stopping.CancelAsync();
+        await Quietly(feeding);
+
+        Assert.True(made.Frame is not null, made.Note);
+        Assert.True(stillWriting, "the transcoder ended before it was called off, so one of its outputs did not open");
+        Assert.True(
+            pictured <= LongestToTheFirstPicture,
+            $"the first picture was written {pictured.TotalSeconds:F2} s after the broadcast began to arrive");
+    }
+
+    [Theory]
+    [InlineData(CaptionOutlet.Drawn)]
+    [InlineData(CaptionOutlet.None)]
+    public async Task ReadingBrieflyFromPartWayWithoutTheTablesTheLiveTranscoderEndsInWordsThatAskForALongerLook(CaptionOutlet captions)
+    {
+        SyntheticBroadcast written = SyntheticBroadcast.AsMeasured() with { Length = Length, WithSuperimpose = false };
+        byte[] bytes = await File.ReadAllBytesAsync(await written.WriteAsync(Path.Combine(room, "live.m2ts")));
+        double bytesPerSecond = bytes.Length / Length.TotalSeconds;
+        int joined = (int)(JoinedPartWay.TotalSeconds * bytesPerSecond) / PacketLength * PacketLength;
+
+        LiveTranscoderStart start = await Factory().StartAsync(
+            Service,
+            LiveProfile.Hd30,
+            VideoCodec.H264,
+            SoundPlacement.WholeStream(0),
+            StreamAttributes.SafeSide,
+            captions,
+            LiveProbe.Brief,
+            CancellationToken.None);
+
+        Assert.True(start.Running, start.Note);
+
+        await using ILiveTranscoder running = start.Transcoder!;
+        using CancellationTokenSource stopping = new(TimeSpan.FromSeconds(30));
+        Stopwatch since = Stopwatch.StartNew();
+        Task feeding = FeedAsync(running.Input, WithoutTheTables(bytes, joined), bytesPerSecond, since, stopping.Token);
+
+        TranscoderExit exit = await running.Completion.WaitAsync(stopping.Token);
+
+        await stopping.CancelAsync();
+        await Quietly(feeding);
+
+        Assert.True(FfmpegComplaints.RefusedForWantOfAStream(exit.Note), exit.Note);
+        Assert.Equal(captions is CaptionOutlet.Drawn, FfmpegComplaints.RefusedForWantOfACaptionStream(exit.Note));
+    }
+
+    private static byte[] WithTheTablesAtTheHead(byte[] broadcast, int from)
+    {
+        IReadOnlyList<(int Pid, bool Starts, int At)> packets = Packets(broadcast);
+        (int Pid, bool Starts, int At) association = packets.First(packet => packet.Pid is PatPid && packet.Starts);
+        IEnumerable<(int Pid, bool Starts, int At)> map = packets
+            .SkipWhile(packet => packet.Pid is not SyntheticBroadcast.PmtPid || !packet.Starts)
+            .Where(packet => packet.Pid is SyntheticBroadcast.PmtPid)
+            .TakeWhile((packet, taken) => taken is 0 || !packet.Starts);
+
+        return
+        [
+            .. map.Prepend(association).SelectMany(packet => broadcast.AsSpan(packet.At, PacketLength).ToArray()),
+            .. broadcast.AsSpan(from).ToArray(),
+        ];
+    }
+
+    private static byte[] WithoutTheTables(byte[] broadcast, int from)
+        =>
+        [
+            .. Packets(broadcast)
+                .Where(packet => packet.At >= from && packet.Pid is not (PatPid or SyntheticBroadcast.PmtPid))
+                .SelectMany(packet => broadcast.AsSpan(packet.At, PacketLength).ToArray()),
+        ];
+
+    private static IReadOnlyList<(int Pid, bool Starts, int At)> Packets(byte[] broadcast)
+        => [.. Enumerable.Range(0, broadcast.Length / PacketLength).Select(index => Header(broadcast, index * PacketLength))];
+
+    private static (int Pid, bool Starts, int At) Header(byte[] broadcast, int at)
+        => TransportPacket.TryRead(broadcast.AsSpan(at, PacketLength), out TransportPacket read)
+            ? (read.Pid, read.PayloadUnitStart, at)
+            : (Unreadable, false, at);
 
     private static SyntheticBroadcast Of(string broadcast)
         => broadcast switch

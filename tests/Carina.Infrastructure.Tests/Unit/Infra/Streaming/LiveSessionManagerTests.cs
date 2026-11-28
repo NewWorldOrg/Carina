@@ -1302,6 +1302,26 @@ public sealed class LiveSessionManagerTests
             Assert.IsType<long>(told["InputProbedMs"]),
             Assert.IsType<long>(told["TranscoderStartedMs"]),
             Assert.IsType<long>(told["FirstFragmentMs"]));
+        Assert.Equal(false, told["ProbedAgain"]);
+    }
+
+    [Fact]
+    public async Task ASessionThatLookedFurtherIntoItsInputSaysSoWhenItTellsHowItStarted()
+    {
+        transcoders.FindsNothingOnABriefProbe = true;
+
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await Eventually.Happens(() => transcoders.Started is 2, "a second transcoder is raised looking further");
+
+        HeldTranscoder raised = transcoders.Raised[1];
+
+        await raised.WriteAsync(Fmp4.Header);
+        await raised.WriteAsync(Fmp4.Fragment(1_000));
+        await raised.WriteAsync(Fmp4.Fragment(2_000));
+        await Eventually.Happens(() => warnings.Startups.Count > 0, "the first picture is followed by the startup being told");
+
+        Assert.Equal(true, Assert.Single(warnings.Startups)["ProbedAgain"]);
     }
 
     [Fact]
@@ -1782,15 +1802,48 @@ public sealed class LiveSessionManagerTests
     }
 
     [Fact]
-    public async Task AServiceWithoutACaptionStreamIsTranscodedAgainWithoutCaptionsOnTheSameReading()
+    public async Task AServiceWithoutACaptionStreamIsTranscodedAgainWithoutCaptionsOnTheSameReadingOnceALongerLookFoundNoneEither()
     {
         transcoders.WithoutACaptionStream = true;
 
         await using ILiveViewing viewing = await Joined(EveryFrame);
 
-        await Eventually.Happens(() => transcoders.Started is 2, "a second transcoder is raised without captions");
+        await Eventually.Happens(() => transcoders.Started is 3, "a third transcoder is raised without captions");
 
-        Assert.Equal([CaptionOutlet.Drawn, CaptionOutlet.None], transcoders.Raised.Select(raised => raised.Captioned));
+        Assert.Equal(
+            [CaptionOutlet.Drawn, CaptionOutlet.Drawn, CaptionOutlet.None],
+            transcoders.Raised.Select(raised => raised.Captioned));
+        Assert.Equal(
+            [LiveProbe.Brief, LiveProbe.Thorough, LiveProbe.Thorough],
+            transcoders.Raised.Select(raised => raised.Probing));
+        Assert.Equal(1, supply.Asked);
+        Assert.True(transcoders.Raised[0].Disposed);
+        Assert.True(transcoders.Raised[1].Disposed);
+        Assert.Equal(1, budget.Running);
+
+        await transcoders.Raised[2].WriteAsync(Fmp4.Header);
+        await transcoders.Raised[2].WriteAsync(Fmp4.Fragment(1_000));
+
+        Assert.Equal([LiveChannel.PictureHeader, LiveChannel.Picture], new[] { await Next(viewing), await Next(viewing) }.Select(frame => frame.Channel));
+        Assert.Equal(1, manager.Viewers(EveryFrame));
+
+        await using ILiveViewing fields = await Joined(EveryField);
+
+        Assert.Equal(4, transcoders.Started);
+        Assert.Equal(CaptionOutlet.None, transcoders.Raised[3].Captioned);
+    }
+
+    [Fact]
+    public async Task ATranscoderThatFoundNothingOfTheServiceOnABriefLookIsRaisedOnceMoreLookingFurtherOnTheSameReading()
+    {
+        transcoders.FindsNothingOnABriefProbe = true;
+
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await Eventually.Happens(() => transcoders.Started is 2, "a second transcoder is raised looking further");
+
+        Assert.Equal([LiveProbe.Brief, LiveProbe.Thorough], transcoders.Raised.Select(raised => raised.Probing));
+        Assert.Equal([CaptionOutlet.Drawn, CaptionOutlet.Drawn], transcoders.Raised.Select(raised => raised.Captioned));
         Assert.Equal(1, supply.Asked);
         Assert.True(transcoders.Raised[0].Disposed);
         Assert.Equal(1, budget.Running);
@@ -1798,13 +1851,75 @@ public sealed class LiveSessionManagerTests
         await transcoders.Raised[1].WriteAsync(Fmp4.Header);
         await transcoders.Raised[1].WriteAsync(Fmp4.Fragment(1_000));
 
-        Assert.Equal([LiveChannel.PictureHeader, LiveChannel.Picture], new[] { await Next(viewing), await Next(viewing) }.Select(frame => frame.Channel));
-        Assert.Equal(1, manager.Viewers(EveryFrame));
+        LiveFrame[] handed = [await Next(viewing), await Next(viewing), await Next(viewing)];
+
+        Assert.Equal(
+            [LiveChannel.CaptionHeader, LiveChannel.PictureHeader, LiveChannel.Picture],
+            handed.Select(frame => frame.Channel));
+
+        IReadOnlyDictionary<string, object?> told = Assert.Single(warnings.ProbedAgain);
+
+        Assert.Equal(EveryFrame.ToString(), told["Key"]);
+        Assert.Equal(FfmpegLiveInvocation.ProbedBytes(LiveProbe.Brief), told["ProbedBytes"]);
+        Assert.Equal(FfmpegLiveInvocation.ProbedBytes(LiveProbe.Thorough), told["ProbedAgainBytes"]);
+    }
+
+    [Fact]
+    public async Task ACaptionStreamABriefLookDidNotFindLeavesTheServiceWithCaptionsForTheNextSession()
+    {
+        transcoders.FindsNothingOnABriefProbe = true;
+
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await Eventually.Happens(() => transcoders.Started is 2, "a second transcoder is raised looking further");
 
         await using ILiveViewing fields = await Joined(EveryField);
 
-        Assert.Equal(3, transcoders.Started);
-        Assert.Equal(CaptionOutlet.None, transcoders.Raised[2].Captioned);
+        Assert.Equal(CaptionOutlet.Drawn, transcoders.Raised[2].Captioned);
+        Assert.Equal(LiveProbe.Brief, transcoders.Raised[2].Probing);
+    }
+
+    [Fact]
+    public async Task ASessionThatJoinsAReadingAlreadyUnderWayLooksFurtherFromTheStartAndIsNotRaisedAgain()
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await supply.Opened[0].WriteAsync(new byte[1_000]);
+        await Eventually.Happens(() => transcoders.Raised[0].TakenIn > 0, "the reading has begun to flow");
+
+        transcoders.FindsNothingOnABriefProbe = true;
+
+        await using ILiveViewing fields = await Joined(EveryField);
+
+        Assert.Equal(2, transcoders.Started);
+        Assert.Equal([LiveProbe.Brief, LiveProbe.Thorough], transcoders.Raised.Select(raised => raised.Probing));
+        Assert.Equal(1, supply.Asked);
+
+        await transcoders.Raised[1].WriteAsync(Fmp4.Header);
+        await transcoders.Raised[1].WriteAsync(Fmp4.Fragment(1_000));
+
+        Assert.Equal(LiveChannel.CaptionHeader, (await Next(fields)).Channel);
+        Assert.Equal(LiveChannel.PictureHeader, (await Next(fields)).Channel);
+        Assert.Equal(2, transcoders.Started);
+        Assert.Empty(warnings.ProbedAgain);
+    }
+
+    [Fact]
+    public async Task ATranscoderThatFindsNothingEvenLookingFurtherIsNotRaisedAgainForThat()
+    {
+        transcoders.FindsNothingOnAnyProbe = true;
+
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewing.Frames.Completion.WaitAsync(Eventually.Patience));
+
+        Assert.Equal(
+            [LiveProbe.Brief, LiveProbe.Thorough, LiveProbe.Thorough],
+            transcoders.Raised.Select(raised => raised.Probing));
+        Assert.Equal(
+            [CaptionOutlet.Drawn, CaptionOutlet.Drawn, CaptionOutlet.None],
+            transcoders.Raised.Select(raised => raised.Captioned));
+        Assert.Single(warnings.ProbedAgain);
     }
 
     [Fact]
@@ -2552,6 +2667,19 @@ public sealed class LiveSessionManagerTests
 
         private readonly List<string> stillsMissing = [];
 
+        private readonly List<IReadOnlyDictionary<string, object?>> probedAgain = [];
+
+        public IReadOnlyList<IReadOnlyDictionary<string, object?>> ProbedAgain
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. probedAgain];
+                }
+            }
+        }
+
         public IReadOnlyList<string> StillsMissing
         {
             get
@@ -2616,6 +2744,18 @@ public sealed class LiveSessionManagerTests
                 lock (gate)
                 {
                     startups.Add(said.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
+                }
+
+                return;
+            }
+
+            if (logLevel is LogLevel.Information
+                && state is IReadOnlyList<KeyValuePair<string, object?>> again
+                && again.Any(pair => string.Equals(pair.Key, "ProbedAgainBytes", StringComparison.Ordinal)))
+            {
+                lock (gate)
+                {
+                    probedAgain.Add(again.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
                 }
 
                 return;
