@@ -309,6 +309,7 @@ public sealed class AnotherProgrammeTests : IDisposable
             SoundPlacement.WholeStream(0),
             new StreamAttributes(new VideoSize(1440, 1080), ScanType.Interlaced, FrameRate.BroadcastFrames, AudioMode.Stereo),
             CaptionOutlet.None,
+            LiveProbe.Brief,
             CancellationToken.None);
 
         Assert.True(start.Running, start.Note);

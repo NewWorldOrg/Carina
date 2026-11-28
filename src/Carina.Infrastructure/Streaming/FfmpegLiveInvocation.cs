@@ -32,7 +32,9 @@ public static class FfmpegLiveInvocation
 
     private const string ProbedMicroseconds = "250000";
 
-    private const string ProbedBytes = "500000";
+    private const string BrieflyProbedBytes = "100000";
+
+    private const string ThoroughlyProbedBytes = "500000";
 
     private const string StillQuality = "5";
 
@@ -48,7 +50,8 @@ public static class FfmpegLiveInvocation
         MachineSettings machine,
         CaptionOutlet captions,
         SoundPlacement? sound = null,
-        VideoCodec format = VideoCodecs.Unasked)
+        VideoCodec format = VideoCodecs.Unasked,
+        LiveProbe probe = LiveProbe.Brief)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(profile);
@@ -75,7 +78,7 @@ public static class FfmpegLiveInvocation
             "-loglevel",
             "level+info",
             "-probesize",
-            ProbedBytes,
+            ProbedBytes(probe),
             "-analyzeduration",
             ProbedMicroseconds,
             "-copyts",
@@ -93,6 +96,17 @@ public static class FfmpegLiveInvocation
             .. FfmpegPlaybackInvocation.Panning(taken),
         ];
     }
+
+    public static string ProbedBytes(LiveProbe probe)
+        => probe switch
+        {
+            LiveProbe.Brief => BrieflyProbedBytes,
+            LiveProbe.Thorough => ThoroughlyProbedBytes,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(probe),
+                probe,
+                "The input is probed either briefly or thoroughly."),
+        };
 
     public static IReadOnlyList<string> Delivery()
         =>

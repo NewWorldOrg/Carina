@@ -54,6 +54,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
             SoundPlacement.WholeStream(0),
             StreamAttributes.SafeSide,
             CaptionOutlet.Drawn,
+            LiveProbe.Thorough,
             CancellationToken.None);
 
         Assert.True(start.Running, start.Note);
@@ -95,6 +96,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
             SoundPlacement.WholeStream(0),
             StreamAttributes.SafeSide,
             CaptionOutlet.Drawn,
+            LiveProbe.Thorough,
             CancellationToken.None);
 
         Assert.True(start.Running, start.Note);

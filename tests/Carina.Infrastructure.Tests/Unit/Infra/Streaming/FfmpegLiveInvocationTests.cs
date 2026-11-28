@@ -90,7 +90,7 @@ public sealed class FfmpegLiveInvocationTests
                 "-loglevel",
                 "level+info",
                 "-probesize",
-                "500000",
+                "100000",
                 "-analyzeduration",
                 "250000",
                 "-copyts",
@@ -139,7 +139,7 @@ public sealed class FfmpegLiveInvocationTests
                 "-loglevel",
                 "level+info",
                 "-probesize",
-                "500000",
+                "100000",
                 "-analyzeduration",
                 "250000",
                 "-copyts",
@@ -182,7 +182,7 @@ public sealed class FfmpegLiveInvocationTests
                 "-loglevel",
                 "level+info",
                 "-probesize",
-                "500000",
+                "100000",
                 "-analyzeduration",
                 "250000",
                 "-copyts",
@@ -369,7 +369,7 @@ public sealed class FfmpegLiveInvocationTests
 
     [Theory]
     [MemberData(nameof(EveryProfileOnEveryEncoder))]
-    public void TheInputIsReadForAQuarterOfASecondOfTheBroadcastAndNoMoreThanHalfAMegabyteBeforeAnythingIsDecoded(
+    public void TheInputIsReadForAQuarterOfASecondOfTheBroadcastAndNoMoreThanATenthOfAMegabyteBeforeAnythingIsDecoded(
         LiveProfile profile,
         LiveEncoder encoder)
     {
@@ -377,9 +377,38 @@ public sealed class FfmpegLiveInvocationTests
         int input = arguments.IndexOf("-i");
 
         Assert.Equal("250000", arguments[arguments.IndexOf("-analyzeduration") + 1]);
-        Assert.Equal("500000", arguments[arguments.IndexOf("-probesize") + 1]);
+        Assert.Equal("100000", arguments[arguments.IndexOf("-probesize") + 1]);
         Assert.InRange(arguments.IndexOf("-analyzeduration"), 0, input);
         Assert.InRange(arguments.IndexOf("-probesize"), 0, input);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryProfileOnEveryEncoder))]
+    public void AskedToLookFurtherTheInputIsReadForNoMoreThanHalfAMegabyteAndOtherwiseTheSameWay(
+        LiveProfile profile,
+        LiveEncoder encoder)
+    {
+        string[] brief = [.. FfmpegLiveInvocation.Arguments(Service, profile, Interlaced, encoder, Machine, CaptionOutlet.Drawn)];
+        string[] thorough =
+            [.. FfmpegLiveInvocation.Arguments(Service, profile, Interlaced, encoder, Machine, CaptionOutlet.Drawn, probe: LiveProbe.Thorough)];
+        int probed = brief.IndexOf("-probesize") + 1;
+
+        Assert.Equal("500000", thorough[probed]);
+        Assert.Equal(brief.Where((_, at) => at != probed), thorough.Where((_, at) => at != probed));
+    }
+
+    [Fact]
+    public void HowMuchOfTheInputIsReadIsSaidInBytesForEitherProbe()
+    {
+        Assert.Equal("100000", FfmpegLiveInvocation.ProbedBytes(LiveProbe.Brief));
+        Assert.Equal("500000", FfmpegLiveInvocation.ProbedBytes(LiveProbe.Thorough));
+    }
+
+    [Fact]
+    public void AProbeNobodyDefinedIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => FfmpegLiveInvocation.Arguments(Service, LiveProfile.Hd30, Interlaced, LiveEncoder.Software, Machine, CaptionOutlet.None, probe: (LiveProbe)7));
     }
 
     [Theory]
@@ -1133,6 +1162,18 @@ public sealed class FfmpegLiveInvocationTests
             "Stream specifier ':p:1040:s:0' in filtergraph description [0:p:1040:s:0]null[c] matches no streams.\nError initializing complex filters: Invalid argument"));
         Assert.False(FfmpegComplaints.RefusedForWantOfACaptionStream("Invalid data found when processing input"));
         Assert.False(FfmpegComplaints.RefusedForWantOfACaptionStream(string.Empty));
+    }
+
+    [Fact]
+    public void AStreamThePictureTheSoundOrTheCaptionsWereToBeTakenFromThatWasNotFoundIsRecognisedAndOthersAreNot()
+    {
+        Assert.True(FfmpegComplaints.RefusedForWantOfAStream(
+            "Stream map 'p:1040:v:0' matches no streams.\nFailed to set value 'p:1040:v:0' for option 'map': Invalid argument"));
+        Assert.True(FfmpegComplaints.RefusedForWantOfAStream("Stream map 'p:1040:a:0' matches no streams."));
+        Assert.True(FfmpegComplaints.RefusedForWantOfAStream(
+            "Stream specifier ':p:1040:s:0' in filtergraph description [0:p:1040:s:0]null[c] matches no streams."));
+        Assert.False(FfmpegComplaints.RefusedForWantOfAStream("Invalid data found when processing input"));
+        Assert.False(FfmpegComplaints.RefusedForWantOfAStream(string.Empty));
     }
 
     [Fact]

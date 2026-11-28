@@ -11,5 +11,6 @@ public interface ILiveTranscoderFactory
         SoundPlacement sound,
         StreamAttributes attributes,
         CaptionOutlet captions,
+        LiveProbe probe,
         CancellationToken cancellationToken);
 }

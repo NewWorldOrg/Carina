@@ -11,6 +11,8 @@ public sealed class HeldTranscoders(ITranscodeBudget budget) : ILiveTranscoderFa
     public const string NoCaptionStream =
         "Stream specifier ':p:1024:s:0' in filtergraph description [0:p:1024:s:0]null[c] matches no streams.";
 
+    public const string NoPictureStream = "Stream map 'p:1024:v:0' matches no streams.";
+
     private readonly Lock gate = new();
 
     private readonly List<HeldTranscoder> raised = [];
@@ -43,6 +45,10 @@ public sealed class HeldTranscoders(ITranscodeBudget budget) : ILiveTranscoderFa
 
     public bool WithoutACaptionStream { get; set; }
 
+    public bool FindsNothingOnABriefProbe { get; set; }
+
+    public bool FindsNothingOnAnyProbe { get; set; }
+
     public async Task<LiveTranscoderStart> StartAsync(
         ServiceId service,
         LiveProfile profile,
@@ -50,6 +56,7 @@ public sealed class HeldTranscoders(ITranscodeBudget budget) : ILiveTranscoderFa
         SoundPlacement sound,
         StreamAttributes attributes,
         CaptionOutlet captions,
+        LiveProbe probe,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(service);
@@ -75,9 +82,13 @@ public sealed class HeldTranscoders(ITranscodeBudget budget) : ILiveTranscoderFa
             return LiveTranscoderStart.Failed(fault, "held back for the test.");
         }
 
-        HeldTranscoder transcoder = new(service, profile, sound, attributes, captions, seat) { Format = format };
+        HeldTranscoder transcoder = new(service, profile, sound, attributes, captions, seat) { Format = format, Probing = probe };
 
-        if (WithoutACaptionStream && captions is CaptionOutlet.Drawn)
+        if (FindsNothingOnAnyProbe || (FindsNothingOnABriefProbe && probe is LiveProbe.Brief))
+        {
+            transcoder.RefuseForWantOfWhatTheServiceCarries();
+        }
+        else if (WithoutACaptionStream && captions is CaptionOutlet.Drawn)
         {
             transcoder.RefuseForWantOfACaptionStream();
         }
@@ -138,6 +149,8 @@ public sealed class HeldTranscoder : ILiveTranscoder
     public LiveProfile Profile { get; }
 
     public VideoCodec Format { get; init; } = VideoCodecs.Unasked;
+
+    public LiveProbe Probing { get; init; } = LiveProbe.Brief;
 
     public SoundPlacement Sound { get; }
 
@@ -232,6 +245,15 @@ public sealed class HeldTranscoder : ILiveTranscoder
         Complete();
         captions.Writer.TryComplete();
         exit.TrySetResult(TranscoderExit.Refused(234, HeldTranscoders.NoCaptionStream));
+    }
+
+    public void RefuseForWantOfWhatTheServiceCarries()
+    {
+        Complete();
+        captions.Writer.TryComplete();
+        exit.TrySetResult(TranscoderExit.Refused(
+            234,
+            Captioned is CaptionOutlet.Drawn ? HeldTranscoders.NoCaptionStream : HeldTranscoders.NoPictureStream));
     }
 
     public async ValueTask DisposeAsync()

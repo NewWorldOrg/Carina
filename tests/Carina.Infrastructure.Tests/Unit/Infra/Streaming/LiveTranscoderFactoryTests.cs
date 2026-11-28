@@ -56,6 +56,30 @@ public sealed class LiveTranscoderFactoryTests : IDisposable
             handed);
     }
 
+    [Theory]
+    [InlineData(LiveProbe.Brief)]
+    [InlineData(LiveProbe.Thorough)]
+    public async Task TheCommandReadsAsMuchOfTheInputBeforeDecodingAsItWasAskedTo(LiveProbe probe)
+    {
+        string said = standIns.Named("arguments");
+
+        LiveTranscoderStart start = await Starting(
+            standIns.Script($"printf '%s\\n' \"$@\" > {said}; cat > /dev/null"),
+            LiveEncoder.Software,
+            probe: probe);
+
+        Assert.True(start.Running, start.Note);
+
+        await using ILiveTranscoder running = start.Transcoder!;
+
+        await running.Input.DisposeAsync();
+        await running.Completion;
+
+        string[] handed = File.ReadAllLines(said);
+
+        Assert.Equal(FfmpegLiveInvocation.ProbedBytes(probe), handed[Array.IndexOf(handed, "-probesize") + 1]);
+    }
+
     [Fact]
     public async Task TheCommandNamesTheServiceWhosePictureAndSoundsItIsToTake()
     {
@@ -777,7 +801,8 @@ public sealed class LiveTranscoderFactoryTests : IDisposable
         SoundPlacement? sound = null,
         TimeProvider? clock = null,
         VideoCodec format = VideoCodec.H264,
-        IReadOnlyList<VideoCodec>? offered = null)
+        IReadOnlyList<VideoCodec>? offered = null,
+        LiveProbe probe = LiveProbe.Brief)
     {
         var settings = new LiveTranscodeSettings
         {
@@ -799,6 +824,7 @@ public sealed class LiveTranscoderFactoryTests : IDisposable
             sound ?? SoundPlacement.WholeStream(0),
             attributes ?? Interlaced,
             captions,
+            probe,
             cancellationToken);
     }
 
