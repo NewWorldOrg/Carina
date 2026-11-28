@@ -11,7 +11,11 @@ using Carina.TestSupport;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Streaming;
 
+[CollectionDefinition(nameof(PipesOfTheWholeProcess), DisableParallelization = true)]
+public sealed class PipesOfTheWholeProcess;
+
 [Trait("Category", "Unit")]
+[Collection(nameof(PipesOfTheWholeProcess))]
 [SupportedOSPlatform("linux")]
 public sealed class LiveTranscoderFactoryTests : IDisposable
 {
@@ -658,12 +662,13 @@ public sealed class LiveTranscoderFactoryTests : IDisposable
     {
         const int Attempts = 50;
         string started = standIns.Named("started");
+        string programme = standIns.Script($"touch {started}; cat > /dev/null");
         int before = PipesThisProcessHolds();
 
         for (int attempt = 0; attempt < Attempts; attempt++)
         {
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Starting(
-                standIns.Script($"touch {started}; cat > /dev/null"),
+                programme,
                 LiveEncoder.Software,
                 captions: CaptionOutlet.Drawn,
                 format: VideoCodec.H265,
