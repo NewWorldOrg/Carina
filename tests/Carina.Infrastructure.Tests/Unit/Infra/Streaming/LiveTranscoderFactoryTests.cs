@@ -653,6 +653,33 @@ public sealed class LiveTranscoderFactoryTests : IDisposable
         Assert.Null((await running.Still.WaitAsync(Eventually.Patience)).Frame);
     }
 
+    [Fact]
+    public async Task ACommandThatCannotBeBuiltLeavesNoPipeOpenAndHandsItsPlaceBack()
+    {
+        const int Attempts = 50;
+        string started = standIns.Named("started");
+        int before = PipesThisProcessHolds();
+
+        for (int attempt = 0; attempt < Attempts; attempt++)
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Starting(
+                standIns.Script($"touch {started}; cat > /dev/null"),
+                LiveEncoder.Software,
+                captions: CaptionOutlet.Drawn,
+                format: VideoCodec.H265,
+                offered: [VideoCodec.H264, VideoCodec.H265]));
+        }
+
+        Assert.True(PipesThisProcessHolds() - before < Attempts, "the pipes made for a command that was never built are still open");
+        Assert.Equal(0, budget.Running);
+        Assert.False(File.Exists(started));
+    }
+
+    private static int PipesThisProcessHolds()
+        => new DirectoryInfo("/proc/self/fd")
+            .EnumerateFileSystemInfos()
+            .Count(descriptor => descriptor.LinkTarget?.StartsWith("pipe:", StringComparison.Ordinal) is true);
+
     private static int[] PipesOfTheirOwn(IEnumerable<string> handed)
         =>
         [

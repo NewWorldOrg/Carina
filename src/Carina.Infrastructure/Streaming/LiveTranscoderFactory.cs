@@ -70,22 +70,37 @@ public sealed class LiveTranscoderFactory(
         CancellationToken cancellationToken)
     {
         LiveEncoderChoice chosen = await selector.ChooseAsync(cancellationToken);
+        IReadOnlyList<string> invocation =
+        [
+            .. FfmpegLiveInvocation.Arguments(service, profile, attributes, chosen.Encoder, machine, captions, sound, format),
+            .. FfmpegLiveInvocation.Delivery(),
+        ];
         CaptionPipe? drawn = captions is CaptionOutlet.Drawn ? new CaptionPipe(new CaptionCanvas(attributes.Size)) : null;
         TranscoderPipe still = new();
+        LiveTranscoderStart started;
 
-        LiveTranscoderStart started = TranscoderProcess.Start(
-            settings,
-            [
-                .. FfmpegLiveInvocation.Arguments(service, profile, attributes, chosen.Encoder, machine, captions, sound, format),
-                .. FfmpegLiveInvocation.Delivery(),
-                .. FfmpegLiveInvocation.StillDelivery(service, profile, attributes, still.Descriptor),
-                .. drawn is null ? [] : FfmpegLiveInvocation.CaptionDelivery(service, drawn.Descriptor),
-            ],
-            chosen,
-            clock,
-            cancellationToken,
-            drawn,
-            still);
+        try
+        {
+            started = TranscoderProcess.Start(
+                settings,
+                [
+                    .. invocation,
+                    .. FfmpegLiveInvocation.StillDelivery(service, profile, attributes, still.Descriptor),
+                    .. drawn is null ? [] : FfmpegLiveInvocation.CaptionDelivery(service, drawn.Descriptor),
+                ],
+                chosen,
+                clock,
+                cancellationToken,
+                drawn,
+                still);
+        }
+        catch (Exception)
+        {
+            drawn?.Dispose();
+            still.Dispose();
+
+            throw;
+        }
 
         return started.Transcoder is { } transcoder
             ? LiveTranscoderStart.Started(new SeatedTranscoder(transcoder, seat))
