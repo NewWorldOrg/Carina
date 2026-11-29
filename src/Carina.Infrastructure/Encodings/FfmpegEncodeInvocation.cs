@@ -27,6 +27,10 @@ public static class FfmpegEncodeInvocation
 
     public const string ChaptersInput = "1";
 
+    public const string ProbeBytes = "20000000";
+
+    public const string ProbeMicroseconds = "10000000";
+
     public static IReadOnlyList<string> Arguments(
         ServiceId service,
         EncodeProfile profile,
@@ -73,6 +77,7 @@ public static class FfmpegEncodeInvocation
             .. Device(encoder, machine.RenderNode),
             "-threads",
             threads,
+            .. Probing(),
             "-i",
             source,
             .. ReadingChapters(chapters),
@@ -87,6 +92,8 @@ public static class FfmpegEncodeInvocation
             .. Audio(sound),
         ];
     }
+
+    public static IReadOnlyList<string> Probing() => ["-probesize", ProbeBytes, "-analyzeduration", ProbeMicroseconds];
 
     public static IReadOnlyList<string> Delivery(string destination)
     {

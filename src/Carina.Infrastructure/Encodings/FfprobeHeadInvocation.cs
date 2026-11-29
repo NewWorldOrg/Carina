@@ -53,6 +53,7 @@ public static class FfprobeHeadInvocation
             FfmpegEncodeInvocation.SoundStreams(service),
             "-show_entries",
             SoundEntries,
+            .. FfmpegEncodeInvocation.Probing(),
             "-i",
             source,
         ];

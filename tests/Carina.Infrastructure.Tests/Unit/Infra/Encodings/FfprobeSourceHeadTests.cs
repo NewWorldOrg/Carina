@@ -148,6 +148,9 @@ public sealed class FfprobeSourceHeadTests : IDisposable
         Assert.Equal("p:1064:a", arguments[arguments.IndexOf("-select_streams") + 1]);
         Assert.Equal("stream=index,channels", arguments[arguments.IndexOf("-show_entries") + 1]);
         Assert.DoesNotContain("-read_intervals", arguments);
+        Assert.Equal(FfmpegEncodeInvocation.ProbeBytes, arguments[arguments.IndexOf("-probesize") + 1]);
+        Assert.Equal(FfmpegEncodeInvocation.ProbeMicroseconds, arguments[arguments.IndexOf("-analyzeduration") + 1]);
+        Assert.True(arguments.IndexOf("-analyzeduration") < arguments.IndexOf("-i"));
         Assert.Equal(Source, arguments[arguments.IndexOf("-i") + 1]);
         Assert.Equal(
             [0, 2],
