@@ -64,6 +64,10 @@ public sealed class EncodeJobRunnerMaterialTests
 
     private static readonly DateTime TakenAt = EncodeHarness.Queued.AddMinutes(20);
 
+    private static readonly TimeSpan WholeWithASoundAdded = TimeSpan.FromSeconds(14);
+
+    private static readonly TimeSpan SoundAddedAfter = TimeSpan.FromSeconds(4);
+
     [Fact(DisplayName = "a synthetic broadcast is encoded to an artefact as long as the source, named for the recording and the profile, and the job completes")]
     public async Task ASyntheticBroadcastIsEncodedToAnArtefactAsLongAsTheSource()
     {
@@ -98,6 +102,32 @@ public sealed class EncodeJobRunnerMaterialTests
         Assert.Equal(source.Length.Value, timeline.SourceLength);
         Assert.Equal(made.Length.Value, timeline.ArtefactLength);
         Assert.True(timeline.LengthsAgree, $"the artefact came out {timeline.Drift} from what the source had left");
+    }
+
+    [Fact(DisplayName = "a broadcast whose programme map gains a second sound a few seconds in is encoded with both sounds")]
+    public async Task ABroadcastWhoseProgrammeMapGainsASecondSoundAFewSecondsInIsEncodedWithBothSounds()
+    {
+        using EncodeHarness harness = OnThisMachine();
+        Recording recording = harness.RecordedFrom(await SoundAddedPartWayAsync(harness, SoundAddedAfter), SyntheticBroadcast.SomeProgramNumber);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.True(ended is EncodeJobStatus.Completed, job.Failure?.Note);
+        Assert.Equal(["h264", "aac", "aac"], await CodecsOfAsync(harness.ArtefactPathOf(job)));
+    }
+
+    [Fact(DisplayName = "a broadcast whose programme map names a second sound that never carries anything is encoded with the sound it does carry")]
+    public async Task ABroadcastWhoseProgrammeMapNamesASecondSoundThatNeverCarriesAnythingIsEncodedWithTheSoundItDoesCarry()
+    {
+        using EncodeHarness harness = OnThisMachine();
+        Recording recording = harness.RecordedFrom(await SoundAddedPartWayAsync(harness, SoundAddedAfter, carriesTheSound: false), SyntheticBroadcast.SomeProgramNumber);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.True(ended is EncodeJobStatus.Completed, job.Failure?.Note);
+        Assert.Equal(["h264", "aac"], await CodecsOfAsync(harness.ArtefactPathOf(job)));
     }
 
     [Fact(DisplayName = "a file that is no broadcast at all fails the job with ffmpeg's exit code and its words, without a path in them, and leaves nothing behind but the recording")]
@@ -339,6 +369,24 @@ public sealed class EncodeJobRunnerMaterialTests
         harness.HeadReader = new FfprobeSourceHead(harness.Programmes, TimeProvider.System);
 
         return harness;
+    }
+
+    private static async Task<string> SoundAddedPartWayAsync(EncodeHarness harness, TimeSpan after, bool carriesTheSound = true)
+    {
+        string written = await new SyntheticBroadcast
+        {
+            Sound = SyntheticSound.TwoLanguages,
+            Length = WholeWithASoundAdded,
+        }.WriteAsync(harness.Room.Under("written.m2ts"), Cancel);
+        string broadcast = harness.Room.Under("broadcast.m2ts");
+
+        await File.WriteAllBytesAsync(
+            broadcast,
+            SoundAddedPartWay.Into(await File.ReadAllBytesAsync(written, Cancel), SyntheticBroadcast.SomeProgramNumber, SyntheticBroadcast.PmtPid, after, carriesTheSound),
+            Cancel);
+        File.Delete(written);
+
+        return broadcast;
     }
 
     private static async Task<IReadOnlyList<string>> CodecsOfAsync(string file)

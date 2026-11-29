@@ -187,6 +187,10 @@ public sealed class FfmpegEncodeInvocationTests
             .. onTheCard,
             "-threads",
             "2",
+            "-probesize",
+            "20000000",
+            "-analyzeduration",
+            "10000000",
             "-i",
             Source,
             "-ss",
@@ -317,6 +321,10 @@ public sealed class FfmpegEncodeInvocationTests
                 "2",
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -370,6 +378,10 @@ public sealed class FfmpegEncodeInvocationTests
                 RenderNode,
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -421,6 +433,10 @@ public sealed class FfmpegEncodeInvocationTests
                 "2",
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-f",
@@ -470,6 +486,10 @@ public sealed class FfmpegEncodeInvocationTests
                 RenderNode,
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-f",
@@ -639,6 +659,10 @@ public sealed class FfmpegEncodeInvocationTests
                 "2",
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -682,6 +706,10 @@ public sealed class FfmpegEncodeInvocationTests
                 RenderNode,
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -796,6 +824,10 @@ public sealed class FfmpegEncodeInvocationTests
             "cuda=cu",
             "-filter_hw_device",
             "cu",
+            "-probesize",
+            "20000000",
+            "-analyzeduration",
+            "10000000",
             "-i",
             Source,
             "-f",
@@ -1122,4 +1154,30 @@ public sealed class FfmpegEncodeInvocationTests
         Assert.DoesNotContain("p:1040:a:0", arguments);
         Assert.Equal("copy", arguments[Array.IndexOf(arguments, "-c:a") + 1]);
     }
+
+    [Fact(DisplayName = "the sounds a head was read to carry are taken one by one, and with none read every sound of the programme is taken")]
+    public void TheSoundsAHeadWasReadToCarryAreTakenOneByOne()
+    {
+        string[] named = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands, soundsCarried: [0, 2])];
+        string[] unread = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands)];
+
+        Assert.Equal(["p:1040:v:0", "p:1040:a:0", "p:1040:a:2"], Maps(named));
+        Assert.Equal(["p:1040:v:0", "p:1040:a"], Maps(unread));
+    }
+
+    [Fact(DisplayName = "a run reads ten seconds and twenty megabytes of the source before it names its streams, the same as the probe that counts the sounds, so a second sound that joins just after the head is counted by both")]
+    public void ARunReadsAsFarIntoTheSourceAsTheProbeThatCountsTheSounds()
+    {
+        string[] run = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands)];
+        string[] probe = [.. FfprobeHeadInvocation.Sounds(Source, Service)];
+
+        Assert.Equal("20000000", run[Array.IndexOf(run, "-probesize") + 1]);
+        Assert.Equal("10000000", run[Array.IndexOf(run, "-analyzeduration") + 1]);
+        Assert.True(Array.IndexOf(run, "-analyzeduration") < Array.IndexOf(run, "-i"));
+        Assert.Equal(run[Array.IndexOf(run, "-probesize") + 1], probe[Array.IndexOf(probe, "-probesize") + 1]);
+        Assert.Equal(run[Array.IndexOf(run, "-analyzeduration") + 1], probe[Array.IndexOf(probe, "-analyzeduration") + 1]);
+    }
+
+    private static string[] Maps(string[] arguments)
+        => [.. arguments.Select((argument, at) => (argument, at)).Where(pair => pair.argument == "-map").Select(pair => arguments[pair.at + 1])];
 }

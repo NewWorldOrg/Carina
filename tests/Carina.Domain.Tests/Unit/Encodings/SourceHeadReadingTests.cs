@@ -32,4 +32,17 @@ public sealed class SourceHeadReadingTests
         Assert.Throws<ArgumentOutOfRangeException>(() => SourceHeadReading.Read(-EncodeTimeline.OneTurnOfTheClock, TimeSpan.Zero));
         Assert.Equal(TimeSpan.FromSeconds(0.5072), SourceHeadReading.Read(TimeSpan.FromSeconds(-3.6), TimeSpan.FromSeconds(-3.0928)).HeadSkip);
     }
+
+    [Fact(DisplayName = "the sounds a head carries are kept in the order they stand, a head read without them carries none, and a sound named twice or below zero is refused")]
+    public void TheSoundsAHeadCarriesAreKeptInTheOrderTheyStand()
+    {
+        TimeSpan start = TimeSpan.FromSeconds(10);
+        TimeSpan first = TimeSpan.FromSeconds(10.5);
+
+        Assert.Equal([0, 2], SourceHeadReading.Read(start, first, [2, 0]).SoundsCarried);
+        Assert.Empty(SourceHeadReading.Read(start, first).SoundsCarried);
+        Assert.Empty(SourceHeadReading.Unanswered(SourceHeadFault.SaidNothing, "nothing").SoundsCarried);
+        Assert.Throws<ArgumentOutOfRangeException>(() => SourceHeadReading.Read(start, first, [1, 1]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SourceHeadReading.Read(start, first, [-1]));
+    }
 }
