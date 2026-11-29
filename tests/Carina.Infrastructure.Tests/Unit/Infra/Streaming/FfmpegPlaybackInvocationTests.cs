@@ -351,14 +351,14 @@ public sealed class FfmpegPlaybackInvocationTests
         Assert.DoesNotContain("-vaapi_device", arguments);
     }
 
-    [Theory(DisplayName = "a recording is encoded on the card in the format asked for, by the same words a live viewer's picture is")]
+    [Theory(DisplayName = "a recording is encoded on the card in the format asked for, by the words a live viewer's picture is, all but the ones that forbid B-frames")]
     [InlineData(LiveEncoder.Vaapi, VideoCodec.H264)]
     [InlineData(LiveEncoder.Vaapi, VideoCodec.H265)]
     [InlineData(LiveEncoder.Vaapi, VideoCodec.Av1)]
     [InlineData(LiveEncoder.Nvenc, VideoCodec.H264)]
     [InlineData(LiveEncoder.Nvenc, VideoCodec.H265)]
     [InlineData(LiveEncoder.Nvenc, VideoCodec.Av1)]
-    public void ARecordingIsEncodedInTheFormatAskedForByTheSameWordsALiveViewersPictureIs(LiveEncoder card, VideoCodec format)
+    public void ARecordingIsEncodedInTheFormatAskedForByTheWordsALiveViewersPictureIsAllButTheOnesThatForbidBFrames(LiveEncoder card, VideoCodec format)
     {
         IReadOnlyList<string> playing = FfmpegPlaybackInvocation.Arguments(
             Service,
@@ -380,9 +380,83 @@ public sealed class FfmpegPlaybackInvocationTests
             TheWholeFirstStream,
             format);
 
+        string[] liveEncoder = [.. live.Skip(Where(live, "-c:v")).Take(Where(live, "-c:a") - Where(live, "-c:v"))];
+        int forbidden = Where(liveEncoder, "-bf");
+
+        Assert.Equal(["-bf", "0"], liveEncoder.Skip(forbidden).Take(2));
         Assert.Equal(
-            live.Skip(Where(live, "-c:v")).Take(Where(live, "-c:a") - Where(live, "-c:v")),
+            [.. liveEncoder.Take(forbidden), .. liveEncoder.Skip(forbidden + 2)],
             playing.Skip(Where(playing, "-c:v")).Take(Where(playing, "-c:a") - Where(playing, "-c:v")));
+    }
+
+    [Theory(DisplayName = "the card playing a recording is told nothing about B-frames, since nobody is waiting on a live first fragment")]
+    [InlineData(LiveEncoder.Vaapi, VideoCodec.H264)]
+    [InlineData(LiveEncoder.Vaapi, VideoCodec.H265)]
+    [InlineData(LiveEncoder.Vaapi, VideoCodec.Av1)]
+    [InlineData(LiveEncoder.Nvenc, VideoCodec.H264)]
+    [InlineData(LiveEncoder.Nvenc, VideoCodec.H265)]
+    [InlineData(LiveEncoder.Nvenc, VideoCodec.Av1)]
+    public void TheCardPlayingARecordingIsToldNothingAboutBFrames(LiveEncoder card, VideoCodec format)
+    {
+        IReadOnlyList<string> playing = FfmpegPlaybackInvocation.Arguments(
+            Service,
+            LiveProfile.Hd30,
+            Interlaced,
+            card,
+            Machine,
+            Recorded,
+            TimeSpan.FromMinutes(1),
+            TheWholeFirstStream,
+            format);
+
+        Assert.DoesNotContain("-bf", playing);
+    }
+
+    [Fact]
+    public void ARecordingPlayedOnTheCardIsBuiltWordForWordTheWayItWasBeforeALiveCardStoppedMakingBFrames()
+    {
+        Assert.Equal(
+            [
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-vaapi_device",
+                RenderNode,
+                "-fflags",
+                "discardcorrupt",
+                "-ss",
+                "60",
+                "-i",
+                "/srv/recordings/a1b2c3.ts",
+                "-map",
+                "p:1040:v:0",
+                "-map",
+                "p:1040:a:0",
+                "-vf",
+                "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
+                "-c:v",
+                "h264_vaapi",
+                "-g",
+                "60",
+                "-rc_mode",
+                "CQP",
+                "-qp",
+                "24",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+            ],
+            FfmpegPlaybackInvocation.Arguments(
+                Service,
+                LiveProfile.Hd30,
+                Interlaced,
+                LiveEncoder.Vaapi,
+                Machine,
+                Recorded,
+                TimeSpan.FromMinutes(1),
+                TheWholeFirstStream));
     }
 
     [Fact(DisplayName = "a recording played without naming a format is encoded in H.264, as it always was")]
