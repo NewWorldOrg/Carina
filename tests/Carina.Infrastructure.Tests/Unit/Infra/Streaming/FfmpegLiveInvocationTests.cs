@@ -740,6 +740,15 @@ public sealed class FfmpegLiveInvocationTests
         Assert.DoesNotContain("delay_moov", flags);
     }
 
+    [Fact]
+    public void ALiveStreamKeepsTheBroadcastsClockBecauseItsMuxerIsToldToWriteAnEditListRatherThanMoveTheFirstPictureToZero()
+    {
+        string[] delivery = [.. FfmpegLiveInvocation.Delivery()];
+
+        Assert.Equal("1", delivery[delivery.IndexOf("-use_editlist") + 1]);
+        Assert.True(delivery.IndexOf("-use_editlist") < delivery.IndexOf("pipe:1"));
+    }
+
     [Theory(DisplayName = "a card encoding a live picture makes no B-frames in any format, so no picture waits for one coded after it")]
     [MemberData(nameof(EveryProfileInEveryFormatOnTheCard))]
     public void ACardEncodingALivePictureMakesNoBFrames(LiveProfile profile, VideoCodec format)
@@ -955,6 +964,8 @@ public sealed class FfmpegLiveInvocationTests
                 "mp4",
                 "-movflags",
                 "empty_moov+default_base_moof+frag_discont",
+                "-use_editlist",
+                "1",
                 "-frag_duration",
                 "50000",
                 "pipe:1",
@@ -1222,13 +1233,15 @@ public sealed class FfmpegLiveInvocationTests
     }
 
     [Fact]
-    public void ARecordingPlayedFromSomewhereInItStartsItsClockThereInstead()
+    public void ARecordingPlayedFromSomewhereInItStartsItsClockThereInsteadAndLeavesTheEditListToTheHeldBackHead()
     {
         string[] live = [.. FfmpegLiveInvocation.Delivery()];
         string[] delivery = [.. FfmpegLiveInvocation.DeliveryFromTheStart()];
 
         Assert.DoesNotContain("frag_discont", delivery[delivery.IndexOf("-movflags") + 1], StringComparison.Ordinal);
-        Assert.Equal(Options(live), Options(delivery));
+        Assert.Contains("delay_moov", delivery[delivery.IndexOf("-movflags") + 1].Split('+'));
+        Assert.DoesNotContain("-use_editlist", delivery);
+        Assert.Equal(Options(live).Where(option => option is not "-use_editlist"), Options(delivery));
         Assert.Equal(live[live.IndexOf("-f") + 1], delivery[delivery.IndexOf("-f") + 1]);
         Assert.Equal(live[^1], delivery[^1]);
     }

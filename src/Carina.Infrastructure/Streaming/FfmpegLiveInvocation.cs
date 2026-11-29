@@ -116,6 +116,8 @@ public static class FfmpegLiveInvocation
             "mp4",
             "-movflags",
             "empty_moov+default_base_moof+frag_discont",
+            "-use_editlist",
+            "1",
             "-frag_duration",
             LiveFragmentMicroseconds,
             Output,
