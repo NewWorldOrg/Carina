@@ -10,6 +10,8 @@ public static class FfprobeHeadInvocation
 
     public const string ReadInterval = "%+6";
 
+    public const string SoundEntries = "stream=index,channels";
+
     public static readonly TimeSpan ReadFor = TimeSpan.FromSeconds(6);
 
     public static IReadOnlyList<string> Arguments(string source, ServiceId service)
@@ -30,6 +32,28 @@ public static class FfprobeHeadInvocation
             Entries,
             "-read_intervals",
             ReadInterval,
+            "-i",
+            source,
+        ];
+    }
+
+    public static IReadOnlyList<string> Sounds(string source, ServiceId service)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(source);
+        ArgumentNullException.ThrowIfNull(service);
+
+        return
+        [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-of",
+            Format,
+            "-select_streams",
+            FfmpegEncodeInvocation.SoundStreams(service),
+            "-show_entries",
+            SoundEntries,
+            .. FfmpegEncodeInvocation.Probing(),
             "-i",
             source,
         ];

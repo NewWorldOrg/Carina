@@ -138,4 +138,23 @@ public sealed class FfprobeSourceHeadTests : IDisposable
                 new MachineSettings { Prober = prober, LongestRead = longest ?? TimeSpan.FromSeconds(30) },
                 TimeProvider.System)
             .ReadAsync(Source, Service, CancellationToken.None);
+
+    [Fact(DisplayName = "the sounds are asked for on the programme's own sounds, by their index and channels, each counted once though ffprobe names it under the programme and again on its own, and a sound that ffprobe read no channels for is left out")]
+    public void TheSoundsAreAskedForOnTheProgrammesOwnSoundsAndOneWithNoChannelsIsLeftOut()
+    {
+        string[] arguments = [.. FfprobeHeadInvocation.Sounds(Source, Service)];
+
+        Assert.Equal("default=nw=1", arguments[arguments.IndexOf("-of") + 1]);
+        Assert.Equal("p:1064:a", arguments[arguments.IndexOf("-select_streams") + 1]);
+        Assert.Equal("stream=index,channels", arguments[arguments.IndexOf("-show_entries") + 1]);
+        Assert.DoesNotContain("-read_intervals", arguments);
+        Assert.Equal(FfmpegEncodeInvocation.ProbeBytes, arguments[arguments.IndexOf("-probesize") + 1]);
+        Assert.Equal(FfmpegEncodeInvocation.ProbeMicroseconds, arguments[arguments.IndexOf("-analyzeduration") + 1]);
+        Assert.True(arguments.IndexOf("-analyzeduration") < arguments.IndexOf("-i"));
+        Assert.Equal(Source, arguments[arguments.IndexOf("-i") + 1]);
+        Assert.Equal(
+            [0, 2],
+            FfprobeSourceHead.SoundsCarried(Carina.Infrastructure.Machines.FfprobeRecords.From(
+                "index=2\nchannels=2\nindex=22\nchannels=0\nindex=23\nchannels=2\nindex=24\nchannels=N/A\nindex=2\nchannels=2\nindex=22\nchannels=0\nindex=23\nchannels=2\nindex=24\nchannels=N/A\n")));
+    }
 }
