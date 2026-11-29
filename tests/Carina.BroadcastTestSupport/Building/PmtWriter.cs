@@ -14,6 +14,8 @@ public sealed class PmtWriter
 
     public int PcrPid { get; init; } = NoPcr;
 
+    public int VersionNumber { get; init; }
+
     public byte[][] Streams { get; init; } = [];
 
     public byte[] Descriptors { get; init; } = [];
@@ -37,6 +39,7 @@ public sealed class PmtWriter
         {
             TableId = TableId,
             TableIdExtension = ProgramNumber,
+            VersionNumber = VersionNumber,
             Body = new ByteWriter()
                 .Word(0xE000 | PcrPid)
                 .Word(0xF000 | Descriptors.Length)

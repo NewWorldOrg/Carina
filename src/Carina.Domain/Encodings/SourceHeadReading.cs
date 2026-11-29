@@ -15,10 +15,17 @@ public enum SourceHeadFault
 
 public sealed record SourceHeadReading
 {
-    private SourceHeadReading(TimeSpan? start, TimeSpan? firstPicture, SourceHeadFault? fault, int? exitCode, string note)
+    private SourceHeadReading(
+        TimeSpan? start,
+        TimeSpan? firstPicture,
+        IReadOnlyList<int> soundsCarried,
+        SourceHeadFault? fault,
+        int? exitCode,
+        string note)
     {
         Start = start;
         FirstPicture = firstPicture;
+        SoundsCarried = soundsCarried;
         Fault = fault;
         ExitCode = exitCode;
         Note = note;
@@ -27,6 +34,8 @@ public sealed record SourceHeadReading
     public TimeSpan? Start { get; }
 
     public TimeSpan? FirstPicture { get; }
+
+    public IReadOnlyList<int> SoundsCarried { get; }
 
     public SourceHeadFault? Fault { get; }
 
@@ -38,7 +47,7 @@ public sealed record SourceHeadReading
 
     public TimeSpan? HeadSkip => Start is { } start && FirstPicture is { } first ? first - start : null;
 
-    public static SourceHeadReading Read(TimeSpan start, TimeSpan firstPicture)
+    public static SourceHeadReading Read(TimeSpan start, TimeSpan firstPicture, IReadOnlyList<int>? soundsCarried = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(start, -EncodeTimeline.OneTurnOfTheClock, nameof(start));
 
@@ -50,7 +59,17 @@ public sealed record SourceHeadReading
                 "The first picture of a source is not before the source begins.");
         }
 
-        return new SourceHeadReading(start, firstPicture, null, null, string.Empty);
+        IReadOnlyList<int> carried = soundsCarried ?? [];
+
+        if (carried.Any(ordinal => ordinal < 0) || carried.Distinct().Count() != carried.Count)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(soundsCarried),
+                soundsCarried,
+                "A sound that carries something is named once, by where it stands among the programme's sounds.");
+        }
+
+        return new SourceHeadReading(start, firstPicture, [.. carried.Order()], null, null, string.Empty);
     }
 
     public static SourceHeadReading Refused(int exitCode, string note)
@@ -63,7 +82,7 @@ public sealed record SourceHeadReading
                 "A programme that exited 0 was not refused by it.");
         }
 
-        return new SourceHeadReading(null, null, SourceHeadFault.Refused, exitCode, Shortened(note));
+        return new SourceHeadReading(null, null, [], SourceHeadFault.Refused, exitCode, Shortened(note));
     }
 
     public static SourceHeadReading Unanswered(SourceHeadFault fault, string note)
@@ -84,7 +103,7 @@ public sealed record SourceHeadReading
                 $"A programme that refused says with what code, so {nameof(Refused)} takes one.");
         }
 
-        return new SourceHeadReading(null, null, fault, null, Shortened(note));
+        return new SourceHeadReading(null, null, [], fault, null, Shortened(note));
     }
 
     private static string Shortened(string note) => ProgrammeNote.Of(note, ProgrammeNote.Longest);

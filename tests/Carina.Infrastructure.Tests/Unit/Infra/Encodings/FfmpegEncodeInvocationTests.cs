@@ -1122,4 +1122,17 @@ public sealed class FfmpegEncodeInvocationTests
         Assert.DoesNotContain("p:1040:a:0", arguments);
         Assert.Equal("copy", arguments[Array.IndexOf(arguments, "-c:a") + 1]);
     }
+
+    [Fact(DisplayName = "the sounds a head was read to carry are taken one by one, and with none read every sound of the programme is taken")]
+    public void TheSoundsAHeadWasReadToCarryAreTakenOneByOne()
+    {
+        string[] named = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands, soundsCarried: [0, 2])];
+        string[] unread = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands)];
+
+        Assert.Equal(["p:1040:v:0", "p:1040:a:0", "p:1040:a:2"], Maps(named));
+        Assert.Equal(["p:1040:v:0", "p:1040:a"], Maps(unread));
+    }
+
+    private static string[] Maps(string[] arguments)
+        => [.. arguments.Select((argument, at) => (argument, at)).Where(pair => pair.argument == "-map").Select(pair => arguments[pair.at + 1])];
 }
