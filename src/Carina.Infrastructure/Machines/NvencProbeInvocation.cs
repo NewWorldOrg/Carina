@@ -24,7 +24,7 @@ public static class NvencProbeInvocation
             "-i",
             VaapiProbeInvocation.Picture,
             "-vf",
-            "format=nv12,hwupload_cuda",
+            "format=nv12,hwupload",
             "-c:v",
             encoder,
             "-f",
