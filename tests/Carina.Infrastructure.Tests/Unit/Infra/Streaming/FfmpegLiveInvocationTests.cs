@@ -197,7 +197,7 @@ public sealed class FfmpegLiveInvocationTests
                 "-map",
                 "p:1040:a:0",
                 "-vf",
-                "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
+                "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload",
                 "-r",
                 "60000/1001",
                 "-c:v",
@@ -810,7 +810,7 @@ public sealed class FfmpegLiveInvocationTests
             Assert.Equal("cuda=cu", arguments[arguments.IndexOf("-init_hw_device") + 1]);
             Assert.Equal("cu", arguments[arguments.IndexOf("-filter_hw_device") + 1]);
             Assert.True(arguments.IndexOf("-init_hw_device") < arguments.IndexOf("-i"));
-            Assert.EndsWith("format=nv12,hwupload_cuda", filter, StringComparison.Ordinal);
+            Assert.EndsWith("format=nv12,hwupload", filter, StringComparison.Ordinal);
             Assert.DoesNotContain("-vaapi_device", arguments);
             Assert.DoesNotContain(arguments, argument => argument.Contains("/dev/", StringComparison.Ordinal));
 

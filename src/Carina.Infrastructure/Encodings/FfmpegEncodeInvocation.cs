@@ -196,14 +196,11 @@ public static class FfmpegEncodeInvocation
         if (EncodeEncoders.OnTheCard(encoder))
         {
             steps.Add(OntoTheCard);
-            steps.Add(Uploading(encoder));
+            steps.Add("hwupload");
         }
 
         return string.Join(',', steps);
     }
-
-    private static string Uploading(EncodeEncoder encoder)
-        => encoder is EncodeEncoder.Nvenc ? "hwupload_cuda" : "hwupload";
 
     internal static IReadOnlyList<string> Encoding(EncodeProfile profile, EncodeEncoder encoder, EncodeRate rate)
     {
