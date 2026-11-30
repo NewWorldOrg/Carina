@@ -163,6 +163,8 @@ public sealed class FfmpegLiveInvocationTests
                 "CQP",
                 "-qp",
                 "24",
+                "-bf",
+                "0",
                 "-c:a",
                 "aac",
                 "-b:a",
@@ -208,6 +210,8 @@ public sealed class FfmpegLiveInvocationTests
                 "constqp",
                 "-qp",
                 "24",
+                "-bf",
+                "0",
                 "-c:a",
                 "aac",
                 "-b:a",
@@ -225,7 +229,7 @@ public sealed class FfmpegLiveInvocationTests
         string[] tag = tagged ? ["-tag:v", "hvc1"] : [];
 
         Assert.Equal(
-            ["-c:v", encoder, "-g", "120", "-rc", "constqp", "-qp", quality, .. tag],
+            ["-c:v", encoder, "-g", "120", "-rc", "constqp", "-qp", quality, .. tag, "-bf", "0"],
             Encoder(FfmpegLiveInvocation.Arguments(
                 Service,
                 LiveProfile.FullHd60,
@@ -271,6 +275,8 @@ public sealed class FfmpegLiveInvocationTests
                 "24",
                 "-tag:v",
                 "hvc1",
+                "-bf",
+                "0",
             ],
             Encoder(FfmpegLiveInvocation.Arguments(
                 Service,
@@ -295,6 +301,8 @@ public sealed class FfmpegLiveInvocationTests
                 "CQP",
                 "-global_quality",
                 "80",
+                "-bf",
+                "0",
             ],
             Encoder(FfmpegLiveInvocation.Arguments(
                 Service,
@@ -723,11 +731,45 @@ public sealed class FfmpegLiveInvocationTests
     }
 
     [Fact]
-    public void TheHeaderIsHeldBackUntilTheSoundHasSaidHowItIsCoded()
+    public void TheHeadOfALiveStreamIsWrittenAtOnceRatherThanHeldBackUntilTheFirstFragment()
+    {
+        string[] delivery = [.. FfmpegLiveInvocation.Delivery()];
+        string[] flags = delivery[delivery.IndexOf("-movflags") + 1].Split('+');
+
+        Assert.Contains("empty_moov", flags);
+        Assert.DoesNotContain("delay_moov", flags);
+    }
+
+    [Fact]
+    public void ALiveStreamKeepsTheBroadcastsClockBecauseItsMuxerIsToldToWriteAnEditListRatherThanMoveTheFirstPictureToZero()
     {
         string[] delivery = [.. FfmpegLiveInvocation.Delivery()];
 
-        Assert.Contains("delay_moov", delivery[delivery.IndexOf("-movflags") + 1], StringComparison.Ordinal);
+        Assert.Equal("1", delivery[delivery.IndexOf("-use_editlist") + 1]);
+        Assert.True(delivery.IndexOf("-use_editlist") < delivery.IndexOf("pipe:1"));
+    }
+
+    [Theory(DisplayName = "a card encoding a live picture makes no B-frames in any format, so no picture waits for one coded after it")]
+    [MemberData(nameof(EveryProfileInEveryFormatOnTheCard))]
+    public void ACardEncodingALivePictureMakesNoBFrames(LiveProfile profile, VideoCodec format)
+    {
+        foreach (LiveEncoder card in new[] { LiveEncoder.Vaapi, LiveEncoder.Nvenc })
+        {
+            string[] arguments = [.. FfmpegLiveInvocation.Arguments(Service, profile, Interlaced, card, Machine, CaptionOutlet.None, null, format)];
+
+            Assert.Single(arguments, argument => argument is "-bf");
+            Assert.Equal("0", arguments[arguments.IndexOf("-bf") + 1]);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryProfile))]
+    public void TheProcessorIsToldNothingAboutBFramesBecauseTuningForZeroLatencyAlreadyMakesNone(LiveProfile profile)
+    {
+        string[] arguments = [.. FfmpegLiveInvocation.Arguments(Service, profile, Interlaced, LiveEncoder.Software, Machine, CaptionOutlet.None)];
+
+        Assert.Equal("zerolatency", arguments[arguments.IndexOf("-tune") + 1]);
+        Assert.DoesNotContain("-bf", arguments);
     }
 
     [Theory]
@@ -921,7 +963,9 @@ public sealed class FfmpegLiveInvocationTests
                 "-f",
                 "mp4",
                 "-movflags",
-                "empty_moov+default_base_moof+delay_moov+frag_discont",
+                "empty_moov+default_base_moof+frag_discont",
+                "-use_editlist",
+                "1",
                 "-frag_duration",
                 "50000",
                 "pipe:1",
@@ -1189,13 +1233,15 @@ public sealed class FfmpegLiveInvocationTests
     }
 
     [Fact]
-    public void ARecordingPlayedFromSomewhereInItStartsItsClockThereInstead()
+    public void ARecordingPlayedFromSomewhereInItStartsItsClockThereInsteadAndLeavesTheEditListToTheHeldBackHead()
     {
         string[] live = [.. FfmpegLiveInvocation.Delivery()];
         string[] delivery = [.. FfmpegLiveInvocation.DeliveryFromTheStart()];
 
         Assert.DoesNotContain("frag_discont", delivery[delivery.IndexOf("-movflags") + 1], StringComparison.Ordinal);
-        Assert.Equal(Options(live), Options(delivery));
+        Assert.Contains("delay_moov", delivery[delivery.IndexOf("-movflags") + 1].Split('+'));
+        Assert.DoesNotContain("-use_editlist", delivery);
+        Assert.Equal(Options(live).Where(option => option is not "-use_editlist"), Options(delivery));
         Assert.Equal(live[live.IndexOf("-f") + 1], delivery[delivery.IndexOf("-f") + 1]);
         Assert.Equal(live[^1], delivery[^1]);
     }

@@ -92,6 +92,7 @@ public static class FfmpegLiveInvocation
             "-r",
             Pace(profile),
             .. Encoding(profile, encoder, format),
+            .. WithoutBFrames(encoder),
             .. Sound(),
             .. FfmpegPlaybackInvocation.Panning(taken),
         ];
@@ -114,7 +115,9 @@ public static class FfmpegLiveInvocation
             "-f",
             "mp4",
             "-movflags",
-            "empty_moov+default_base_moof+delay_moov+frag_discont",
+            "empty_moov+default_base_moof+frag_discont",
+            "-use_editlist",
+            "1",
             "-frag_duration",
             LiveFragmentMicroseconds,
             Output,
@@ -396,6 +399,9 @@ public static class FfmpegLiveInvocation
         VideoCodec.Av1 => ["-qp", Number(handed.Av1.Index)],
         _ => ["-qp", Number(handed.H264.Quantiser)],
     };
+
+    private static IReadOnlyList<string> WithoutBFrames(LiveEncoder encoder)
+        => LiveEncoders.OnTheCard(encoder) ? ["-bf", "0"] : [];
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
