@@ -132,4 +132,25 @@ public sealed class LiveSessionSettingsTests
 
         Assert.Equal(TimeSpan.FromSeconds(3), settings.LongestWaitForATunerToComeFree);
     }
+
+    [Fact]
+    public void ByDefaultAChannelChangeWaitsOneSecondForTheSessionItLeavesToStop()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1), new LiveSessionSettings().LongestWaitForTheSessionLeftToStop);
+    }
+
+    [Fact]
+    public void WaitingNoTimeAtAllForTheSessionLeftToStopIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new LiveSessionSettings(longestWaitForTheSessionLeftToStop: TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void AnyPositiveWaitForTheSessionLeftToStopIsKept()
+    {
+        LiveSessionSettings settings = new(longestWaitForTheSessionLeftToStop: TimeSpan.FromMilliseconds(250));
+
+        Assert.Equal(TimeSpan.FromMilliseconds(250), settings.LongestWaitForTheSessionLeftToStop);
+    }
 }

@@ -623,6 +623,131 @@ public sealed class LiveSessionManagerTests
     }
 
     [Fact]
+    public async Task ASessionNobodyWatchesIsStoppedWithoutTheLingerWhenAChannelChangeLeavesIt()
+    {
+        ILiveViewing watching = await Joined(EveryFrame);
+
+        await watching.DisposeAsync();
+
+        await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.True(supply.Opened[0].Disposed);
+        Assert.True(transcoders.Raised[0].Disposed);
+        Assert.Empty(manager.Keys);
+    }
+
+    [Fact]
+    public async Task StoppingTheSessionAChannelChangeLeavesWaitsUntilTheReadingHasLetTheTunerGo()
+    {
+        ILiveViewing watching = await Joined(EveryFrame);
+        TaskCompletionSource holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        supply.Opened[0].HeldFromBeingLetGo = holding;
+
+        await watching.DisposeAsync();
+
+        Task stopping = manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None);
+
+        await Eventually.Happens(() => manager.Keys.Count is 0, "the session left has been given up");
+
+        Assert.False(stopping.IsCompleted, "the reading is still holding the tuner");
+
+        holding.SetResult();
+
+        await stopping.WaitAsync(Eventually.Patience);
+
+        Assert.True(supply.Opened[0].Disposed);
+    }
+
+    [Fact]
+    public async Task StoppingTheSessionAChannelChangeLeavesGivesUpWaitingWhenItIsCancelled()
+    {
+        ILiveViewing watching = await Joined(EveryFrame);
+        TaskCompletionSource holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenSource leaving = new();
+
+        supply.Opened[0].HeldFromBeingLetGo = holding;
+
+        await watching.DisposeAsync();
+
+        Task stopping = manager.StopIfNobodyIsWatchingAsync(EveryFrame, leaving.Token);
+
+        await leaving.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopping.WaitAsync(Eventually.Patience));
+
+        holding.SetResult();
+    }
+
+    [Fact]
+    public async Task ASessionSomebodyElseStillWatchesIsNotStoppedWhenAChannelChangeLeavesIt()
+    {
+        await using ILiveViewing staying = await Joined(EveryFrame);
+        ILiveViewing leaving = await Joined(EveryFrame);
+
+        await leaving.DisposeAsync();
+
+        await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.False(transcoders.Raised[0].Disposed);
+        Assert.False(supply.Opened[0].Disposed);
+        Assert.Equal([EveryFrame], manager.Keys);
+        Assert.Equal(1, manager.Viewers(EveryFrame));
+    }
+
+    [Fact]
+    public async Task AChannelChangeLeavingOneProfileStopsItWithoutTakingTheReadingFromTheOtherProfile()
+    {
+        await using ILiveViewing staying = await Joined(EveryField);
+        ILiveViewing leaving = await Joined(EveryFrame);
+
+        await leaving.DisposeAsync();
+
+        await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.True(transcoders.Raised[1].Disposed);
+        Assert.False(transcoders.Raised[0].Disposed);
+        Assert.False(supply.Opened[0].Disposed);
+        Assert.Equal([EveryField], manager.Keys);
+    }
+
+    [Fact]
+    public async Task AChannelChangeLeavingASessionThatIsNotThereStopsNothing()
+    {
+        await using ILiveViewing watching = await Joined(EveryFrame);
+
+        await manager.StopIfNobodyIsWatchingAsync(AnotherChannel, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.False(transcoders.Raised[0].Disposed);
+        Assert.Equal([EveryFrame], manager.Keys);
+    }
+
+    [Fact]
+    public async Task ASessionAlreadyOnItsWayOutIsWaitedForUntilItHasLetTheTunerGo()
+    {
+        ILiveViewing watching = await Joined(EveryFrame);
+        TaskCompletionSource holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        supply.Opened[0].HeldFromBeingLetGo = holding;
+
+        await watching.DisposeAsync();
+
+        clock.Turn(Linger);
+
+        await Eventually.Happens(() => manager.Keys.Count is 0, "the linger is over and the session is on its way out");
+
+        Task stopping = manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+
+        Assert.False(stopping.IsCompleted, "the reading on its way out still holds the tuner");
+
+        holding.SetResult();
+
+        await stopping.WaitAsync(Eventually.Patience);
+    }
+
+    [Fact]
     public async Task BrPs001AChannelSomebodyIsStillWatchingIsNotGivenUpAndTheOneAskingIsRefusedAtOnce()
     {
         supply.AsIfThereWereOneTuner = true;
@@ -2094,7 +2219,7 @@ public sealed class LiveSessionManagerTests
     }
 
     [Fact]
-    public void AViewerAsksTheManagerToJoinAKeyToHandAChannelOverOrToReachForOneAndNothingElse()
+    public void AViewerAsksTheManagerToJoinAKeyToHandAChannelOverToReachForOneOrToStopTheOneItLeftAndNothingElse()
     {
         MethodInfo[] asked =
         [
@@ -2104,7 +2229,7 @@ public sealed class LiveSessionManagerTests
         ];
 
         Assert.Equal(
-            ["DisposeAsync", "HandOverAsync", "JoinAsync", "Reach", "RunningAsync", "Startup", "Viewers"],
+            ["DisposeAsync", "HandOverAsync", "JoinAsync", "Reach", "RunningAsync", "Startup", "StopIfNobodyIsWatchingAsync", "Viewers"],
             asked.Select(method => method.Name).Order());
         Assert.All(
             asked.SelectMany(method => method.GetParameters()),
@@ -2112,7 +2237,12 @@ public sealed class LiveSessionManagerTests
                 parameter.ParameterType,
                 (Type[])[typeof(NetworkId), typeof(ServiceId), typeof(TuningParameters), typeof(LiveProfile)]));
         Assert.Equal(
-            [nameof(ILiveSessionManager.HandOverAsync), nameof(ILiveSessionManager.JoinAsync), nameof(ILiveSessionManager.Reach)],
+            [
+                nameof(ILiveSessionManager.HandOverAsync),
+                nameof(ILiveSessionManager.JoinAsync),
+                nameof(ILiveSessionManager.Reach),
+                nameof(ILiveSessionManager.StopIfNobodyIsWatchingAsync),
+            ],
             typeof(ILiveSessionManager).GetMethods().Select(method => method.Name).Order());
     }
 
