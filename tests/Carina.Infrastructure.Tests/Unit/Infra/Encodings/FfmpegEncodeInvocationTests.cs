@@ -96,24 +96,24 @@ public sealed class FfmpegEncodeInvocationTests
             { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.Leave, EncodeEncoder.Vaapi, "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_vaapi" },
             { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryFrame, EncodeEncoder.Vaapi, "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_vaapi" },
             { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryField, EncodeEncoder.Vaapi, "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_vaapi" },
-            { EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.Leave, EncodeEncoder.Nvenc, "format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.FullHd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.FullHd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.FullHd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "h264_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.Leave, EncodeEncoder.Nvenc, "format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.FullHd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.FullHd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.FullHd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "hevc_nvenc" },
-            { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda", "hevc_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.Leave, EncodeEncoder.Nvenc, "format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.FullHd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.FullHd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.FullHd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "h264_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.Leave, EncodeEncoder.Nvenc, "format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.FullHd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.FullHd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.FullHd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.Leave, EncodeEncoder.Nvenc, "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryFrame, EncodeEncoder.Nvenc, "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_nvenc" },
+            { EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryField, EncodeEncoder.Nvenc, "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload", "hevc_nvenc" },
         };
 
     private static EncodeProfile Profile(
@@ -187,6 +187,10 @@ public sealed class FfmpegEncodeInvocationTests
             .. onTheCard,
             "-threads",
             "2",
+            "-probesize",
+            "20000000",
+            "-analyzeduration",
+            "10000000",
             "-i",
             Source,
             "-ss",
@@ -317,6 +321,10 @@ public sealed class FfmpegEncodeInvocationTests
                 "2",
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -370,6 +378,10 @@ public sealed class FfmpegEncodeInvocationTests
                 RenderNode,
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -421,6 +433,10 @@ public sealed class FfmpegEncodeInvocationTests
                 "2",
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-f",
@@ -470,6 +486,10 @@ public sealed class FfmpegEncodeInvocationTests
                 RenderNode,
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-f",
@@ -639,6 +659,10 @@ public sealed class FfmpegEncodeInvocationTests
                 "2",
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -682,6 +706,10 @@ public sealed class FfmpegEncodeInvocationTests
                 RenderNode,
                 "-threads",
                 "2",
+                "-probesize",
+                "20000000",
+                "-analyzeduration",
+                "10000000",
                 "-i",
                 Source,
                 "-ss",
@@ -728,7 +756,7 @@ public sealed class FfmpegEncodeInvocationTests
         Assert.DoesNotContain("-b:v", onTheProcessor);
     }
 
-    [Fact(DisplayName = "an NVIDIA card is opened as the CUDA device before the input, handed the frames by hwupload_cuda, and given the same quantiser at constant QP")]
+    [Fact(DisplayName = "an NVIDIA card is opened as the CUDA device before the input, handed the frames by hwupload on that device, and given the same quantiser at constant QP")]
     public void AnNvidiaCardIsOpenedAsTheCudaDeviceAndGivenTheSameQuantiser()
     {
         string[] onTheCard = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H265), EncodeEncoder.Nvenc, Machine, Source, Cores, HeadSkip, AsItStands)];
@@ -736,7 +764,7 @@ public sealed class FfmpegEncodeInvocationTests
         Assert.Equal("cuda=cu", onTheCard[Array.IndexOf(onTheCard, "-init_hw_device") + 1]);
         Assert.Equal("cu", onTheCard[Array.IndexOf(onTheCard, "-filter_hw_device") + 1]);
         Assert.True(Array.IndexOf(onTheCard, "-init_hw_device") < Array.IndexOf(onTheCard, "-i"));
-        Assert.EndsWith("format=nv12,hwupload_cuda", onTheCard[Array.IndexOf(onTheCard, "-vf") + 1], StringComparison.Ordinal);
+        Assert.EndsWith("format=nv12,hwupload", onTheCard[Array.IndexOf(onTheCard, "-vf") + 1], StringComparison.Ordinal);
         Assert.Equal("hevc_nvenc", onTheCard[Array.IndexOf(onTheCard, "-c:v") + 1]);
         Assert.Equal("constqp", onTheCard[Array.IndexOf(onTheCard, "-rc") + 1]);
         Assert.Equal("24", onTheCard[Array.IndexOf(onTheCard, "-qp") + 1]);
@@ -746,7 +774,7 @@ public sealed class FfmpegEncodeInvocationTests
         Assert.DoesNotContain("-hwaccel", onTheCard);
         Assert.DoesNotContain("-crf", onTheCard);
         Assert.DoesNotContain(onTheCard, argument => argument.Contains("/dev/", StringComparison.Ordinal));
-        Assert.DoesNotContain(onTheCard, argument => argument.Contains("cuvid", StringComparison.Ordinal) || argument.Contains("_cuda", StringComparison.Ordinal) && argument != "format=nv12,hwupload_cuda" && !argument.EndsWith(",format=nv12,hwupload_cuda", StringComparison.Ordinal));
+        Assert.DoesNotContain(onTheCard, argument => argument.Contains("cuvid", StringComparison.Ordinal) || argument.Contains("_cuda", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "a run handed a coarser rate writes it where the profile's would be, and changes nothing else")]
@@ -796,6 +824,10 @@ public sealed class FfmpegEncodeInvocationTests
             "cuda=cu",
             "-filter_hw_device",
             "cu",
+            "-probesize",
+            "20000000",
+            "-analyzeduration",
+            "10000000",
             "-i",
             Source,
             "-f",
@@ -855,15 +887,15 @@ public sealed class FfmpegEncodeInvocationTests
             "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
             "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
             "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
-            "bwdif=mode=send_frame,format=nv12,hwupload_cuda",
-            "bwdif=mode=send_field,format=nv12,hwupload_cuda",
-            "format=nv12,hwupload_cuda",
-            "bwdif=mode=send_frame,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
-            "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
-            "scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
-            "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
-            "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
-            "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload_cuda",
+            "bwdif=mode=send_frame,format=nv12,hwupload",
+            "bwdif=mode=send_field,format=nv12,hwupload",
+            "format=nv12,hwupload",
+            "bwdif=mode=send_frame,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload",
+            "bwdif=mode=send_field,scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload",
+            "scale=1920:1080:flags=bicubic,setsar=1,format=nv12,hwupload",
+            "bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
+            "bwdif=mode=send_field,scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
+            "scale=1280:720:flags=bicubic,setsar=1,format=nv12,hwupload",
         ];
 
         IReadOnlyList<string> arguments =
@@ -1122,4 +1154,30 @@ public sealed class FfmpegEncodeInvocationTests
         Assert.DoesNotContain("p:1040:a:0", arguments);
         Assert.Equal("copy", arguments[Array.IndexOf(arguments, "-c:a") + 1]);
     }
+
+    [Fact(DisplayName = "the sounds a head was read to carry are taken one by one, and with none read every sound of the programme is taken")]
+    public void TheSoundsAHeadWasReadToCarryAreTakenOneByOne()
+    {
+        string[] named = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands, soundsCarried: [0, 2])];
+        string[] unread = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands)];
+
+        Assert.Equal(["p:1040:v:0", "p:1040:a:0", "p:1040:a:2"], Maps(named));
+        Assert.Equal(["p:1040:v:0", "p:1040:a"], Maps(unread));
+    }
+
+    [Fact(DisplayName = "a run reads ten seconds and twenty megabytes of the source before it names its streams, the same as the probe that counts the sounds, so a second sound that joins just after the head is counted by both")]
+    public void ARunReadsAsFarIntoTheSourceAsTheProbeThatCountsTheSounds()
+    {
+        string[] run = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(EncodeCodec.H264), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands)];
+        string[] probe = [.. FfprobeHeadInvocation.Sounds(Source, Service)];
+
+        Assert.Equal("20000000", run[Array.IndexOf(run, "-probesize") + 1]);
+        Assert.Equal("10000000", run[Array.IndexOf(run, "-analyzeduration") + 1]);
+        Assert.True(Array.IndexOf(run, "-analyzeduration") < Array.IndexOf(run, "-i"));
+        Assert.Equal(run[Array.IndexOf(run, "-probesize") + 1], probe[Array.IndexOf(probe, "-probesize") + 1]);
+        Assert.Equal(run[Array.IndexOf(run, "-analyzeduration") + 1], probe[Array.IndexOf(probe, "-analyzeduration") + 1]);
+    }
+
+    private static string[] Maps(string[] arguments)
+        => [.. arguments.Select((argument, at) => (argument, at)).Where(pair => pair.argument == "-map").Select(pair => arguments[pair.at + 1])];
 }

@@ -278,7 +278,7 @@ public static class FfmpegLiveInvocation
         if (LiveEncoders.OnTheCard(encoder))
         {
             steps.Add("format=nv12");
-            steps.Add(encoder is LiveEncoder.Nvenc ? "hwupload_cuda" : "hwupload");
+            steps.Add("hwupload");
         }
 
         return string.Join(',', steps);

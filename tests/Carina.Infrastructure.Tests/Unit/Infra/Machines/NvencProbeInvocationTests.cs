@@ -23,7 +23,7 @@ public sealed class NvencProbeInvocationTests
                 "-i",
                 "color=black:s=256x256:r=1:d=1",
                 "-vf",
-                "format=nv12,hwupload_cuda",
+                "format=nv12,hwupload",
                 "-c:v",
                 "h264_nvenc",
                 "-f",
@@ -50,7 +50,7 @@ public sealed class NvencProbeInvocationTests
         Assert.True(arguments.IndexOf("-init_hw_device") < arguments.IndexOf("-i"));
         Assert.Equal("cuda=cu", arguments[arguments.IndexOf("-init_hw_device") + 1]);
         Assert.Equal("cu", arguments[arguments.IndexOf("-filter_hw_device") + 1]);
-        Assert.EndsWith("hwupload_cuda", arguments[arguments.IndexOf("-vf") + 1], StringComparison.Ordinal);
+        Assert.EndsWith("hwupload", arguments[arguments.IndexOf("-vf") + 1], StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "no render node is named, because an NVIDIA card is not reached through one")]

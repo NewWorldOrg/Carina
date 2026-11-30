@@ -27,6 +27,10 @@ public static class FfmpegEncodeInvocation
 
     public const string ChaptersInput = "1";
 
+    public const string ProbeBytes = "20000000";
+
+    public const string ProbeMicroseconds = "10000000";
+
     public static IReadOnlyList<string> Arguments(
         ServiceId service,
         EncodeProfile profile,
@@ -37,7 +41,8 @@ public static class FfmpegEncodeInvocation
         TimeSpan headSkip,
         EncodeSound sound,
         string? chapters = null,
-        EncodeRate? rate = null)
+        EncodeRate? rate = null,
+        IReadOnlyList<int>? soundsCarried = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(profile);
@@ -72,12 +77,13 @@ public static class FfmpegEncodeInvocation
             .. Device(encoder, machine.RenderNode),
             "-threads",
             threads,
+            .. Probing(),
             "-i",
             source,
             .. ReadingChapters(chapters),
             "-ss",
             headSkip.TotalSeconds.ToString(Seconds, CultureInfo.InvariantCulture),
-            .. Mapping(service, sound),
+            .. Mapping(service, sound, soundsCarried ?? []),
             .. BakingChapters(chapters),
             .. Filtering(profile, encoder),
             .. Encoding(profile, encoder, rate ?? EncodeRate.Of(profile)),
@@ -86,6 +92,8 @@ public static class FfmpegEncodeInvocation
             .. Audio(sound),
         ];
     }
+
+    public static IReadOnlyList<string> Probing() => ["-probesize", ProbeBytes, "-analyzeduration", ProbeMicroseconds];
 
     public static IReadOnlyList<string> Delivery(string destination)
     {
@@ -115,20 +123,30 @@ public static class FfmpegEncodeInvocation
             _ => [],
         };
 
-    internal static IReadOnlyList<string> Mapping(ServiceId service, EncodeSound sound)
+    internal static IReadOnlyList<string> Mapping(ServiceId service, EncodeSound sound, IReadOnlyList<int> soundsCarried)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(sound);
+        ArgumentNullException.ThrowIfNull(soundsCarried);
 
         return
         [
             "-map",
             VideoStream(service),
-            "-map",
-            sound.OneChannel is { } placement
-                ? OneAudioStream(service, placement.Ordinal)
-                : AudioStreams(service),
+            .. SoundMapping(service, sound, soundsCarried),
         ];
+    }
+
+    private static IReadOnlyList<string> SoundMapping(ServiceId service, EncodeSound sound, IReadOnlyList<int> soundsCarried)
+    {
+        if (sound.OneChannel is { } placement)
+        {
+            return ["-map", OneAudioStream(service, placement.Ordinal)];
+        }
+
+        return soundsCarried.Count is 0
+            ? ["-map", SoundStreams(service)]
+            : [.. soundsCarried.SelectMany(ordinal => new[] { "-map", OneAudioStream(service, ordinal) })];
     }
 
     internal static IReadOnlyList<string> Audio(EncodeSound sound)
@@ -159,8 +177,10 @@ public static class FfmpegEncodeInvocation
         return string.Create(CultureInfo.InvariantCulture, $"p:{programNumber}:v:0");
     }
 
-    private static string AudioStreams(ServiceId service)
+    public static string SoundStreams(ServiceId service)
     {
+        ArgumentNullException.ThrowIfNull(service);
+
         int programNumber = service.Value;
 
         return string.Create(CultureInfo.InvariantCulture, $"p:{programNumber}:a");
@@ -196,14 +216,11 @@ public static class FfmpegEncodeInvocation
         if (EncodeEncoders.OnTheCard(encoder))
         {
             steps.Add(OntoTheCard);
-            steps.Add(Uploading(encoder));
+            steps.Add("hwupload");
         }
 
         return string.Join(',', steps);
     }
-
-    private static string Uploading(EncodeEncoder encoder)
-        => encoder is EncodeEncoder.Nvenc ? "hwupload_cuda" : "hwupload";
 
     internal static IReadOnlyList<string> Encoding(EncodeProfile profile, EncodeEncoder encoder, EncodeRate rate)
     {

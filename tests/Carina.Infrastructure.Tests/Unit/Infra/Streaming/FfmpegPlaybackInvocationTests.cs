@@ -347,7 +347,7 @@ public sealed class FfmpegPlaybackInvocationTests
         Assert.Equal("cu", After(arguments, "-filter_hw_device"));
         Assert.True(Where(arguments, "-init_hw_device") < Where(arguments, "-i"));
         Assert.Contains("h264_nvenc", arguments);
-        Assert.EndsWith("format=nv12,hwupload_cuda", After(arguments, "-vf"), StringComparison.Ordinal);
+        Assert.EndsWith("format=nv12,hwupload", After(arguments, "-vf"), StringComparison.Ordinal);
         Assert.DoesNotContain("-vaapi_device", arguments);
     }
 

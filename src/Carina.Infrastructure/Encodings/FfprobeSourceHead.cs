@@ -13,14 +13,13 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
 
     public const string PictureKey = "best_effort_timestamp_time";
 
+    public const string ChannelsKey = "channels";
+
+    public const string IndexKey = "index";
+
     public async Task<SourceHeadReading> ReadAsync(string source, ServiceId service, CancellationToken cancellationToken)
     {
-        ProgrammeSaid said = await AnotherProgramme.SayAsync(
-            settings.Prober,
-            FfprobeHeadInvocation.Arguments(source, service),
-            settings.LongestRead,
-            clock,
-            cancellationToken);
+        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Arguments(source, service), cancellationToken);
 
         if (said.Fault is ProgrammeFault.ProgrammeMissing)
         {
@@ -62,8 +61,33 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
                 $"the programme placed the first picture at {first.TotalSeconds:0.######} s, before the source begins at {begins.TotalSeconds:0.######} s");
         }
 
-        return SourceHeadReading.Read(begins, first);
+        return SourceHeadReading.Read(begins, first, await SoundsCarriedAsync(source, service, cancellationToken));
     }
+
+    public static IReadOnlyList<int> SoundsCarried(IReadOnlyList<FfprobeRecord> records)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+
+        return
+        [
+            .. records
+                .Where(record => record.Holds(IndexKey))
+                .DistinctBy(record => record.Value(IndexKey))
+                .Select((record, ordinal) => (Channels: record.Value(ChannelsKey), Ordinal: ordinal))
+                .Where(sound => int.TryParse(sound.Channels, NumberStyles.None, CultureInfo.InvariantCulture, out int channels) && channels > 0)
+                .Select(sound => sound.Ordinal),
+        ];
+    }
+
+    private async Task<IReadOnlyList<int>> SoundsCarriedAsync(string source, ServiceId service, CancellationToken cancellationToken)
+    {
+        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Sounds(source, service), cancellationToken);
+
+        return said.Fault is null && said.ExitCode is 0 ? SoundsCarried(FfprobeRecords.From(said.Said)) : [];
+    }
+
+    private Task<ProgrammeSaid> SayAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+        => AnotherProgramme.SayAsync(settings.Prober, arguments, settings.LongestRead, clock, cancellationToken);
 
     private static TimeSpan? First(IReadOnlyList<FfprobeRecord> records, string key)
     {
