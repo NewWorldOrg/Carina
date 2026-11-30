@@ -632,7 +632,7 @@ public sealed class LiveSessionManagerTests
         await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
 
         Assert.True(supply.Opened[0].Disposed);
-        Assert.True(transcoders.Raised[0].Disposed);
+        await Eventually.Happens(() => transcoders.Raised[0].Disposed, "the transcoder is let go after the reading");
         Assert.Empty(manager.Keys);
     }
 
@@ -705,7 +705,7 @@ public sealed class LiveSessionManagerTests
 
         await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
 
-        Assert.True(transcoders.Raised[1].Disposed);
+        await Eventually.Happens(() => transcoders.Raised[1].Disposed, "the transcoder of the profile left is let go after the reading");
         Assert.False(transcoders.Raised[0].Disposed);
         Assert.False(supply.Opened[0].Disposed);
         Assert.Equal([EveryField], manager.Keys);
