@@ -2,6 +2,7 @@ using System.Net;
 
 using Carina.Api.Authentication;
 using Carina.Api.Events;
+using Carina.Api.Live;
 using Carina.Api.Services;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.DataBroadcast;
@@ -56,6 +57,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<PlaybackTicketService>();
         services.AddScoped<PlaybackPositionService>();
         services.AddScoped<LiveService>();
+        services.AddSingleton<LiveWires>();
         services.AddScoped<StorageService>();
         services.AddScoped<EncodeProfileService>();
         services.AddScoped<EncodeDestinationService>();

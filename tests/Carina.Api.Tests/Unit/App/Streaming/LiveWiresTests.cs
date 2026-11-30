@@ -1,0 +1,258 @@
+using Carina.Api.Live;
+using Carina.Api.Tests.Support;
+using Carina.Domain.Auth;
+using Carina.Domain.Channels;
+using Carina.Domain.Streaming;
+using Carina.TestSupport;
+
+namespace Carina.Api.Tests.Unit.App.Streaming;
+
+[Trait("Category", "Unit")]
+public sealed class LiveWiresTests
+{
+    private static readonly LiveWireId Left = new("00112233445566778899aabbccddeeff");
+
+    private static readonly LiveWireId Unknown = new("ffeeddccbbaa99887766554433221100");
+
+    private static readonly Subject Viewer = new("viewer");
+
+    private static readonly LiveSessionKey Watched = new(new NetworkId(32736), new ServiceId(1024), LiveProfile.Hd30);
+
+    private static readonly LiveChannelKey Elsewhere = new(new NetworkId(32736), new ServiceId(1032));
+
+    private static readonly TimeSpan Linger = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(1);
+
+    private readonly HandTurnedClock clock = new();
+
+    private readonly SeatingAt sessions = new(new HeldLiveSource());
+
+    private readonly LiveWires wires;
+
+    public LiveWiresTests()
+    {
+        wires = new LiveWires(
+            new LiveSessionSettings(linger: Linger, longestWaitForTheSessionLeftToStop: LongestWait),
+            clock);
+    }
+
+    [Fact]
+    public async Task ReplacingAWireStillOpenClosesItAndThenStopsTheSessionItWasOn()
+    {
+        using LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+
+        Assert.True(held.Token.IsCancellationRequested);
+        Assert.True(held.Replaced);
+        Assert.Empty(sessions.Stopping);
+        Assert.False(replacing.IsCompleted, "the session is not stopped while the wire is still on it");
+
+        held.Dispose();
+
+        await replacing.WaitAsync(Eventually.Patience);
+
+        Assert.Equal([Watched], sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task ReplacingAWireThatHasAlreadyGoneStopsTheSessionItWasOn()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+        held.Dispose();
+
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.Equal([Watched], sessions.Stopping);
+        Assert.False(held.Replaced);
+    }
+
+    [Fact]
+    public async Task ReplacingAWireNobodyHeldStopsNothing()
+    {
+        using LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        await wires.ReplaceAsync(Unknown, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.Empty(sessions.Stopping);
+        Assert.False(held.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task ReplacingAWireSomebodyElseHoldsStopsNothingAndLeavesItOpen()
+    {
+        using LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        await wires.ReplaceAsync(Left, new Subject("somebody else"), Elsewhere, sessions, CancellationToken.None)
+            .WaitAsync(Eventually.Patience);
+
+        Assert.Empty(sessions.Stopping);
+        Assert.False(held.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task ReplacingAWireWithOneOnTheSameChannelClosesItAndLeavesTheSessionToItsLinger()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        Task replacing = wires.ReplaceAsync(Left, Viewer, new LiveChannelKey(Watched.Network, Watched.Service), sessions, CancellationToken.None);
+
+        Assert.True(held.Token.IsCancellationRequested);
+
+        held.Dispose();
+
+        await replacing.WaitAsync(Eventually.Patience);
+
+        Assert.Empty(sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task AWireIsReplacedOnceAndNotAgain()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+        held.Dispose();
+
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.Equal([Watched], sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task AWireGoneLongerThanTheLingerIsForgotten()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+        held.Dispose();
+
+        clock.Turn(Linger + TimeSpan.FromMilliseconds(1));
+
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.Empty(sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task AWireReplacedBeforeItWasSeatedStopsNothing()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Dispose();
+
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.Empty(sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task ASecondWireClaimingTheIdOfOneStillOpenIsNotTheOneReplaced()
+    {
+        using LiveWires.Held first = wires.Hold(Left, Viewer, CancellationToken.None);
+        using LiveWires.Held second = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        first.Seated(Watched);
+        second.Seated(Watched.Taking(SoundPlacement.WholeStream(1)));
+
+        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+
+        Assert.True(first.Token.IsCancellationRequested);
+        Assert.False(second.Token.IsCancellationRequested);
+
+        first.Dispose();
+
+        await replacing.WaitAsync(Eventually.Patience);
+
+        Assert.Equal([Watched], sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task AWireNamingNoIdIsNeverReplaced()
+    {
+        using LiveWires.Held held = wires.Hold(null, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.False(held.Token.IsCancellationRequested);
+        Assert.Empty(sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task AWireThatDoesNotGoWithinTheLongestWaitIsLeftAndNothingIsStopped()
+    {
+        using LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+
+        clock.Turn(LongestWait);
+
+        await replacing.WaitAsync(Eventually.Patience);
+
+        Assert.Empty(sessions.Stopping);
+    }
+
+    [Fact]
+    public async Task ASessionThatDoesNotStopWithinTheLongestWaitIsLeftToStopOnItsOwn()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        TaskCompletionSource never = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        held.Seated(Watched);
+        held.Dispose();
+        sessions.StoppingHeld = never;
+
+        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+
+        await Eventually.Happens(() => sessions.Stopping.Count is 1, "the session left is asked to stop");
+
+        Assert.False(replacing.IsCompleted);
+
+        clock.Turn(LongestWait);
+
+        await replacing.WaitAsync(Eventually.Patience);
+    }
+
+    [Fact]
+    public async Task TheWireAskingBeingCancelledEndsTheWaitAsCancelled()
+    {
+        using LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        using CancellationTokenSource asking = new();
+
+        held.Seated(Watched);
+
+        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, asking.Token);
+
+        await asking.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => replacing.WaitAsync(Eventually.Patience));
+    }
+
+    [Fact]
+    public void AWireClosedByTheRequestItCameOnIsNotSaidToBeReplaced()
+    {
+        using CancellationTokenSource request = new();
+        using LiveWires.Held held = wires.Hold(Left, Viewer, request.Token);
+
+        request.Cancel();
+
+        Assert.True(held.Token.IsCancellationRequested);
+        Assert.False(held.Replaced);
+    }
+}

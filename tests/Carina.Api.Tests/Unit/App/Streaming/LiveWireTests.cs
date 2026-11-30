@@ -24,7 +24,7 @@ public sealed class LiveWireTests
         var socket = new ScriptedWebSocket { ReceiveThrows = new ObjectDisposedException(nameof(WebSocket)) };
         LiveDepartureLedger ledger = Ledger();
 
-        await LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software));
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires());
 
         Assert.Equal(1L, Counted(ledger, LiveDeparture.ViewerLeft).Times);
     }
@@ -36,7 +36,7 @@ public sealed class LiveWireTests
         LiveDepartureLedger ledger = Ledger();
 
         await Assert.ThrowsAsync<NotSupportedException>(
-            () => LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software)));
+            () => LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires()));
 
         Assert.Equal(1L, Counted(ledger, LiveDeparture.SourceBroke).Times);
         Assert.Equal(1L, ledger.Read().Counted.Sum(counted => counted.Times));
@@ -50,7 +50,7 @@ public sealed class LiveWireTests
         LiveDepartureLedger ledger = new(clock, NullLogger<LiveDepartureLedger>.Instance);
 
         await Assert.ThrowsAsync<NotSupportedException>(
-            () => LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, clock, new AlreadyChosen(LiveEncoder.Software)));
+            () => LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, clock, new AlreadyChosen(LiveEncoder.Software), Wires()));
 
         Assert.NotNull(Counted(ledger, LiveDeparture.SourceBroke).Longest);
     }
@@ -65,6 +65,8 @@ public sealed class LiveWireTests
         => new(betweenPings: TimeSpan.FromSeconds(30), writePatience: TimeSpan.FromSeconds(30));
 
     private static TimeProvider Clock => new HandTurnedClock(Opened);
+
+    private static LiveWires Wires() => new(new LiveSessionSettings(), Clock);
 
     private static IHostApplicationLifetime Running => new NotStopping();
 

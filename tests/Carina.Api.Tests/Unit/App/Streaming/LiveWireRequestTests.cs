@@ -10,6 +10,10 @@ namespace Carina.Api.Tests.Unit.App.Streaming;
 [Trait("Category", "Unit")]
 public sealed class LiveWireRequestTests
 {
+    private const string OwnWire = "00112233445566778899aabbccddeeff";
+
+    private const string WireLeft = "ffeeddccbbaa99887766554433221100";
+
     private static readonly LiveSessionKey Asked = new(new NetworkId(32736), new ServiceId(1024), LiveProfile.Hd30);
 
     public static TheoryData<string, string, string> WhatIsNotAKey =>
@@ -167,6 +171,76 @@ public sealed class LiveWireRequestTests
                 LiveWireRequest.KeyOf(Query(("network", "32736"), ("service", "1024"), ("profile", profile.Name)))!.Profile);
             Assert.Contains(profile.Name, LiveWireRequest.TheKeyThereIs, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void AQueryNamingItsWireCarriesThatId()
+    {
+        Assert.Equal(
+            new LiveWireId(OwnWire),
+            LiveWireRequest.WireOf(Query(("network", "32736"), ("wireId", OwnWire))));
+    }
+
+    [Fact]
+    public void AQueryNamingTheWireItReplacesCarriesThatId()
+    {
+        Assert.Equal(
+            new LiveWireId(WireLeft),
+            LiveWireRequest.ReplacedOf(Query(("wireId", OwnWire), ("replacesWireId", WireLeft))));
+    }
+
+    [Fact]
+    public void AQueryNamingNoWireCarriesNoIds()
+    {
+        QueryCollection query = Query(("network", "32736"), ("service", "1024"), ("profile", "720p30"));
+
+        Assert.Null(LiveWireRequest.WireOf(query));
+        Assert.Null(LiveWireRequest.ReplacedOf(query));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("0123456789abcdef")]
+    [InlineData("01234567-89ab-cdef-0123-456789abcdef")]
+    public void AWireIdOfAnotherShapeIsLeftUnsaid(string said)
+    {
+        QueryCollection query = Query(("wireId", said), ("replacesWireId", said));
+
+        Assert.Null(LiveWireRequest.WireOf(query));
+        Assert.Null(LiveWireRequest.ReplacedOf(query));
+    }
+
+    [Fact]
+    public void AWireIdGivenTwiceIsLeftUnsaid()
+    {
+        QueryCollection query = new(new Dictionary<string, StringValues>
+        {
+            ["wireId"] = new StringValues([OwnWire, WireLeft]),
+            ["replacesWireId"] = new StringValues([WireLeft, OwnWire]),
+        });
+
+        Assert.Null(LiveWireRequest.WireOf(query));
+        Assert.Null(LiveWireRequest.ReplacedOf(query));
+    }
+
+    [Fact]
+    public void AWireSayingItReplacesItselfReplacesNothing()
+    {
+        Assert.Null(LiveWireRequest.ReplacedOf(Query(("wireId", OwnWire), ("replacesWireId", OwnWire))));
+    }
+
+    [Fact]
+    public void TheIdsLeaveTheKeyAsItWas()
+    {
+        Assert.Equal(
+            Asked,
+            LiveWireRequest.KeyOf(Query(
+                ("network", "32736"),
+                ("service", "1024"),
+                ("profile", "720p30"),
+                ("wireId", OwnWire),
+                ("replacesWireId", "not a wire"))));
     }
 
     private static QueryCollection Query(params (string Name, string Value)[] parts)

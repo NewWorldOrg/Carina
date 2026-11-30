@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using Carina.Api.Authentication;
 using Carina.Api.Playback;
 using Carina.Api.Responder;
+using Carina.Domain.Auth;
 using Carina.Domain.Streaming;
 
 namespace Carina.Api.Live;
@@ -19,7 +20,8 @@ public static class LiveWire
         LiveWireSettings settings,
         IHostApplicationLifetime running,
         TimeProvider clock,
-        ILiveEncoderSelector encoders)
+        ILiveEncoderSelector encoders,
+        LiveWires wires)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -29,6 +31,7 @@ public static class LiveWire
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(running);
         ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(wires);
 
         if (!context.WebSockets.IsWebSocketRequest)
         {
@@ -64,7 +67,26 @@ public static class LiveWire
             return;
         }
 
-        (LiveSessionKey key, LiveJoin join) = await LiveSeating.JoinAsync(sessions, onAir, asked, context.RequestAborted);
+        Subject? viewer = SessionClaims.SubjectOf(context.User);
+
+        if (LiveWireRequest.ReplacedOf(context.Request.Query) is { } replaced)
+        {
+            await wires.ReplaceAsync(
+                replaced,
+                viewer,
+                new LiveChannelKey(asked.Network, asked.Service),
+                sessions,
+                context.RequestAborted);
+        }
+
+        using LiveWires.Held held = wires.Hold(LiveWireRequest.WireOf(context.Request.Query), viewer, context.RequestAborted);
+
+        if (await SeatedAsync(context, sessions, onAir, asked, held) is not { } seated)
+        {
+            return;
+        }
+
+        (LiveSessionKey key, LiveJoin join) = seated;
 
         if (join.Viewing is not { } viewing)
         {
@@ -89,12 +111,34 @@ public static class LiveWire
                     settings,
                     viewing.Startup,
                     viewing.Ending,
-                    clock).CarryAsync(viewing.Frames, running.ApplicationStopping, context.RequestAborted);
+                    clock).CarryAsync(viewing.Frames, running.ApplicationStopping, held.Token);
             }
             finally
             {
                 departures.Note(key, departure, clock.GetElapsedTime(opened));
             }
+        }
+    }
+
+    private static async Task<(LiveSessionKey Key, LiveJoin Join)?> SeatedAsync(
+        HttpContext context,
+        ILiveSessionManager sessions,
+        ISoundOnAir onAir,
+        LiveSessionKey asked,
+        LiveWires.Held held)
+    {
+        try
+        {
+            return await LiveSeating.JoinAsync(sessions, onAir, asked, held.Seated, held.Token);
+        }
+        catch (OperationCanceledException) when (held.Replaced && !context.RequestAborted.IsCancellationRequested)
+        {
+            await RefuseAsync(
+                context,
+                StatusCodes.Status409Conflict,
+                "Another wire took the place of this one before it was seated.");
+
+            return null;
         }
     }
 
