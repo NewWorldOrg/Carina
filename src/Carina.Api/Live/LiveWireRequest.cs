@@ -19,6 +19,10 @@ public static class LiveWireRequest
 
     public const string Format = "format";
 
+    public const string Wire = "wireId";
+
+    public const string Replaces = "replacesWireId";
+
     public static readonly string TheKeyThereIs =
         $"A wire is asked for by `{Network}` and `{Service}` as whole numbers and `{Profile}` as one of "
         + $"{string.Join(", ", LiveProfile.All.Select(profile => profile.Name))}, each said once. "
@@ -43,6 +47,25 @@ public static class LiveWireRequest
 
         return new LiveSessionKey(new NetworkId(network), new ServiceId(service), profile, sound, format);
     }
+
+    public static LiveWireId? WireOf(IQueryCollection query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        return Named(query[Wire]);
+    }
+
+    public static LiveWireId? ReplacedOf(IQueryCollection query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        LiveWireId? replaced = Named(query[Replaces]);
+
+        return replaced is not null && replaced.Equals(WireOf(query)) ? null : replaced;
+    }
+
+    private static LiveWireId? Named(StringValues said)
+        => said.Count is 1 ? LiveWireId.Read(said[0]) : null;
 
     private static VideoCodec? Encoded(StringValues said)
         => said.Count switch

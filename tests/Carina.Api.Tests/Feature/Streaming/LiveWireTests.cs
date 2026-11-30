@@ -31,6 +31,12 @@ namespace Carina.Api.Tests.Feature.Streaming;
 [Trait("Category", "Feature")]
 public sealed class LiveWireTests
 {
+    private const string FirstWire = "00112233445566778899aabbccddeeff";
+
+    private const string SecondWire = "ffeeddccbbaa99887766554433221100";
+
+    private const string NobodysWire = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
     private static readonly Uri Wire = new(LiveWire.Path, UriKind.Relative);
 
     private static readonly Uri Handshake = new("ws://localhost" + LiveWire.Path + "?network=32736&service=1024&profile=720p30");
@@ -40,6 +46,8 @@ public sealed class LiveWireTests
     private static readonly LiveSessionKey EveryFrame = new(new NetworkId(32736), new ServiceId(1024), LiveProfile.Hd30);
 
     private static readonly TimeSpan Linger = TimeSpan.FromMilliseconds(400);
+
+    private static readonly LiveSessionSettings LingeringLong = new(linger: TimeSpan.FromSeconds(30));
 
     private static readonly TuningParameters Channel27 = TuningParameters.Terrestrial(27);
 
@@ -1093,6 +1101,190 @@ public sealed class LiveWireTests
     }
 
     [Fact]
+    public async Task AChannelChangeNamingTheWireItLeftHasThatSessionStoppedOnTheDriverBeforeItsOwnIsStarted()
+    {
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        await first.SendAsync(LiveControls.Frame(LiveControl.Leaving).ToArray(), WebSocketMessageType.Binary, true, Patiently());
+        await ReadUntilClosed(first);
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: FirstWire),
+            Patiently());
+
+        await Eventually.Happens(
+            () => driver.Live.Count is 1 && !driver.Live.Contains(before),
+            "the channel changed to holds the only session on the driver");
+
+        Assert.Equal([before], driver.Stopped);
+        Assert.Equal([0, 1], driver.StopsBeforeEachStart);
+        Assert.Equal(LiveChannel.Control, (await TakeABinaryFrame(second)).Channel);
+    }
+
+    [Fact]
+    public async Task AChannelChangeNamingAWireStillOpenClosesItAndStopsItsSessionBeforeItsOwnIsStarted()
+    {
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: FirstWire),
+            Patiently());
+
+        await ReadUntilClosed(first);
+
+        Assert.Equal([before], driver.Stopped);
+        Assert.Equal([0, 1], driver.StopsBeforeEachStart);
+        Assert.Equal(1, Counted(probe, LiveDeparture.ViewerLeft));
+    }
+
+    [Fact]
+    public async Task AChannelChangeLeavingASessionSomebodyElseStillWatchesStopsNothing()
+    {
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        using WebSocket staying = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024"), Patiently());
+
+        await Eventually.Happens(() => Sessions(probe).Viewers(EveryFrame) is 2, "both wires are on the one session");
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: FirstWire),
+            Patiently());
+
+        await ReadUntilClosed(first);
+        await Eventually.Happens(() => driver.Live.Count is 2, "the channel changed to has a session of its own");
+
+        Assert.Empty(driver.Stopped);
+        Assert.Equal([0, 0], driver.StopsBeforeEachStart);
+        Assert.Contains(before, driver.Live);
+        Assert.Equal(1, Sessions(probe).Viewers(EveryFrame));
+    }
+
+    [Fact]
+    public async Task AChannelChangeNamingAWireNobodyHoldsStopsNothingAndLeavesTheOtherWireOpen()
+    {
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: NobodysWire),
+            Patiently());
+
+        await Eventually.Happens(() => driver.Live.Count is 2, "the channel changed to has a session of its own");
+
+        Assert.Empty(driver.Stopped);
+        Assert.Equal([0, 0], driver.StopsBeforeEachStart);
+        Assert.Contains(before, driver.Live);
+        Assert.Equal(1, Sessions(probe).Viewers(EveryFrame));
+        Assert.Equal(WebSocketState.Open, first.State);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("&wireId=" + FirstWire, "&wireId=" + SecondWire)]
+    [InlineData("&wireId=" + FirstWire, "&replacesWireId=00112233445566778899AABBCCDDEEFF")]
+    [InlineData("&wireId=" + FirstWire, "&replacesWireId=" + FirstWire + "&replacesWireId=" + FirstWire)]
+    [InlineData("&wireId=" + FirstWire, "&replacesWireId=00112233")]
+    public async Task AChannelChangeThatNamesNoWireItLeftLeavesThatSessionToItsLingerAsBefore(string left, string asked)
+    {
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(
+            new Uri(HandshakeOn("1024") + left),
+            Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        await first.SendAsync(LiveControls.Frame(LiveControl.Leaving).ToArray(), WebSocketMessageType.Binary, true, Patiently());
+        await ReadUntilClosed(first);
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            new Uri(HandshakeOn("1032") + asked),
+            Patiently());
+
+        await Eventually.Happens(() => driver.Live.Count is 2, "the channel changed to has a session of its own");
+
+        Assert.Empty(driver.Stopped);
+        Assert.Equal([0, 0], driver.StopsBeforeEachStart);
+        Assert.Contains(before, driver.Live);
+        Assert.Equal(LiveChannel.Control, (await TakeABinaryFrame(second)).Channel);
+    }
+
+    [Fact]
+    public async Task AChannelChangeWhoseLeftSessionTheDriverDoesNotStopInTimeIsStartedAnyway()
+    {
+        TaskCompletionSource answering = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using AuthProbe probe = WiringTheDriver(
+            new LiveSessionSettings(linger: TimeSpan.FromSeconds(30), longestWaitForTheSessionLeftToStop: TimeSpan.FromMilliseconds(300)));
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        driver.StopHeld = answering;
+
+        try
+        {
+            await first.SendAsync(LiveControls.Frame(LiveControl.Leaving).ToArray(), WebSocketMessageType.Binary, true, Patiently());
+            await ReadUntilClosed(first);
+
+            using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+                HandshakeOn("1032", SecondWire, replacing: FirstWire),
+                Patiently());
+
+            Assert.Equal(LiveChannel.Control, (await TakeABinaryFrame(second)).Channel);
+            Assert.Equal([before], driver.Stopped);
+            Assert.Equal([0, 1], driver.StopsBeforeEachStart);
+            Assert.False(answering.Task.IsCompleted);
+        }
+        finally
+        {
+            answering.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task AWireNamingItsIdIsCarriedAsAnyOtherAndItsLeavingStillWaitsOutTheLinger()
+    {
+        await using AuthProbe probe = WiringTheDriver();
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket socket = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId held = await TheOneSessionHeldAsync();
+
+        await socket.SendAsync(LiveControls.Frame(LiveControl.Leaving).ToArray(), WebSocketMessageType.Binary, true, Patiently());
+        await ReadUntilClosed(socket);
+
+        await Task.Delay(Linger / 2);
+
+        Assert.Empty(driver.Stopped);
+
+        await StoppedOnceAsync(held);
+    }
+
+    [Fact]
     public async Task AWireRaisingASessionIsSignalledOnTheHubAsLiveAndNothingElseIsCarried()
     {
         await using AuthProbe probe = WiringTheHub();
@@ -1561,6 +1753,11 @@ public sealed class LiveWireTests
     private static Uri HandshakeOn(string service)
         => new($"ws://localhost{LiveWire.Path}?network=32736&service={service}&profile=720p30");
 
+    private static Uri HandshakeOn(string service, string wire, string? replacing = null)
+        => new(HandshakeOn(service)
+               + $"&{LiveWireRequest.Wire}={wire}"
+               + (replacing is null ? string.Empty : $"&{LiveWireRequest.Replaces}={replacing}"));
+
     private static async Task<LiveFrame> TakeABinaryFrame(WebSocket socket)
     {
         byte[] heard = new byte[64 * 1024];
@@ -1609,14 +1806,14 @@ public sealed class LiveWireTests
         Assert.DoesNotContain(held, driver.Live);
     }
 
-    private AuthProbe WiringTheDriver()
+    private AuthProbe WiringTheDriver(LiveSessionSettings? sessions = null)
         => AuthProbe.OverHttp(services =>
         {
             services.RemoveAll<IHostedService>();
             services.AddSingleton<IDriverClient>(driver);
             services.AddSingleton<IServiceTuningDirectory>(new ResolvedTuning(
                 TuningResolution.Tunable(new CandidateChannelId(Guid.NewGuid()), Channel27, impaired: false)));
-            services.AddSingleton(new LiveSessionSettings(linger: Linger));
+            services.AddSingleton(sessions ?? new LiveSessionSettings(linger: Linger));
             services.AddSingleton<ITranscodeBudget>(budget);
             services.AddSingleton<ILiveTranscoderFactory>(transcoders);
         });

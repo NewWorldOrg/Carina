@@ -99,8 +99,9 @@ app.MapGet(
             LiveWireSettings settings,
             IHostApplicationLifetime running,
             TimeProvider clock,
-            ILiveEncoderSelector encoders) =>
-            LiveWire.Invoke(context, sessions, onAir, departures, settings, running, clock, encoders))
+            ILiveEncoderSelector encoders,
+            LiveWires wires) =>
+            LiveWire.Invoke(context, sessions, onAir, departures, settings, running, clock, encoders, wires))
     .ExcludeFromDescription()
     .WithEffect(EndpointEffect.Reading);
 

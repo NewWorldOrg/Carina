@@ -10,6 +10,8 @@ internal sealed class SeatingAt(ILiveWireSource source) : ILiveSessionManager
 
     private readonly List<LiveChannelKey> reached = [];
 
+    private readonly List<LiveSessionKey> stopping = [];
+
     private int reachesHeld;
 
     private int reachesLetGo;
@@ -52,6 +54,32 @@ internal sealed class SeatingAt(ILiveWireSource source) : ILiveSessionManager
     }
 
     public bool ReachHeldWhileJoining => Volatile.Read(ref reachHeldWhileJoining);
+
+    public IReadOnlyList<LiveSessionKey> Stopping
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. stopping];
+            }
+        }
+    }
+
+    public TaskCompletionSource? StoppingHeld { get; set; }
+
+    public async Task StopIfNobodyIsWatchingAsync(LiveSessionKey key, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            stopping.Add(key);
+        }
+
+        if (StoppingHeld is { } held)
+        {
+            await held.Task.WaitAsync(cancellationToken);
+        }
+    }
 
     public Task<LiveHandover> HandOverAsync(LiveChannelKey channel, CancellationToken cancellationToken)
         => Task.FromResult(LiveHandover.Refused(LiveRefusal.DriverUnavailable));

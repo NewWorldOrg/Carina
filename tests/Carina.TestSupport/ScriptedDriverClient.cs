@@ -60,6 +60,10 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public List<SessionId> Stopped { get; } = [];
 
+    public List<int> StopsBeforeEachStart { get; } = [];
+
+    public TaskCompletionSource? StopHeld { get; set; }
+
     public IReadOnlyList<SessionId> Live
     {
         get
@@ -135,6 +139,7 @@ public sealed class ScriptedDriverClient : IDriverClient
         lock (gate)
         {
             Started.Add(tuning);
+            StopsBeforeEachStart.Add(Stopped.Count);
             Purposes.Add(request.Purpose);
 
             if (UnreachableFrom is { } failure && Started.Count > 1)
@@ -146,6 +151,7 @@ public sealed class ScriptedDriverClient : IDriverClient
             {
                 BusyRefusalsRemaining--;
                 Started.RemoveAt(Started.Count - 1);
+                StopsBeforeEachStart.RemoveAt(StopsBeforeEachStart.Count - 1);
 
                 return Task.FromResult(DriverCall<SessionSnapshot>.Refused(
                     new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["Every usable tuner is busy."])));
@@ -223,7 +229,16 @@ public sealed class ScriptedDriverClient : IDriverClient
             sampled.Remove(sessionId);
         }
 
-        return Task.FromResult(DriverCall<SessionSnapshot>.Reached(null));
+        return StopHeld is { } held
+            ? AnsweredOnceLetGoAsync(held)
+            : Task.FromResult(DriverCall<SessionSnapshot>.Reached(null));
+    }
+
+    private static async Task<DriverCall<SessionSnapshot>> AnsweredOnceLetGoAsync(TaskCompletionSource held)
+    {
+        await held.Task;
+
+        return DriverCall<SessionSnapshot>.Reached(null);
     }
 
     public Task<DriverCall<IReadOnlyList<DetectedDeviceDto>>> GetDetectedDevicesAsync(

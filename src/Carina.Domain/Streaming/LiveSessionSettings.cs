@@ -9,7 +9,8 @@ public sealed record LiveSessionSettings
         TimeSpan? betweenHolds = null,
         TimeSpan? longestWaitToBeFed = null,
         TimeSpan? longestWaitForATunerToComeFree = null,
-        long? mostBytesWaitingToBeFed = null)
+        long? mostBytesWaitingToBeFed = null,
+        TimeSpan? longestWaitForTheSessionLeftToStop = null)
     {
         TimeSpan outliving = linger ?? TimeSpan.FromSeconds(5);
         TimeSpan raise = longestRaise ?? TimeSpan.FromSeconds(30);
@@ -18,6 +19,7 @@ public sealed record LiveSessionSettings
         TimeSpan mouthful = longestWaitToBeFed ?? TimeSpan.FromSeconds(10);
         TimeSpan coming = longestWaitForATunerToComeFree ?? TimeSpan.FromSeconds(5);
         long held = mostBytesWaitingToBeFed ?? 32L * 1024 * 1024;
+        TimeSpan left = longestWaitForTheSessionLeftToStop ?? TimeSpan.FromSeconds(1);
 
         if (outliving <= TimeSpan.Zero)
         {
@@ -67,6 +69,14 @@ public sealed record LiveSessionSettings
                 "A viewer waits some time for a tuner on its way out, not none, or a channel change lands in the gap.");
         }
 
+        if (left <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(longestWaitForTheSessionLeftToStop),
+                left,
+                "A channel change waits some time for the session it leaves to stop, not none, or the tuner it frees is never the one handed back.");
+        }
+
         if (held <= 0)
         {
             throw new ArgumentOutOfRangeException(
@@ -90,7 +100,10 @@ public sealed record LiveSessionSettings
         LongestWaitToBeFed = mouthful;
         LongestWaitForATunerToComeFree = coming;
         MostBytesWaitingToBeFed = held;
+        LongestWaitForTheSessionLeftToStop = left;
     }
+
+    public TimeSpan LongestWaitForTheSessionLeftToStop { get; }
 
     public TimeSpan Linger { get; }
 

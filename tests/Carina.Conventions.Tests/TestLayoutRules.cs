@@ -95,6 +95,7 @@ public static class TestLayoutRules
         new("Streaming", "src/Carina.Api/Live/LiveWire.cs"),
         new("Streaming", "src/Carina.Api/Live/LiveWireRequest.cs"),
         new("Streaming", "src/Carina.Api/Live/LiveWireSocket.cs"),
+        new("Streaming", "src/Carina.Api/Live/LiveWires.cs"),
         new("Thumbnails", "src/Carina.Api/Playback/ScrubDelivery.cs"),
         new("Thumbnails", "src/Carina.Api/Playback/ThumbnailDelivery.cs"),
         new("Version", "src/Carina.Api/Common/DeclaredVersion.cs"),

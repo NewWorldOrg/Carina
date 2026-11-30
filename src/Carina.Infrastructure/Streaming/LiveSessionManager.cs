@@ -98,6 +98,32 @@ public sealed class LiveSessionManager(
             : join;
     }
 
+    public async Task StopIfNobodyIsWatchingAsync(LiveSessionKey key, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        LiveSession? running;
+        List<LiveSession> letting;
+
+        lock (gate)
+        {
+            running = sessions.GetValueOrDefault(key);
+            letting = [.. StillLettingGo().Where(session => session.Key.Equals(key))];
+        }
+
+        if (running is not null && running.CloseIfNobodyIsWatching())
+        {
+            letting.Add(running);
+        }
+
+        if (letting.Count is 0)
+        {
+            return;
+        }
+
+        await ReleasedAsync(letting).WaitAsync(cancellationToken);
+    }
+
     public async Task<LiveHandover> HandOverAsync(LiveChannelKey channel, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(channel);
