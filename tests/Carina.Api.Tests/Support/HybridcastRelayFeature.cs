@@ -5,7 +5,6 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
-using Carina.Api.Live;
 using Carina.Domain.Channels;
 using Carina.Domain.DataBroadcast;
 using Carina.TestSupport;
@@ -121,6 +120,7 @@ internal sealed class HybridcastRelayFeature : IAsyncDisposable
             services.AddSingleton<IBroadcastServiceRepository>(Services);
             services.AddSingleton<ICandidateChannelRepository>(Candidates);
             services.AddSingleton<IHybridcastRelay>(Relay);
+            services.AddSingleton<IDataBroadcastSettingsRepository>(Settings);
         }));
 
         if (heard is not null)
@@ -161,27 +161,13 @@ internal sealed class HybridcastRelayFeature : IAsyncDisposable
 
     public ScriptedHybridcastRelay Relay { get; } = new();
 
+    public HeldDataBroadcastSettings Settings { get; } = new();
+
     public void Allow(bool line = true, bool hybridcast = true)
-    {
-        List<string> cookies = [];
+        => Settings.Hold(DataBroadcastSwitches.Defaults with { AllowsCommunication = line, AllowsHybridcast = hybridcast });
 
-        if (line)
-        {
-            cookies.Add($"{DataBroadcastLineCookie.Name}={DataBroadcastLineCookie.Allows}");
-        }
-
-        if (hybridcast)
-        {
-            cookies.Add($"{DataBroadcastHybridcastCookie.Name}={DataBroadcastHybridcastCookie.Allows}");
-        }
-
-        Viewer.DefaultRequestHeaders.Remove(HeaderNames.Cookie);
-
-        if (cookies.Count > 0)
-        {
-            Viewer.DefaultRequestHeaders.Add(HeaderNames.Cookie, string.Join("; ", cookies));
-        }
-    }
+    public void SendTheCookiesThatOnceAllowedEverything()
+        => Viewer.DefaultRequestHeaders.Add(HeaderNames.Cookie, DataBroadcastRelayFeature.CookiesThatOnceAllowedEverything);
 
     public async Task<(HttpStatusCode Status, JsonElement Body)> StartAsync(object body, string path = Start)
     {

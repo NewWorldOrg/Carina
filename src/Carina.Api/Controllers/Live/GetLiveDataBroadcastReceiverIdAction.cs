@@ -1,6 +1,5 @@
 using Carina.Api.Authentication;
 using Carina.Api.Common;
-using Carina.Api.Live;
 using Carina.Api.Responder;
 using Carina.Api.Responder.DataBroadcast;
 using Carina.Api.Services;
@@ -34,8 +33,6 @@ public sealed class GetLiveDataBroadcastReceiverIdAction(DataBroadcastRelayServi
         ServiceResult<ConditionalAccessCardDto, DataBroadcastRelayRefusal> named = await relay.ReceiverIdAsync(
             channel.Network,
             channel.Service,
-            DataBroadcastLineCookie.AllowsTheLine(Request.Cookies),
-            DataBroadcastReceiverIdCookie.HandsTheId(Request.Cookies),
             cancellationToken);
 
         return named.IsSuccess

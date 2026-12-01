@@ -39,13 +39,14 @@ public sealed partial class DataBroadcastRelayService(
     IConditionalAccessCardReader cards,
     IHybridcastRelay hybridcast,
     IHybridcastLaunches launches,
-    IPlaybackTicketStore tickets)
+    IPlaybackTicketStore tickets,
+    IDataBroadcastSettingsRepository settings)
 {
     public const string CommunicationIsOff =
-        "Communication for data broadcasts is off in this browser's viewing settings.";
+        "Communication for data broadcasts is off in the viewing settings.";
 
     public const string ReceiverIdIsKept =
-        "Handing the receiver's identifier to data broadcasts is off in this browser's viewing settings.";
+        "Handing the receiver's identifier to data broadcasts is off in the viewing settings.";
 
     public const string NoCardHasAnswered =
         "No conditional-access card has answered the driver, so there is no identifier to hand over.";
@@ -54,7 +55,7 @@ public sealed partial class DataBroadcastRelayService(
         "The driver could not be asked which card answered it.";
 
     public const string HybridcastIsOff =
-        "Hybridcast is off in this browser's viewing settings.";
+        "Hybridcast is off in the viewing settings.";
 
     public const string NoAitWasRead =
         "The broadcaster's server did not hand over an AIT that could be read.";
@@ -83,12 +84,10 @@ public sealed partial class DataBroadcastRelayService(
     public async Task<ServiceResult<RelayedAit, DataBroadcastRelayRefusal>> ReadAitAsync(
         NetworkId network,
         ServiceId service,
-        bool allowed,
-        bool hybridcastAllowed,
         string uri,
         CancellationToken cancellationToken)
     {
-        DataBroadcastLine line = new(allowed, hybridcastAllowed);
+        DataBroadcastLine line = await LineAsync(cancellationToken);
 
         if (await RefusedAsync(network, service, line.RefusesApplications, cancellationToken) is { } refused)
         {
@@ -103,8 +102,6 @@ public sealed partial class DataBroadcastRelayService(
     public async Task<ServiceResult<HybridcastStart, DataBroadcastRelayRefusal>> StartApplicationAsync(
         NetworkId network,
         ServiceId service,
-        bool allowed,
-        bool hybridcastAllowed,
         Subject viewer,
         HybridcastAsk ask,
         CancellationToken cancellationToken)
@@ -112,7 +109,7 @@ public sealed partial class DataBroadcastRelayService(
         ArgumentNullException.ThrowIfNull(viewer);
         ArgumentNullException.ThrowIfNull(ask);
 
-        DataBroadcastLine line = new(allowed, hybridcastAllowed);
+        DataBroadcastLine line = await LineAsync(cancellationToken);
 
         if (await RefusedAsync(network, service, line.RefusesApplications, cancellationToken) is { } refused)
         {
@@ -219,11 +216,9 @@ public sealed partial class DataBroadcastRelayService(
     public async Task<ServiceResult<ConditionalAccessCardDto, DataBroadcastRelayRefusal>> ReceiverIdAsync(
         NetworkId network,
         ServiceId service,
-        bool allowed,
-        bool handed,
         CancellationToken cancellationToken)
     {
-        DataBroadcastLine line = new(allowed, HandsTheReceiverId: handed);
+        DataBroadcastLine line = await LineAsync(cancellationToken);
 
         if (await RefusedAsync(network, service, line.RefusesTheBroadcaster, cancellationToken) is { } refused)
         {
@@ -256,13 +251,12 @@ public sealed partial class DataBroadcastRelayService(
     public async Task<ServiceResult<RelayedText, DataBroadcastRelayRefusal>> TransmitAsync(
         NetworkId network,
         ServiceId service,
-        bool allowed,
         string uri,
         string text,
         string charset,
         CancellationToken cancellationToken)
     {
-        DataBroadcastLine line = new(allowed);
+        DataBroadcastLine line = await LineAsync(cancellationToken);
 
         if (await RefusedAsync(network, service, line.RefusesTheBroadcaster, cancellationToken) is { } refused)
         {
@@ -277,11 +271,10 @@ public sealed partial class DataBroadcastRelayService(
     public async Task<ServiceResult<RelayedResource, DataBroadcastRelayRefusal>> FetchAsync(
         NetworkId network,
         ServiceId service,
-        bool allowed,
         string uri,
         CancellationToken cancellationToken)
     {
-        DataBroadcastLine line = new(allowed);
+        DataBroadcastLine line = await LineAsync(cancellationToken);
 
         if (await RefusedAsync(network, service, line.RefusesTheBroadcaster, cancellationToken) is { } refused)
         {
@@ -302,6 +295,9 @@ public sealed partial class DataBroadcastRelayService(
         DataBroadcastLineRefusal.ReceiverIdIsKept => ReceiverIdIsKept,
         _ => throw new ArgumentOutOfRangeException(nameof(refusal), refusal, "A line is refused in one of the ways this type holds."),
     };
+
+    private async Task<DataBroadcastLine> LineAsync(CancellationToken cancellationToken)
+        => DataBroadcastSettingsStanding.Over(await settings.ReadAsync(cancellationToken)).Switches.Line;
 
     private async Task<Refused?> RefusedAsync(
         NetworkId network,

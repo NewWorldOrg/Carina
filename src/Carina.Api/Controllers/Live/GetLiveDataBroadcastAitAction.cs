@@ -1,6 +1,5 @@
 using Carina.Api.Authentication;
 using Carina.Api.Common;
-using Carina.Api.Live;
 using Carina.Api.Playback;
 using Carina.Api.Responder;
 using Carina.Api.Responder.DataBroadcast;
@@ -45,8 +44,6 @@ public sealed class GetLiveDataBroadcastAitAction(DataBroadcastRelayService rela
         ServiceResult<RelayedAit, DataBroadcastRelayRefusal> read = await relay.ReadAitAsync(
             channel.Network,
             channel.Service,
-            DataBroadcastLineCookie.AllowsTheLine(Request.Cookies),
-            DataBroadcastHybridcastCookie.AllowsHybridcast(Request.Cookies),
             uri,
             cancellationToken);
 
