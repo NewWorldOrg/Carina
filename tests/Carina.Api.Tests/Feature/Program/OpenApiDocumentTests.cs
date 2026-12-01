@@ -800,7 +800,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             schemas["PatchSegmentSettingsRequest"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
     }
 
-    [Fact(DisplayName = "BR-BD-016: the data broadcast settings are described with the postal code, the prefecture, the five switches and when they changed, and a change names both, neither of which may be left out")]
+    [Fact(DisplayName = "BR-BD-016: the data broadcast settings are described with the postal code, the prefecture, the five switches, when anything changed and when they were last switched, and a change names both, neither of which may be left out")]
     public async Task TheDataBroadcastSettingsAreDescribedWithWhereTheReceiverIs()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
@@ -809,11 +809,11 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         JsonNode responder = schemas["DataBroadcastSettingsResponder"]!;
 
         Assert.Equal(
-            ["postalCode", "prefecture", "opensAutomatically", "allowsCommunication", "handsTheReceiverId", "allowsHybridcast", "playsSounds", "changedAt"],
+            ["postalCode", "prefecture", "opensAutomatically", "allowsCommunication", "handsTheReceiverId", "allowsHybridcast", "playsSounds", "changedAt", "switchesChangedAt"],
             responder["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
         Assert.Equal(
             ["allowsCommunication", "allowsHybridcast", "handsTheReceiverId", "opensAutomatically", "playsSounds"],
-            responder["required"]!.AsArray().Select(name => name!.GetValue<string>()).Where(name => name is not ("postalCode" or "prefecture" or "changedAt")).Order(StringComparer.Ordinal).ToArray());
+            responder["required"]!.AsArray().Select(name => name!.GetValue<string>()).Where(name => name is not ("postalCode" or "prefecture" or "changedAt" or "switchesChangedAt")).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal(
             ["postalCode", "prefecture"],
             request["properties"]!.AsObject().Select(entry => entry.Key).ToArray());

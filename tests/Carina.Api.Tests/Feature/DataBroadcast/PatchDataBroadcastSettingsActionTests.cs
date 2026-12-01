@@ -33,6 +33,7 @@ public sealed class PatchDataBroadcastSettingsActionTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal((opens, communication, receiverId, hybridcast, sounds), SwitchesIn(data));
         Assert.Equal(DataBroadcastSettingsFeature.Noon, data.GetProperty("changedAt").GetDateTime());
+        Assert.Equal(DataBroadcastSettingsFeature.Noon, data.GetProperty("switchesChangedAt").GetDateTime());
         Assert.Equal(data.GetRawText(), read.GetProperty("data").GetRawText());
         Assert.Equal((1, 1), (feature.Settings.Saves, feature.Settings.Turns));
 
@@ -66,6 +67,22 @@ public sealed class PatchDataBroadcastSettingsActionTests
         JsonElement data = body.GetProperty("data");
 
         Assert.Equal(("0000000", 13), (data.GetProperty("postalCode").GetString(), data.GetProperty("prefecture").GetInt32()));
+    }
+
+    [Fact(DisplayName = "BR-BD-016: registering where the receiver is says nothing was switched, and keeps when the switches were last written")]
+    public async Task RegisteringKeepsWhenTheSwitchesWereWritten()
+    {
+        await using var feature = new DataBroadcastSettingsFeature();
+
+        (_, JsonElement registered) = await feature.PutAsync("""{"postalCode":"0000000","prefecture":13}""");
+        feature.Clock.Now = DataBroadcastSettingsFeature.Noon.AddMinutes(1);
+        await feature.PatchAsync("""{"playsSounds":false}""");
+        feature.Clock.Now = DataBroadcastSettingsFeature.Noon.AddMinutes(2);
+        (_, JsonElement moved) = await feature.PutAsync("""{"postalCode":"0000001","prefecture":13}""");
+
+        Assert.Equal(JsonValueKind.Null, registered.GetProperty("data").GetProperty("switchesChangedAt").ValueKind);
+        Assert.Equal(DataBroadcastSettingsFeature.Noon.AddMinutes(1), moved.GetProperty("data").GetProperty("switchesChangedAt").GetDateTime());
+        Assert.Equal(DataBroadcastSettingsFeature.Noon.AddMinutes(2), moved.GetProperty("data").GetProperty("changedAt").GetDateTime());
     }
 
     [Fact(DisplayName = "BR-BD-016: switching to what stands writes nothing and keeps when it last changed")]

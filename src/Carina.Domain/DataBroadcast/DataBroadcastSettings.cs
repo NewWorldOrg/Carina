@@ -26,6 +26,8 @@ public sealed class DataBroadcastSettings
 
     public bool PlaysSounds { get; private set; }
 
+    public DateTime? SwitchesChangedAt { get; private set; }
+
     public DateTime ChangedAt { get; private set; }
 
     public static DataBroadcastSettings Rehydrate(
@@ -33,6 +35,7 @@ public sealed class DataBroadcastSettings
         string? postalCode,
         int? prefecture,
         DataBroadcastSwitches switches,
+        DateTime? switchesChangedAt,
         DateTime changedAt)
     {
         ArgumentNullException.ThrowIfNull(switches);
@@ -57,6 +60,7 @@ public sealed class DataBroadcastSettings
             HandsTheReceiverId = switches.HandsTheReceiverId,
             AllowsHybridcast = switches.AllowsHybridcast,
             PlaysSounds = switches.PlaysSounds,
+            SwitchesChangedAt = switchesChangedAt is { } switched ? UtcTimes.Required(switched, nameof(switchesChangedAt)) : null,
             ChangedAt = UtcTimes.Required(changedAt, nameof(changedAt)),
         };
     }
@@ -78,6 +82,8 @@ public sealed record DataBroadcastSettingsStanding
 
     public DataBroadcastSwitches Switches { get; init; } = DataBroadcastSwitches.Defaults;
 
+    public DateTime? SwitchesChangedAt { get; init; }
+
     public DateTime? ChangedAt { get; init; }
 
     public static DataBroadcastSettingsStanding Over(DataBroadcastSettings? held)
@@ -93,6 +99,7 @@ public sealed record DataBroadcastSettingsStanding
                     held.HandsTheReceiverId,
                     held.AllowsHybridcast,
                     held.PlaysSounds),
+                SwitchesChangedAt = held.SwitchesChangedAt,
                 ChangedAt = held.ChangedAt,
             };
 
@@ -128,7 +135,7 @@ public sealed record DataBroadcastSettingsStanding
 
         return registered == PostalCode && prefecture == Prefecture
             ? null
-            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, registered, prefecture, Switches, at);
+            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, registered, prefecture, Switches, SwitchesChangedAt, at);
     }
 
     public DataBroadcastSettings? Switch(DataBroadcastSwitchesAsked asked, DateTime at)
@@ -137,6 +144,6 @@ public sealed record DataBroadcastSettingsStanding
 
         return switched == Switches
             ? null
-            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, PostalCode, Prefecture, switched, at);
+            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, PostalCode, Prefecture, switched, at, at);
     }
 }

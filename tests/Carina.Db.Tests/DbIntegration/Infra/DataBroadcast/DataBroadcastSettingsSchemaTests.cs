@@ -11,13 +11,13 @@ public sealed class DataBroadcastSettingsSchemaTests(MigratedScratchDatabase dat
 {
     private const string Changed = "timestamptz '2026-10-23 12:00:00+00'";
 
-    [Fact(DisplayName = "BR-BD-016: the migrated settings table holds the postal code, the prefecture, the five switches and when they changed, under the checks that keep it one row of values it can hold")]
+    [Fact(DisplayName = "BR-BD-016: the migrated settings table holds the postal code, the prefecture, the five switches, when they were last switched and when anything changed, under the checks that keep it one row of values it can hold")]
     public async Task TheMigratedSettingsTableHoldsWhereTheReceiverIs()
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
 
         Assert.Equal(
-            "allows_communication allows_hybridcast changed_at hands_the_receiver_id id opens_automatically plays_sounds postal_code prefecture",
+            "allows_communication allows_hybridcast changed_at hands_the_receiver_id id opens_automatically plays_sounds postal_code prefecture switches_changed_at",
             await ScalarAsync(connection, $"SELECT string_agg(column_name::text, ' ' ORDER BY column_name) FROM information_schema.columns WHERE table_name = '{DataBroadcastSettingsConfiguration.TableName}'"));
         Assert.Equal(
             string.Join(

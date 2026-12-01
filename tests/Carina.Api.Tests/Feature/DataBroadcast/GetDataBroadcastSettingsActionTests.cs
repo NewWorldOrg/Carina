@@ -12,7 +12,7 @@ namespace Carina.Api.Tests.Feature.DataBroadcast;
 [Trait("Category", "Feature")]
 public sealed class GetDataBroadcastSettingsActionTests
 {
-    [Fact(DisplayName = "BR-BD-016: with no row held neither the postal code nor the prefecture is registered, every switch stands at its default, and nobody has changed them")]
+    [Fact(DisplayName = "BR-BD-016: with no row held neither the postal code nor the prefecture is registered, every switch stands at its default, and nobody has changed or switched them")]
     public async Task WithNoRowHeldNothingIsRegistered()
     {
         await using var feature = new DataBroadcastSettingsFeature();
@@ -22,11 +22,12 @@ public sealed class GetDataBroadcastSettingsActionTests
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(
-            ["postalCode", "prefecture", "opensAutomatically", "allowsCommunication", "handsTheReceiverId", "allowsHybridcast", "playsSounds", "changedAt"],
+            ["postalCode", "prefecture", "opensAutomatically", "allowsCommunication", "handsTheReceiverId", "allowsHybridcast", "playsSounds", "changedAt", "switchesChangedAt"],
             data.EnumerateObject().Select(field => field.Name).ToArray());
         Assert.Equal(JsonValueKind.Null, data.GetProperty("postalCode").ValueKind);
         Assert.Equal(JsonValueKind.Null, data.GetProperty("prefecture").ValueKind);
         Assert.Equal(JsonValueKind.Null, data.GetProperty("changedAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("switchesChangedAt").ValueKind);
         Assert.False(data.GetProperty("opensAutomatically").GetBoolean());
         Assert.False(data.GetProperty("allowsCommunication").GetBoolean());
         Assert.False(data.GetProperty("handsTheReceiverId").GetBoolean());

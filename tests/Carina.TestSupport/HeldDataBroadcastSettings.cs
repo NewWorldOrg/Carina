@@ -16,6 +16,7 @@ public sealed class HeldDataBroadcastSettings : IDataBroadcastSettingsRepository
             held?.PostalCode,
             held?.Prefecture,
             switches,
+            held?.SwitchesChangedAt,
             held?.ChangedAt ?? DateTime.UnixEpoch);
 
     public Task TakeTurnAsync(CancellationToken cancellationToken)

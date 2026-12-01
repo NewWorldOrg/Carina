@@ -35,6 +35,7 @@ public sealed class DataBroadcastSettingsRepository(CarinaDbContext context) : I
                 hands_the_receiver_id,
                 allows_hybridcast,
                 plays_sounds,
+                switches_changed_at,
                 changed_at)
             VALUES (
                 {settings.Id},
@@ -45,6 +46,7 @@ public sealed class DataBroadcastSettingsRepository(CarinaDbContext context) : I
                 {settings.HandsTheReceiverId},
                 {settings.AllowsHybridcast},
                 {settings.PlaysSounds},
+                {settings.SwitchesChangedAt},
                 {settings.ChangedAt})
             ON CONFLICT (id) DO UPDATE SET
                 postal_code = excluded.postal_code,
@@ -54,6 +56,7 @@ public sealed class DataBroadcastSettingsRepository(CarinaDbContext context) : I
                 hands_the_receiver_id = excluded.hands_the_receiver_id,
                 allows_hybridcast = excluded.allows_hybridcast,
                 plays_sounds = excluded.plays_sounds,
+                switches_changed_at = excluded.switches_changed_at,
                 changed_at = excluded.changed_at
             """,
             cancellationToken);

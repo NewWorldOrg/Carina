@@ -63,6 +63,8 @@ public sealed class DataBroadcastSettingsConfiguration : IEntityTypeConfiguratio
             .HasSentinel(DataBroadcastSwitches.Defaults.PlaysSounds)
             .IsRequired();
 
+        builder.Property(settings => settings.SwitchesChangedAt);
+
         builder.Property(settings => settings.ChangedAt)
             .IsRequired();
     }

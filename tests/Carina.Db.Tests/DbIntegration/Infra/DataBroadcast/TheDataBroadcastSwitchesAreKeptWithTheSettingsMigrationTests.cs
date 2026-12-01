@@ -22,7 +22,7 @@ public sealed class TheDataBroadcastSwitchesAreKeptWithTheSettingsMigrationTests
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
-    [Fact(DisplayName = "BR-BD-016: where the receiver is, registered before the switches were kept, comes through with every switch at its default")]
+    [Fact(DisplayName = "BR-BD-016: where the receiver is, registered before the switches were kept, comes through with every switch at its default and nobody having switched")]
     public async Task ARowRegisteredBeforeComesThroughAtTheDefaults()
     {
         await using CarinaDbContext context = CarinaDbContextFactory.Create(Scratch());
@@ -41,13 +41,14 @@ public sealed class TheDataBroadcastSwitchesAreKeptWithTheSettingsMigrationTests
         await using (NpgsqlConnection after = await OpenAsync())
         {
             Assert.Equal("false false false false true", await ScalarAsync(after, TheSwitches));
+            Assert.Equal("nobody switched", await ScalarAsync(after, "SELECT coalesce(switches_changed_at::text, 'nobody switched') FROM data_broadcast_settings"));
             Assert.Equal("0000000 13", await ScalarAsync(after, "SELECT postal_code || ' ' || prefecture::text FROM data_broadcast_settings"));
         }
 
         await context.Database.EnsureDeletedAsync(Cancel);
     }
 
-    [Fact(DisplayName = "BR-BD-016: going back to before the switches were kept takes the five columns away and leaves where the receiver is")]
+    [Fact(DisplayName = "BR-BD-016: going back to before the switches were kept takes the switches away and leaves where the receiver is")]
     public async Task GoingBackTakesTheSwitchesAway()
     {
         await using CarinaDbContext context = CarinaDbContextFactory.Create(Scratch());
@@ -59,7 +60,7 @@ public sealed class TheDataBroadcastSwitchesAreKeptWithTheSettingsMigrationTests
         await using (NpgsqlConnection forward = await OpenAsync())
         {
             await RunAsync(forward, WhereTheReceiverIs);
-            await RunAsync(forward, "UPDATE data_broadcast_settings SET allows_communication = TRUE, plays_sounds = FALSE");
+            await RunAsync(forward, "UPDATE data_broadcast_settings SET allows_communication = TRUE, plays_sounds = FALSE, switches_changed_at = now()");
         }
 
         await migrator.MigrateAsync(BeforeTheSwitches, Cancel);

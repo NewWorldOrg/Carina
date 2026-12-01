@@ -10,7 +10,8 @@ public sealed record DataBroadcastSettingsResponder(
     bool HandsTheReceiverId,
     bool AllowsHybridcast,
     bool PlaysSounds,
-    DateTime? ChangedAt)
+    DateTime? ChangedAt,
+    DateTime? SwitchesChangedAt)
 {
     public static DataBroadcastSettingsResponder Of(DataBroadcastSettingsStanding standing)
     {
@@ -26,6 +27,7 @@ public sealed record DataBroadcastSettingsResponder(
             switches.HandsTheReceiverId,
             switches.AllowsHybridcast,
             switches.PlaysSounds,
-            standing.ChangedAt);
+            standing.ChangedAt,
+            standing.SwitchesChangedAt);
     }
 }

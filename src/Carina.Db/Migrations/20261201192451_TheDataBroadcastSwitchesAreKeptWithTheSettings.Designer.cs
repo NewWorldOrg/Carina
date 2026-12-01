@@ -13,7 +13,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Carina.Db.Migrations
 {
     [DbContext(typeof(CarinaDbContext))]
-    [Migration("20261201182158_TheDataBroadcastSwitchesAreKeptWithTheSettings")]
+    [Migration("20261201192451_TheDataBroadcastSwitchesAreKeptWithTheSettings")]
     partial class TheDataBroadcastSwitchesAreKeptWithTheSettings
     {
         /// <inheritdoc />
@@ -667,6 +667,10 @@ namespace Carina.Db.Migrations
                     b.Property<short?>("Prefecture")
                         .HasColumnType("smallint")
                         .HasColumnName("prefecture");
+
+                    b.Property<DateTime?>("SwitchesChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("switches_changed_at");
 
                     b.HasKey("Id")
                         .HasName("pk_data_broadcast_settings");

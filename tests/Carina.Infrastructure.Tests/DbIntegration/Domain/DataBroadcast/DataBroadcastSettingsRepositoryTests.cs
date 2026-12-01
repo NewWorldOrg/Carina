@@ -70,19 +70,22 @@ public sealed class DataBroadcastSettingsRepositoryTests(MigratedRepositoryDatab
         Assert.Equal(new DataBroadcastSwitches(true, true, true, true, false), DataBroadcastSettingsStanding.Over(everything).Switches);
         Assert.Equal(new DataBroadcastSwitches(true, false, true, true, true), DataBroadcastSettingsStanding.Over(some).Switches);
         Assert.Equal(("0000000", (int?)13, Noon.AddHours(1)), (some!.PostalCode, some.Prefecture, some.ChangedAt));
+        Assert.Null(filled!.SwitchesChangedAt);
+        Assert.Equal(Noon, everything!.SwitchesChangedAt);
+        Assert.Equal(Noon.AddHours(1), some.SwitchesChangedAt);
     }
 
-    [Fact(DisplayName = "BR-BD-016: registering where the receiver is leaves the switches as they were written")]
+    [Fact(DisplayName = "BR-BD-016: registering where the receiver is leaves the switches, and when they were switched, as they were written")]
     public async Task RegisteringLeavesTheSwitches()
     {
         await ClearAsync();
         await SaveAsync(DataBroadcastSettingsStanding.Unset.Switch(new DataBroadcastSwitchesAsked(OpensAutomatically: true, HandsTheReceiverId: true), Noon)!);
 
         await SaveAsync(DataBroadcastSettingsStanding.Over(await ReadAsync()).Set("0000000", 0, Noon.AddHours(1))!);
+        DataBroadcastSettings? held = await ReadAsync();
 
-        Assert.Equal(
-            new DataBroadcastSwitches(true, false, true, false, true),
-            DataBroadcastSettingsStanding.Over(await ReadAsync()).Switches);
+        Assert.Equal(new DataBroadcastSwitches(true, false, true, false, true), DataBroadcastSettingsStanding.Over(held).Switches);
+        Assert.Equal((Noon, Noon.AddHours(1)), (held!.SwitchesChangedAt, held.ChangedAt));
     }
 
     [Fact(DisplayName = "BR-BD-016: a change of the settings holds its turn until its transaction ends, so a change made at the same time reads it")]

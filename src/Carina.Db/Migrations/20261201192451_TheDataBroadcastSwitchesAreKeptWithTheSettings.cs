@@ -1,3 +1,5 @@
+using System;
+
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -42,6 +44,12 @@ public partial class TheDataBroadcastSwitchesAreKeptWithTheSettings : Migration
             type: "boolean",
             nullable: false,
             defaultValue: true);
+
+        migrationBuilder.AddColumn<DateTime>(
+            name: "switches_changed_at",
+            table: "data_broadcast_settings",
+            type: "timestamp with time zone",
+            nullable: true);
     }
     protected override void Down(MigrationBuilder migrationBuilder)
     {
@@ -63,6 +71,10 @@ public partial class TheDataBroadcastSwitchesAreKeptWithTheSettings : Migration
 
         migrationBuilder.DropColumn(
             name: "plays_sounds",
+            table: "data_broadcast_settings");
+
+        migrationBuilder.DropColumn(
+            name: "switches_changed_at",
             table: "data_broadcast_settings");
     }
 }
