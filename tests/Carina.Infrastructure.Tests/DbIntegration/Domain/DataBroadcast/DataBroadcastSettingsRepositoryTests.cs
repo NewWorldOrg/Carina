@@ -54,6 +54,37 @@ public sealed class DataBroadcastSettingsRepositoryTests(MigratedRepositoryDatab
         Assert.Equal(1, await Context(reading).Set<DataBroadcastSettings>().CountAsync(Cancel));
     }
 
+    [Fact(DisplayName = "BR-BD-016: the switches are read back as they were written, beside where the receiver is, and a row the database filled in stands at the defaults")]
+    public async Task TheSwitchesAreReadBackAsWritten()
+    {
+        await ClearAsync();
+        await RunAsync($"INSERT INTO {DataBroadcastSettingsConfiguration.TableName} (id, postal_code, prefecture, changed_at) VALUES (1, '0000000', 13, now())");
+        DataBroadcastSettings? filled = await ReadAsync();
+
+        await SaveAsync(DataBroadcastSettingsStanding.Over(filled).Switch(new DataBroadcastSwitchesAsked(true, true, true, true, false), Noon)!);
+        DataBroadcastSettings? everything = await ReadAsync();
+        await SaveAsync(DataBroadcastSettingsStanding.Over(everything).Switch(new DataBroadcastSwitchesAsked(AllowsCommunication: false, PlaysSounds: true), Noon.AddHours(1))!);
+        DataBroadcastSettings? some = await ReadAsync();
+
+        Assert.Equal(DataBroadcastSwitches.Defaults, DataBroadcastSettingsStanding.Over(filled).Switches);
+        Assert.Equal(new DataBroadcastSwitches(true, true, true, true, false), DataBroadcastSettingsStanding.Over(everything).Switches);
+        Assert.Equal(new DataBroadcastSwitches(true, false, true, true, true), DataBroadcastSettingsStanding.Over(some).Switches);
+        Assert.Equal(("0000000", (int?)13, Noon.AddHours(1)), (some!.PostalCode, some.Prefecture, some.ChangedAt));
+    }
+
+    [Fact(DisplayName = "BR-BD-016: registering where the receiver is leaves the switches as they were written")]
+    public async Task RegisteringLeavesTheSwitches()
+    {
+        await ClearAsync();
+        await SaveAsync(DataBroadcastSettingsStanding.Unset.Switch(new DataBroadcastSwitchesAsked(OpensAutomatically: true, HandsTheReceiverId: true), Noon)!);
+
+        await SaveAsync(DataBroadcastSettingsStanding.Over(await ReadAsync()).Set("0000000", 0, Noon.AddHours(1))!);
+
+        Assert.Equal(
+            new DataBroadcastSwitches(true, false, true, false, true),
+            DataBroadcastSettingsStanding.Over(await ReadAsync()).Switches);
+    }
+
     [Fact(DisplayName = "BR-BD-016: a change of the settings holds its turn until its transaction ends, so a change made at the same time reads it")]
     public async Task AChangeHoldsItsTurnSoTheNextReadsIt()
     {

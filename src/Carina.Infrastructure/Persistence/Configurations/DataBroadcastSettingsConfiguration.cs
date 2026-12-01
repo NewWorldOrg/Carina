@@ -42,6 +42,27 @@ public sealed class DataBroadcastSettingsConfiguration : IEntityTypeConfiguratio
         builder.Property(settings => settings.Prefecture)
             .HasColumnType("smallint");
 
+        builder.Property(settings => settings.OpensAutomatically)
+            .HasDefaultValue(DataBroadcastSwitches.Defaults.OpensAutomatically)
+            .IsRequired();
+
+        builder.Property(settings => settings.AllowsCommunication)
+            .HasDefaultValue(DataBroadcastSwitches.Defaults.AllowsCommunication)
+            .IsRequired();
+
+        builder.Property(settings => settings.HandsTheReceiverId)
+            .HasDefaultValue(DataBroadcastSwitches.Defaults.HandsTheReceiverId)
+            .IsRequired();
+
+        builder.Property(settings => settings.AllowsHybridcast)
+            .HasDefaultValue(DataBroadcastSwitches.Defaults.AllowsHybridcast)
+            .IsRequired();
+
+        builder.Property(settings => settings.PlaysSounds)
+            .HasDefaultValue(DataBroadcastSwitches.Defaults.PlaysSounds)
+            .HasSentinel(DataBroadcastSwitches.Defaults.PlaysSounds)
+            .IsRequired();
+
         builder.Property(settings => settings.ChangedAt)
             .IsRequired();
     }

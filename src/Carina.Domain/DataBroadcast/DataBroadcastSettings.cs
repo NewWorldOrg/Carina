@@ -16,10 +16,27 @@ public sealed class DataBroadcastSettings
 
     public int? Prefecture { get; private set; }
 
+    public bool OpensAutomatically { get; private set; }
+
+    public bool AllowsCommunication { get; private set; }
+
+    public bool HandsTheReceiverId { get; private set; }
+
+    public bool AllowsHybridcast { get; private set; }
+
+    public bool PlaysSounds { get; private set; }
+
     public DateTime ChangedAt { get; private set; }
 
-    public static DataBroadcastSettings Rehydrate(int id, string? postalCode, int? prefecture, DateTime changedAt)
+    public static DataBroadcastSettings Rehydrate(
+        int id,
+        string? postalCode,
+        int? prefecture,
+        DataBroadcastSwitches switches,
+        DateTime changedAt)
     {
+        ArgumentNullException.ThrowIfNull(switches);
+
         if (postalCode is not null && !DataBroadcastSettingsStanding.IsPostalCode(postalCode))
         {
             throw new ArgumentOutOfRangeException(nameof(postalCode), postalCode, "A postal code is kept as seven digits.");
@@ -35,6 +52,11 @@ public sealed class DataBroadcastSettings
             Id = id,
             PostalCode = postalCode,
             Prefecture = prefecture,
+            OpensAutomatically = switches.OpensAutomatically,
+            AllowsCommunication = switches.AllowsCommunication,
+            HandsTheReceiverId = switches.HandsTheReceiverId,
+            AllowsHybridcast = switches.AllowsHybridcast,
+            PlaysSounds = switches.PlaysSounds,
             ChangedAt = UtcTimes.Required(changedAt, nameof(changedAt)),
         };
     }
@@ -54,6 +76,8 @@ public sealed record DataBroadcastSettingsStanding
 
     public int? Prefecture { get; init; }
 
+    public DataBroadcastSwitches Switches { get; init; } = DataBroadcastSwitches.Defaults;
+
     public DateTime? ChangedAt { get; init; }
 
     public static DataBroadcastSettingsStanding Over(DataBroadcastSettings? held)
@@ -63,6 +87,12 @@ public sealed record DataBroadcastSettingsStanding
             {
                 PostalCode = held.PostalCode,
                 Prefecture = held.Prefecture,
+                Switches = new DataBroadcastSwitches(
+                    held.OpensAutomatically,
+                    held.AllowsCommunication,
+                    held.HandsTheReceiverId,
+                    held.AllowsHybridcast,
+                    held.PlaysSounds),
                 ChangedAt = held.ChangedAt,
             };
 
@@ -98,6 +128,15 @@ public sealed record DataBroadcastSettingsStanding
 
         return registered == PostalCode && prefecture == Prefecture
             ? null
-            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, registered, prefecture, at);
+            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, registered, prefecture, Switches, at);
+    }
+
+    public DataBroadcastSettings? Switch(DataBroadcastSwitchesAsked asked, DateTime at)
+    {
+        DataBroadcastSwitches switched = Switches.With(asked);
+
+        return switched == Switches
+            ? null
+            : DataBroadcastSettings.Rehydrate(DataBroadcastSettings.TheOnlyRow, PostalCode, Prefecture, switched, at);
     }
 }

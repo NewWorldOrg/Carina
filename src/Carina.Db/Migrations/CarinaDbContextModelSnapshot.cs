@@ -622,9 +622,39 @@ namespace Carina.Db.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
+                    b.Property<bool>("AllowsCommunication")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allows_communication");
+
+                    b.Property<bool>("AllowsHybridcast")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allows_hybridcast");
+
                     b.Property<DateTime>("ChangedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("changed_at");
+
+                    b.Property<bool>("HandsTheReceiverId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("hands_the_receiver_id");
+
+                    b.Property<bool>("OpensAutomatically")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("opens_automatically");
+
+                    b.Property<bool>("PlaysSounds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("plays_sounds");
 
                     b.Property<string>("PostalCode")
                         .HasMaxLength(7)
@@ -4622,7 +4652,7 @@ namespace Carina.Db.Migrations
                     b.Property<decimal>("SkipThreshold")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("numeric(3,2)")
-                        .HasDefaultValue(0.7m)
+                        .HasDefaultValue(0.70m)
                         .HasColumnName("skip_threshold");
 
                     b.Property<DateTime?>("SkipThresholdChangedAt")
