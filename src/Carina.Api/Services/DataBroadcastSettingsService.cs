@@ -7,6 +7,7 @@ namespace Carina.Api.Services;
 public sealed class DataBroadcastSettingsService(
     IDataBroadcastSettingsRepository rows,
     IAtomicWrite writes,
+    IHybridcastLaunches launches,
     TimeProvider clock)
 {
     private const string PostalCodeExpected =
@@ -85,6 +86,11 @@ public sealed class DataBroadcastSettingsService(
                 return DataBroadcastSettingsStanding.Over(set);
             },
             cancellationToken);
+
+        if (switched.Switches.Line.RefusesApplications is not null)
+        {
+            launches.ForgetAll();
+        }
 
         return ServiceResult<DataBroadcastSettingsStanding>.Success(switched);
     }

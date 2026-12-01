@@ -9,4 +9,8 @@ public interface IHybridcastLaunches
     void Keep(string carrier, HybridcastLaunch launch);
 
     HybridcastLaunch? Find(string? carrier);
+
+    CancellationToken EndingOf(string? carrier);
+
+    void ForgetAll();
 }

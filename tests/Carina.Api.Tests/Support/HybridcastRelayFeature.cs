@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
+using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.DataBroadcast;
 using Carina.TestSupport;
@@ -121,6 +122,7 @@ internal sealed class HybridcastRelayFeature : IAsyncDisposable
             services.AddSingleton<ICandidateChannelRepository>(Candidates);
             services.AddSingleton<IHybridcastRelay>(Relay);
             services.AddSingleton<IDataBroadcastSettingsRepository>(Settings);
+            services.AddSingleton<IAtomicWrite, UnguardedWrites>();
         }));
 
         if (heard is not null)
@@ -168,6 +170,14 @@ internal sealed class HybridcastRelayFeature : IAsyncDisposable
 
     public void SendTheCookiesThatOnceAllowedEverything()
         => Viewer.DefaultRequestHeaders.Add(HeaderNames.Cookie, DataBroadcastRelayFeature.CookiesThatOnceAllowedEverything);
+
+    public async Task SwitchAsync(string json)
+    {
+        using StringContent content = new(json, Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await Viewer.PatchAsync(new Uri("/api/data-broadcast/settings", UriKind.Relative), content);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
 
     public async Task<(HttpStatusCode Status, JsonElement Body)> StartAsync(object body, string path = Start)
     {

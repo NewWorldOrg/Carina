@@ -150,6 +150,9 @@ public sealed partial class DataBroadcastRelayService(
             : ServiceResult<HybridcastLaunch, DataBroadcastRelayRefusal>.Failure(NotThisApplication, DataBroadcastRelayRefusal.NotAllowed);
     }
 
+    public ServiceResult<CancellationToken> EndingOf(string? carrier)
+        => ServiceResult<CancellationToken>.Success(launches.EndingOf(carrier));
+
     public async Task<ServiceResult<RelayedBody, DataBroadcastRelayRefusal>> FetchApplicationAsync(
         HybridcastLaunch launch,
         Uri address,
@@ -157,6 +160,11 @@ public sealed partial class DataBroadcastRelayService(
     {
         ArgumentNullException.ThrowIfNull(launch);
         ArgumentNullException.ThrowIfNull(address);
+
+        if ((await LineAsync(cancellationToken)).RefusesApplications is { } off)
+        {
+            return ServiceResult<RelayedBody, DataBroadcastRelayRefusal>.Failure(Said(off), DataBroadcastRelayRefusal.NotAllowed);
+        }
 
         if (!launch.Boundary.Admits(address))
         {
@@ -180,6 +188,11 @@ public sealed partial class DataBroadcastRelayService(
         ArgumentNullException.ThrowIfNull(address);
         ArgumentNullException.ThrowIfNull(posted);
 
+        if ((await LineAsync(cancellationToken)).RefusesApplications is { } off)
+        {
+            return ServiceResult<RelayedBody, DataBroadcastRelayRefusal>.Failure(Said(off), DataBroadcastRelayRefusal.NotAllowed);
+        }
+
         if (!launch.Boundary.Admits(address))
         {
             return ServiceResult<RelayedBody, DataBroadcastRelayRefusal>.Failure(
@@ -200,6 +213,11 @@ public sealed partial class DataBroadcastRelayService(
     {
         ArgumentNullException.ThrowIfNull(launch);
         ArgumentNullException.ThrowIfNull(address);
+
+        if ((await LineAsync(cancellationToken)).RefusesApplications is { } off)
+        {
+            return ServiceResult<RelayedSocket, DataBroadcastRelayRefusal>.Failure(Said(off), DataBroadcastRelayRefusal.NotAllowed);
+        }
 
         if (!launch.Boundary.Admits(address))
         {
