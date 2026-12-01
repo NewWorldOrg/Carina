@@ -41,17 +41,18 @@ public sealed class NotificationDeliveryRepository(CarinaDbContext context) : IN
             .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<NoticeOnItsWay>> LatestOfAsync(
-        NotificationDestinationId destination,
+        NotificationDestinationId? destination,
         NotificationDeliveryCursor? after,
         int count,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(destination);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
 
-        var found = context.Set<NotificationDelivery>()
-            .AsNoTracking()
-            .Where(delivery => delivery.DestinationId == destination)
+        IQueryable<NotificationDelivery> sentTo = destination is null
+            ? context.Set<NotificationDelivery>().AsNoTracking()
+            : context.Set<NotificationDelivery>().AsNoTracking().Where(delivery => delivery.DestinationId == destination);
+
+        var found = sentTo
             .Join(
                 context.Set<Notice>().AsNoTracking(),
                 delivery => delivery.NoticeId,

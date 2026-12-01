@@ -81,6 +81,63 @@ public sealed class NotificationDeliveryRepositoryTests(RepositoryDatabase datab
             walked.Select(row => row.Delivery.Id));
     }
 
+    [Fact(DisplayName = "FR-002: the deliveries of every destination are walked a page at a time in one order, those that share both moments by their ids, each once")]
+    public async Task TheDeliveriesOfEveryDestinationAreWalkedInOneOrderEachOnce()
+    {
+        await ledgers.EmptyTheNoticesAsync();
+        NotificationDestinationId slack = await ledgers.DestinationAsync("Slack", Epoch);
+        NotificationDestinationId discord = await ledgers.DestinationAsync("Discord", Epoch);
+        List<(NotificationDeliveryId Id, DateTime At)> held = [];
+
+        foreach (int minute in Enumerable.Range(0, 4))
+        {
+            held.Add((await HeldAsync(slack, Epoch.AddMinutes(minute)), Epoch.AddMinutes(minute)));
+            held.Add((await HeldAsync(discord, Epoch.AddMinutes(minute)), Epoch.AddMinutes(minute)));
+            held.Add((await HeldAsync(discord, Epoch.AddMinutes(minute)), Epoch.AddMinutes(minute)));
+        }
+
+        IReadOnlyList<NoticeOnItsWay> walked = await WalkedAsync(null, 5);
+
+        Assert.Equal(
+            held.OrderByDescending(row => row.At).ThenByDescending(row => row.Id.Value).Select(row => row.Id),
+            walked.Select(row => row.Delivery.Id));
+        Assert.Equal(
+            new[] { slack, discord }.OrderBy(id => id.Value),
+            walked.Select(row => row.Delivery.DestinationId).Distinct().OrderBy(id => id.Value));
+    }
+
+    [Fact(DisplayName = "FR-002: the rows of every destination the ledger answers after a position taken from any of them are exactly the ones the position says come after it")]
+    public async Task TheRowsOfEveryDestinationAfterAPositionAreTheOnesThePositionSaysComeAfterIt()
+    {
+        await ledgers.EmptyTheNoticesAsync();
+        NotificationDestinationId slack = await ledgers.DestinationAsync("Slack", Epoch);
+        NotificationDestinationId discord = await ledgers.DestinationAsync("Discord", Epoch);
+
+        foreach (int occurred in Enumerable.Range(0, 3))
+        {
+            foreach (int queued in Enumerable.Range(0, 2))
+            {
+                await HeldAsync(slack, Epoch.AddMinutes(occurred), queuedAt: Epoch.AddMinutes(occurred + queued));
+                await HeldAsync(discord, Epoch.AddMinutes(occurred), queuedAt: Epoch.AddMinutes(occurred + queued));
+            }
+        }
+
+        await using AsyncServiceScope scope = services.CreateAsyncScope();
+        IReadOnlyList<NoticeOnItsWay> every = await Deliveries(scope).LatestOfAsync(null, null, 50, Cancel);
+
+        Assert.Equal(12, every.Count);
+
+        foreach (NoticeOnItsWay row in every)
+        {
+            NotificationDeliveryCursor position = NotificationDeliveryCursor.Past(row);
+            IReadOnlyList<NoticeOnItsWay> after = await Deliveries(scope).LatestOfAsync(null, position, 50, Cancel);
+
+            Assert.Equal(
+                every.Where(position.IsAheadOf).Select(held => held.Delivery.Id),
+                after.Select(held => held.Delivery.Id));
+        }
+    }
+
     [Fact(DisplayName = "FR-002: the rows the ledger answers after a position are exactly the ones the position says come after it, newest first")]
     public async Task TheRowsAfterAPositionAreTheOnesThePositionSaysComeAfterIt()
     {
@@ -157,7 +214,7 @@ public sealed class NotificationDeliveryRepositoryTests(RepositoryDatabase datab
         Assert.Empty(after);
     }
 
-    private async Task<IReadOnlyList<NoticeOnItsWay>> WalkedAsync(NotificationDestinationId destination, int perPage)
+    private async Task<IReadOnlyList<NoticeOnItsWay>> WalkedAsync(NotificationDestinationId? destination, int perPage)
     {
         List<NoticeOnItsWay> walked = [];
         NotificationDeliveryCursor? after = null;

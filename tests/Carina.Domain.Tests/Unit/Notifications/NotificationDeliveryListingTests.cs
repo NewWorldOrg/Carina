@@ -34,6 +34,25 @@ public sealed class NotificationDeliveryListingTests
         Assert.Null(listing.Next);
     }
 
+    [Fact(DisplayName = "FR-002: a page of every destination carries on past its last row whatever destination that row went to")]
+    public void APageOfEveryDestinationCarriesOnPastItsLastRow()
+    {
+        NotificationDestinationId slack = NotificationDestinationId.New();
+        NotificationDestinationId discord = NotificationDestinationId.New();
+        NoticeOnItsWay[] read =
+        [
+            NotificationDeliveryCursorTests.Row(Noon, Noon, NotificationDeliveryId.New(), slack),
+            NotificationDeliveryCursorTests.Row(Noon.AddMinutes(-1), Noon.AddMinutes(-1), NotificationDeliveryId.New(), discord),
+            NotificationDeliveryCursorTests.Row(Noon.AddMinutes(-2), Noon.AddMinutes(-2), NotificationDeliveryId.New(), slack),
+        ];
+
+        NotificationDeliveryListing listing = NotificationDeliveryListing.Of(read, 2);
+
+        Assert.Equal(NotificationDeliveryCursor.Past(read[1]), listing.Next);
+        Assert.True(listing.Next!.IsAheadOf(read[2]));
+        Assert.False(listing.Next.IsAheadOf(read[0]));
+    }
+
     private static NoticeOnItsWay[] Read(int count)
         => [.. Enumerable.Range(0, count).Select(minute => NotificationDeliveryCursorTests.Row(
             Noon.AddMinutes(-minute),

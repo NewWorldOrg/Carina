@@ -15,14 +15,12 @@ public sealed class NotificationDeliveryService(
     private const string Unknown = "No destination is held under that id.";
 
     public async Task<ServiceResult<NotificationDeliveriesListed, NotificationFailure>> LatestOfAsync(
-        NotificationDestinationId destination,
+        NotificationDestinationId? destination,
         int? perPage,
         NotificationDeliveryCursor? after,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(destination);
-
-        if (await destinations.FindAsync(destination, cancellationToken) is null)
+        if (destination is not null && await destinations.FindAsync(destination, cancellationToken) is null)
         {
             return ServiceResult<NotificationDeliveriesListed, NotificationFailure>.Failure(
                 Unknown,

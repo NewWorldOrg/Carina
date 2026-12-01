@@ -817,7 +817,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             request["required"]!.AsArray().Select(name => name!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray());
     }
 
-    [Fact(DisplayName = "FR-002: the deliveries of a destination are asked for by the destination, the page size and the next a page answered with, and a page answers its size, its deliveries and where the next one starts")]
+    [Fact(DisplayName = "FR-002: the deliveries are asked for by a destination that may be left out, the page size and the next a page answered with, and a page answers its size, its deliveries each naming its destination and where the next one starts")]
     public async Task TheDeliveriesOfADestinationAreDescribedWithWhereTheNextPageStarts()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
@@ -830,6 +830,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             ["destinationId", "perPage", "after"],
             parameters.Select(parameter => parameter!["name"]!.GetValue<string>()).ToArray());
         Assert.Equal("query", after["in"]!.GetValue<string>());
+        Assert.All(parameters, parameter => Assert.NotEqual(true, parameter!["required"]?.GetValue<bool>()));
+        Assert.Contains("destinationId", Properties(schemas, "NotificationDeliveryResponder"));
         Assert.True(SaysItIsAString(after["schema"]!["type"]));
         Assert.Equal(["perPage", "items", "next"], Properties(schemas, "NotificationDeliveryListResponder"));
         Assert.Equal(

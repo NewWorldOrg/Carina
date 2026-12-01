@@ -94,7 +94,24 @@ public sealed class NotificationDeliveryCursorTests
         Assert.False(past.IsAheadOf(Row(Noon, Noon, Middle)));
     }
 
-    internal static NoticeOnItsWay Row(DateTime occurredAt, DateTime queuedAt, NotificationDeliveryId id)
+    [Fact(DisplayName = "FR-002: a position taken from a delivery to one destination places the deliveries to every other destination in the same order")]
+    public void APositionPlacesTheDeliveriesToEveryOtherDestinationInTheSameOrder()
+    {
+        NotificationDestinationId slack = NotificationDestinationId.New();
+        NotificationDestinationId discord = NotificationDestinationId.New();
+        NotificationDeliveryCursor past = NotificationDeliveryCursor.Past(Row(Noon, Noon, Middle, slack));
+
+        Assert.True(past.IsAheadOf(Row(Noon, Noon, Lower, discord)));
+        Assert.False(past.IsAheadOf(Row(Noon, Noon, Higher, discord)));
+        Assert.True(past.IsAheadOf(Row(Noon.AddTicks(-1), Noon.AddMinutes(1), Higher, discord)));
+        Assert.False(past.IsAheadOf(Row(Noon.AddTicks(1), Noon, Lower, discord)));
+    }
+
+    internal static NoticeOnItsWay Row(
+        DateTime occurredAt,
+        DateTime queuedAt,
+        NotificationDeliveryId id,
+        NotificationDestinationId? destination = null)
     {
         Notice notice = Notice.Take(
             NoticeId.New(),
@@ -105,7 +122,7 @@ public sealed class NotificationDeliveryCursorTests
             occurredAt);
 
         return new NoticeOnItsWay(
-            NotificationDelivery.Queue(id, notice.Id, NotificationDestinationId.New(), queuedAt),
+            NotificationDelivery.Queue(id, notice.Id, destination ?? NotificationDestinationId.New(), queuedAt),
             notice);
     }
 }

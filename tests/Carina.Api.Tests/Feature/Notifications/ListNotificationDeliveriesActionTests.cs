@@ -43,6 +43,7 @@ public sealed class ListNotificationDeliveriesActionTests
         JsonElement[] items = [.. data.GetProperty("items").EnumerateArray()];
         Assert.Equal(2, items.Length);
         Assert.Equal(failed.Delivery.Id.Value, items[0].GetProperty("id").GetGuid());
+        Assert.Equal(livingRoom, items[0].GetProperty("destinationId").GetGuid());
         Assert.Equal("encodeFailed", items[0].GetProperty("kind").GetString());
         Assert.Equal("録画に失敗しました", items[0].GetProperty("title").GetString());
         Assert.Equal(NotificationFeature.Noon.AddMinutes(-10), items[0].GetProperty("occurredAt").GetDateTime().ToUniversalTime());
@@ -98,6 +99,51 @@ public sealed class ListNotificationDeliveriesActionTests
                 .ThenByDescending(row => row.Delivery.Id.Value)
                 .Select(row => row.Delivery.Id.Value),
             pages.SelectMany(page => page.GetProperty("items").EnumerateArray()).Select(item => item.GetProperty("id").GetGuid()));
+    }
+
+    [Fact(DisplayName = "FR-002: asked for by no destination, the deliveries of every destination are answered in one order, each naming where it went, and following the next walks them all once across destinations")]
+    public async Task TheDeliveriesOfEveryDestinationAreWalkedInOneOrder()
+    {
+        await using NotificationFeature feature = new();
+        Guid livingRoom = await feature.RegisteredAsync();
+        Guid study = await feature.RegisteredAsync("書斎", NotificationFeature.DiscordUrl);
+        List<NoticeOnItsWay> held = [];
+
+        foreach (int minute in Enumerable.Range(0, 5))
+        {
+            held.Add(feature.Waiting(livingRoom, NoticeKind.RecordingFailed, NotificationFeature.Noon.AddMinutes(-minute)));
+            held.Add(feature.Waiting(study, NoticeKind.EncodeFailed, NotificationFeature.Noon.AddMinutes(-minute)));
+        }
+
+        List<JsonElement> pages = [];
+        string path = NotificationFeature.Deliveries + "?perPage=3";
+
+        while (pages.Count < 10)
+        {
+            (HttpStatusCode status, JsonElement body) = await feature.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, status);
+            pages.Add(body.GetProperty("data"));
+
+            if (pages[^1].GetProperty("next").GetString() is not { } next)
+            {
+                break;
+            }
+
+            path = NotificationFeature.Deliveries + "?perPage=3&after=" + Uri.EscapeDataString(next);
+        }
+
+        JsonElement[] items = [.. pages.SelectMany(page => page.GetProperty("items").EnumerateArray())];
+
+        Assert.Equal([3, 3, 3, 1], pages.Select(page => page.GetProperty("items").GetArrayLength()));
+        Assert.Equal(
+            held
+                .OrderByDescending(row => row.Notice.OccurredAt)
+                .ThenByDescending(row => row.Delivery.Id.Value)
+                .Select(row => row.Delivery.Id.Value),
+            items.Select(item => item.GetProperty("id").GetGuid()));
+        Assert.Equal(
+            held.ToDictionary(row => row.Delivery.Id.Value, row => row.Delivery.DestinationId.Value),
+            items.ToDictionary(item => item.GetProperty("id").GetGuid(), item => item.GetProperty("destinationId").GetGuid()));
     }
 
     [Fact(DisplayName = "FR-002: a delivery recorded after the first page was read is not answered again on the pages after it")]
@@ -161,8 +207,7 @@ public sealed class ListNotificationDeliveriesActionTests
         Assert.Equal(answered, body.GetProperty("data").GetProperty("items").GetArrayLength());
     }
 
-    [Theory(DisplayName = "FR: The deliveries are asked for by the destination they went to, and a request that names none is refused")]
-    [InlineData("")]
+    [Theory(DisplayName = "FR: A destination named by something that is not the UUID of one is refused")]
     [InlineData("?destinationId=00000000-0000-0000-0000-000000000000")]
     [InlineData("?destinationId=not-an-id")]
     public async Task DeliveriesAskedForWithoutADestinationAreRefused(string asked)

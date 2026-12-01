@@ -114,7 +114,7 @@ public sealed class HeldNotificationDeliveries : INotificationDeliveryRepository
     }
 
     public Task<IReadOnlyList<NoticeOnItsWay>> LatestOfAsync(
-        NotificationDestinationId destination,
+        NotificationDestinationId? destination,
         NotificationDeliveryCursor? after,
         int count,
         CancellationToken cancellationToken)
@@ -122,7 +122,7 @@ public sealed class HeldNotificationDeliveries : INotificationDeliveryRepository
         IReadOnlyList<NoticeOnItsWay> latest =
         [
             .. Rows
-                .Where(row => row.Delivery.DestinationId.Equals(destination) && (after is null || after.IsAheadOf(row)))
+                .Where(row => (destination is null || row.Delivery.DestinationId.Equals(destination)) && (after is null || after.IsAheadOf(row)))
                 .OrderByDescending(row => row.Notice.OccurredAt)
                 .ThenByDescending(row => row.Delivery.QueuedAt)
                 .ThenByDescending(row => row.Delivery.Id.Value)

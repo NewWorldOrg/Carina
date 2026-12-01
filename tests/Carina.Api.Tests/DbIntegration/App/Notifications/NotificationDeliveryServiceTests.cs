@@ -49,7 +49,34 @@ public sealed class NotificationDeliveryServiceTests(AppDatabase database) : IAs
             walked.SelectMany(page => page.Deliveries).Select(row => row.Delivery.Id));
     }
 
-    private async Task<List<NotificationDeliveriesListed>> WalkedAsync(NotificationDestinationId destination, int perPage)
+    [Theory(DisplayName = "FR-002: following the next of each page walks every delivery of every destination once, newest first, and the last page has no next")]
+    [InlineData(7, 3, 5)]
+    [InlineData(3, 3, 2)]
+    [InlineData(0, 3, 1)]
+    public async Task FollowingTheNextOfEachPageWalksEveryDeliveryOfEveryDestinationOnce(int held, int perPage, int pages)
+    {
+        await writes.EmptyAsync();
+        NotificationDestinationId slack = await writes.RegisteredAsync("Somewhere");
+        NotificationDestinationId discord = await writes.RegisteredAsync("Elsewhere");
+        List<(NotificationDeliveryId Id, int Minute)> told = [];
+
+        foreach (int minute in Enumerable.Range(0, held))
+        {
+            told.Add((await writes.ToldAtAsync(Noon.AddMinutes(-minute), slack), minute));
+            told.Add((await writes.ToldAtAsync(Noon.AddMinutes(-minute), discord), minute));
+        }
+
+        List<NotificationDeliveriesListed> walked = await WalkedAsync(null, perPage);
+
+        Assert.Equal(pages, walked.Count);
+        Assert.All(walked[..^1], page => Assert.NotNull(page.Next));
+        Assert.Null(walked[^1].Next);
+        Assert.Equal(
+            told.OrderBy(row => row.Minute).ThenByDescending(row => row.Id.Value).Select(row => row.Id),
+            walked.SelectMany(page => page.Deliveries).Select(row => row.Delivery.Id));
+    }
+
+    private async Task<List<NotificationDeliveriesListed>> WalkedAsync(NotificationDestinationId? destination, int perPage)
     {
         List<NotificationDeliveriesListed> walked = [];
         NotificationDeliveryCursor? after = null;
