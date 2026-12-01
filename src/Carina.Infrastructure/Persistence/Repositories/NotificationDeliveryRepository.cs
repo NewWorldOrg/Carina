@@ -42,20 +42,34 @@ public sealed class NotificationDeliveryRepository(CarinaDbContext context) : IN
 
     public async Task<IReadOnlyList<NoticeOnItsWay>> LatestOfAsync(
         NotificationDestinationId destination,
+        NotificationDeliveryCursor? after,
         int count,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
 
-        return await context.Set<NotificationDelivery>()
+        var found = context.Set<NotificationDelivery>()
             .AsNoTracking()
             .Where(delivery => delivery.DestinationId == destination)
             .Join(
                 context.Set<Notice>().AsNoTracking(),
                 delivery => delivery.NoticeId,
                 notice => notice.Id,
-                (delivery, notice) => new { delivery, notice })
+                (delivery, notice) => new { delivery, notice });
+
+        if (after is not null)
+        {
+            DateTime occurredAt = after.OccurredAt;
+            DateTime queuedAt = after.QueuedAt;
+            NotificationDeliveryId id = after.Id;
+
+            found = found.Where(pair => EF.Functions.LessThan(
+                ValueTuple.Create(pair.notice.OccurredAt, pair.delivery.QueuedAt, pair.delivery.Id),
+                ValueTuple.Create(occurredAt, queuedAt, id)));
+        }
+
+        return await found
             .OrderByDescending(pair => pair.notice.OccurredAt)
             .ThenByDescending(pair => pair.delivery.QueuedAt)
             .ThenByDescending(pair => pair.delivery.Id)

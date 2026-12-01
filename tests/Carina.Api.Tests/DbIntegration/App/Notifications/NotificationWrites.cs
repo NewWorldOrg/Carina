@@ -153,6 +153,23 @@ internal sealed class NotificationWrites(AppDatabase database) : IAsyncDisposabl
         return notice;
     }
 
+    public async Task<NotificationDeliveryId> ToldAtAsync(DateTime occurredAt, NotificationDestinationId destination)
+    {
+        Notice notice = Notice.Take(
+            NoticeId.New(),
+            NoticeKind.RecordingCompleted,
+            Guid.NewGuid(),
+            occurredAt,
+            new NoticeWords("録画が終わりました", "作り物の番組\n作り物の局", Link: null),
+            occurredAt);
+        NotificationDelivery delivery = NotificationDelivery.Queue(NotificationDeliveryId.New(), notice.Id, destination, occurredAt);
+
+        await using AsyncServiceScope scope = Scope();
+        await scope.ServiceProvider.GetRequiredService<INoticeRepository>().AddAsync(notice, [delivery], Cancel);
+
+        return delivery.Id;
+    }
+
     public async Task<IReadOnlyList<NotificationRule>> HeldRulesAsync()
     {
         await using AsyncServiceScope scope = Scope();

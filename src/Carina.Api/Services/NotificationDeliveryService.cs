@@ -3,7 +3,10 @@ using Carina.Domain.Notifications;
 
 namespace Carina.Api.Services;
 
-public sealed record NotificationDeliveriesListed(int PerPage, IReadOnlyList<NoticeOnItsWay> Deliveries);
+public sealed record NotificationDeliveriesListed(
+    int PerPage,
+    IReadOnlyList<NoticeOnItsWay> Deliveries,
+    NotificationDeliveryCursor? Next);
 
 public sealed class NotificationDeliveryService(
     INotificationDeliveryRepository deliveries,
@@ -14,6 +17,7 @@ public sealed class NotificationDeliveryService(
     public async Task<ServiceResult<NotificationDeliveriesListed, NotificationFailure>> LatestOfAsync(
         NotificationDestinationId destination,
         int? perPage,
+        NotificationDeliveryCursor? after,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
@@ -26,8 +30,11 @@ public sealed class NotificationDeliveryService(
         }
 
         int listed = NotificationDelivery.Listed(perPage);
+        NotificationDeliveryListing page = NotificationDeliveryListing.Of(
+            await deliveries.LatestOfAsync(destination, after, listed + 1, cancellationToken),
+            listed);
 
         return ServiceResult<NotificationDeliveriesListed, NotificationFailure>.Success(
-            new NotificationDeliveriesListed(listed, await deliveries.LatestOfAsync(destination, listed, cancellationToken)));
+            new NotificationDeliveriesListed(listed, page.Deliveries, page.Next));
     }
 }

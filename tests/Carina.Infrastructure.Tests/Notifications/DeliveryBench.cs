@@ -42,10 +42,18 @@ internal sealed class HeldDeliveries : INotificationDeliveryRepository
 
     public Task<IReadOnlyList<NoticeOnItsWay>> LatestOfAsync(
         NotificationDestinationId destination,
+        NotificationDeliveryCursor? after,
         int count,
         CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<NoticeOnItsWay>>(
-            [.. Rows.Where(row => row.Delivery.DestinationId.Equals(destination)).OrderByDescending(row => row.Notice.OccurredAt).Take(count)]);
+            [
+                .. Rows
+                    .Where(row => row.Delivery.DestinationId.Equals(destination) && (after is null || after.IsAheadOf(row)))
+                    .OrderByDescending(row => row.Notice.OccurredAt)
+                    .ThenByDescending(row => row.Delivery.QueuedAt)
+                    .ThenByDescending(row => row.Delivery.Id.Value)
+                    .Take(count),
+            ]);
 
     public Task SaveAsync(NotificationDelivery delivery, CancellationToken cancellationToken)
     {

@@ -817,6 +817,26 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             request["required"]!.AsArray().Select(name => name!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray());
     }
 
+    [Fact(DisplayName = "FR-002: the deliveries of a destination are asked for by the destination, the page size and the next a page answered with, and a page answers its size, its deliveries and where the next one starts")]
+    public async Task TheDeliveriesOfADestinationAreDescribedWithWhereTheNextPageStarts()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+        JsonArray parameters = document["paths"]!["/api/notifications/deliveries"]!["get"]!["parameters"]!.AsArray();
+        JsonNode after = parameters.Single(parameter => parameter!["name"]!.GetValue<string>() == "after")!;
+        JsonNode next = schemas["NotificationDeliveryListResponder"]!["properties"]!["next"]!;
+
+        Assert.Equal(
+            ["destinationId", "perPage", "after"],
+            parameters.Select(parameter => parameter!["name"]!.GetValue<string>()).ToArray());
+        Assert.Equal("query", after["in"]!.GetValue<string>());
+        Assert.True(SaysItIsAString(after["schema"]!["type"]));
+        Assert.Equal(["perPage", "items", "next"], Properties(schemas, "NotificationDeliveryListResponder"));
+        Assert.Equal(
+            ["null", "string"],
+            next["type"]!.AsArray().Select(value => value!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray());
+    }
+
     [Fact(DisplayName = "what a new profile starts at is described with the fields a profile is defined by but its label")]
     public async Task WhatANewProfileStartsAtIsDescribedWithTheFieldsOfAProfile()
     {
