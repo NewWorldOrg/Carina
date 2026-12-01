@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.DataBroadcast;
 
 namespace Carina.Api.Tests.Feature.DataBroadcast;
 
@@ -107,6 +108,25 @@ public sealed class PutDataBroadcastSettingsActionTests
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Contains(named, body.GetProperty("message").GetString()!, StringComparison.Ordinal);
         Assert.Equal(0, feature.Settings.Saves);
+    }
+
+    [Fact(DisplayName = "BR-BD-016: registering where the receiver is leaves the switches as they stand")]
+    public async Task RegisteringLeavesTheSwitches()
+    {
+        await using var feature = new DataBroadcastSettingsFeature();
+        feature.Settings.Hold(new DataBroadcastSwitches(true, true, false, true, false));
+
+        (HttpStatusCode status, JsonElement body) = await feature.PutAsync("""{"postalCode":"0000000","prefecture":13}""");
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(
+            (true, true, false, true, false),
+            (data.GetProperty("opensAutomatically").GetBoolean(),
+                data.GetProperty("allowsCommunication").GetBoolean(),
+                data.GetProperty("handsTheReceiverId").GetBoolean(),
+                data.GetProperty("allowsHybridcast").GetBoolean(),
+                data.GetProperty("playsSounds").GetBoolean()));
     }
 
     [Fact(DisplayName = "BR-BA-001: the settings are not changed without a session")]

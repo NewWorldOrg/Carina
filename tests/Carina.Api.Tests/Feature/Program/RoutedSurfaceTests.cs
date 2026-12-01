@@ -313,8 +313,8 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
         Assert.Equal([EndpointEffect.Reading, EndpointEffect.Changing], segments.Select(surface => surface.Effect).ToArray());
     }
 
-    [Fact(DisplayName = "BR-BD-016: the data broadcast settings are read and changed through two surfaces, and changing them discards nothing")]
-    public void TheDataBroadcastSettingsSurfacesAreTheTwoTheyAreReadAndChangedThrough()
+    [Fact(DisplayName = "BR-BD-016: the data broadcast settings are read and changed through three surfaces, and changing them discards nothing")]
+    public void TheDataBroadcastSettingsSurfacesAreTheThreeTheyAreReadAndChangedThrough()
     {
         RoutedSurface[] settings =
         [
@@ -324,10 +324,10 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
         ];
 
         Assert.Equal(
-            ["GET /api/data-broadcast/settings", "PUT /api/data-broadcast/settings"],
+            ["GET /api/data-broadcast/settings", "PATCH /api/data-broadcast/settings", "PUT /api/data-broadcast/settings"],
             settings.Select(surface => surface.ToString()).ToArray());
         Assert.Equal(
-            [EndpointEffect.Reading, EndpointEffect.Changing],
+            [EndpointEffect.Reading, EndpointEffect.Changing, EndpointEffect.Changing],
             settings.Select(surface => surface.Effect).ToArray());
     }
 

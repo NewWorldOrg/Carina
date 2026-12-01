@@ -60,6 +60,14 @@ internal sealed class DataBroadcastSettingsFeature : IAsyncDisposable
         return await ReadAsync(response);
     }
 
+    public async Task<(HttpStatusCode Status, JsonElement Body)> PatchAsync(string json)
+    {
+        using StringContent content = new(json, System.Text.Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await Client.PatchAsync(new Uri(Path, UriKind.Relative), content);
+
+        return await ReadAsync(response);
+    }
+
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
