@@ -5,6 +5,7 @@ namespace Carina.Api.Responder.Notifications;
 
 public sealed record NotificationDeliveryResponder(
     Guid Id,
+    Guid DestinationId,
     NoticeKind Kind,
     string Title,
     DateTime OccurredAt,
@@ -21,6 +22,7 @@ public sealed record NotificationDeliveryResponder(
 
         return new NotificationDeliveryResponder(
             row.Delivery.Id.Value,
+            row.Delivery.DestinationId.Value,
             row.Notice.Kind,
             row.Notice.Title,
             row.Notice.OccurredAt,
@@ -33,7 +35,10 @@ public sealed record NotificationDeliveryResponder(
     }
 }
 
-public sealed record NotificationDeliveryListResponder(int PerPage, IReadOnlyList<NotificationDeliveryResponder> Items)
+public sealed record NotificationDeliveryListResponder(
+    int PerPage,
+    IReadOnlyList<NotificationDeliveryResponder> Items,
+    string? Next)
 {
     public static NotificationDeliveryListResponder Of(NotificationDeliveriesListed listed)
     {
@@ -41,6 +46,7 @@ public sealed record NotificationDeliveryListResponder(int PerPage, IReadOnlyLis
 
         return new NotificationDeliveryListResponder(
             listed.PerPage,
-            [.. listed.Deliveries.Select(NotificationDeliveryResponder.Of)]);
+            [.. listed.Deliveries.Select(NotificationDeliveryResponder.Of)],
+            listed.Next?.Wire);
     }
 }

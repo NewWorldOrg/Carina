@@ -45,6 +45,7 @@ public static class TestLayoutRules
         new("Migration", "src/Carina.Db/CarryArguments.cs"),
         new("Migration", "src/Carina.Db/CarrySaid.cs"),
         new("Notifications", "src/Carina.Api/Requests/NotificationRequests.cs"),
+        new("Notifications", "src/Carina.Api/Services/NotificationDeliveryService.cs"),
         new("Notifications", "src/Carina.Api/Services/NotificationDestinationService.cs"),
         new("Notifications", "src/Carina.Api/Services/NotificationPushService.cs"),
         new("Notifications", "src/Carina.Api/Services/NotificationRuleService.cs"),
