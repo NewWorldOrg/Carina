@@ -11,7 +11,8 @@ public interface INotificationDeliveryRepository
     Task<IReadOnlyList<NoticeOnItsWay>> WaitingAsync(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<NoticeOnItsWay>> LatestOfAsync(
-        NotificationDestinationId destination,
+        NotificationDestinationId? destination,
+        NotificationDeliveryCursor? after,
         int count,
         CancellationToken cancellationToken);
 
