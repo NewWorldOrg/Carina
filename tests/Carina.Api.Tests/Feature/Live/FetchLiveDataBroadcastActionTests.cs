@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 
-using Carina.Api.Live;
 using Carina.Api.Tests.Support;
 using Carina.Domain.DataBroadcast;
 using Carina.Infrastructure.DataBroadcast;
@@ -109,17 +108,32 @@ public sealed class FetchLiveDataBroadcastActionTests
         Assert.Empty(feature.Relay.Asked);
     }
 
-    [Fact(DisplayName = "BR-BD-011: the cookie that allows communication opens nothing to a caller who has not signed in")]
-    public async Task TheCookieOpensNothingWithoutASession()
+    [Fact(DisplayName = "BR-BD-011: communication allowed in the viewing settings opens nothing to a caller who has not signed in")]
+    public async Task TheSettingsOpenNothingWithoutASession()
     {
         await using DataBroadcastRelayFeature feature = new();
+        feature.Allow();
         using HttpClient anonymous = feature.Anonymous();
-        anonymous.DefaultRequestHeaders.Add(HeaderNames.Cookie, $"{DataBroadcastLineCookie.Name}={DataBroadcastLineCookie.Allows}");
+        anonymous.DefaultRequestHeaders.Add(HeaderNames.Cookie, DataBroadcastRelayFeature.CookiesThatOnceAllowedEverything);
 
         using HttpResponseMessage fetched = await anonymous.GetAsync(
             new Uri(DataBroadcastRelayFeature.Fetch + "?uri=http%3A%2F%2Fbc.example.jp%2F", UriKind.Relative));
 
         Assert.Equal(HttpStatusCode.Unauthorized, fetched.StatusCode);
+        Assert.Empty(feature.Relay.Asked);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: with communication switched off nothing is fetched, and the cookie that once allowed it changes nothing")]
+    public async Task NothingIsFetchedWhileCommunicationIsOff()
+    {
+        await using DataBroadcastRelayFeature feature = new();
+        feature.Allow(line: false);
+        feature.SendTheCookiesThatOnceAllowedEverything();
+
+        using HttpResponseMessage fetched = await feature.Client.GetAsync(
+            new Uri(DataBroadcastRelayFeature.Fetch + "?uri=http%3A%2F%2Fbc.example.jp%2F", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.Forbidden, fetched.StatusCode);
         Assert.Empty(feature.Relay.Asked);
     }
 }

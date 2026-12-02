@@ -64,4 +64,48 @@ public sealed class HybridcastLaunchShelfTests
         Assert.Null(shelf.Find(first));
         Assert.All(later, carrier => Assert.NotNull(shelf.Find(carrier)));
     }
+
+    [Fact(DisplayName = "BR-BD-011: forgetting every launch finds none of them again and ends what each one carries")]
+    public void ForgettingEveryLaunchEndsWhatTheyCarry()
+    {
+        HybridcastLaunchShelf shelf = new(new HandTurnedClock(Noon), PlaybackGrantPolicy.Default);
+        string first = Unguessable.Issue();
+        string second = Unguessable.Issue();
+        shelf.Keep(first, Launch);
+        shelf.Keep(second, Launch);
+        CancellationToken firstEnds = shelf.EndingOf(first);
+        CancellationToken secondEnds = shelf.EndingOf(second);
+
+        Assert.False(firstEnds.IsCancellationRequested);
+
+        shelf.ForgetAll();
+
+        Assert.True(firstEnds.IsCancellationRequested);
+        Assert.True(secondEnds.IsCancellationRequested);
+        Assert.Null(shelf.Find(first));
+        Assert.Null(shelf.Find(second));
+    }
+
+    [Fact(DisplayName = "BR-BD-011: a ticket no launch is kept under has already ended")]
+    public void ATicketWithNoLaunchHasAlreadyEnded()
+    {
+        HybridcastLaunchShelf shelf = new(new HandTurnedClock(Noon), PlaybackGrantPolicy.Default);
+
+        Assert.True(shelf.EndingOf(Unguessable.Issue()).IsCancellationRequested);
+        Assert.True(shelf.EndingOf(null).IsCancellationRequested);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: a launch kept after every launch was forgotten carries on")]
+    public void ALaunchKeptAfterForgettingCarriesOn()
+    {
+        HybridcastLaunchShelf shelf = new(new HandTurnedClock(Noon), PlaybackGrantPolicy.Default);
+        shelf.Keep(Unguessable.Issue(), Launch);
+        shelf.ForgetAll();
+        string later = Unguessable.Issue();
+
+        shelf.Keep(later, Launch);
+
+        Assert.Same(Launch, shelf.Find(later));
+        Assert.False(shelf.EndingOf(later).IsCancellationRequested);
+    }
 }

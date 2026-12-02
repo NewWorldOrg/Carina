@@ -1,6 +1,5 @@
 using Carina.Api.Authentication;
 using Carina.Api.Common;
-using Carina.Api.Live;
 using Carina.Api.Requests;
 using Carina.Api.Responder;
 using Carina.Api.Responder.DataBroadcast;
@@ -46,7 +45,6 @@ public sealed class TransmitLiveDataBroadcastAction(DataBroadcastRelayService re
         ServiceResult<RelayedText, DataBroadcastRelayRefusal> relayed = await relay.TransmitAsync(
             channel.Network,
             channel.Service,
-            DataBroadcastLineCookie.AllowsTheLine(Request.Cookies),
             uri,
             request.Text ?? string.Empty,
             charset,

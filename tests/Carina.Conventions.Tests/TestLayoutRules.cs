@@ -26,6 +26,7 @@ public static class TestLayoutRules
         new("Captions", "src/Carina.Api/Playback/CaptionDelivery.cs"),
         new("DataBroadcast", "src/Carina.Api/Playback/DataBroadcastDelivery.cs"),
         new("DataBroadcast", "src/Carina.Db/Migrations/20261010124242_ADataBroadcastStateForEveryRecording.cs"),
+        new("DataBroadcast", "src/Carina.Db/Migrations/20261201192451_TheDataBroadcastSwitchesAreKeptWithTheSettings.cs"),
         new("DriverStatus", "src/Carina.Api/Services/DriverStatusService.cs"),
         new("Encoding", "src/Carina.Api/Services/EncodeRerun.cs"),
         new("Encodings", "src/Carina.Db/Migrations/20260914061902_WhereTheBreaksWereJudgedToBe.cs"),

@@ -12,7 +12,7 @@ namespace Carina.Api.Tests.Feature.Live;
 [Trait("Category", "Feature")]
 public sealed class GetLiveDataBroadcastAitActionTests
 {
-    [Theory(DisplayName = "BR-BD-011: an AIT is read only where the browser allows both communication and Hybridcast")]
+    [Theory(DisplayName = "BR-BD-011: an AIT is read only where the viewing settings allow both communication and Hybridcast")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -20,6 +20,18 @@ public sealed class GetLiveDataBroadcastAitActionTests
     {
         await using HybridcastRelayFeature feature = new();
         feature.Allow(line, hybridcast);
+
+        using HttpResponseMessage response = await feature.Viewer.GetAsync(new Uri($"{HybridcastRelayFeature.Ait}?uri={Uri.EscapeDataString(HybridcastRelayFeature.AitAddress)}", UriKind.Relative));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(feature.Relay.Asked);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: with nothing switched no AIT is read, and the cookies that once allowed it change nothing")]
+    public async Task TheCookiesThatOnceAllowedAnAitChangeNothing()
+    {
+        await using HybridcastRelayFeature feature = new();
+        feature.SendTheCookiesThatOnceAllowedEverything();
 
         using HttpResponseMessage response = await feature.Viewer.GetAsync(new Uri($"{HybridcastRelayFeature.Ait}?uri={Uri.EscapeDataString(HybridcastRelayFeature.AitAddress)}", UriKind.Relative));
 

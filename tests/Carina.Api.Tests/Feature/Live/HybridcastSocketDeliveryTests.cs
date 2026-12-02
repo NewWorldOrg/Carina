@@ -95,4 +95,42 @@ public sealed class HybridcastSocketDeliveryTests
         Assert.Contains("403", refused.Message, StringComparison.Ordinal);
         Assert.Equal(askedBefore, feature.Relay.Asked.Count);
     }
+
+    [Theory(DisplayName = "BR-BD-011: an application already started opens no WebSocket once the viewing settings turn communication or Hybridcast off")]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task NoWebSocketIsOpenedOnceTurnedOff(bool line, bool hybridcast)
+    {
+        await using HybridcastRelayFeature feature = new();
+        JsonElement started = await feature.StartedAsync();
+        feature.Allow(line, hybridcast);
+        WebSocketClient client = feature.Served.Server.CreateWebSocketClient();
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => client.ConnectAsync(HybridcastRelayFeature.Socket(started, "ws://hc.station.example.jp/live"), CancellationToken.None));
+
+        Assert.Contains("403", refused.Message, StringComparison.Ordinal);
+        Assert.Single(feature.Relay.Asked);
+    }
+
+    [Theory(DisplayName = "BR-BD-011: a WebSocket already carried is closed as soon as the settings turn communication or Hybridcast off")]
+    [InlineData("""{"allowsCommunication":false}""")]
+    [InlineData("""{"allowsHybridcast":false}""")]
+    public async Task AWebSocketCarriedIsClosedWhenTurnedOff(string off)
+    {
+        await using HybridcastRelayFeature feature = new();
+        JsonElement started = await feature.StartedAsync();
+        WebSocketClient client = feature.Served.Server.CreateWebSocketClient();
+        using WebSocket socket = await client.ConnectAsync(HybridcastRelayFeature.Socket(started, "ws://hc.station.example.jp/live"), CancellationToken.None);
+        byte[] buffer = new byte[256];
+        await socket.SendAsync("hello"u8.ToArray(), WebSocketMessageType.Text, true, CancellationToken.None);
+        await socket.ReceiveAsync(buffer, CancellationToken.None);
+        Task<WebSocketReceiveResult> next = socket.ReceiveAsync(buffer, CancellationToken.None);
+
+        await feature.SwitchAsync(off);
+        WebSocketReceiveResult ended = await next.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WebSocketMessageType.Close, ended.MessageType);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, ended.CloseStatus);
+    }
 }

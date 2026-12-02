@@ -26,11 +26,37 @@ public sealed class DataBroadcastSettingsRepository(CarinaDbContext context) : I
 
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"""
-            INSERT INTO data_broadcast_settings (id, postal_code, prefecture, changed_at)
-            VALUES ({settings.Id}, {settings.PostalCode}, {prefecture}, {settings.ChangedAt})
+            INSERT INTO data_broadcast_settings (
+                id,
+                postal_code,
+                prefecture,
+                opens_automatically,
+                allows_communication,
+                hands_the_receiver_id,
+                allows_hybridcast,
+                plays_sounds,
+                switches_changed_at,
+                changed_at)
+            VALUES (
+                {settings.Id},
+                {settings.PostalCode},
+                {prefecture},
+                {settings.OpensAutomatically},
+                {settings.AllowsCommunication},
+                {settings.HandsTheReceiverId},
+                {settings.AllowsHybridcast},
+                {settings.PlaysSounds},
+                {settings.SwitchesChangedAt},
+                {settings.ChangedAt})
             ON CONFLICT (id) DO UPDATE SET
                 postal_code = excluded.postal_code,
                 prefecture = excluded.prefecture,
+                opens_automatically = excluded.opens_automatically,
+                allows_communication = excluded.allows_communication,
+                hands_the_receiver_id = excluded.hands_the_receiver_id,
+                allows_hybridcast = excluded.allows_hybridcast,
+                plays_sounds = excluded.plays_sounds,
+                switches_changed_at = excluded.switches_changed_at,
                 changed_at = excluded.changed_at
             """,
             cancellationToken);

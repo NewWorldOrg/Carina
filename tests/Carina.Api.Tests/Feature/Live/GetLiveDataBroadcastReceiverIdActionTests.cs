@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 
-using Carina.Api.Live;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Driver;
 
@@ -24,8 +23,8 @@ public sealed class GetLiveDataBroadcastReceiverIdActionTests
         return (status, body, response);
     }
 
-    [Fact(DisplayName = "BR-BD-014: with communication allowed and the identifier handed over, the card's CA system and ID are named and never stored")]
-    public async Task TheCardIsNamedWhereTheBrowserHandsItOver()
+    [Fact(DisplayName = "BR-BD-014: with communication allowed and the identifier handed over in the viewing settings, the card's CA system and ID are named and never stored")]
+    public async Task TheCardIsNamedWhereTheSettingsHandItOver()
     {
         await using DataBroadcastRelayFeature feature = new();
         feature.AllowAndHand();
@@ -42,12 +41,11 @@ public sealed class GetLiveDataBroadcastReceiverIdActionTests
         Assert.Equal(1, feature.Cards.Asked);
     }
 
-    [Theory(DisplayName = "BR-BD-014: the identifier is kept back, and the driver not asked, unless both of the browser's cookies say so")]
-    [InlineData(DataBroadcastLineCookie.Allows, "keeps")]
-    [InlineData(DataBroadcastLineCookie.Allows, "Hands")]
-    [InlineData(DataBroadcastLineCookie.Allows, "")]
-    [InlineData("refuses", DataBroadcastReceiverIdCookie.Hands)]
-    public async Task TheIdentifierIsKeptBackUnlessBothCookiesSaySo(string line, string id)
+    [Theory(DisplayName = "BR-BD-014: the identifier is kept back, and the driver not asked, unless the viewing settings allow communication and hand it over")]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task TheIdentifierIsKeptBackUnlessBothSwitchesSaySo(bool line, bool id)
     {
         await using DataBroadcastRelayFeature feature = new();
         feature.AllowAndHand(line, id);
@@ -60,18 +58,17 @@ public sealed class GetLiveDataBroadcastReceiverIdActionTests
         Assert.Equal(0, feature.Cards.Asked);
     }
 
-    [Fact(DisplayName = "BR-BD-014: the cookie that hands the identifier over does nothing while communication is off")]
-    public async Task HandingTheIdentifierOverAloneIsNotEnough()
+    [Fact(DisplayName = "BR-BD-014: with nothing switched the identifier is kept back, and the cookies that once handed it over change nothing")]
+    public async Task TheCookiesThatOnceHandedItOverChangeNothing()
     {
         await using DataBroadcastRelayFeature feature = new();
-        feature.Client.DefaultRequestHeaders.Add(
-            HeaderNames.Cookie,
-            $"{DataBroadcastReceiverIdCookie.Name}={DataBroadcastReceiverIdCookie.Hands}");
+        feature.SendTheCookiesThatOnceAllowedEverything();
 
-        (HttpStatusCode status, _, HttpResponseMessage response) = await AskAsync(feature.Client);
+        (HttpStatusCode status, JsonElement body, HttpResponseMessage response) = await AskAsync(feature.Client);
         using HttpResponseMessage answered = response;
 
         Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Contains("viewing settings", body.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Equal(0, feature.Cards.Asked);
     }
 
@@ -118,14 +115,13 @@ public sealed class GetLiveDataBroadcastReceiverIdActionTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
     }
 
-    [Fact(DisplayName = "BR-BD-014: the cookies open nothing to a caller who has not signed in")]
-    public async Task TheCookiesOpenNothingWithoutASession()
+    [Fact(DisplayName = "BR-BD-014: the viewing settings open nothing to a caller who has not signed in")]
+    public async Task TheSettingsOpenNothingWithoutASession()
     {
         await using DataBroadcastRelayFeature feature = new();
+        feature.AllowAndHand();
         using HttpClient anonymous = feature.Anonymous();
-        anonymous.DefaultRequestHeaders.Add(
-            HeaderNames.Cookie,
-            $"{DataBroadcastLineCookie.Name}={DataBroadcastLineCookie.Allows}; {DataBroadcastReceiverIdCookie.Name}={DataBroadcastReceiverIdCookie.Hands}");
+        anonymous.DefaultRequestHeaders.Add(HeaderNames.Cookie, DataBroadcastRelayFeature.CookiesThatOnceAllowedEverything);
 
         (HttpStatusCode status, _, HttpResponseMessage response) = await AskAsync(anonymous);
         using HttpResponseMessage answered = response;

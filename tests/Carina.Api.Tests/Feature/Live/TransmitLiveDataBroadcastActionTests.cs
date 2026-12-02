@@ -145,18 +145,41 @@ public sealed class TransmitLiveDataBroadcastActionTests
         Assert.Empty(feature.Network.Asked);
     }
 
-    [Theory(DisplayName = "BR-BD-011: communication is allowed only by the browser's own cookie saying so")]
-    [InlineData("refuses")]
-    [InlineData("Allows")]
-    [InlineData("")]
-    public async Task CommunicationIsAllowedOnlyByTheCookieSayingSo(string said)
+    [Fact(DisplayName = "BR-BD-011: with communication switched off in the viewing settings nothing is transmitted")]
+    public async Task NothingIsTransmittedWhileCommunicationIsOff()
     {
         await using DataBroadcastRelayFeature feature = new();
-        feature.Allow(said);
+        feature.Allow(line: false);
+
+        (HttpStatusCode status, JsonElement body) = await feature.TransmitAsync(new { uri = "http://bc.example.jp/", text = "", charset = "EUC-JP" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Contains("viewing settings", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(feature.Relay.Asked);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: communication is allowed only by the viewing settings, and the cookie that once allowed it changes nothing")]
+    public async Task TheCookieThatOnceAllowedCommunicationChangesNothing()
+    {
+        await using DataBroadcastRelayFeature feature = new();
+        feature.SendTheCookiesThatOnceAllowedEverything();
 
         (HttpStatusCode status, _) = await feature.TransmitAsync(new { uri = "http://bc.example.jp/", text = "", charset = "EUC-JP" });
 
         Assert.Equal(HttpStatusCode.Forbidden, status);
         Assert.Empty(feature.Relay.Asked);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: what the viewing settings switch on stands for every browser, whatever cookie it carries")]
+    public async Task TheSettingsStandWhateverCookieTheBrowserCarries()
+    {
+        await using DataBroadcastRelayFeature feature = new();
+        feature.Allow();
+        feature.Client.DefaultRequestHeaders.Add(HeaderNames.Cookie, "vela-data-broadcast-network=refuses");
+
+        (HttpStatusCode status, _) = await feature.TransmitAsync(new { uri = "http://bc.example.jp/", text = "", charset = "EUC-JP" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Single(feature.Relay.Asked);
     }
 }

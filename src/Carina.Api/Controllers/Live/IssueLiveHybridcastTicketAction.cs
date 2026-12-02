@@ -54,8 +54,6 @@ public sealed class IssueLiveHybridcastTicketAction(DataBroadcastRelayService re
         ServiceResult<HybridcastStart, DataBroadcastRelayRefusal> started = await relay.StartApplicationAsync(
             channel.Network,
             channel.Service,
-            DataBroadcastLineCookie.AllowsTheLine(Request.Cookies),
-            DataBroadcastHybridcastCookie.AllowsHybridcast(Request.Cookies),
             viewer,
             ask,
             cancellationToken);

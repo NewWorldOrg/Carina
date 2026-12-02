@@ -10,6 +10,15 @@ public sealed class HeldDataBroadcastSettings : IDataBroadcastSettingsRepository
 
     public int Turns { get; private set; }
 
+    public void Hold(DataBroadcastSwitches switches)
+        => held = DataBroadcastSettings.Rehydrate(
+            DataBroadcastSettings.TheOnlyRow,
+            held?.PostalCode,
+            held?.Prefecture,
+            switches,
+            held?.SwitchesChangedAt,
+            held?.ChangedAt ?? DateTime.UnixEpoch);
+
     public Task TakeTurnAsync(CancellationToken cancellationToken)
     {
         Turns++;

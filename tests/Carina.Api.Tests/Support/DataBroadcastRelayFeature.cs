@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 
 using Carina.Api.Authentication;
-using Carina.Api.Live;
 using Carina.Domain.Channels;
 using Carina.Domain.DataBroadcast;
 using Carina.Domain.Driver;
@@ -94,6 +93,9 @@ internal sealed class DataBroadcastRelayFeature : IAsyncDisposable
 
     public const string Fetch = "/api/live/32736-1024/data-broadcast/fetch";
 
+    public const string CookiesThatOnceAllowedEverything =
+        "vela-data-broadcast-network=allows; vela-data-broadcast-receiver-id=hands; vela-data-broadcast-hybridcast=allows";
+
     public static readonly DateTime Noon = new(2026, 10, 12, 12, 0, 0, DateTimeKind.Utc);
 
     private readonly TestingWebApplicationFactory factory = new();
@@ -116,6 +118,7 @@ internal sealed class DataBroadcastRelayFeature : IAsyncDisposable
                 services.AddSingleton<ICandidateChannelRepository>(Candidates);
                 services.AddSingleton<IConditionalAccessCardReader>(Cards);
                 services.AddSingleton<IRelayNetwork>(Network);
+                services.AddSingleton<IDataBroadcastSettingsRepository>(Settings);
 
                 if (publicOrigin is null)
                 {
@@ -145,17 +148,20 @@ internal sealed class DataBroadcastRelayFeature : IAsyncDisposable
 
     public ScriptedCardReader Cards { get; } = new();
 
+    public HeldDataBroadcastSettings Settings { get; } = new();
+
     public static DataBroadcastRelayFeature ThroughTheRelay(string publicOrigin) => new(publicOrigin);
 
     public HttpClient Anonymous() => Built.WithTestScheme().CreateClient();
 
-    public void Allow(string said = DataBroadcastLineCookie.Allows)
-        => Client.DefaultRequestHeaders.Add(HeaderNames.Cookie, $"{DataBroadcastLineCookie.Name}={said}");
+    public void Allow(bool line = true)
+        => Settings.Hold(DataBroadcastSwitches.Defaults with { AllowsCommunication = line });
 
-    public void AllowAndHand(string line = DataBroadcastLineCookie.Allows, string id = DataBroadcastReceiverIdCookie.Hands)
-        => Client.DefaultRequestHeaders.Add(
-            HeaderNames.Cookie,
-            $"{DataBroadcastLineCookie.Name}={line}; {DataBroadcastReceiverIdCookie.Name}={id}");
+    public void AllowAndHand(bool line = true, bool id = true)
+        => Settings.Hold(DataBroadcastSwitches.Defaults with { AllowsCommunication = line, HandsTheReceiverId = id });
+
+    public void SendTheCookiesThatOnceAllowedEverything()
+        => Client.DefaultRequestHeaders.Add(HeaderNames.Cookie, CookiesThatOnceAllowedEverything);
 
     public async Task<(HttpStatusCode Status, JsonElement Body)> TransmitAsync(object body, string path = Transmit)
     {

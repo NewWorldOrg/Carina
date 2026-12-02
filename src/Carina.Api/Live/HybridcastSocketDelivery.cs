@@ -19,6 +19,10 @@ public static class HybridcastSocketDelivery
 
     public const string OnlyFromTheFrame = "A WebSocket is opened only from the application's frame.";
 
+    public const string HybridcastWasTurnedOff = "Hybridcast was turned off in the viewing settings.";
+
+    public static readonly TimeSpan LongestClose = TimeSpan.FromSeconds(2);
+
     public static string RelayOf(int networkId, int serviceId, string ticket) => $"/api/live/{networkId}-{serviceId}/data-broadcast/ws/{ticket}";
 
     public static Task Invoke(HttpContext context, int networkId, int serviceId, string? uri, DataBroadcastRelayService relay)
@@ -89,10 +93,10 @@ public static class HybridcastSocketDelivery
             return;
         }
 
-        await CarryAsync(context, opened.Data!);
+        await CarryAsync(context, opened.Data!, relay.EndingOf(PlaybackTicketCarrier.OfferedBy(context.Request)).Data);
     }
 
-    private static async Task CarryAsync(HttpContext context, RelayedSocket opened)
+    private static async Task CarryAsync(HttpContext context, RelayedSocket opened, CancellationToken ending)
     {
         if (opened.Socket is not { } socket)
         {
@@ -107,8 +111,40 @@ public static class HybridcastSocketDelivery
         await using (socket)
         {
             using WebSocket viewer = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { SubProtocol = socket.SubProtocol });
+            using CancellationTokenSource carrying = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, ending);
 
-            await socket.CarryAsync(viewer, context.RequestAborted);
+            try
+            {
+                await socket.CarryAsync(viewer, carrying.Token);
+            }
+            catch (OperationCanceledException) when (ending.IsCancellationRequested)
+            {
+            }
+
+            if (ending.IsCancellationRequested)
+            {
+                await EndAsync(viewer);
+            }
         }
+    }
+
+    private static async Task EndAsync(WebSocket viewer)
+    {
+        if (viewer.State is WebSocketState.Open or WebSocketState.CloseReceived)
+        {
+            using CancellationTokenSource closing = new(LongestClose);
+
+            try
+            {
+                await viewer.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, HybridcastWasTurnedOff, closing.Token);
+
+                return;
+            }
+            catch (Exception failed) when (failed is WebSocketException or OperationCanceledException)
+            {
+            }
+        }
+
+        viewer.Abort();
     }
 }

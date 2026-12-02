@@ -65,6 +65,32 @@ public sealed class IssueLiveHybridcastTicketActionTests
         Assert.Empty(feature.Relay.Asked);
     }
 
+    [Fact(DisplayName = "BR-BD-011: nothing is started while communication is off, even with Hybridcast switched on")]
+    public async Task NothingIsStartedWhileCommunicationIsOff()
+    {
+        await using HybridcastRelayFeature feature = new();
+        feature.Allow(line: false);
+
+        (HttpStatusCode status, JsonElement body) = await feature.StartAsync(new { ait = HybridcastRelayFeature.AitAddress, orgId = 16, appId = 1, receiverScript = HybridcastRelayFeature.ReceiverScript });
+
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Contains("Communication", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(feature.Relay.Asked);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: with nothing switched nothing is started, and the cookies that once allowed it change nothing")]
+    public async Task TheCookiesThatOnceAllowedAStartChangeNothing()
+    {
+        await using HybridcastRelayFeature feature = new();
+        feature.SendTheCookiesThatOnceAllowedEverything();
+
+        (HttpStatusCode status, _) = await feature.StartAsync(new { ait = HybridcastRelayFeature.AitAddress, orgId = 16, appId = 1, receiverScript = HybridcastRelayFeature.ReceiverScript });
+
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Empty(feature.Relay.Asked);
+        Assert.Equal(DataBroadcastSwitches.Defaults, DataBroadcastSettingsStanding.Over(await feature.Settings.ReadAsync(CancellationToken.None)).Switches);
+    }
+
     [Theory(DisplayName = "a start that names too little, or a receiver script anywhere but a plain path on this server, is refused")]
     [InlineData("""{"orgId":16,"appId":1,"receiverScript":"/r.js"}""")]
     [InlineData("""{"ait":"http://hc.station.example.jp/a.ait","orgId":0,"appId":1,"receiverScript":"/r.js"}""")]

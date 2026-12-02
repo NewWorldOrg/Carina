@@ -190,6 +190,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "listServices",
                 "logIn",
                 "logOut",
+                "patchDataBroadcastSettings",
                 "patchSegmentSettings",
                 "patchSegmentVersion",
                 "patchTuner",
@@ -799,22 +800,39 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             schemas["PatchSegmentSettingsRequest"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
     }
 
-    [Fact(DisplayName = "BR-BD-016: the data broadcast settings are described with the postal code, the prefecture and when they changed, and a change names both, neither of which may be left out")]
+    [Fact(DisplayName = "BR-BD-016: the data broadcast settings are described with the postal code, the prefecture, the five switches, when anything changed and when they were last switched, and a change names both, neither of which may be left out")]
     public async Task TheDataBroadcastSettingsAreDescribedWithWhereTheReceiverIs()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
         JsonNode request = schemas["PutDataBroadcastSettingsRequest"]!;
+        JsonNode responder = schemas["DataBroadcastSettingsResponder"]!;
 
         Assert.Equal(
-            ["postalCode", "prefecture", "changedAt"],
-            schemas["DataBroadcastSettingsResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+            ["postalCode", "prefecture", "opensAutomatically", "allowsCommunication", "handsTheReceiverId", "allowsHybridcast", "playsSounds", "changedAt", "switchesChangedAt"],
+            responder["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["allowsCommunication", "allowsHybridcast", "handsTheReceiverId", "opensAutomatically", "playsSounds"],
+            responder["required"]!.AsArray().Select(name => name!.GetValue<string>()).Where(name => name is not ("postalCode" or "prefecture" or "changedAt" or "switchesChangedAt")).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal(
             ["postalCode", "prefecture"],
             request["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
         Assert.Equal(
             ["postalCode", "prefecture"],
             request["required"]!.AsArray().Select(name => name!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-BD-016: switching the data broadcast settings names any of the five switches, none of which is required")]
+    public async Task SwitchingTheDataBroadcastSettingsNamesAnyOfTheFive()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode request = document["components"]!["schemas"]!["PatchDataBroadcastSettingsRequest"]!;
+
+        Assert.Equal(
+            ["opensAutomatically", "allowsCommunication", "handsTheReceiverId", "allowsHybridcast", "playsSounds"],
+            request["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Null(request["required"]);
+        Assert.NotNull(document["paths"]!["/api/data-broadcast/settings"]!["patch"]);
     }
 
     [Fact(DisplayName = "FR-002: the deliveries are asked for by a destination that may be left out, the page size and the next a page answered with, and a page answers its size, its deliveries each naming its destination and where the next one starts")]

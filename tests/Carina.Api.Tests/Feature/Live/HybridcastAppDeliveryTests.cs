@@ -384,4 +384,61 @@ public sealed class HybridcastAppDeliveryTests
         Assert.DoesNotContain(heard.Everything, line => line.Text.Contains(ticket, StringComparison.Ordinal)
             || line.Values.Any(value => value.Value?.ToString()?.Contains(ticket, StringComparison.Ordinal) is true));
     }
+
+    [Theory(DisplayName = "BR-BD-011: an application already started is refused 403 by its relay, fetch and post alike, once the viewing settings turn communication or Hybridcast off, and nothing is asked of the server")]
+    [InlineData(false, true, "GET")]
+    [InlineData(true, false, "GET")]
+    [InlineData(false, true, "POST")]
+    [InlineData(true, false, "POST")]
+    public async Task AStartedApplicationIsRefusedOnceTurnedOff(bool line, bool hybridcast, string method)
+    {
+        await using HybridcastRelayFeature feature = new();
+        JsonElement started = await feature.StartedAsync();
+        feature.Allow(line, hybridcast);
+        int askedBefore = feature.Relay.Asked.Count;
+        using HttpRequestMessage asking = new(new HttpMethod(method), HybridcastRelayFeature.Relayed(started, "app", "http://hc.station.example.jp/p/vote"));
+
+        if (method == "POST")
+        {
+            asking.Content = new StringContent("a=1");
+            asking.Headers.TryAddWithoutValidation(HeaderNames.Origin, "null");
+        }
+
+        using HttpResponseMessage response = await feature.Frame.SendAsync(asking);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(askedBefore, feature.Relay.Asked.Count);
+    }
+
+    [Theory(DisplayName = "BR-BD-011: turning communication or Hybridcast off through the settings drops the applications started, so their tickets stay refused when it is turned on again")]
+    [InlineData("""{"allowsCommunication":false}""", """{"allowsCommunication":true}""")]
+    [InlineData("""{"allowsHybridcast":false}""", """{"allowsHybridcast":true}""")]
+    public async Task TurningItOffDropsTheApplicationsStarted(string off, string on)
+    {
+        await using HybridcastRelayFeature feature = new();
+        JsonElement started = await feature.StartedAsync();
+        Uri relayed = HybridcastRelayFeature.Relayed(started, "app", "http://hc.station.example.jp/p/index.html");
+        int askedBefore = feature.Relay.Asked.Count;
+
+        await feature.SwitchAsync(off);
+        using HttpResponseMessage whileOff = await feature.Frame.GetAsync(relayed);
+        await feature.SwitchAsync(on);
+        using HttpResponseMessage afterwards = await feature.Frame.GetAsync(relayed);
+
+        Assert.Equal(HttpStatusCode.Forbidden, whileOff.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, afterwards.StatusCode);
+        Assert.Equal(askedBefore, feature.Relay.Asked.Count);
+    }
+
+    [Fact(DisplayName = "BR-BD-011: a change of the settings that leaves Hybridcast running keeps the applications started")]
+    public async Task AChangeThatLeavesHybridcastRunningKeepsThem()
+    {
+        await using HybridcastRelayFeature feature = new();
+        JsonElement started = await feature.StartedAsync();
+
+        await feature.SwitchAsync("""{"playsSounds":false}""");
+        using HttpResponseMessage response = await feature.Frame.GetAsync(HybridcastRelayFeature.Relayed(started, "app", "http://hc.station.example.jp/p/index.html"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
 }
