@@ -26,7 +26,11 @@ public sealed class DriverLiveSupply(
 
     public const string NeverAnsweredBecause = "the driver never said whether this session was started";
 
-    public async Task<LiveSupplyStart> OpenAsync(NetworkId network, ServiceId service, CancellationToken cancellationToken)
+    public async Task<LiveSupplyStart> OpenAsync(
+        NetworkId network,
+        ServiceId service,
+        SessionId? replacing,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(network);
         ArgumentNullException.ThrowIfNull(service);
@@ -41,6 +45,7 @@ public sealed class DriverLiveSupply(
         }
 
         TuneParams tune = tuning.Typed();
+        SessionId? replaced = await ReplaceableAsync(replacing, cancellationToken);
         SessionId sessionId = LiveSessions.Fresh();
 
         leases.Take(sessionId);
@@ -56,6 +61,7 @@ public sealed class DriverLiveSupply(
                     Purpose = SessionPurpose.Live,
                     Tuning = tune.ToLegacyRequest(),
                     Tune = tune,
+                    ReplacesSessionId = replaced,
                 },
                 cancellationToken);
         }
@@ -197,6 +203,20 @@ public sealed class DriverLiveSupply(
         return purposes.Contains(SessionPurpose.Live)
             ? LiveRefusalDetail.Of(LiveTunerHolder.AnotherViewer)
             : LiveRefusalDetail.Unsaid;
+    }
+
+    private async Task<SessionId?> ReplaceableAsync(SessionId? replacing, CancellationToken cancellationToken)
+    {
+        if (replacing is null)
+        {
+            return null;
+        }
+
+        DriverCall<DriverHello> health = await driver.GetHealthAsync(cancellationToken);
+
+        return health.TryGetValue(out DriverHello? hello) && hello.Supports(DriverCapabilities.SessionReplacement)
+            ? replacing
+            : null;
     }
 
     private async Task LetGoAsync(SessionId session, string because)

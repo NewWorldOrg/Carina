@@ -13,6 +13,8 @@ public sealed class PipedSupply : ILiveSupply
 
     private readonly List<PipedTransportStream> opened = [];
 
+    private readonly List<SessionId?> replacements = [];
+
     private int asked;
 
     private int givenUpOn;
@@ -30,6 +32,17 @@ public sealed class PipedSupply : ILiveSupply
             lock (gate)
             {
                 return [.. opened];
+            }
+        }
+    }
+
+    public IReadOnlyList<SessionId?> Replacing
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. replacements];
             }
         }
     }
@@ -57,9 +70,18 @@ public sealed class PipedSupply : ILiveSupply
         => Task.FromResult<IReadOnlyDictionary<SessionId, long>>(
             DriverCannotBeAsked ? new Dictionary<SessionId, long>() : new Dictionary<SessionId, long>(DroppedOnTheWayIn));
 
-    public async Task<LiveSupplyStart> OpenAsync(NetworkId network, ServiceId service, CancellationToken cancellationToken)
+    public async Task<LiveSupplyStart> OpenAsync(
+        NetworkId network,
+        ServiceId service,
+        SessionId? replacing,
+        CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref asked);
+
+        lock (gate)
+        {
+            replacements.Add(replacing);
+        }
 
         if (HeldUntil is { } held)
         {

@@ -1,6 +1,8 @@
 using Carina.Domain.Auth;
 using Carina.Domain.Streaming;
 
+using SessionId = Puppis.Contracts.SessionId;
+
 namespace Carina.Api.Live;
 
 public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock)
@@ -31,7 +33,7 @@ public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock)
         return holding;
     }
 
-    public async Task ReplaceAsync(
+    public async Task<SessionId?> ReplaceAsync(
         LiveWireId replaced,
         Subject? viewer,
         LiveChannelKey asked,
@@ -44,7 +46,7 @@ public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock)
 
         if (Taken(replaced, viewer) is not { } leaving)
         {
-            return;
+            return null;
         }
 
         using CancellationTokenSource deadline = new(settings.LongestWaitForTheSessionLeftToStop, clock);
@@ -57,14 +59,13 @@ public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock)
         {
             await leaving.Gone.WaitAsync(leash.Token);
 
-            if (leaving.Key is { } left && !new LiveChannelKey(left.Network, left.Service).Equals(asked))
-            {
-                await sessions.StopIfNobodyIsWatchingAsync(left, leash.Token);
-            }
+            return leaving.Key is { } left && !new LiveChannelKey(left.Network, left.Service).Equals(asked)
+                ? await sessions.StopIfNobodyIsWatchingAsync(left, leash.Token)
+                : null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return;
+            return null;
         }
     }
 

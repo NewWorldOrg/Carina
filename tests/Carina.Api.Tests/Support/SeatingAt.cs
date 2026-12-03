@@ -1,5 +1,7 @@
 using Carina.Domain.Streaming;
 
+using Puppis.Contracts;
+
 namespace Carina.Api.Tests.Support;
 
 internal sealed class SeatingAt(ILiveWireSource source) : ILiveSessionManager
@@ -40,6 +42,8 @@ internal sealed class SeatingAt(ILiveWireSource source) : ILiveSessionManager
         }
     }
 
+    public SessionId? LetGoOnTheDriver { get; set; }
+
     public int ReachesLetGo => Volatile.Read(ref reachesLetGo);
 
     public bool HoldsAReach
@@ -68,7 +72,7 @@ internal sealed class SeatingAt(ILiveWireSource source) : ILiveSessionManager
 
     public TaskCompletionSource? StoppingHeld { get; set; }
 
-    public async Task StopIfNobodyIsWatchingAsync(LiveSessionKey key, CancellationToken cancellationToken)
+    public async Task<SessionId?> StopIfNobodyIsWatchingAsync(LiveSessionKey key, CancellationToken cancellationToken)
     {
         lock (gate)
         {
@@ -79,12 +83,14 @@ internal sealed class SeatingAt(ILiveWireSource source) : ILiveSessionManager
         {
             await held.Task.WaitAsync(cancellationToken);
         }
+
+        return LetGoOnTheDriver;
     }
 
     public Task<LiveHandover> HandOverAsync(LiveChannelKey channel, CancellationToken cancellationToken)
         => Task.FromResult(LiveHandover.Refused(LiveRefusal.DriverUnavailable));
 
-    public IDisposable Reach(LiveChannelKey channel)
+    public IDisposable Reach(LiveChannelKey channel, SessionId? replacing)
     {
         lock (gate)
         {

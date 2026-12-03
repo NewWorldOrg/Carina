@@ -1265,6 +1265,113 @@ public sealed class LiveWireTests
     }
 
     [Fact]
+    public async Task AChannelChangeOnADriverThatReplacesSessionsNamesTheSessionItLeftInTheRequestForItsOwn()
+    {
+        driver.Capabilities = [DriverCapabilities.TypedTuning, DriverCapabilities.SessionReplacement];
+
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: FirstWire),
+            Patiently());
+
+        await ReadUntilClosed(first);
+        await Eventually.Happens(
+            () => driver.Live.Count is 1 && !driver.Live.Contains(before),
+            "the channel changed to holds the only session on the driver");
+
+        Assert.Equal([null, before], driver.Replacing);
+        Assert.Equal([before], driver.Stopped);
+        Assert.Equal(LiveChannel.Control, (await TakeABinaryFrame(second)).Channel);
+    }
+
+    [Fact]
+    public async Task AChannelChangeOnADriverThatDoesNotReplaceSessionsNamesNoSessionInTheRequestForItsOwn()
+    {
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: FirstWire),
+            Patiently());
+
+        await ReadUntilClosed(first);
+        await Eventually.Happens(
+            () => driver.Live.Count is 1 && !driver.Live.Contains(before),
+            "the channel changed to holds the only session on the driver");
+
+        Assert.Equal([null, null], driver.Replacing);
+        Assert.Equal([before], driver.Stopped);
+    }
+
+    [Fact]
+    public async Task AChannelChangeLeavingASessionSomebodyElseStillWatchesNamesNoSessionEvenToADriverThatReplacesThem()
+    {
+        driver.Capabilities = [DriverCapabilities.TypedTuning, DriverCapabilities.SessionReplacement];
+
+        await using AuthProbe probe = WiringTheDriver(LingeringLong);
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        SessionId before = await TheOneSessionHeldAsync();
+
+        using WebSocket staying = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024"), Patiently());
+
+        await Eventually.Happens(() => Sessions(probe).Viewers(EveryFrame) is 2, "both wires are on the one session");
+
+        using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+            HandshakeOn("1032", SecondWire, replacing: FirstWire),
+            Patiently());
+
+        await ReadUntilClosed(first);
+        await Eventually.Happens(() => driver.Live.Count is 2, "the channel changed to has a session of its own");
+
+        Assert.Equal([null, null], driver.Replacing);
+        Assert.Contains(before, driver.Live);
+    }
+
+    [Fact]
+    public async Task AChannelChangeWhoseLeftSessionTheDriverDoesNotStopInTimeNamesNoSessionInTheRequestForItsOwn()
+    {
+        TaskCompletionSource answering = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        driver.Capabilities = [DriverCapabilities.TypedTuning, DriverCapabilities.SessionReplacement];
+
+        await using AuthProbe probe = WiringTheDriver(
+            new LiveSessionSettings(linger: TimeSpan.FromSeconds(30), longestWaitForTheSessionLeftToStop: TimeSpan.FromMilliseconds(300)));
+        string cookie = await probe.SignedInCookieAsync();
+
+        using WebSocket first = await Carrying(probe, cookie).ConnectAsync(HandshakeOn("1024", FirstWire), Patiently());
+
+        await TheOneSessionHeldAsync();
+
+        driver.StopHeld = answering;
+
+        try
+        {
+            using WebSocket second = await Carrying(probe, cookie).ConnectAsync(
+                HandshakeOn("1032", SecondWire, replacing: FirstWire),
+                Patiently());
+
+            Assert.Equal(LiveChannel.Control, (await TakeABinaryFrame(second)).Channel);
+            Assert.Equal([null, null], driver.Replacing);
+        }
+        finally
+        {
+            answering.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task AWireNamingItsIdIsCarriedAsAnyOtherAndItsLeavingStillWaitsOutTheLinger()
     {
         await using AuthProbe probe = WiringTheDriver();

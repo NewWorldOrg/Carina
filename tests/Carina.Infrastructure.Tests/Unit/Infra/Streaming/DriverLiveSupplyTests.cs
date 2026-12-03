@@ -30,7 +30,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task OpeningStartsOneLiveSessionOnTheResolvedChannelAndTakesTheViewersSeatOnItOnce()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.True(opened.Flowing, opened.Note);
 
@@ -49,10 +49,42 @@ public sealed class DriverLiveSupplyTests
     }
 
     [Fact]
+    public async Task AnOpeningThatReplacesASessionNamesItToADriverThatSaysItReplacesSessions()
+    {
+        SessionId left = SessionId.Parse("live-left");
+        driver.Hello = driver.Hello with { Capabilities = [.. driver.Hello.Capabilities, DriverCapabilities.SessionReplacement] };
+
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, left, CancellationToken.None);
+
+        Assert.True(opened.Flowing, opened.Note);
+        Assert.Equal(left, Assert.Single(driver.Started).ReplacesSessionId);
+    }
+
+    [Fact]
+    public async Task AnOpeningThatReplacesASessionNamesNoSessionToADriverThatDoesNotSayItReplacesThem()
+    {
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, SessionId.Parse("live-left"), CancellationToken.None);
+
+        Assert.True(opened.Flowing, opened.Note);
+        Assert.Null(Assert.Single(driver.Started).ReplacesSessionId);
+    }
+
+    [Fact]
+    public async Task AnOpeningThatReplacesNoSessionDoesNotAskTheDriverWhatItSupports()
+    {
+        driver.Hello = driver.Hello with { Capabilities = [.. driver.Hello.Capabilities, DriverCapabilities.SessionReplacement] };
+
+        await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        Assert.Null(Assert.Single(driver.Started).ReplacesSessionId);
+        Assert.Equal(0, driver.HealthAsked);
+    }
+
+    [Fact]
     public async Task WhatTheDriverSendsComesThroughUnchangedHoweverItIsCutUp()
     {
         byte[] sent = [.. Enumerable.Range(0, 5_000).Select(at => (byte)(at * 31 % 251))];
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         foreach (int piece in new[] { 37, 1, 700, 188, 4_074 })
         {
@@ -78,7 +110,7 @@ public sealed class DriverLiveSupplyTests
     [InlineData(TuningRefusal.LedgerUnreadable, LiveRefusal.DriverUnavailable)]
     public async Task AServiceThatCannotBeTunedIsRefusedBeforeTheDriverIsAsked(TuningRefusal why, LiveRefusal expected)
     {
-        LiveSupplyStart refused = await Supply(TuningResolution.Refused(why)).OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply(TuningResolution.Refused(why)).OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.False(refused.Flowing);
         Assert.Equal(expected, refused.Refusal);
@@ -104,7 +136,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingToStart = new DriverProblem(title, ["what the driver said."]);
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(expected, refused.Refusal);
         Assert.Contains(title, refused.Note, StringComparison.Ordinal);
@@ -123,7 +155,7 @@ public sealed class DriverLiveSupplyTests
             title,
             ["The device 'adapter3' could not receive: waited 5s."]);
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.WouldNotTune, refused.Refusal);
         Assert.Equal(kind, refused.Detail.TuneFailure);
@@ -140,7 +172,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingToStart = new DriverProblem(title, ["what the driver said."]);
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.WouldNotTune, refused.Refusal);
         Assert.Null(refused.Detail.TuneFailure);
@@ -157,7 +189,7 @@ public sealed class DriverLiveSupplyTests
         driver.FailureCauseOnStart = "the tuner could not receive.";
         driver.FailureTitleOnStart = title;
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.WouldNotTune, refused.Refusal);
         Assert.Equal(kind, refused.Detail.TuneFailure);
@@ -169,7 +201,7 @@ public sealed class DriverLiveSupplyTests
         driver.StateOnStart = SessionState.Failed;
         driver.FailureCauseOnStart = "the reader went away.";
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.WouldNotTune, refused.Refusal);
         Assert.Null(refused.Detail.TuneFailure);
@@ -185,7 +217,7 @@ public sealed class DriverLiveSupplyTests
         driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["every tuner is taken."]);
         driver.Tuners = [Busy(TunerKind.Terrestrial, purpose)];
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.NoTunerFree, refused.Refusal);
         Assert.Equal(expected, refused.Detail.Holder);
@@ -202,7 +234,7 @@ public sealed class DriverLiveSupplyTests
         driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["every tuner is taken."]);
         driver.Tuners = [Busy(TunerKind.Terrestrial, purpose)];
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.NoTunerFree, refused.Refusal);
         Assert.Null(refused.Detail.Holder);
@@ -218,7 +250,7 @@ public sealed class DriverLiveSupplyTests
             Busy(TunerKind.Terrestrial, SessionPurpose.Recording),
         ];
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveTunerHolder.ARecording, refused.Detail.Holder);
     }
@@ -233,7 +265,7 @@ public sealed class DriverLiveSupplyTests
             Busy(TunerKind.Terrestrial, SessionPurpose.Live),
         ];
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveTunerHolder.AnotherViewer, refused.Detail.Holder);
     }
@@ -244,7 +276,7 @@ public sealed class DriverLiveSupplyTests
         driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["every tuner is taken."]);
         driver.Tuners = [new TunerSnapshot("adapter3", TunerKind.Terrestrial, TunerState.Idle)];
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.NoTunerFree, refused.Refusal);
         Assert.Null(refused.Detail.Holder);
@@ -256,7 +288,7 @@ public sealed class DriverLiveSupplyTests
         driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["every tuner is taken."]);
         driver.Tuners = null;
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.NoTunerFree, refused.Refusal);
         Assert.Null(refused.Detail.Holder);
@@ -266,7 +298,7 @@ public sealed class DriverLiveSupplyTests
     public async Task Fr012NoTunerOfThisSystemAtAllIsNobodyHoldingOneSoTheDriverIsNotEvenAsked()
     {
         LiveSupplyStart refused = await Supply(TuningResolution.Refused(TuningRefusal.NoTunerForSystem))
-            .OpenAsync(Network, Service, CancellationToken.None);
+            .OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.NoTunerFree, refused.Refusal);
         Assert.Null(refused.Detail.Holder);
@@ -278,7 +310,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.Draining, ["the driver is draining."]);
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
         Assert.Same(LiveRefusalDetail.Unsaid, refused.Detail);
@@ -290,7 +322,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.Unreachable = true;
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
         Assert.Contains("could not be reached", refused.Note, StringComparison.Ordinal);
@@ -302,7 +334,7 @@ public sealed class DriverLiveSupplyTests
         driver.StateOnStart = SessionState.Failed;
         driver.FailureCauseOnStart = "the frontend did not lock.";
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.WouldNotTune, refused.Refusal);
         Assert.Equal("the frontend did not lock.", refused.Note);
@@ -314,7 +346,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingToOpen = new DriverProblem("tooManySubscribers", ["every seat is taken."]);
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
         Assert.Equal([(driver.Held!.Value, DriverLiveSupply.NoStreamBecause)], driver.Stopped);
@@ -327,7 +359,7 @@ public sealed class DriverLiveSupplyTests
 
         using CancellationTokenSource givingUp = new();
 
-        Task<LiveSupplyStart> opening = Supply().OpenAsync(Network, Service, givingUp.Token);
+        Task<LiveSupplyStart> opening = Supply().OpenAsync(Network, Service, null, givingUp.Token);
 
         await Eventually.Happens(() => driver.Held is not null, "the session is started before the stream is asked for");
         await givingUp.CancelAsync();
@@ -392,7 +424,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task AStreamThatEndsWithTheDriverGoneIsLost()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         driver.Unreachable = true;
 
@@ -402,7 +434,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task AStreamThatEndsWithTheDriverGoneButLastSeenDrainingIsDraining()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         driver.Unreachable = true;
         observed = DriverObservation.Of(driver.Hello, []).WhileDraining();
@@ -413,7 +445,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task LettingTheStreamGoStopsTheSessionWithAReasonAndAsksNothingElse()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await opened.Stream!.DisposeAsync();
 
@@ -428,7 +460,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.Recalled = _ => DriverCall<SessionSnapshot>.Reached(driver.Snapshot(SessionState.Failed, SessionStopReason.Preempted));
 
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await EndedAsync(opened);
         await opened.Stream!.DisposeAsync();
@@ -440,7 +472,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task AStreamTheDriverCutWhileStillHoldingTheSessionStopsThatSessionWhenLetGo()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveSupplyEnd.DriverLost, (await EndedAsync(opened)).Why);
 
@@ -452,7 +484,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task AStreamThatEndsWithTheDriverGoneStillAsksItToStopTheSessionWhenLetGo()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         driver.Unreachable = true;
 
@@ -467,7 +499,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.Recalled = _ => DriverCall<SessionSnapshot>.Refused(DriverProblem.ForStatus(404));
 
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveSupplyEnd.DriverLost, (await EndedAsync(opened)).Why);
 
@@ -481,7 +513,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.StreamRefusesToClose = true;
 
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await Assert.ThrowsAsync<IOException>(async () => await opened.Stream!.DisposeAsync());
 
@@ -491,7 +523,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task LettingTheStreamGoTwiceStopsTheSessionOnce()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await opened.Stream!.DisposeAsync();
         await opened.Stream.DisposeAsync();
@@ -541,7 +573,7 @@ public sealed class DriverLiveSupplyTests
 
     private async Task<LiveSupplyEnding> EndedAsync(LiveSupplyStart? opened = null)
     {
-        LiveSupplyStart start = opened ?? await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart start = opened ?? await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await driver.Writer.CompleteAsync();
 
@@ -557,7 +589,7 @@ public sealed class DriverLiveSupplyTests
 
         driver.WhenStarting = request => leasedWhenAsked = leases.Held.Contains(request.SessionId);
 
-        await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.True(leasedWhenAsked, "the session was leased before the driver was asked to start it");
     }
@@ -565,7 +597,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task BrPs001ASessionThatIsBeingWatchedStaysLeasedSoASweepLeavesItAlone()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal([driver.Held!.Value], opened.Stream is null ? [] : leases.Held);
     }
@@ -576,7 +608,7 @@ public sealed class DriverLiveSupplyTests
         driver.ThrowOnStart = new IOException("the socket went away mid-call.");
 
         await Assert.ThrowsAsync<IOException>(
-            () => Supply().OpenAsync(Network, Service, CancellationToken.None));
+            () => Supply().OpenAsync(Network, Service, null, CancellationToken.None));
 
         Assert.Empty(leases.Held);
         Assert.Equal([DriverLiveSupply.NeverAnsweredBecause], driver.Stopped.Select(stop => stop.Reason));
@@ -587,7 +619,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.Unreachable = true;
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
         Assert.Empty(leases.Held);
@@ -599,7 +631,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["every tuner is taken."]);
 
-        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Equal(LiveRefusal.NoTunerFree, refused.Refusal);
         Assert.Empty(leases.Held);
@@ -612,7 +644,7 @@ public sealed class DriverLiveSupplyTests
         driver.StateOnStart = SessionState.Failed;
         driver.FailureCauseOnStart = "the frontend did not lock.";
 
-        await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Empty(leases.Held);
     }
@@ -622,7 +654,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingToOpen = new DriverProblem("tooManySubscribers", ["every seat is taken."]);
 
-        await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.Empty(leases.Held);
     }
@@ -630,7 +662,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task BrPs001LettingTheStreamGoLetsGoOfTheLeaseAsWellAsTheSession()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await opened.Stream!.DisposeAsync();
 
@@ -640,7 +672,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task BrPs001AStopThatNeverLandedStillLetsGoOfTheLeaseSoTheSweepCanFindTheSession()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         driver.RefusingEveryStop = true;
 
@@ -652,7 +684,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task AViewingStillBeingWatchedAsksTheDriverToHoldTheSessionOpenForLonger()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
         DateTimeOffset until = DateTimeOffset.UnixEpoch.AddHours(4);
 
         Assert.True(await opened.Stream!.HoldOpenUntilAsync(until, CancellationToken.None));
@@ -662,7 +694,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task ASessionAlreadyHeldThatFarIsNotAskedAgain()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
         DateTimeOffset until = DateTimeOffset.UnixEpoch.AddHours(4);
 
         Assert.True(await opened.Stream!.HoldOpenUntilAsync(until, CancellationToken.None));
@@ -676,7 +708,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.CutsEveryExtensionTo = TimeSpan.FromHours(1);
 
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.False(await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(4), CancellationToken.None));
         Assert.False(await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(2), CancellationToken.None));
@@ -689,7 +721,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.RefusingEveryExtension = new DriverProblem("notARecording", ["this driver holds a viewing to its window."]);
 
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.False(await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(4), CancellationToken.None));
         Assert.False(await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(5), CancellationToken.None));
@@ -702,7 +734,7 @@ public sealed class DriverLiveSupplyTests
     {
         driver.ExtensionUnreachable = true;
 
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         Assert.False(await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(4), CancellationToken.None));
 
@@ -715,7 +747,7 @@ public sealed class DriverLiveSupplyTests
     [Fact]
     public async Task AStreamThatHasBeenLetGoOfIsNotHeldOpenAnyLonger()
     {
-        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
 
         await opened.Stream!.DisposeAsync();
 

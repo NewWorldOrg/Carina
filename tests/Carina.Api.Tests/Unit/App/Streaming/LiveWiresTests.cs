@@ -5,6 +5,8 @@ using Carina.Domain.Channels;
 using Carina.Domain.Streaming;
 using Carina.TestSupport;
 
+using SessionId = Puppis.Contracts.SessionId;
+
 namespace Carina.Api.Tests.Unit.App.Streaming;
 
 [Trait("Category", "Unit")]
@@ -70,6 +72,22 @@ public sealed class LiveWiresTests
 
         Assert.Equal([Watched], sessions.Stopping);
         Assert.False(held.Replaced);
+    }
+
+    [Fact]
+    public async Task ReplacingAWireHandsBackTheDriverSessionTheStoppedSessionLetGo()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        SessionId letGo = SessionId.Parse("live-left");
+
+        held.Seated(Watched);
+        held.Dispose();
+        sessions.LetGoOnTheDriver = letGo;
+
+        SessionId? replaced = await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None)
+            .WaitAsync(Eventually.Patience);
+
+        Assert.Equal(letGo, replaced);
     }
 
     [Fact]
@@ -199,12 +217,11 @@ public sealed class LiveWiresTests
 
         held.Seated(Watched);
 
-        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+        Task<SessionId?> replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
 
         clock.Turn(LongestWait);
 
-        await replacing.WaitAsync(Eventually.Patience);
-
+        Assert.Null(await replacing.WaitAsync(Eventually.Patience));
         Assert.Empty(sessions.Stopping);
     }
 
@@ -217,8 +234,9 @@ public sealed class LiveWiresTests
         held.Seated(Watched);
         held.Dispose();
         sessions.StoppingHeld = never;
+        sessions.LetGoOnTheDriver = SessionId.Parse("live-left");
 
-        Task replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+        Task<SessionId?> replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
 
         await Eventually.Happens(() => sessions.Stopping.Count is 1, "the session left is asked to stop");
 
@@ -226,7 +244,7 @@ public sealed class LiveWiresTests
 
         clock.Turn(LongestWait);
 
-        await replacing.WaitAsync(Eventually.Patience);
+        Assert.Null(await replacing.WaitAsync(Eventually.Patience));
     }
 
     [Fact]

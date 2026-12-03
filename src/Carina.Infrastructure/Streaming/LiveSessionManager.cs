@@ -98,7 +98,7 @@ public sealed class LiveSessionManager(
             : join;
     }
 
-    public async Task StopIfNobodyIsWatchingAsync(LiveSessionKey key, CancellationToken cancellationToken)
+    public async Task<SessionId?> StopIfNobodyIsWatchingAsync(LiveSessionKey key, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
 
@@ -118,10 +118,28 @@ public sealed class LiveSessionManager(
 
         if (letting.Count is 0)
         {
-            return;
+            return null;
         }
 
-        await ReleasedAsync(letting).WaitAsync(cancellationToken);
+        return await ReleasedAsync(letting).WaitAsync(cancellationToken)
+            ? LetGoOnTheDriver(letting)
+            : null;
+    }
+
+    private static SessionId? LetGoOnTheDriver(IReadOnlyList<LiveSession> letting)
+    {
+        SessionId[] supplies =
+        [
+            .. letting
+                .Select(session => session.Reception)
+                .Distinct()
+                .Where(reading => reading.IsClosed)
+                .Select(reading => reading.Supply)
+                .OfType<SessionId>()
+                .Distinct(),
+        ];
+
+        return supplies.Length is 1 ? supplies[0] : null;
     }
 
     public async Task<LiveHandover> HandOverAsync(LiveChannelKey channel, CancellationToken cancellationToken)
@@ -158,7 +176,7 @@ public sealed class LiveSessionManager(
         return LiveHandover.Carrying(new LiveHandedOverReading(reading, settings, clock));
     }
 
-    public IDisposable Reach(LiveChannelKey channel)
+    public IDisposable Reach(LiveChannelKey channel, SessionId? replacing)
     {
         ArgumentNullException.ThrowIfNull(channel);
 
@@ -169,7 +187,7 @@ public sealed class LiveSessionManager(
             reading = Receiving(channel.Network, channel.Service);
         }
 
-        reading.Open();
+        reading.Open(replacing);
 
         return new Reached(reading);
     }

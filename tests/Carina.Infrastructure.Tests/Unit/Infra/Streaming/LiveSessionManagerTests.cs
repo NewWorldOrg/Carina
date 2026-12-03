@@ -350,16 +350,40 @@ public sealed class LiveSessionManagerTests
     [Fact]
     public async Task AReachedChannelIsReadBeforeAnyViewerAsksForASessionOnIt()
     {
-        using IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service));
+        using IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service), null);
 
         await Eventually.Happens(() => supply.Asked is 1, "the reach opens the supply on its own");
         Assert.Equal(0, transcoders.Started);
     }
 
     [Fact]
+    public async Task AReachNamingTheSupplyItReplacesHandsThatSupplyToTheOpeningOfTheReading()
+    {
+        SessionId left = SessionId.Parse("live-left");
+
+        using IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service), left);
+
+        await Eventually.Happens(() => supply.Asked is 1, "the reach opens the supply on its own");
+        Assert.Equal([left], supply.Replacing);
+    }
+
+    [Fact]
+    public async Task AReachOnAChannelAlreadyBeingReadHandsTheSupplyItReplacesToNobody()
+    {
+        await using ILiveViewing watching = await Joined(EveryFrame);
+
+        using IDisposable reached = manager.Reach(
+            new LiveChannelKey(EveryFrame.Network, EveryFrame.Service),
+            SessionId.Parse("live-left"));
+
+        Assert.Equal(1, supply.Asked);
+        Assert.Equal([null], supply.Replacing);
+    }
+
+    [Fact]
     public async Task AViewerOnAReachedChannelRidesTheReadingTheReachStarted()
     {
-        IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service));
+        IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service), null);
 
         await using ILiveViewing viewing = await Joined(EveryFrame);
         reached.Dispose();
@@ -372,7 +396,7 @@ public sealed class LiveSessionManagerTests
     [Fact]
     public async Task AReachLetGoOfWithNoViewerLetsTheReadingGo()
     {
-        IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service));
+        IDisposable reached = manager.Reach(new LiveChannelKey(EveryFrame.Network, EveryFrame.Service), null);
         await Eventually.Happens(() => supply.Opened.Count is 1, "the reach opens the supply");
 
         reached.Dispose();
@@ -637,6 +661,18 @@ public sealed class LiveSessionManagerTests
     }
 
     [Fact]
+    public async Task StoppingTheSessionAChannelChangeLeavesHandsBackTheSupplyItsReadingLetGo()
+    {
+        ILiveViewing watching = await Joined(EveryFrame);
+
+        await watching.DisposeAsync();
+
+        SessionId? left = await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
+
+        Assert.Equal(supply.Opened[0].Supply, left);
+    }
+
+    [Fact]
     public async Task StoppingTheSessionAChannelChangeLeavesWaitsUntilTheReadingHasLetTheTunerGo()
     {
         ILiveViewing watching = await Joined(EveryFrame);
@@ -687,8 +723,9 @@ public sealed class LiveSessionManagerTests
 
         await leaving.DisposeAsync();
 
-        await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
+        SessionId? left = await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
 
+        Assert.Null(left);
         Assert.False(transcoders.Raised[0].Disposed);
         Assert.False(supply.Opened[0].Disposed);
         Assert.Equal([EveryFrame], manager.Keys);
@@ -703,8 +740,9 @@ public sealed class LiveSessionManagerTests
 
         await leaving.DisposeAsync();
 
-        await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
+        SessionId? left = await manager.StopIfNobodyIsWatchingAsync(EveryFrame, CancellationToken.None).WaitAsync(Eventually.Patience);
 
+        Assert.Null(left);
         await Eventually.Happens(() => transcoders.Raised[1].Disposed, "the transcoder of the profile left is let go after the reading");
         Assert.False(transcoders.Raised[0].Disposed);
         Assert.False(supply.Opened[0].Disposed);
@@ -716,8 +754,9 @@ public sealed class LiveSessionManagerTests
     {
         await using ILiveViewing watching = await Joined(EveryFrame);
 
-        await manager.StopIfNobodyIsWatchingAsync(AnotherChannel, CancellationToken.None).WaitAsync(Eventually.Patience);
+        SessionId? left = await manager.StopIfNobodyIsWatchingAsync(AnotherChannel, CancellationToken.None).WaitAsync(Eventually.Patience);
 
+        Assert.Null(left);
         Assert.False(transcoders.Raised[0].Disposed);
         Assert.Equal([EveryFrame], manager.Keys);
     }
