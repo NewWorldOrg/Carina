@@ -62,6 +62,10 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public List<int> StopsBeforeEachStart { get; } = [];
 
+    public List<SessionId?> Replacing { get; } = [];
+
+    public IReadOnlyList<string> Capabilities { get; set; } = [DriverCapabilities.TypedTuning];
+
     public TaskCompletionSource? StopHeld { get; set; }
 
     public IReadOnlyList<SessionId> Live
@@ -96,7 +100,7 @@ public sealed class ScriptedDriverClient : IDriverClient
         => Task.FromResult(GreetingFailure is { } failure
             ? DriverCall<DriverHello>.Unreachable(failure)
             : DriverCall<DriverHello>.Reached(
-                new DriverHello(DriverProtocol.Version, InstanceId, [DriverCapabilities.TypedTuning])));
+                new DriverHello(DriverProtocol.Version, InstanceId, Capabilities)));
 
     public int TunerReads { get; private set; }
 
@@ -140,6 +144,7 @@ public sealed class ScriptedDriverClient : IDriverClient
         {
             Started.Add(tuning);
             StopsBeforeEachStart.Add(Stopped.Count);
+            Replacing.Add(request.ReplacesSessionId);
             Purposes.Add(request.Purpose);
 
             if (UnreachableFrom is { } failure && Started.Count > 1)
@@ -152,6 +157,7 @@ public sealed class ScriptedDriverClient : IDriverClient
                 BusyRefusalsRemaining--;
                 Started.RemoveAt(Started.Count - 1);
                 StopsBeforeEachStart.RemoveAt(StopsBeforeEachStart.Count - 1);
+                Replacing.RemoveAt(Replacing.Count - 1);
 
                 return Task.FromResult(DriverCall<SessionSnapshot>.Refused(
                     new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["Every usable tuner is busy."])));

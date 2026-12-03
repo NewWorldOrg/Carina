@@ -15,7 +15,7 @@ public sealed class PipedSupplySelfCheckTests
     public async Task FeedingAfterTheStreamWasLetGoWritesNothing()
     {
         PipedSupply supply = new();
-        LiveSupplyStart first = await supply.OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart first = await supply.OpenAsync(Network, Service, null, CancellationToken.None);
         await first.Stream!.DisposeAsync();
 
         bool fed = await supply.FeedAsync([1, 2, 3]);
@@ -27,9 +27,9 @@ public sealed class PipedSupplySelfCheckTests
     public async Task FeedingReachesTheNewestOpenStream()
     {
         PipedSupply supply = new();
-        LiveSupplyStart first = await supply.OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart first = await supply.OpenAsync(Network, Service, null, CancellationToken.None);
         await first.Stream!.DisposeAsync();
-        LiveSupplyStart second = await supply.OpenAsync(Network, Service, CancellationToken.None);
+        LiveSupplyStart second = await supply.OpenAsync(Network, Service, null, CancellationToken.None);
 
         bool fed = await supply.FeedAsync([1, 2, 3]);
         byte[] heard = new byte[3];

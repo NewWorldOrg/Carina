@@ -203,17 +203,17 @@ internal sealed class LiveReception
     }
 
     internal Task<LiveSupplyStart> OpenAsync(CancellationToken cancellationToken)
-        => Opening().WaitAsync(cancellationToken);
+        => Opening(null).WaitAsync(cancellationToken);
 
-    internal void Open() => Opening();
+    internal void Open(SessionId? replacing) => Opening(replacing);
 
-    private Task<LiveSupplyStart> Opening()
+    private Task<LiveSupplyStart> Opening(SessionId? replacing)
     {
         lock (gate)
         {
             if (opening is null)
             {
-                opening = RaiseAsync();
+                opening = RaiseAsync(replacing);
                 Life = LivedAsync(opening);
             }
 
@@ -354,9 +354,9 @@ internal sealed class LiveReception
         return seat;
     }
 
-    private async Task<LiveSupplyStart> RaiseAsync()
+    private async Task<LiveSupplyStart> RaiseAsync(SessionId? replacing)
     {
-        LiveSupplyStart opened = await supply.OpenAsync(network, service, stopping.Token);
+        LiveSupplyStart opened = await supply.OpenAsync(network, service, replacing, stopping.Token);
 
         if (opened.Stream is not { } bytes)
         {

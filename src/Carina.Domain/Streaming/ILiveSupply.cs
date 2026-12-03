@@ -6,7 +6,11 @@ namespace Carina.Domain.Streaming;
 
 public interface ILiveSupply
 {
-    Task<LiveSupplyStart> OpenAsync(NetworkId network, ServiceId service, CancellationToken cancellationToken);
+    Task<LiveSupplyStart> OpenAsync(
+        NetworkId network,
+        ServiceId service,
+        SessionId? replacing,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyDictionary<SessionId, long>> DroppedOnTheWayInAsync(CancellationToken cancellationToken);
 }

@@ -6,6 +6,8 @@ using Carina.Api.Responder;
 using Carina.Domain.Auth;
 using Carina.Domain.Streaming;
 
+using SessionId = Puppis.Contracts.SessionId;
+
 namespace Carina.Api.Live;
 
 public static class LiveWire
@@ -69,19 +71,18 @@ public static class LiveWire
 
         Subject? viewer = SessionClaims.SubjectOf(context.User);
 
-        if (LiveWireRequest.ReplacedOf(context.Request.Query) is { } replaced)
-        {
-            await wires.ReplaceAsync(
+        SessionId? letGoOnTheDriver = LiveWireRequest.ReplacedOf(context.Request.Query) is { } replaced
+            ? await wires.ReplaceAsync(
                 replaced,
                 viewer,
                 new LiveChannelKey(asked.Network, asked.Service),
                 sessions,
-                context.RequestAborted);
-        }
+                context.RequestAborted)
+            : null;
 
         using LiveWires.Held held = wires.Hold(LiveWireRequest.WireOf(context.Request.Query), viewer, context.RequestAborted);
 
-        if (await SeatedAsync(context, sessions, onAir, asked, held) is not { } seated)
+        if (await SeatedAsync(context, sessions, onAir, asked, held, letGoOnTheDriver) is not { } seated)
         {
             return;
         }
@@ -125,11 +126,12 @@ public static class LiveWire
         ILiveSessionManager sessions,
         ISoundOnAir onAir,
         LiveSessionKey asked,
-        LiveWires.Held held)
+        LiveWires.Held held,
+        SessionId? replacing)
     {
         try
         {
-            return await LiveSeating.JoinAsync(sessions, onAir, asked, held.Seated, held.Token);
+            return await LiveSeating.JoinAsync(sessions, onAir, asked, held.Seated, replacing, held.Token);
         }
         catch (OperationCanceledException) when (held.Replaced && !context.RequestAborted.IsCancellationRequested)
         {
