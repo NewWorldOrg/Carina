@@ -90,11 +90,23 @@ public sealed class DriverLogDomainServiceTests
     [Fact(DisplayName = "FR-002: a new boot whose first line kept is not its first counts the lines before it as let go")]
     public async Task ANewBootWhoseFirstLineIsGoneCountsTheLinesBefore()
     {
-        driver.LogsAnswer = (_, _) => Answer("boot-a", Said(5001, DriverLogLevel.Information));
+        settings.HoldDriverPosition("boot-a", 41);
+        driver.LogsAnswer = (_, _) => Answer("boot-b", Said(5001, DriverLogLevel.Information));
 
         await Reader().ReadAsync(Cancel);
 
         Assert.Equal([$"5000 {DriverLogDomainService.MissedLines}", "line 5001"], lines.Held.Select(line => line.Message));
+    }
+
+    [Fact(DisplayName = "FR-002: the lines a driver let go before its lines were ever read are not counted as let go")]
+    public async Task LinesLetGoBeforeAnyReadingAreNotCounted()
+    {
+        driver.LogsAnswer = (_, _) => Answer("boot-a", Said(5001, DriverLogLevel.Information));
+
+        await Reader().ReadAsync(Cancel);
+
+        Assert.Equal(["line 5001"], lines.Held.Select(line => line.Message));
+        Assert.Equal(new DriverLogPosition("boot-a", 5001), LogSettings.DriverPositionOver(await settings.ReadAsync(Cancel)));
     }
 
     [Fact(DisplayName = "FR-002: lines that follow on from the last read are not counted as let go")]
