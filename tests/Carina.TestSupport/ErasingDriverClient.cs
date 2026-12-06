@@ -112,6 +112,9 @@ public sealed class ErasingDriverClient : IDriverClient
         CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
+    public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
         => Task.FromResult(Declaring);
 

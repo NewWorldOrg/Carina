@@ -108,6 +108,9 @@ internal sealed class TunerHoldingDriverClient : IDriverClient
     public Task<DriverCall<Stream>> OpenEventsAsync(CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
+    public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(
         CancellationToken cancellationToken)
         => throw new NotSupportedException();

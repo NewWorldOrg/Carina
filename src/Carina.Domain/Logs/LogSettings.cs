@@ -14,7 +14,13 @@ public sealed class LogSettings
 
     public int? RetentionDays { get; private set; }
 
-    public static LogSettings Rehydrate(int id, int? retentionDays)
+    public string? DriverBootId { get; private set; }
+
+    public long DriverSeq { get; private set; }
+
+    public DriverLogPosition DriverPosition => new(DriverBootId, DriverSeq);
+
+    public static LogSettings Rehydrate(int id, int? retentionDays, string? driverBootId, long driverSeq)
     {
         if (id != TheOnlyRow)
         {
@@ -29,12 +35,22 @@ public sealed class LogSettings
                 $"Lines are kept for {string.Join(", ", RetentionDaysOffered)} days, or without an end.");
         }
 
-        return new LogSettings { Id = id, RetentionDays = retentionDays };
+        ArgumentOutOfRangeException.ThrowIfNegative(driverSeq);
+
+        return new LogSettings
+        {
+            Id = id,
+            RetentionDays = retentionDays,
+            DriverBootId = driverBootId,
+            DriverSeq = driverSeq,
+        };
     }
 
     public static bool Offers(int? days) => days is not { } kept || RetentionDaysOffered.Contains(kept);
 
-    public static LogSettings Set(int? retentionDays) => Rehydrate(TheOnlyRow, retentionDays);
+    public static LogSettings Set(int? retentionDays) => Rehydrate(TheOnlyRow, retentionDays, null, 0);
+
+    public static DriverLogPosition DriverPositionOver(LogSettings? held) => held?.DriverPosition ?? DriverLogPosition.Start;
 
     public static int? RetentionDaysOver(LogSettings? held) => held?.RetentionDays;
 

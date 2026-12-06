@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 
@@ -45,6 +46,10 @@ public sealed class FakeDriver : IAsyncDisposable
     public TunerLedgerDto Ledger { get; set; } = new();
 
     public DriverRestartDto Restart { get; set; } = new();
+
+    public Func<long, int, DriverLogsDto> Logs { get; set; } = (_, _) => new DriverLogsDto();
+
+    public string? LastLogsQuery { get; private set; }
 
     public IReadOnlyList<TunerConfigEntry>? LastReplacedLedger { get; private set; }
 
@@ -147,6 +152,7 @@ public sealed class FakeDriver : IAsyncDisposable
         app.MapPost(DriverEndpoints.Restart, context =>
             driver.AcceptedAsync(context, driver.Restart, DriverJson.Context.DriverRestartDto));
         app.MapGet(DriverEndpoints.Events, driver.EventsAsync);
+        app.MapGet(DriverEndpoints.Logs, driver.LogsAsync);
 
         await app.StartAsync();
 
@@ -242,6 +248,21 @@ public sealed class FakeDriver : IAsyncDisposable
         }
 
         await WriteAsync(context, StatusCodes.Status202Accepted, value, typeInfo);
+    }
+
+    private async Task LogsAsync(HttpContext context)
+    {
+        LastLogsQuery = context.Request.QueryString.Value;
+
+        if (await HandledAsync(context))
+        {
+            return;
+        }
+
+        long after = long.Parse(context.Request.Query[DriverEndpoints.AfterQuery].ToString(), CultureInfo.InvariantCulture);
+        int limit = int.Parse(context.Request.Query[DriverEndpoints.LimitQuery].ToString(), CultureInfo.InvariantCulture);
+
+        await WriteAsync(context, StatusCodes.Status200OK, Logs(after, limit), DriverJson.Context.DriverLogsDto);
     }
 
     private async Task StartSessionAsync(HttpContext context)

@@ -91,6 +91,13 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
             DriverJson.Context.IReadOnlyListStorageRootDto,
             cancellationToken);
 
+    public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
+        => DeclaredGetAsync(
+            DriverCapabilities.Logs,
+            DriverEndpoints.LogsAfter(after, limit),
+            DriverJson.Context.DriverLogsDto,
+            cancellationToken);
+
     public Task<DriverCall<ConditionalAccessCardDto>> GetConditionalAccessCardAsync(
         CancellationToken cancellationToken)
         => DeclaredGetAsync(

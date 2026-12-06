@@ -23,4 +23,17 @@ public sealed class LogSettingsRepository(CarinaDbContext context) : ILogSetting
             """,
             cancellationToken);
     }
+
+    public async Task SaveDriverPositionAsync(DriverLogPosition position, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO log_settings (id, driver_boot_id, driver_seq)
+            VALUES ({LogSettings.TheOnlyRow}, {position.BootId}, {position.Seq})
+            ON CONFLICT (id) DO UPDATE SET driver_boot_id = excluded.driver_boot_id, driver_seq = excluded.driver_seq
+            """,
+            cancellationToken);
+    }
 }

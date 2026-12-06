@@ -332,6 +332,21 @@ public sealed class ScriptedDriverClient : IDriverClient
     public TaskCompletionSource StorageEntered { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    public Func<long, int, DriverCall<DriverLogsDto>> LogsAnswer { get; set; }
+        = (_, _) => DriverCall<DriverLogsDto>.Unreachable("No log lines were scripted.");
+
+    public List<(long After, int Limit)> LogAsks { get; } = [];
+
+    public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            LogAsks.Add((after, limit));
+
+            return Task.FromResult(LogsAnswer(after, limit));
+        }
+    }
+
     public async Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(
         CancellationToken cancellationToken)
     {

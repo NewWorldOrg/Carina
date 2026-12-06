@@ -1401,6 +1401,16 @@ namespace Carina.Db.Migrations
                         .HasDefaultValue(1)
                         .HasColumnName("id");
 
+                    b.Property<string>("DriverBootId")
+                        .HasColumnType("text")
+                        .HasColumnName("driver_boot_id");
+
+                    b.Property<long>("DriverSeq")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("driver_seq");
+
                     b.Property<int?>("RetentionDays")
                         .HasColumnType("integer")
                         .HasColumnName("retention_days");

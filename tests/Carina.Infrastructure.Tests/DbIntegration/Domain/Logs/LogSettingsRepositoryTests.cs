@@ -48,6 +48,36 @@ public sealed class LogSettingsRepositoryTests(MigratedRepositoryDatabase databa
         Assert.Equal(1, await counting.ServiceProvider.GetRequiredService<CarinaDbContext>().Set<LogSettings>().CountAsync(Cancel));
     }
 
+    [Fact(DisplayName = "FR-002: the driver's boot and the line read up to are read back as written, and a row written by them alone keeps its lines without an end")]
+    public async Task TheDriversBootAndLineAreReadBack()
+    {
+        await ClearAsync();
+
+        await SaveDriverPositionAsync(new DriverLogPosition("boot-a", 41));
+        LogSettings? first = await ReadAsync();
+        await SaveDriverPositionAsync(new DriverLogPosition("boot-b", 0));
+        LogSettings? second = await ReadAsync();
+
+        Assert.Equal(
+            (new DriverLogPosition("boot-a", 41), (int?)null, new DriverLogPosition("boot-b", 0)),
+            (first!.DriverPosition, first.RetentionDays, second!.DriverPosition));
+    }
+
+    [Fact(DisplayName = "FR-002, FR-007: choosing the days kept leaves the driver's position, and keeping the position leaves the days")]
+    public async Task TheDaysAndThePositionAreWrittenApart()
+    {
+        await ClearAsync();
+
+        await SaveAsync(LogSettings.Set(30));
+        await SaveDriverPositionAsync(new DriverLogPosition("boot-a", 41));
+        LogSettings? afterThePosition = await ReadAsync();
+        await SaveAsync(LogSettings.Set(90));
+        LogSettings? afterTheDays = await ReadAsync();
+
+        Assert.Equal(((int?)30, new DriverLogPosition("boot-a", 41)), (afterThePosition!.RetentionDays, afterThePosition.DriverPosition));
+        Assert.Equal(((int?)90, new DriverLogPosition("boot-a", 41)), (afterTheDays!.RetentionDays, afterTheDays.DriverPosition));
+    }
+
     [Theory(DisplayName = "FR-007: the table itself refuses a second row and days that are not offered")]
     [InlineData("(2, NULL)", LogSettingsConfiguration.SingleRowCheck)]
     [InlineData("(1, 14)", LogSettingsConfiguration.RetentionCheck)]
@@ -66,6 +96,12 @@ public sealed class LogSettingsRepositoryTests(MigratedRepositoryDatabase databa
     {
         await using AsyncServiceScope writing = container.CreateAsyncScope();
         await writing.ServiceProvider.GetRequiredService<ILogSettingsRepository>().SaveAsync(settings, Cancel);
+    }
+
+    private async Task SaveDriverPositionAsync(DriverLogPosition position)
+    {
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        await writing.ServiceProvider.GetRequiredService<ILogSettingsRepository>().SaveDriverPositionAsync(position, Cancel);
     }
 
     private async Task<LogSettings?> ReadAsync()

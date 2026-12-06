@@ -161,6 +161,9 @@ internal sealed class StorageDriver : IDriverClient
 
     public int Reads { get; private set; }
 
+    public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
     {
         Reads++;

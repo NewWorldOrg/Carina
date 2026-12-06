@@ -75,7 +75,7 @@ public sealed class LogsSchemaTests(MigratedScratchDatabase database)
         Assert.Equal((PostgresErrorCodes.CheckViolation, refusedBy), (refused.SqlState, refused.ConstraintName));
     }
 
-    [Fact(DisplayName = "FR-007: the migrated settings table holds one row of the days the lines are kept, none by default")]
+    [Fact(DisplayName = "FR-007, FR-002: the migrated settings table holds one row of the days the lines are kept, none by default, and of the driver's boot and line read up to, none by default")]
     public async Task TheMigratedSettingsTableHoldsTheDaysKept()
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
@@ -83,11 +83,11 @@ public sealed class LogsSchemaTests(MigratedScratchDatabase database)
         await RunAsync(connection, $"INSERT INTO {LogSettingsConfiguration.TableName} DEFAULT VALUES");
 
         Assert.Equal(
-            "id:integer:NO retention_days:integer:YES",
+            "driver_boot_id:text:YES driver_seq:bigint:NO id:integer:NO retention_days:integer:YES",
             await ScalarAsync(connection, $"SELECT string_agg(column_name::text || ':' || data_type || ':' || is_nullable, ' ' ORDER BY column_name) FROM information_schema.columns WHERE table_name = '{LogSettingsConfiguration.TableName}'"));
         Assert.Equal(
-            "1 none",
-            await ScalarAsync(connection, $"SELECT id::text || ' ' || coalesce(retention_days::text, 'none') FROM {LogSettingsConfiguration.TableName}"));
+            "1 none none 0",
+            await ScalarAsync(connection, $"SELECT id::text || ' ' || coalesce(retention_days::text, 'none') || ' ' || coalesce(driver_boot_id, 'none') || ' ' || driver_seq::text FROM {LogSettingsConfiguration.TableName}"));
     }
 
     [Theory(DisplayName = "FR-007: the migrated settings table keeps one row of 7, 30, 90, 180 or 365 days, or none")]
