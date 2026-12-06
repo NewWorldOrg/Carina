@@ -43,6 +43,8 @@ public static class TestLayoutRules
         new("Live", "src/Carina.Api/Live/HybridcastAppDelivery.cs"),
         new("Live", "src/Carina.Api/Live/HybridcastSocketDelivery.cs"),
         new("Logos", "src/Carina.Api/Logos/LogoDelivery.cs"),
+        new("Logs", "src/Carina.Api/Responder/Logs/LogExportText.cs"),
+        new("Logs", "src/Carina.Api/Services/LogLineService.cs"),
         new("Logs", "src/Carina.Api/Services/LogSettingsService.cs"),
         new("Migration", "src/Carina.Db/CarryArguments.cs"),
         new("Migration", "src/Carina.Db/CarrySaid.cs"),

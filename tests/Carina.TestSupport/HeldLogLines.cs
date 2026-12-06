@@ -86,4 +86,61 @@ public sealed class HeldLogLines : ILogLineRepository
             return Task.FromResult(held.RemoveAll(line => line.WrittenAt < before));
         }
     }
+
+    public Task<IReadOnlyList<LogLine>> ListAsync(
+        LogLineSelection selection,
+        long? before,
+        long? after,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        lock (gate)
+        {
+            IEnumerable<LogLine> kept = Selected(selection)
+                .Where(line => before is not { } older || line.Id < older)
+                .Where(line => after is not { } newer || line.Id > newer);
+
+            IReadOnlyList<LogLine> listed = after is not null && before is null
+                ? [.. kept.OrderBy(line => line.Id).Take(take).Reverse()]
+                : [.. kept.OrderByDescending(line => line.Id).Take(take)];
+
+            return Task.FromResult(listed);
+        }
+    }
+
+    public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        lock (gate)
+        {
+            return Task.FromResult(Selected(selection).LongCount());
+        }
+    }
+
+    public Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            LogLine[] recent = [.. held.Where(line => line.WrittenAt >= since)];
+
+            return Task.FromResult(new LogLineTally(
+                recent.LongCount(line => line.Level is LogLevel.Error or LogLevel.Critical),
+                recent.LongCount(line => line.Level is LogLevel.Warning)));
+        }
+    }
+
+    private LogLine[] Selected(LogLineSelection selection)
+        =>
+        [
+            .. held
+                .Where(line => selection.Source is not { } source || line.Source == source)
+                .Where(line => selection.Levels.Count is 0 || selection.Levels.Contains(line.Level))
+                .Where(line => selection.Text is not { } text
+                    || line.Message.Contains(text, StringComparison.OrdinalIgnoreCase)
+                    || line.Category.Contains(text, StringComparison.OrdinalIgnoreCase))
+                .Where(line => selection.NamingAny is not { } named || (line.Subjects ?? []).Any(named.Contains)),
+        ];
 }
