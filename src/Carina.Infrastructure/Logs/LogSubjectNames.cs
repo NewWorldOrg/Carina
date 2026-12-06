@@ -40,5 +40,8 @@ public static class LogSubjectNames
             : null;
 
     private static string? Text(object? value)
-        => Convert.ToString(value, CultureInfo.InvariantCulture) is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
+        => Convert.ToString(value, CultureInfo.InvariantCulture) is { } text && !string.IsNullOrWhiteSpace(text) ? Ledgered(text) : null;
+
+    private static string Ledgered(string text)
+        => Guid.TryParse(text, out Guid id) ? id.ToString("N", CultureInfo.InvariantCulture) : text;
 }
