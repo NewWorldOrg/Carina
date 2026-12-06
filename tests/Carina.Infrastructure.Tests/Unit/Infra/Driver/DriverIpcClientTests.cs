@@ -206,6 +206,76 @@ public sealed class DriverIpcClientTests
         Assert.Equal(DeviceDetection.Busy, devices[1].Detection);
     }
 
+    [Fact(DisplayName = "FR-002: reads the driver's lines after the one named, as many as asked for")]
+    public async Task ReadsTheDriversLinesAfterTheOneNamed()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("boot-a", capabilities: [DriverCapabilities.Logs]));
+        driver.Logs = (after, limit) => new DriverLogsDto
+        {
+            BootId = "boot-a",
+            Lines =
+            [
+                new DriverLogLineDto
+                {
+                    Seq = after + 1,
+                    At = new DateTimeOffset(2031, 3, 4, 12, 0, 0, TimeSpan.Zero),
+                    Level = DriverLogLevel.Error,
+                    Category = "Made.Up.Tuning",
+                    Message = $"after {after}, up to {limit}",
+                    Exception = "System.IO.IOException: made up",
+                },
+            ],
+        };
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<DriverLogsDto> call = await client.GetLogsAsync(41, 500, CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out DriverLogsDto? logs));
+        Assert.Equal("?after=41&limit=500", driver.LastLogsQuery);
+        Assert.Equal("boot-a", logs.BootId);
+        DriverLogLineDto line = Assert.Single(logs.Lines);
+        Assert.Equal(
+            (42L, DriverLogLevel.Error, "Made.Up.Tuning", "after 41, up to 500", "System.IO.IOException: made up"),
+            (line.Seq, line.Level, line.Category, line.Message, line.Exception));
+    }
+
+    [Fact(DisplayName = "FR-002: the driver's levels are read as it writes them, in lower case")]
+    public async Task TheDriversLevelsAreReadInLowerCase()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("boot-a", capabilities: [DriverCapabilities.Logs]));
+        driver.RawBodyByPath[DriverEndpoints.Logs] =
+            """{"bootId":"boot-a","lines":[{"seq":1,"at":"2031-03-04T12:00:00.123+00:00","level":"warning","category":"Made.Up","message":"one","exception":null},{"seq":2,"at":"2031-03-04T12:00:01+00:00","level":"critical","category":"Made.Up","message":"two","exception":null}]}""";
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<DriverLogsDto> call = await client.GetLogsAsync(0, 500, CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out DriverLogsDto? logs));
+        Assert.Equal([DriverLogLevel.Warning, DriverLogLevel.Critical], logs.Lines.Select(line => line.Level));
+        Assert.Equal(new DateTimeOffset(2031, 3, 4, 12, 0, 0, 123, TimeSpan.Zero), logs.Lines[0].At);
+    }
+
+    [Fact(DisplayName = "FR-006: a driver that does not offer its lines is not asked for them")]
+    public async Task ADriverThatDoesNotOfferItsLinesIsNotAskedForThem()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("boot-old"));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<DriverLogsDto> call = await client.GetLogsAsync(0, 500, CancellationToken.None);
+
+        Assert.Equal(DriverCallOutcome.Refused, call.Outcome);
+        Assert.Equal("capabilityMissing", call.Problem?.Title);
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Logs));
+    }
+
     [Fact]
     public async Task ReadsTheCardTheDriverLastHeardFrom()
     {

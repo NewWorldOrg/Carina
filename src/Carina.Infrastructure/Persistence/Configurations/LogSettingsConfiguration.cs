@@ -33,5 +33,11 @@ public sealed class LogSettingsConfiguration : IEntityTypeConfiguration<LogSetti
             .ValueGeneratedNever();
 
         builder.Property(settings => settings.RetentionDays);
+
+        builder.Property(settings => settings.DriverBootId).HasColumnType("text");
+
+        builder.Property(settings => settings.DriverSeq).HasDefaultValue(0L);
+
+        builder.Ignore(settings => settings.DriverPosition);
     }
 }

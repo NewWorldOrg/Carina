@@ -250,6 +250,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ILogLineRepository, LogLineRepository>();
         services.AddScoped<ILogSettingsRepository, LogSettingsRepository>();
         services.AddScoped<LogRetentionDomainService>();
+        services.AddScoped<DriverLogDomainService>();
         services.AddScoped<IProgrammeWatchRepository, ProgrammeWatchRepository>();
         services.AddScoped<ProgrammeWatchDomainService>();
         services.AddScoped<NotificationRuleDomainService>();
@@ -535,6 +536,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAppEventPublisher>(provider =>
             provider.GetRequiredService<AppEventHub>());
         services.TryAddSingleton<LogLineBuffer>();
+        services.TryAddSingleton<DriverLogReadability>();
         services.AddHostedService<LogLineWriterJob>();
         services.AddHostedService<BuiltInSegmentVersion>();
         services.AddHostedService<LocalAccountBootstrap>();
@@ -553,6 +555,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<NotificationIntakeJob>();
         services.AddHostedService<NotificationDeliveryJob>();
         services.AddHostedService<LogRetentionJob>();
+        services.AddHostedService<DriverLogReadingJob>();
         services.AddHostedService<SignalSampleJob>();
         services.AddHostedService<QualitySignalRollupJob>();
         services.AddHostedService<SupplyWatchJob>();

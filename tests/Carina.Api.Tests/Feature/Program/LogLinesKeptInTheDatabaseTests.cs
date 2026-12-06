@@ -19,6 +19,13 @@ public sealed class LogLinesKeptInTheDatabaseTests(TestingWebApplicationFactory 
         Assert.Single(factory.Services.GetServices<IHostedService>(), job => job is LogRetentionJob);
     }
 
+    [Fact(DisplayName = "FR-002: the running application reads the driver's lines through a job of its own")]
+    public void TheRunningApplicationReadsTheDriversLines()
+    {
+        Assert.Single(factory.Services.GetServices<IHostedService>(), job => job is DriverLogReadingJob);
+        Assert.NotNull(factory.Services.GetService<DriverLogReadability>());
+    }
+
     [Theory(DisplayName = "FR-003: the running application keeps the lines of every endpoint called, every action run and every SQL command to warnings")]
     [InlineData("Microsoft.AspNetCore.Routing.EndpointMiddleware")]
     [InlineData("Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker")]
