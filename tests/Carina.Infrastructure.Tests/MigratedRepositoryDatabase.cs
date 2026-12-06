@@ -33,6 +33,8 @@ public sealed class MigratedRepositoryDatabase : IAsyncLifetime
         await context.Database.EnsureDeletedAsync();
     }
 
+    public string ConnectionString => connectionString;
+
     public ServiceProvider Infrastructure() => Infrastructure(_ => { });
 
     public ServiceProvider Infrastructure(Action<IServiceCollection> replace)

@@ -108,5 +108,19 @@ public sealed class LogRetentionJobTests
             => Interlocked.Increment(ref failures) is 1
                 ? throw new InvalidOperationException("The made-up store fell over.")
                 : held.ForgetWrittenBeforeAsync(before, cancellationToken);
+
+        public Task<IReadOnlyList<LogLine>> ListAsync(
+            LogLineSelection selection,
+            long? before,
+            long? after,
+            int take,
+            CancellationToken cancellationToken)
+            => held.ListAsync(selection, before, after, take, cancellationToken);
+
+        public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.CountAsync(selection, cancellationToken);
+
+        public Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
+            => held.TallySinceAsync(since, cancellationToken);
     }
 }

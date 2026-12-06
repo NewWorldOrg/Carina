@@ -111,9 +111,10 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "deleteCandidateChannel",
                 "deleteIntegrityFinding",
                 "deleteRecording",
-            "deleteReservation",
+                "deleteReservation",
                 "deleteRule",
                 "deleteSession",
+                "exportLogLines",
                 "fetchLiveDataBroadcast",
                 "forgetArchivedService",
                 "getCollectionStatus",
@@ -128,6 +129,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "getLiveDataBroadcastAit",
                 "getLiveDataBroadcastReceiverId",
                 "getLivePlaylist",
+                "getLogSettings",
+                "getLogSummary",
                 "getMe",
                 "getMigrationRecord",
                 "getNotificationSettings",
@@ -172,6 +175,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "listLiveDepartures",
                 "listLiveProfiles",
                 "listLiveSessions",
+                "listLogLines",
                 "listNotificationDeliveries",
                 "listNotificationDestinations",
                 "listNotificationRules",
@@ -191,6 +195,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "logIn",
                 "logOut",
                 "patchDataBroadcastSettings",
+                "patchLogSettings",
                 "patchSegmentSettings",
                 "patchSegmentVersion",
                 "patchTuner",
@@ -267,6 +272,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "quality",
                 "notifications",
                 "migration",
+                "logs",
                 "health",
                 "epg",
                 "programs",
@@ -364,6 +370,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
     [InlineData("/api/quality/tuners", "sort", "QualityGroupSort")]
     [InlineData("/api/live/channels", "sort", "LiveChannelSort")]
     [InlineData("/api/programs", "type", "TuneSystem")]
+    [InlineData("/api/logs", "source", "LogSource")]
+    [InlineData("/api/logs/export", "source", "LogSource")]
     public async Task AnEnumTakenFromTheQueryIsTheSchemaABodySpellsItWith(string path, string name, string schema)
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);

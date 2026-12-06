@@ -61,6 +61,19 @@ public sealed class LogSubjectNamesTests
             LogSubjectNames.In(Values(("Reservation", 1234))));
     }
 
+    [Fact(DisplayName = "FR-001: an id written with hyphens or in capitals is kept as the thirty-two digits the ledger uses")]
+    public void AnIdWrittenWithHyphensIsKeptAsThirtyTwoDigits()
+    {
+        Assert.Equal(
+            [
+                new LogSubject(LogSubjectKind.EncodeJob, Job),
+                new LogSubject(LogSubjectKind.Recording, Recording),
+            ],
+            LogSubjectNames.In(Values(
+                ("Job", "fedcba98-7654-3210-fedc-ba9876543210"),
+                ("Recording", Recording.ToUpperInvariant()))));
+    }
+
     private static IReadOnlyList<KeyValuePair<string, object?>> Values(params (string Name, object? Value)[] values)
         => [.. values.Select(value => new KeyValuePair<string, object?>(value.Name, value.Value))];
 }

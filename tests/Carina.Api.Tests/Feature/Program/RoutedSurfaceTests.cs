@@ -331,6 +331,24 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
             settings.Select(surface => surface.Effect).ToArray());
     }
 
+    [Fact(DisplayName = "FR-004, FR-006, FR-007, FR-008: the lines are read through four surfaces and the days they are kept are changed through one, which discards nothing")]
+    public void TheLogSurfacesAreTheFiveTheLinesAreReadAndKeptThrough()
+    {
+        RoutedSurface[] logs =
+        [
+            .. Inventory()
+                .Where(surface => surface.Pattern.StartsWith("/api/logs", StringComparison.Ordinal))
+                .OrderBy(surface => surface.ToString(), StringComparer.Ordinal),
+        ];
+
+        Assert.Equal(
+            ["GET /api/logs", "GET /api/logs/export", "GET /api/logs/settings", "GET /api/logs/summary", "PATCH /api/logs/settings"],
+            logs.Select(surface => surface.ToString()).ToArray());
+        Assert.Equal(
+            [EndpointEffect.Reading, EndpointEffect.Reading, EndpointEffect.Reading, EndpointEffect.Reading, EndpointEffect.Changing],
+            logs.Select(surface => surface.Effect).ToArray());
+    }
+
     [Fact]
     public void TheReservationSurfacesAreTheNineAReservationIsMadeChangedThrownAwayAndAccountedForThrough()
     {

@@ -124,8 +124,148 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         Assert.Equal(["A made-up line."], (await HeldAsync()).Select(held => held.Message));
     }
 
+    [Fact(DisplayName = "FR-004: lines come newest first, older than a line, or the nearest newer than a line, newest first")]
+    public async Task LinesComeNewestFirst()
+    {
+        await ClearAsync();
+        await AddAsync([.. Enumerable.Range(1, 6).Select(second => Said($"line {second}", at: Noon.AddSeconds(second)))]);
+        long[] ids = [.. (await HeldAsync()).Select(line => line.Id)];
+
+        Assert.Equal(ids[3..].Reverse(), await IdsAsync(LogLineSelection.Everything, null, null, 3));
+        Assert.Equal(ids[..2].Reverse(), await IdsAsync(LogLineSelection.Everything, ids[2], null, 3));
+        Assert.Equal(ids[2..4].Reverse(), await IdsAsync(LogLineSelection.Everything, null, ids[1], 2));
+        Assert.Equal(ids[2..4].Reverse(), await IdsAsync(LogLineSelection.Everything, ids[4], ids[1], 5));
+    }
+
+    [Fact(DisplayName = "FR-004: lines are chosen by their service and by any of the levels named")]
+    public async Task LinesAreChosenByServiceAndLevels()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("api information"),
+            Said("driver warning", LogSource.Driver, LogLevel.Warning),
+            Said("api error", level: LogLevel.Error),
+            Said("driver critical", LogSource.Driver, LogLevel.Critical));
+
+        Assert.Equal(
+            ["driver critical", "driver warning"],
+            await MessagesAsync(new LogLineSelection { Source = LogSource.Driver }));
+        Assert.Equal(
+            ["driver critical", "api error"],
+            await MessagesAsync(new LogLineSelection { Levels = [LogLevel.Error, LogLevel.Critical] }));
+        Assert.Equal(
+            ["driver warning"],
+            await MessagesAsync(new LogLineSelection { Source = LogSource.Driver, Levels = [LogLevel.Information, LogLevel.Warning] }));
+    }
+
+    [Fact(DisplayName = "FR-004: text is found in the message or the category, whatever its case")]
+    public async Task TextIsFoundInTheMessageOrTheCategory()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("The Tuner was lost."),
+            Said("Nothing here.", category: "Made.Up.Tuners"),
+            Said("Nothing at all."));
+
+        Assert.Equal(["Nothing here.", "The Tuner was lost."], await MessagesAsync(new LogLineSelection { Text = "tuner" }));
+    }
+
+    [Fact(DisplayName = "FR-004: percent signs, underscores and backslashes in the text are matched as written")]
+    public async Task WildcardsInTheTextAreMatchedAsWritten()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("100% done"),
+            Said("1000 done"),
+            Said("made_up"),
+            Said("madeXup"),
+            Said(@"a\b"),
+            Said("ab"));
+
+        Assert.Equal(["100% done"], await MessagesAsync(new LogLineSelection { Text = "0%" }));
+        Assert.Equal(["made_up"], await MessagesAsync(new LogLineSelection { Text = "e_u" }));
+        Assert.Equal([@"a\b"], await MessagesAsync(new LogLineSelection { Text = @"a\b" }));
+    }
+
+    [Fact(DisplayName = "FR-004: lines are chosen by any of the subjects they name")]
+    public async Task LinesAreChosenByAnyOfTheSubjectsTheyName()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("names the recording", subjects: [new LogSubject(LogSubjectKind.Recording, Recording)]),
+            Said("names the job beside another", subjects: [new LogSubject(LogSubjectKind.Recording, Job), new LogSubject(LogSubjectKind.EncodeJob, Job)]),
+            Said("names the recording as a job", subjects: [new LogSubject(LogSubjectKind.EncodeJob, Recording)]),
+            Said("names nothing"));
+
+        LogLineSelection naming = new()
+        {
+            NamingAny = [new LogSubject(LogSubjectKind.Recording, Recording), new LogSubject(LogSubjectKind.EncodeJob, Job)],
+        };
+
+        Assert.Equal(["names the job beside another", "names the recording"], await MessagesAsync(naming));
+        Assert.Equal(2, await CountAsync(naming));
+        Assert.Empty(await MessagesAsync(new LogLineSelection { NamingAny = [] }));
+    }
+
+    [Fact(DisplayName = "FR-008: the lines chosen are counted")]
+    public async Task TheLinesChosenAreCounted()
+    {
+        await ClearAsync();
+        await AddAsync(Said("one", level: LogLevel.Warning), Said("two"), Said("three", level: LogLevel.Warning));
+
+        Assert.Equal(
+            (3L, 2L),
+            (await CountAsync(LogLineSelection.Everything), await CountAsync(new LogLineSelection { Levels = [LogLevel.Warning] })));
+    }
+
+    [Fact(DisplayName = "FR-006: errors count the critical lines too, and only lines written since the moment are counted")]
+    public async Task ErrorsCountTheCriticalLinesToo()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("before", level: LogLevel.Error, at: Noon.AddTicks(-1)),
+            Said("error", level: LogLevel.Error, at: Noon),
+            Said("critical", LogSource.Driver, LogLevel.Critical, at: Noon.AddHours(1)),
+            Said("warning", LogSource.Driver, LogLevel.Warning, at: Noon.AddHours(2)),
+            Said("information", at: Noon.AddHours(3)));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        Assert.Equal(new LogLineTally(2, 1), await Lines(reading).TallySinceAsync(Noon, Cancel));
+    }
+
     private static LogLine Line(DateTime at)
         => LogLine.Write(at, LogSource.Api, LogLevel.Information, "Carina.Made.Up.Category", "A made-up line.", null, []);
+
+    private static LogLine Said(
+        string message,
+        LogSource source = LogSource.Api,
+        LogLevel level = LogLevel.Information,
+        string category = "Carina.Made.Up.Category",
+        DateTime? at = null,
+        IReadOnlyList<LogSubject>? subjects = null)
+        => LogLine.Write(at ?? Noon, source, level, category, message, null, subjects ?? []);
+
+    private async Task<long[]> IdsAsync(LogLineSelection selection, long? before, long? after, int take)
+    {
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        return [.. (await Lines(reading).ListAsync(selection, before, after, take, Cancel)).Select(line => line.Id)];
+    }
+
+    private async Task<string[]> MessagesAsync(LogLineSelection selection)
+    {
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        return [.. (await Lines(reading).ListAsync(selection, null, null, 50, Cancel)).Select(line => line.Message)];
+    }
+
+    private async Task<long> CountAsync(LogLineSelection selection)
+    {
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        return await Lines(reading).CountAsync(selection, Cancel);
+    }
 
     private static ILogLineRepository Lines(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<ILogLineRepository>();
