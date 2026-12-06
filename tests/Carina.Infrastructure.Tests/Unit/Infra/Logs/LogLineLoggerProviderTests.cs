@@ -1,4 +1,5 @@
 using Carina.Domain.Logs;
+using Carina.Infrastructure.Auth;
 using Carina.Infrastructure.Logs;
 using Carina.TestSupport;
 
@@ -71,6 +72,17 @@ public sealed class LogLineLoggerProviderTests
         ILogger logger = Provider().CreateLogger(typeof(LogLineWriterJob).FullName!);
 
         logger.LogWarning("A made-up line of the writer.");
+
+        Assert.False(logger.IsEnabled(SaidLevel.Critical));
+        Assert.Equal(0, buffer.Count);
+    }
+
+    [Fact(DisplayName = "NFR: the line that hands over the first password is not kept")]
+    public void TheLineThatHandsOverTheFirstPasswordIsNotKept()
+    {
+        ILogger logger = Provider().CreateLogger(typeof(LocalAccountBootstrap).FullName!);
+
+        logger.LogWarning("A made-up line with a first password.");
 
         Assert.False(logger.IsEnabled(SaidLevel.Critical));
         Assert.Equal(0, buffer.Count);

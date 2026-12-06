@@ -1,4 +1,5 @@
 using Carina.Domain.Logs;
+using Carina.Infrastructure.Auth;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -10,7 +11,11 @@ namespace Carina.Infrastructure.Logs;
 
 public sealed class LogLineLoggerProvider(LogLineBuffer buffer, TimeProvider clock) : ILoggerProvider
 {
-    public static IReadOnlyList<string> CategoriesNotKept { get; } = [typeof(LogLineWriterJob).FullName!];
+    public static IReadOnlyList<string> CategoriesNotKept { get; } =
+    [
+        typeof(LogLineWriterJob).FullName!,
+        typeof(LocalAccountBootstrap).FullName!,
+    ];
 
     public static LineLevel? Kept(SaidLevel level)
         => level switch
