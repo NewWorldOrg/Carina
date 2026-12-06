@@ -1325,6 +1325,97 @@ namespace Carina.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Carina.Domain.Logs.LogLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category");
+
+                    b.Property<string>("Exception")
+                        .HasColumnType("text")
+                        .HasColumnName("exception");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("level");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("message");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<string>("Subjects")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("subjects");
+
+                    b.Property<DateTime>("WrittenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("written_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_log_line");
+
+                    b.HasIndex("Id")
+                        .IsDescending()
+                        .HasDatabaseName("ix_log_line_id_desc");
+
+                    b.HasIndex("Subjects")
+                        .HasDatabaseName("ix_log_line_subjects");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Subjects"), "gin");
+
+                    b.HasIndex("Level", "Id")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_log_line_level_id_desc");
+
+                    b.HasIndex("Source", "Id")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_log_line_source_id_desc");
+
+                    b.ToTable("log_line", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_log_line_level", "level IN ('Information', 'Warning', 'Error', 'Critical')");
+
+                            t.HasCheckConstraint("ck_log_line_source", "source IN ('Api', 'Driver')");
+                        });
+                });
+
+            modelBuilder.Entity("Carina.Domain.Logs.LogSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("id");
+
+                    b.Property<int?>("RetentionDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("retention_days");
+
+                    b.HasKey("Id")
+                        .HasName("pk_log_settings");
+
+                    b.ToTable("log_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_log_settings_retention_days", "retention_days IS NULL OR retention_days IN (7, 30, 90, 180, 365)");
+
+                            t.HasCheckConstraint("ck_log_settings_single_row", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("Carina.Domain.Migration.MigrationChannelProposal", b =>
                 {
                     b.Property<Guid>("RunId")

@@ -80,6 +80,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<NotificationWatchService>();
         services.AddScoped<NotificationDeliveryService>();
         services.AddScoped<NotificationSettingsService>();
+        services.AddScoped<LogSettingsService>();
         services.AddSingleton<NoticeTrials>();
         services.AddSingleton<PlaybackTicketGate>();
 

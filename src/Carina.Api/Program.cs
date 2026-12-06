@@ -29,7 +29,7 @@ CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-builder.Logging.AddConsoleLinesWithTheirTime().KeepRequestLinesOut();
+builder.Logging.AddConsoleLinesWithTheirTime().KeepLinesInTheDatabase().KeepRequestLinesOut();
 
 builder.Services
     .AddControllers(options => options.Filters.Add(new ProducesAttribute("application/json")))

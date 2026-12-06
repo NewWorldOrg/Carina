@@ -76,6 +76,8 @@ public sealed class CarinaDbContextTests
                 "integrity_check",
                 "integrity_finding",
                 "local_account",
+                "log_line",
+                "log_settings",
                 "logo_visit",
                 "migration_channel_proposal",
                 "migration_detail",
@@ -513,6 +515,20 @@ public sealed class CarinaDbContextTests
             context.Model.GetEntityTypes().SelectMany(entityType => entityType.GetForeignKeys()),
             key => key.DeclaringEntityType.GetTableName() == "data_broadcast_settings"
                    || key.PrincipalEntityType.GetTableName() == "data_broadcast_settings");
+    }
+
+    [Fact(DisplayName = "FR-001: the log keeps two tables, its lines and its settings, which hold no key and are held by none")]
+    public void TheLogKeepsTwoTablesWithNoKey()
+    {
+        using CarinaDbContext context = Context();
+
+        Assert.Equal(
+            ["log_line", "log_settings"],
+            PersistenceBoundaryRules.TablesOf(context.Model, PersistenceFamily.Logs));
+        Assert.DoesNotContain(
+            context.Model.GetEntityTypes().SelectMany(entityType => entityType.GetForeignKeys()),
+            key => key.DeclaringEntityType.GetTableName()?.StartsWith("log_", StringComparison.Ordinal) is true
+                   || key.PrincipalEntityType.GetTableName()?.StartsWith("log_", StringComparison.Ordinal) is true);
     }
 
     [Theory(DisplayName = "the learning data reaches the recording it was taken from by value, not by key")]

@@ -18,6 +18,7 @@ public enum PersistenceFamily
     Segments,
     DataBroadcast,
     Notifications,
+    Logs,
 }
 
 public static class PersistenceBoundaryRules
@@ -39,6 +40,7 @@ public static class PersistenceBoundaryRules
             ["Segments"] = PersistenceFamily.Segments,
             ["DataBroadcast"] = PersistenceFamily.DataBroadcast,
             ["Notifications"] = PersistenceFamily.Notifications,
+            ["Logs"] = PersistenceFamily.Logs,
             ["Auth"] = PersistenceFamily.Unrelated,
         };
 
@@ -110,6 +112,11 @@ public static class PersistenceBoundaryRules
         if (declaring is PersistenceFamily.Notifications || principal is PersistenceFamily.Notifications)
         {
             return declaring != principal;
+        }
+
+        if (declaring is PersistenceFamily.Logs || principal is PersistenceFamily.Logs)
+        {
+            return true;
         }
 
         return principal is PersistenceFamily.ProgrammeCache && declaring is not PersistenceFamily.ProgrammeCache;
