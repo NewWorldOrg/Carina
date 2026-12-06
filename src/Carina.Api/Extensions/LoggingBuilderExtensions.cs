@@ -1,3 +1,7 @@
+using Carina.Infrastructure.Logs;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
 
 namespace Carina.Api.Extensions;
@@ -17,10 +21,18 @@ public static class LoggingBuilderExtensions
         "System.Net.Http",
     ];
 
+    public static readonly IReadOnlyList<string> CategoriesWithNothingToRead =
+    [
+        "Microsoft.AspNetCore.Routing.EndpointMiddleware",
+        "Microsoft.AspNetCore.Mvc.Infrastructure",
+        "Microsoft.EntityFrameworkCore.Database.Command",
+    ];
+
     private static readonly IReadOnlyList<string> CategoriesKeptToWarnings =
     [
         .. CategoriesThatNameTheRequestPath,
         .. CategoriesThatNameTheAddressCalled,
+        .. CategoriesWithNothingToRead,
     ];
 
     public static ILoggingBuilder AddConsoleLinesWithTheirTime(this ILoggingBuilder logging)
@@ -32,6 +44,16 @@ public static class LoggingBuilderExtensions
             line.TimestampFormat = LineTimeFormat;
             line.UseUtcTimestamp = true;
         });
+    }
+
+    public static ILoggingBuilder KeepLinesInTheDatabase(this ILoggingBuilder logging)
+    {
+        ArgumentNullException.ThrowIfNull(logging);
+
+        logging.Services.TryAddSingleton<LogLineBuffer>();
+        logging.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, LogLineLoggerProvider>());
+
+        return logging;
     }
 
     public static ILoggingBuilder KeepRequestLinesOut(this ILoggingBuilder logging)

@@ -1,0 +1,8 @@
+namespace Carina.Domain.Logs;
+
+public interface ILogSettingsRepository
+{
+    Task<LogSettings?> ReadAsync(CancellationToken cancellationToken);
+
+    Task SaveAsync(LogSettings settings, CancellationToken cancellationToken);
+}

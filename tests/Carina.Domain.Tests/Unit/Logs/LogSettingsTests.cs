@@ -1,0 +1,75 @@
+using Carina.Domain.Logs;
+
+namespace Carina.Domain.Tests.Unit.Logs;
+
+[Trait("Category", "Unit")]
+public sealed class LogSettingsTests
+{
+    private static readonly DateTime Noon = new(2031, 3, 4, 12, 0, 0, DateTimeKind.Utc);
+
+    [Theory(DisplayName = "FR-007: the lines are kept for 7, 30, 90, 180 or 365 days, or without an end")]
+    [InlineData(null, true)]
+    [InlineData(7, true)]
+    [InlineData(30, true)]
+    [InlineData(90, true)]
+    [InlineData(180, true)]
+    [InlineData(365, true)]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(14, false)]
+    [InlineData(366, false)]
+    [InlineData(-7, false)]
+    public void TheLinesAreKeptForOneOfTheOfferedSpans(int? days, bool offered)
+    {
+        Assert.Equal(offered, LogSettings.Offers(days));
+    }
+
+    [Fact(DisplayName = "FR-007: a span that is not offered is not kept as the settings")]
+    public void ASpanThatIsNotOfferedIsNotKept()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Set(14));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(LogSettings.TheOnlyRow, 0));
+    }
+
+    [Fact(DisplayName = "FR-007: the settings are one row")]
+    public void TheSettingsAreOneRow()
+    {
+        Assert.Equal(LogSettings.TheOnlyRow, LogSettings.Set(30).Id);
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(2, 30));
+    }
+
+    [Fact(DisplayName = "FR-007: with no row held the lines are kept without an end")]
+    public void WithNoRowHeldTheLinesAreKeptWithoutAnEnd()
+    {
+        Assert.Null(LogSettings.RetentionDaysOver(null));
+        Assert.Equal(90, LogSettings.RetentionDaysOver(LogSettings.Set(90)));
+    }
+
+    [Fact(DisplayName = "FR-007: a line older than the days kept is forgotten, and kept without an end nothing is")]
+    public void ALineOlderThanTheDaysKeptIsForgotten()
+    {
+        Assert.Equal(Noon.AddDays(-30), LogSettings.Set(30).ForgetsBefore(Noon));
+        Assert.Null(LogSettings.Set(null).ForgetsBefore(Noon));
+    }
+
+    [Theory(DisplayName = "FR-007: the span is shortened when it ends where it did not or ends sooner than it did")]
+    [InlineData(null, 7, true)]
+    [InlineData(null, 365, true)]
+    [InlineData(30, 7, true)]
+    [InlineData(365, 180, true)]
+    [InlineData(30, 30, false)]
+    [InlineData(7, 30, false)]
+    [InlineData(30, null, false)]
+    [InlineData(null, null, false)]
+    public void TheSpanIsShortenedWhenItEndsSooner(int? before, int? after, bool shortened)
+    {
+        Assert.Equal(shortened, LogSettings.Set(after).KeepsLessThan(LogSettings.Set(before)));
+    }
+
+    [Fact(DisplayName = "FR-007: a span set where no row was held is shortened only when it has an end")]
+    public void ASpanSetWhereNoRowWasHeldIsShortenedOnlyWhenItHasAnEnd()
+    {
+        Assert.True(LogSettings.Set(365).KeepsLessThan(null));
+        Assert.False(LogSettings.Set(null).KeepsLessThan(null));
+    }
+}

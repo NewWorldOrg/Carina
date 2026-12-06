@@ -8,6 +8,7 @@ using Carina.Domain.DriverStatus;
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
 using Carina.Domain.Integrity;
+using Carina.Domain.Logs;
 using Carina.Domain.Machines;
 using Carina.Domain.Migration;
 using Carina.Domain.Notifications;
@@ -32,6 +33,7 @@ using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Events;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Logos;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Migration;
 using Carina.Infrastructure.Notifications;
@@ -245,6 +247,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INotificationRuleRepository, NotificationRuleRepository>();
         services.AddScoped<INotificationDeliveryRepository, NotificationDeliveryRepository>();
         services.AddScoped<INotificationSettingsRepository, NotificationSettingsRepository>();
+        services.AddScoped<ILogLineRepository, LogLineRepository>();
+        services.AddScoped<ILogSettingsRepository, LogSettingsRepository>();
+        services.AddScoped<LogRetentionDomainService>();
         services.AddScoped<IProgrammeWatchRepository, ProgrammeWatchRepository>();
         services.AddScoped<ProgrammeWatchDomainService>();
         services.AddScoped<NotificationRuleDomainService>();
@@ -529,6 +534,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(new AppEventHub());
         services.TryAddSingleton<IAppEventPublisher>(provider =>
             provider.GetRequiredService<AppEventHub>());
+        services.TryAddSingleton<LogLineBuffer>();
+        services.AddHostedService<LogLineWriterJob>();
         services.AddHostedService<BuiltInSegmentVersion>();
         services.AddHostedService<LocalAccountBootstrap>();
         services.AddHostedService<ClientSecretSealing>();
@@ -545,6 +552,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<EncodeIntakeJob>();
         services.AddHostedService<NotificationIntakeJob>();
         services.AddHostedService<NotificationDeliveryJob>();
+        services.AddHostedService<LogRetentionJob>();
         services.AddHostedService<SignalSampleJob>();
         services.AddHostedService<QualitySignalRollupJob>();
         services.AddHostedService<SupplyWatchJob>();
