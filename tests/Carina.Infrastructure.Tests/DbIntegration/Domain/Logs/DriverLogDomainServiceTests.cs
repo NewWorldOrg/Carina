@@ -56,14 +56,16 @@ public sealed class DriverLogDomainServiceTests(MigratedRepositoryDatabase datab
     public async Task TheWarningThatCountsTheLinesLetGoIsKeptBeforeTheLineAfterThem()
     {
         await ClearAsync();
-        driver.LogsAnswer = (_, _) => Answer(8, 9);
+        driver.LogsAnswer = (after, _) => after is 0 ? Answer(1) : Answer(8, 9);
 
         await using ServiceProvider container = Container();
+        await ReadAsync(container);
         await ReadAsync(container);
 
         Assert.Equal(
             [
-                (LogSource.Api, LogLevel.Warning, $"7 {DriverLogDomainService.MissedLines}", Noon.AddSeconds(8).UtcDateTime),
+                (LogSource.Driver, LogLevel.Warning, "line 1", Noon.AddSeconds(1).UtcDateTime),
+                (LogSource.Api, LogLevel.Warning, $"6 {DriverLogDomainService.MissedLines}", Noon.AddSeconds(8).UtcDateTime),
                 (LogSource.Driver, LogLevel.Warning, "line 8", Noon.AddSeconds(8).UtcDateTime),
                 (LogSource.Driver, LogLevel.Warning, "line 9", Noon.AddSeconds(9).UtcDateTime),
             ],

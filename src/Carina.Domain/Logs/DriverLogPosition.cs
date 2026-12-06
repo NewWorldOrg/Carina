@@ -12,7 +12,7 @@ public sealed record DriverLogPosition(string? BootId, long Seq)
     {
         ArgumentNullException.ThrowIfNull(answer);
 
-        return answer.Lines is [DriverLogLineDto first, ..]
+        return BootId is not null && answer.Lines is [DriverLogLineDto first, ..]
             ? Math.Max(0, first.Seq - ReadUpTo(answer.BootId) - 1)
             : 0;
     }
