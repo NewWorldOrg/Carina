@@ -262,7 +262,7 @@ public sealed class PutOidcConfigActionTests
     }
 
     [Fact]
-    public async Task ASaveThatWasRefusedIsNotWrittenDownAsSaved()
+    public async Task ASaveRefusedBecauseTheProviderDidNotAnswerIsAWarningThatCarriesTheCauseAndIsNotWrittenDownAsSaved()
     {
         RecordedStartup log = new();
         await using OidcProbe probe = OidcProbe.OverHttp(services => services.AddSingleton<ILoggerProvider>(log));
@@ -276,8 +276,67 @@ public sealed class PutOidcConfigActionTests
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+
+        SaidLine said = Assert.Single(log.By<OidcConfigService>());
+
+        Assert.Equal(
+            (LogLevel.Warning, $"The identity provider settings were not saved: the discovery document at {MockIdentityProvider.DiscoveryUrl} could not be read: discovery document could not be reached."),
+            (said.Level, said.Text));
+        Assert.Equal(
+            (MockIdentityProvider.DiscoveryUrl, "discovery document could not be reached"),
+            (said.Only("DiscoveryUrl"), said.Only("Cause")));
+        Assert.Contains("HttpRequestException: The identity provider is out of reach.", said.Thrown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASaveRefusedBeforeTheProviderIsAskedSaysNothing()
+    {
+        RecordedStartup log = new();
+        await using OidcProbe probe = OidcProbe.OverHttp(services => services.AddSingleton<ILoggerProvider>(log));
+
+        using HttpResponseMessage saved = await probe.SaveConfigAsync(new
+        {
+            discoveryUrl = MockIdentityProvider.DiscoveryUrl,
+            clientId = "carina",
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
         Assert.Empty(log.By<OidcConfigService>());
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADiscoveryUrlThatCarriesANameAPasswordAndAQueryIsWrittenDownWithoutThem(bool reachable)
+    {
+        const string carried = "https://a-made-up-name:a-made-up-password@login.example.test/.well-known/openid-configuration?key=a-made-up-key#a-made-up-fragment";
+        RecordedStartup log = new();
+        await using OidcProbe probe = OidcProbe.OverHttp(services => services.AddSingleton<ILoggerProvider>(log));
+        probe.Idp.Reachable = reachable;
+
+        using HttpResponseMessage saved = await probe.SaveConfigAsync(new
+        {
+            discoveryUrl = carried,
+            clientId = "carina",
+            clientSecret = OidcProbe.Secret,
+        });
+
+        Assert.Equal(reachable ? HttpStatusCode.OK : HttpStatusCode.BadRequest, saved.StatusCode);
+
+        SaidLine said = Assert.Single(log.By<OidcConfigService>());
+
+        Assert.Equal(reachable ? LogLevel.Information : LogLevel.Warning, said.Level);
+        Assert.Equal(MockIdentityProvider.DiscoveryUrl, said.Only("DiscoveryUrl"));
+        Assert.DoesNotContain(log.Everything, line => Carries(line, "a-made-up-name"));
+        Assert.DoesNotContain(log.Everything, line => Carries(line, "a-made-up-password"));
+        Assert.DoesNotContain(log.Everything, line => Carries(line, "a-made-up-key"));
+        Assert.DoesNotContain(log.Everything, line => Carries(line, "a-made-up-fragment"));
+    }
+
+    private static bool Carries(SaidLine line, string what)
+        => line.Text.Contains(what, StringComparison.Ordinal)
+           || line.Thrown.Contains(what, StringComparison.Ordinal)
+           || line.Values.Any(held => held.Value?.ToString()?.Contains(what, StringComparison.Ordinal) is true);
 
     private static async Task<string?> RefusalAsync(HttpResponseMessage refused)
     {
