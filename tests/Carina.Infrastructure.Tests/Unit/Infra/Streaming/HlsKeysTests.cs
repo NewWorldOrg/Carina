@@ -2,10 +2,14 @@ using System.IO.Pipelines;
 using System.Threading.Channels;
 
 using Carina.Domain.Auth;
+using Carina.Domain.Channels;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Streaming;
 
@@ -22,14 +26,18 @@ public sealed class HlsKeysTests
 
     private static readonly RecordingId AnotherRecorded = RecordingId.New();
 
+    private static readonly LiveSessionKey Watched = new(new NetworkId(32736), new ServiceId(1024), LiveProfile.Hd30);
+
     private readonly HandTurnedClock clock = new();
+
+    private readonly WrittenLines written = new();
 
     [Fact(DisplayName = "BR-PV-005: a key is an unguessable value that opens what it was issued for")]
     public async Task AKeyIsAnUnguessableValueThatOpensWhatItWasIssuedFor()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
 
-        IssuedHlsKey issued = keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey issued = keys.Issue(new HeldSeat(), Watcher, Watched)!;
 
         Assert.True(Unguessable.IsOne(issued.Key));
         Assert.Same(issued.Rendition, keys.Find(issued.Key));
@@ -39,10 +47,10 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task EveryKeyIssuedIsADifferentOne()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
 
-        IssuedHlsKey first = keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30)!;
-        IssuedHlsKey second = keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey first = keys.Issue(new HeldSeat(), Watcher, Watched)!;
+        IssuedHlsKey second = keys.Issue(new HeldSeat(), Watcher, Watched)!;
 
         Assert.NotEqual(first.Key, second.Key);
         Assert.NotSame(keys.Find(first.Key), keys.Find(second.Key));
@@ -55,9 +63,9 @@ public sealed class HlsKeysTests
     [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     public async Task AKeyNeverIssuedOpensNothing(string? offered)
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
 
-        keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30);
+        keys.Issue(new HeldSeat(), Watcher, Watched);
 
         Assert.Null(keys.Find(offered));
     }
@@ -73,9 +81,9 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PV-005: a key nothing has been asked with for thirty seconds is let go of, and the seat it held with it")]
     public async Task AKeyNothingHasBeenAskedWithForThirtySecondsIsLetGoOf()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
-        IssuedHlsKey issued = keys.Issue(seat, Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey issued = keys.Issue(seat, Watcher, Watched)!;
 
         clock.Turn(TimeSpan.FromSeconds(29));
 
@@ -91,9 +99,9 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PV-005: a key goes on being held for as long as something keeps asking with it")]
     public async Task AKeyGoesOnBeingHeldForAsLongAsSomethingKeepsAskingWithIt()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
-        IssuedHlsKey issued = keys.Issue(seat, Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey issued = keys.Issue(seat, Watcher, Watched)!;
 
         for (int asked = 0; asked < 10; asked++)
         {
@@ -109,10 +117,10 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task AKeyLetGoOfWithoutBeingAskedForIsLetGoOfAtItsTimeAllTheSame()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
 
-        keys.Issue(seat, Watcher, LiveProfile.Hd30);
+        keys.Issue(seat, Watcher, Watched);
         clock.Turn(TimeSpan.FromSeconds(30));
 
         await Eventually.Happens(() => seat.LetGo, "the seat the key held was let go of");
@@ -122,9 +130,9 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PD-022: the first segment is waited for, and its coming is said")]
     public async Task TheFirstSegmentIsWaitedFor()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
-        IHlsRendition rendition = keys.Issue(seat, Watcher, LiveProfile.Hd30)!.Rendition;
+        IHlsRendition rendition = keys.Issue(seat, Watcher, Watched)!.Rendition;
         Task<bool> waiting = rendition.ReadyAsync(CancellationToken.None);
 
         seat.Send(new LiveFrame(LiveChannel.PictureHeader, LivePts.Start, Fmp4Media.Initialisation()));
@@ -143,9 +151,9 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task ASessionThatEndsBeforeTheFirstSegmentSaysThereIsNone()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
-        IHlsRendition rendition = keys.Issue(seat, Watcher, LiveProfile.Hd30)!.Rendition;
+        IHlsRendition rendition = keys.Issue(seat, Watcher, Watched)!.Rendition;
 
         seat.NoMore();
 
@@ -157,9 +165,9 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task ASessionThatBreaksIsReadAsHavingEnded()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
-        IHlsRendition rendition = keys.Issue(seat, Watcher, LiveProfile.Hd30)!.Rendition;
+        IHlsRendition rendition = keys.Issue(seat, Watcher, Watched)!.Rendition;
 
         seat.Breaks();
 
@@ -170,8 +178,8 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task TheFirstSegmentIsWaitedForNoLongerThanTheWaitAllows()
     {
-        await using HlsKeys keys = new(new HlsSettings { LongestWait = TimeSpan.FromSeconds(10) }, clock);
-        IHlsRendition rendition = keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30)!.Rendition;
+        await using HlsKeys keys = new(new HlsSettings { LongestWait = TimeSpan.FromSeconds(10) }, clock, written.For<HlsKeys>());
+        IHlsRendition rendition = keys.Issue(new HeldSeat(), Watcher, Watched)!.Rendition;
         Task<bool> waiting = rendition.ReadyAsync(CancellationToken.None);
 
         clock.Turn(TimeSpan.FromSeconds(10));
@@ -182,11 +190,11 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PV-005: revoking what a watcher was let in with lets go of their keys and nobody else's")]
     public async Task RevokingWhatAWatcherWasLetInWithLetsGoOfTheirKeysAndNobodyElses()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat mine = new();
         HeldSeat theirs = new();
-        IssuedHlsKey revoked = keys.Issue(mine, Watcher, LiveProfile.Hd30)!;
-        IssuedHlsKey kept = keys.Issue(theirs, Another, LiveProfile.Hd30)!;
+        IssuedHlsKey revoked = keys.Issue(mine, Watcher, Watched)!;
+        IssuedHlsKey kept = keys.Issue(theirs, Another, Watched)!;
 
         Assert.Equal(1, keys.RevokeEverythingOf(Watcher));
 
@@ -199,9 +207,9 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task AKeyLetGoOfOpensNothingAndItsSeatIsLetGoOfAtOnce()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldSeat seat = new();
-        IssuedHlsKey issued = keys.Issue(seat, Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey issued = keys.Issue(seat, Watcher, Watched)!;
 
         keys.LetGo(issued.Key);
         keys.LetGo(issued.Key);
@@ -214,13 +222,13 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task NoMoreKeysAreIssuedThanMayBeHeldAtOnceAndTheSeatIsLeftToTheCaller()
     {
-        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 2 }, clock);
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 2 }, clock, written.For<HlsKeys>());
         HeldSeat refused = new();
 
-        keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30);
-        keys.Issue(new HeldSeat(), Another, LiveProfile.Hd30);
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+        keys.Issue(new HeldSeat(), Another, Watched);
 
-        Assert.Null(keys.Issue(refused, Watcher, LiveProfile.Hd30));
+        Assert.Null(keys.Issue(refused, Watcher, Watched));
         Assert.False(refused.LetGo);
         Assert.Equal(2, keys.Count);
     }
@@ -228,18 +236,18 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task AWatcherHoldingAsManyKeysAsTheyMayGivesUpTheOneAskedWithLongestAgo()
     {
-        await using HlsKeys keys = new(new HlsSettings { MostHeldPerWatcher = 2 }, clock);
+        await using HlsKeys keys = new(new HlsSettings { MostHeldPerWatcher = 2 }, clock, written.For<HlsKeys>());
         HeldSeat oldest = new();
-        IssuedHlsKey first = keys.Issue(oldest, Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey first = keys.Issue(oldest, Watcher, Watched)!;
 
         clock.Turn(TimeSpan.FromSeconds(1));
 
-        IssuedHlsKey second = keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey second = keys.Issue(new HeldSeat(), Watcher, Watched)!;
 
         clock.Turn(TimeSpan.FromSeconds(1));
         keys.Find(first.Key);
 
-        IssuedHlsKey third = keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey third = keys.Issue(new HeldSeat(), Watcher, Watched)!;
 
         Assert.NotNull(keys.Find(first.Key));
         Assert.Null(keys.Find(second.Key));
@@ -252,22 +260,22 @@ public sealed class HlsKeysTests
     {
         HeldSeat first = new();
         HeldSeat second = new();
-        HlsKeys keys = new(new HlsSettings(), clock);
+        HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
 
-        keys.Issue(first, Watcher, LiveProfile.Hd30);
-        keys.Issue(second, Another, LiveProfile.Hd30);
+        keys.Issue(first, Watcher, Watched);
+        keys.Issue(second, Another, Watched);
 
         await keys.DisposeAsync();
 
         Assert.True(first.LetGo);
         Assert.True(second.LetGo);
-        Assert.Null(keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30));
+        Assert.Null(keys.Issue(new HeldSeat(), Watcher, Watched));
     }
 
     [Fact(DisplayName = "BR-PD-022: a recording's key opens an event playlist cut from what its transcoder writes, in the profile it transcodes in")]
     public async Task ARecordingsKeyOpensAnEventPlaylistCutFromWhatItsTranscoderWrites()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.FullHd30);
         IssuedHlsKey issued = keys.Issue(transcode, Watcher, Recorded)!;
         Task<bool> waiting = issued.Rendition.ReadyAsync(CancellationToken.None);
@@ -289,7 +297,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PD-022: a recording is transcoded no further ahead of the furthest segment a player has asked for than the segments allowed")]
     public async Task ARecordingIsTranscodedNoFurtherAheadThanTheSegmentsAllowed()
     {
-        await using HlsKeys keys = new(new HlsSettings { SegmentsAhead = 2 }, clock);
+        await using HlsKeys keys = new(new HlsSettings { SegmentsAhead = 2 }, clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30);
         IHlsRendition rendition = keys.Issue(transcode, Watcher, Recorded)!.Rendition;
 
@@ -315,7 +323,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PD-022: asking for a recording's segment lets go of those further behind it than the segments held, which its playlist goes on listing")]
     public async Task AskingForARecordingsSegmentLetsGoOfThoseFurtherBehind()
     {
-        await using HlsKeys keys = new(new HlsSettings { SegmentsHeld = 2, SegmentsAhead = 20 }, clock);
+        await using HlsKeys keys = new(new HlsSettings { SegmentsHeld = 2, SegmentsAhead = 20 }, clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30);
         IHlsRendition rendition = keys.Issue(transcode, Watcher, Recorded)!.Rendition;
 
@@ -333,7 +341,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PD-022: a recording transcoded to its end ends its playlist with its last seconds in it and lets go of the transcoder, while its key goes on opening it")]
     public async Task ARecordingTranscodedToItsEndEndsItsPlaylistAndLetsGoOfTheTranscoder()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30);
         IssuedHlsKey issued = keys.Issue(transcode, Watcher, Recorded)!;
         byte[] tail = Fmp4Media.Fragment(120 * OneFrame, [.. Enumerable.Repeat(OneFrame, 25)], true);
@@ -353,7 +361,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PD-022: a recording whose transcoder stops part way does not end its playlist, says it broke and lets go of the transcoder")]
     public async Task ARecordingWhoseTranscoderStopsPartWayDoesNotEndItsPlaylist()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30, TranscoderExit.Refused(1, "the transcoder fell over."));
         IssuedHlsKey issued = keys.Issue(transcode, Watcher, Recorded)!;
 
@@ -371,7 +379,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PD-022: letting go of a watcher's keys to one recording lets go of their transcoders before it returns, and of no live channel's key, other recording's key or other watcher's key")]
     public async Task LettingGoOfAWatchersKeysToOneRecordingLetsGoOfThoseAlone()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldTranscode first = new(LiveProfile.Hd30);
         HeldTranscode second = new(LiveProfile.Hd30);
         HeldTranscode otherRecording = new(LiveProfile.Hd30);
@@ -381,7 +389,7 @@ public sealed class HlsKeysTests
         IssuedHlsKey secondKey = keys.Issue(second, Watcher, Recorded)!;
         IssuedHlsKey otherRecordingKey = keys.Issue(otherRecording, Watcher, AnotherRecorded)!;
         IssuedHlsKey otherWatcherKey = keys.Issue(otherWatcher, Another, Recorded)!;
-        IssuedHlsKey liveKey = keys.Issue(live, Watcher, LiveProfile.Hd30)!;
+        IssuedHlsKey liveKey = keys.Issue(live, Watcher, Watched)!;
 
         Assert.Equal(2, await keys.LetGoOfAsync(Watcher, Recorded));
 
@@ -400,7 +408,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PV-005: a recording's key nothing has been asked with for thirty seconds lets go of the transcoder, even one waiting for the player to catch up")]
     public async Task ARecordingsKeyNothingHasBeenAskedWithLetsGoOfTheTranscoder()
     {
-        await using HlsKeys keys = new(new HlsSettings { SegmentsAhead = 1 }, clock);
+        await using HlsKeys keys = new(new HlsSettings { SegmentsAhead = 1 }, clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30);
         IssuedHlsKey issued = keys.Issue(transcode, Watcher, Recorded)!;
 
@@ -417,7 +425,7 @@ public sealed class HlsKeysTests
     [Fact]
     public async Task ATranscoderThatWritesSomethingOtherThanAnMp4BreaksThePlaylistWithNothingInIt()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30);
         IHlsRendition rendition = keys.Issue(transcode, Watcher, Recorded)!.Rendition;
 
@@ -434,10 +442,10 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PV-005: the keys of recordings and of live channels are counted together, and a refused transcoder is left to the caller")]
     public async Task TheKeysOfRecordingsAndOfLiveChannelsAreCountedTogether()
     {
-        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 2 }, clock);
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 2 }, clock, written.For<HlsKeys>());
         HeldTranscode refused = new(LiveProfile.Hd30);
 
-        keys.Issue(new HeldSeat(), Watcher, LiveProfile.Hd30);
+        keys.Issue(new HeldSeat(), Watcher, Watched);
         keys.Issue(new HeldTranscode(LiveProfile.Hd30), Another, Recorded);
 
         Assert.Null(keys.Issue(refused, Watcher, Recorded));
@@ -448,7 +456,7 @@ public sealed class HlsKeysTests
     [Fact(DisplayName = "BR-PV-005: revoking what a watcher was let in with lets go of the transcoders of their recordings too")]
     public async Task RevokingWhatAWatcherWasLetInWithLetsGoOfTheirRecordingsToo()
     {
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
         HeldTranscode transcode = new(LiveProfile.Hd30);
         IssuedHlsKey issued = keys.Issue(transcode, Watcher, Recorded)!;
 
@@ -456,6 +464,228 @@ public sealed class HlsKeysTests
 
         Assert.Null(keys.Find(issued.Key));
         await Eventually.Happens(() => transcode.LetGo, "the revoked key's transcoder was let go of");
+    }
+
+    [Fact]
+    public async Task ALivePlaylistNothingAsksForAnyMoreSaysItWasCalledOffAndForHowLong()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        HeldSeat seat = new();
+
+        keys.Issue(seat, Watcher, Watched);
+        clock.Turn(TimeSpan.FromSeconds(30));
+
+        await Eventually.Happens(() => written.Starting("A live playlist on").Count > 0, "the playlist says how it ended");
+
+        WrittenLine told = Assert.Single(written.Starting("A live playlist on"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(Watched.ToString(), told.Value("Key"));
+        Assert.Equal("CalledOff", told.Only("Ending"));
+        Assert.IsType<double>(told.Value("Seconds"));
+    }
+
+    [Fact]
+    public async Task ALivePlaylistWhoseSessionEndedSaysSoAtInformation()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        HeldSeat seat = new();
+
+        keys.Issue(seat, Watcher, Watched);
+        seat.NoMore();
+
+        await Eventually.Happens(() => written.Starting("A live playlist on").Count > 0, "the playlist says how it ended");
+
+        WrittenLine told = Assert.Single(written.Starting("A live playlist on"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal("SourceEnded", told.Only("Ending"));
+    }
+
+    [Fact]
+    public async Task ALivePlaylistWhoseSourceBrokeSaysSoAtWarning()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        HeldSeat seat = new();
+
+        keys.Issue(seat, Watcher, Watched);
+        seat.Breaks();
+
+        await Eventually.Happens(() => written.Starting("A live playlist on").Count > 0, "the playlist says how it ended");
+
+        WrittenLine told = Assert.Single(written.Starting("A live playlist on"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal("Broke", told.Only("Ending"));
+    }
+
+    [Fact]
+    public async Task ALivePlaylistThatFailsInAWayNobodyNamedLeavesOneErrorCarryingWhatWasThrownAndLetsGoOfItsSeat()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        HeldSeat seat = new();
+        InvalidOperationException failure = new("the segments could not be cut in a way nobody named.");
+
+        keys.Issue(seat, Watcher, Watched);
+        seat.Fails(failure);
+
+        await Eventually.Happens(() => written.At(LogLevel.Error).Count > 0, "the failure is told");
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Error));
+
+        Assert.Equal($"A live playlist on {Watched} failed", told.Text);
+        Assert.Same(failure, told.Thrown);
+        Assert.True(seat.LetGo);
+        Assert.Empty(written.Saying("ended as"));
+    }
+
+    [Fact]
+    public async Task ALivePlaylistWithNoSegmentInTimeLeavesOneWarningSayingHowLongWasWaited()
+    {
+        await using HlsKeys keys = new(new HlsSettings { LongestWait = TimeSpan.FromSeconds(10) }, clock, written.For<HlsKeys>());
+        IHlsRendition rendition = keys.Issue(new HeldSeat(), Watcher, Watched)!.Rendition;
+        Task<bool> waiting = rendition.ReadyAsync(CancellationToken.None);
+
+        clock.Turn(TimeSpan.FromSeconds(10));
+
+        Assert.False(await waiting);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.Equal($"A live playlist on {Watched} had no segment within 10 second(s) of being asked for", told.Text);
+    }
+
+    [Fact]
+    public async Task APlayerThatGoesAwayWhileTheFirstSegmentIsWaitedForLeavesNoWarning()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        IHlsRendition rendition = keys.Issue(new HeldSeat(), Watcher, Watched)!.Rendition;
+        using CancellationTokenSource gone = new();
+        Task<bool> waiting = rendition.ReadyAsync(gone.Token);
+
+        await gone.CancelAsync();
+
+        Assert.False(await waiting);
+        Assert.Empty(written.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
+    }
+
+    [Fact]
+    public async Task KeysRefusedWhileAsManyAsMayBeHeldAreHeldLeaveOneWarningHoweverManyAreRefused()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+
+        Assert.Null(keys.Issue(new HeldSeat(), Another, Watched));
+        Assert.Null(keys.Issue(new HeldSeat(), Another, Watched));
+        Assert.Null(keys.Issue(new HeldSeat(), Another, Watched));
+
+        WrittenLine told = Assert.Single(written.Saying("a new one was refused"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(1, told.Value("Limit"));
+    }
+
+    [Fact]
+    public async Task TheNextKeyIssuedAfterSomeWereRefusedLeavesOneLineSayingHowManyThatWas()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+        IssuedHlsKey first = keys.Issue(new HeldSeat(), Watcher, Watched)!;
+
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.LetGo(first.Key);
+
+        IssuedHlsKey second = keys.Issue(new HeldSeat(), Another, Watched)!;
+
+        keys.LetGo(second.Key);
+
+        Assert.NotNull(keys.Issue(new HeldSeat(), Another, Watched));
+
+        WrittenLine told = Assert.Single(written.Saying("is issued again"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(2, told.Value("Refused"));
+    }
+
+    [Fact]
+    public async Task KeysRefusedAgainAfterOneWasIssuedAreWrittenAgain()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+        IssuedHlsKey first = keys.Issue(new HeldSeat(), Watcher, Watched)!;
+
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.LetGo(first.Key);
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+
+        Assert.Equal(2, written.Saying("a new one was refused").Count);
+    }
+
+    [Fact]
+    public async Task AKeyIssuedWhenNoneWasRefusedSaysNothingOfRefusals()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 2 }, clock, written.For<HlsKeys>());
+
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+        keys.Issue(new HeldSeat(), Another, Watched);
+
+        Assert.Empty(written.Saying("is issued again"));
+        Assert.Empty(written.Saying("a new one was refused"));
+    }
+
+    [Fact]
+    public async Task ManyKeysRefusedAtTheSameMomentLeaveOneWarning()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+
+        Parallel.For(0, 64, _ => keys.Issue(new HeldSeat(), Another, Watched));
+
+        Assert.Single(written.Saying("a new one was refused"));
+    }
+
+    [Fact]
+    public async Task ARecordingWhoseTranscoderStopsPartWayLeavesOneWarningWithItsExitCodeAndWhatItKept()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        HeldTranscode transcode = new(LiveProfile.Hd30, TranscoderExit.Refused(1, "the first line it kept\nthe last line it kept"));
+        IssuedHlsKey issued = keys.Issue(transcode, Watcher, Recorded)!;
+
+        await transcode.WriteAsync(Fmp4Media.Initialisation(), RecordedGop(0));
+        transcode.Ends();
+
+        await Eventually.Happens(() => written.At(LogLevel.Warning).Count > 0, "the playlist says its transcoder stopped");
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("Transcoding recording", told.Text, StringComparison.Ordinal);
+        Assert.Equal(Recorded.Wire, told.Value("Recording"));
+        Assert.Equal(1, told.Value("ExitCode"));
+        Assert.Equal("the first line it kept | the last line it kept", told.Value("KeptErrorLines"));
+        Assert.True(issued.Rendition.Broke);
+    }
+
+    [Fact]
+    public async Task ARecordingTranscodedToItsEndSaysSoAtInformation()
+    {
+        await using HlsKeys keys = new(new HlsSettings(), clock, written.For<HlsKeys>());
+        HeldTranscode transcode = new(LiveProfile.Hd30);
+
+        keys.Issue(transcode, Watcher, Recorded);
+
+        await transcode.WriteAsync(Fmp4Media.Initialisation(), RecordedGop(0));
+        transcode.Ends();
+
+        await Eventually.Happens(() => written.Starting("Playing recording").Count > 0, "the playlist says how it ended");
+
+        WrittenLine told = Assert.Single(written.Starting("Playing recording"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(Recorded.Wire, told.Value("Recording"));
+        Assert.Equal("Whole", told.Only("Ending"));
+        Assert.Empty(written.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
     }
 
     private static byte[] RecordedGop(int number)
@@ -487,7 +717,9 @@ public sealed class HlsKeysTests
 
         public void NoMore() => frames.Writer.TryComplete();
 
-        public void Breaks() => frames.Writer.TryComplete(new InvalidOperationException("What was being sent live broke."));
+        public void Breaks() => frames.Writer.TryComplete(new LiveSourceBrokeException(LiveFragmentFault.StoppedPartWayThrough));
+
+        public void Fails(Exception why) => frames.Writer.TryComplete(why);
 
         public ValueTask DisposeAsync()
         {

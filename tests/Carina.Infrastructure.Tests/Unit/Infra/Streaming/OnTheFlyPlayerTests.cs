@@ -10,8 +10,10 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Playback;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Streaming;
@@ -42,6 +44,10 @@ public sealed class OnTheFlyPlayerTests : IDisposable
     private static readonly SoundPlacement TheWholeFirstStream = SoundPlacement.WholeStream(0);
 
     private readonly StandIns standIns = new();
+
+    private readonly WrittenLines lines = new();
+
+    private StreamAttributeReading attributesRead = StreamAttributeReading.Read(StreamAttributes.SafeSide, []);
 
     private TranscodeBudget budget = new(new TranscodeBudgetSettings { AtOnce = 2 });
 
@@ -261,6 +267,39 @@ public sealed class OnTheFlyPlayerTests : IDisposable
         Assert.Equal(1, viewing.Standing.Running);
         Assert.Equal(2, viewing.Standing.AtOnce);
         Assert.True(viewing.Standing.AttributesWereMeasured);
+    }
+
+    [Fact]
+    public async Task ARecordingWhoseAttributesCouldNotBeReadLeavesOneWarningSayingWhatTheProbeAnswered()
+    {
+        Recorded(40_000);
+        attributesRead = StreamAttributeReading.Refused(3, "the probe turned the file down");
+
+        await using IOnTheFlyViewing viewing = await Running(Player(TakesTheFileApart), TimeSpan.Zero);
+
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+
+        Assert.StartsWith(
+            "The attributes of a1b2c3.ts under output root bulk could not all be read",
+            told.Text,
+            StringComparison.Ordinal);
+        Assert.Equal(StreamProbeFault.Refused, told.Value("Fault"));
+        Assert.Equal(3, told.Value("ExitCode"));
+        Assert.Equal("the probe turned the file down", told.Value("Note"));
+        Assert.Equal("Resolution, Scan, FrameRate, Audio", told.Value("FellBackOn"));
+        Assert.Null(told.Thrown);
+        Assert.False(viewing.Standing.AttributesWereMeasured);
+    }
+
+    [Fact]
+    public async Task ARecordingWhoseAttributesWereReadLeavesNoLineAboutThem()
+    {
+        Recorded(40_000);
+
+        await using IOnTheFlyViewing viewing = await Running(Player(TakesTheFileApart), TimeSpan.Zero);
+
+        Assert.Empty(lines.Saying("could not all be read"));
+        Assert.Empty(lines.At(LogLevel.Warning, LogLevel.Error));
     }
 
     [Fact]
@@ -687,16 +726,17 @@ public sealed class OnTheFlyPlayerTests : IDisposable
             new LiveTranscodeSettings { Programme = programme, StopGrace = TimeSpan.FromMilliseconds(250) },
             budget,
             Store(),
-            new Measured(),
+            new Measured(attributesRead),
             new AlreadyChosen(encoder, offered ?? [VideoCodec.H264]),
             new MachineSettings { RenderNode = RenderNode },
-            clock ?? TimeProvider.System);
+            clock ?? TimeProvider.System,
+            lines.For<OnTheFlyPlayer>());
     }
 
-    private sealed class Measured : IStreamAttributeReader
+    private sealed class Measured(StreamAttributeReading read) : IStreamAttributeReader
     {
         public Task<StreamAttributeReading> ReadAsync(StreamSource source, CancellationToken cancellationToken)
-            => Task.FromResult(StreamAttributeReading.Read(StreamAttributes.SafeSide, []));
+            => Task.FromResult(read);
 
         public Task<CarriedSounds> SoundsAsync(
             StreamSource source,

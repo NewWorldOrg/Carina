@@ -171,6 +171,7 @@ public sealed class PlaybackService(
         if (!reading.Read)
         {
             logger.LogWarning(
+                reading.Cause,
                 "The codec of the artefact job {Job} made could not be read from its file ({Why}), "
                 + "so it is judged by what its profile says now.",
                 job.Id.Wire,

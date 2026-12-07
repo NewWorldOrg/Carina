@@ -26,6 +26,8 @@ public sealed class DriverLiveSupply(
 
     public const string NeverAnsweredBecause = "the driver never said whether this session was started";
 
+    private int lossesUnread;
+
     public async Task<LiveSupplyStart> OpenAsync(
         NetworkId network,
         ServiceId service,
@@ -76,7 +78,7 @@ public sealed class DriverLiveSupply(
         {
             if (started.Outcome is DriverCallOutcome.Unreachable)
             {
-                await LetGoAsync(sessionId, NeverAnsweredBecause);
+                await LetGoAsync(sessionId, NeverAnsweredBecause, LogLevel.Debug);
             }
             else
             {
@@ -113,7 +115,10 @@ public sealed class DriverLiveSupply(
 
         if (!opened.TryGetValue(out Stream? bytes))
         {
-            await LetGoAsync(sessionId, NoStreamBecause);
+            await LetGoAsync(
+                sessionId,
+                NoStreamBecause,
+                opened.Outcome is DriverCallOutcome.Unreachable ? LogLevel.Debug : LogLevel.Warning);
 
             return await RefusedAsync(opened, tune, cancellationToken);
         }
@@ -135,7 +140,14 @@ public sealed class DriverLiveSupply(
 
         if (!asked.TryGetValue(out IReadOnlyList<SessionSnapshot>? held))
         {
+            TellTheLossesCouldNotBeRead(asked);
+
             return ReadOnlyDictionary<SessionId, long>.Empty;
+        }
+
+        if (Interlocked.Exchange(ref lossesUnread, 0) is 1)
+        {
+            logger.LogInformation("The driver says again what its live sessions lost on the way in");
         }
 
         Dictionary<SessionId, long> counted = [];
@@ -205,6 +217,18 @@ public sealed class DriverLiveSupply(
             : LiveRefusalDetail.Unsaid;
     }
 
+    private void TellTheLossesCouldNotBeRead(DriverCall<IReadOnlyList<SessionSnapshot>> asked)
+    {
+        if (Interlocked.Exchange(ref lossesUnread, 1) is 0)
+        {
+            logger.LogWarning(
+                asked.Cause,
+                "The driver did not say what its live sessions lost on the way in ({Refusal}); "
+                + "the losses are left out until it does",
+                asked.Problem?.Title ?? asked.Failure);
+        }
+    }
+
     private async Task<SessionId?> ReplaceableAsync(SessionId? replacing, CancellationToken cancellationToken)
     {
         if (replacing is null)
@@ -214,16 +238,44 @@ public sealed class DriverLiveSupply(
 
         DriverCall<DriverHello> health = await driver.GetHealthAsync(cancellationToken);
 
+        if (health.Outcome is DriverCallOutcome.Unreachable)
+        {
+            logger.LogDebug(
+                health.Cause,
+                "The driver could not be asked whether it replaces the live session {SessionId} ({Failure}); "
+                + "a session is started without replacing it",
+                replacing.Value,
+                health.Failure);
+        }
+
         return health.TryGetValue(out DriverHello? hello) && hello.Supports(DriverCapabilities.SessionReplacement)
             ? replacing
             : null;
     }
 
-    private async Task LetGoAsync(SessionId session, string because)
+    private async Task LetGoAsync(SessionId session, string because, LogLevel whenItCannotBeReached = LogLevel.Warning)
     {
-        await driver.StopSessionAsync(session, because, CancellationToken.None);
+        DriverCall<SessionSnapshot> stopped;
 
-        leases.LetGo(session);
+        try
+        {
+            stopped = await driver.StopSessionAsync(session, because, CancellationToken.None);
+        }
+        finally
+        {
+            leases.LetGo(session);
+        }
+
+        if (stopped.Outcome is DriverCallOutcome.Unreachable)
+        {
+            logger.Log(
+                whenItCannotBeReached,
+                stopped.Cause,
+                "The driver could not be reached to stop the live session {SessionId} ({Failure}); "
+                + "the sweep for stray sessions lets it go",
+                session.Value,
+                stopped.Failure);
+        }
     }
 
     private async Task<LiveSupplyStart> RefusedAsync<T>(
@@ -235,7 +287,9 @@ public sealed class DriverLiveSupply(
         {
             return LiveSupplyStart.Refused(
                 LiveRefusal.DriverUnavailable,
-                call.Failure ?? "the driver could not be reached.");
+                call.Failure ?? "the driver could not be reached.",
+                LiveRefusalDetail.Unsaid,
+                call.Cause);
         }
 
         LiveRefusal refusal = Refusal(problem);
@@ -255,6 +309,14 @@ public sealed class DriverLiveSupply(
     private async Task<LiveRefusalDetail> HoldingAsync(TunerKind kind, CancellationToken cancellationToken)
     {
         DriverCall<IReadOnlyList<TunerSnapshot>> tuners = await driver.GetTunersAsync(cancellationToken);
+
+        if (tuners.Outcome is DriverCallOutcome.Unreachable)
+        {
+            logger.LogWarning(
+                tuners.Cause,
+                "The driver could not be asked what holds its tuners ({Failure}); the refusal does not say what holds them",
+                tuners.Failure);
+        }
 
         return tuners.TryGetValue(out IReadOnlyList<TunerSnapshot>? seen)
             ? Holding(seen, kind)

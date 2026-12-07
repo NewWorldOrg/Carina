@@ -497,9 +497,7 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<IStrayProgrammes, StrayProgrammes>();
         services.TryAddSingleton<IMachineCapabilityReader, MachineCapabilityReader>();
-        services.TryAddSingleton<ILiveEncoderSelector>(provider => new LiveEncoderSelection(
-            provider.GetRequiredService<LiveTranscodeSettings>(),
-            provider.GetRequiredService<IMachineCapabilityReader>()));
+        services.TryAddSingleton<ILiveEncoderSelector, LiveEncoderSelection>();
         services.TryAddSingleton<IOnTheFlyPlayer, OnTheFlyPlayer>();
         services.AddSingleton<ThumbnailJob>();
         services.AddSingleton<CaptionJob>();

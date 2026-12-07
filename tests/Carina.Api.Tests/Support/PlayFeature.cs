@@ -34,7 +34,7 @@ internal sealed class PlayFeature : IAsyncDisposable
 
     private readonly DirectoryInfo shelved = Directory.CreateTempSubdirectory("carina-play-shelf-");
 
-    public PlayFeature(IReadOnlyList<VideoCodec>? formats = null)
+    public PlayFeature(IReadOnlyList<VideoCodec>? formats = null, HlsSettings? playlists = null)
     {
         WebApplicationFactory<Program> configured = factory
             .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
@@ -42,6 +42,11 @@ internal sealed class PlayFeature : IAsyncDisposable
                 if (formats is not null)
                 {
                     services.AddSingleton<ILiveEncoderSelector>(new AlreadyChosen(LiveEncoder.Vaapi, formats));
+                }
+
+                if (playlists is not null)
+                {
+                    services.AddSingleton(playlists);
                 }
 
                 services.RemoveAll<IHostedService>();
@@ -66,6 +71,7 @@ internal sealed class PlayFeature : IAsyncDisposable
                 services.AddSingleton<ISegmentSettingsRepository>(SegmentSettings);
                 services.AddSingleton<ISegmentModelVersionRepository>(Versions);
                 services.AddSingleton<IRecordingDetectionRepository>(Detections);
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         WebApplicationFactory<Program> serving = configured.WithTestScheme();
@@ -84,6 +90,8 @@ internal sealed class PlayFeature : IAsyncDisposable
     public HttpClient Stranger { get; }
 
     public HeldRecordings Recordings { get; } = new();
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldEncodeJobs Jobs { get; } = new();
 

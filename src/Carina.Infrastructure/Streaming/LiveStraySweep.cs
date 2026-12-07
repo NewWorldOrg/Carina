@@ -17,6 +17,8 @@ public sealed class LiveStraySweep(
 {
     public const string LetGoBecause = "no viewer in this app is behind this session";
 
+    private int unanswered;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstSweep;
@@ -55,7 +57,14 @@ public sealed class LiveStraySweep(
 
         if (!asked.TryGetValue(out IReadOnlyList<SessionSnapshot>? held))
         {
+            TellTheSessionsCouldNotBeRead(asked);
+
             return;
+        }
+
+        if (Interlocked.Exchange(ref unanswered, 0) is 1)
+        {
+            logger.LogInformation("The driver says again which sessions it holds, and they are swept for stray live sessions.");
         }
 
         IReadOnlyCollection<SessionId> ours = leases.Held;
@@ -70,8 +79,36 @@ public sealed class LiveStraySweep(
                 stray.StartedAt,
                 stray.EndsAt);
 
-            await driver.StopSessionAsync(stray.SessionId, LetGoBecause, cancellationToken);
+            DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(stray.SessionId, LetGoBecause, cancellationToken);
+
+            TellIfItCouldNotBeStopped(stray.SessionId, stopped);
         }
+    }
+
+    private void TellTheSessionsCouldNotBeRead(DriverCall<IReadOnlyList<SessionSnapshot>> asked)
+    {
+        if (Interlocked.Exchange(ref unanswered, 1) is 0)
+        {
+            logger.LogWarning(
+                asked.Cause,
+                "The driver did not say which sessions it holds ({Refusal}), so nothing is swept for stray live sessions; "
+                + "this is not written again until it answers.",
+                asked.Problem?.Title ?? asked.Failure);
+        }
+    }
+
+    private void TellIfItCouldNotBeStopped(SessionId stray, DriverCall<SessionSnapshot> stopped)
+    {
+        if (stopped.Outcome is DriverCallOutcome.Reached)
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            stopped.Cause,
+            "The stray live session {SessionId} could not be stopped ({Refusal}); the next sweep tries again",
+            stray.Value,
+            stopped.Problem?.Title ?? stopped.Failure);
     }
 
     private static bool Stray(SessionSnapshot session, IReadOnlyCollection<SessionId> ours)

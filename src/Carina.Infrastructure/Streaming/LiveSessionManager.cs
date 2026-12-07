@@ -173,7 +173,7 @@ public sealed class LiveSessionManager(
             return LiveHandover.Refused(opened.Refusal!.Value);
         }
 
-        return LiveHandover.Carrying(new LiveHandedOverReading(reading, settings, clock));
+        return LiveHandover.Carrying(new LiveHandedOverReading(reading, settings, clock, logger));
     }
 
     public IDisposable Reach(LiveChannelKey channel, SessionId? replacing)
@@ -229,9 +229,17 @@ public sealed class LiveSessionManager(
             }
         }
 
-        return LiveJoin.Refused(
+        LiveJoin refused = LiveJoin.Refused(
             LiveRefusal.TranscoderWouldNotStart,
             "what the transcoder wrote ended before a viewer could be seated.");
+
+        logger.LogWarning(
+            "A live session on {Key} was refused as {Refusal}: {Note}",
+            key.ToString(),
+            refused.Refusal,
+            refused.Note);
+
+        return refused;
     }
 
     private async Task<LiveJoin> SeatedAfterLettingGoAsync(
@@ -318,28 +326,16 @@ public sealed class LiveSessionManager(
             .. letting.Select(session => session.Reception).Distinct().Where(reading => reading.IsClosed),
         ];
 
-        await Task.WhenAll(closing.Select(reading => QuietlyAsync(reading.Life)));
+        await Task.WhenAll(closing.Select(reading => reading.Life));
 
         return closing.Length > 0;
     }
 
     private static async Task<bool> EndedAsync(IReadOnlyList<LiveSession> letting)
     {
-        await Task.WhenAll(letting.Select(session => QuietlyAsync(session.Life)));
+        await Task.WhenAll(letting.Select(session => session.Life));
 
         return true;
-    }
-
-    private static async Task QuietlyAsync(Task ending)
-    {
-        try
-        {
-            await ending;
-        }
-        catch (Exception)
-        {
-            return;
-        }
     }
 
     private IReadOnlyList<LiveSession> StillLettingGo()

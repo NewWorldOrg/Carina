@@ -1,6 +1,8 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Infrastructure.Streaming;
 
 internal sealed class RecordingHlsRendition(
@@ -9,6 +11,7 @@ internal sealed class RecordingHlsRendition(
     RecordingId recording,
     HlsSettings settings,
     TimeProvider clock,
+    ILogger logger,
     Action<HlsRendition> lapsed)
     : HlsRendition(
         holding,
@@ -16,6 +19,7 @@ internal sealed class RecordingHlsRendition(
         new HlsSegmenter(settings, HlsPlaylistType.Event),
         settings,
         clock,
+        logger,
         lapsed)
 {
     private const int Mouthful = 64 * 1024;
@@ -25,6 +29,10 @@ internal sealed class RecordingHlsRendition(
     private long furthestAsked = -1;
 
     internal RecordingId Recording { get; } = recording;
+
+    protected override string WhenItFails => "The playlist of recording {Recording} failed";
+
+    protected override object Watched => Recording.Wire;
 
     public override ReadOnlyMemory<byte>? Segment(long number)
     {
@@ -72,6 +80,36 @@ internal sealed class RecordingHlsRendition(
             SayTheEndCame();
             await transcode.DisposeAsync();
         }
+
+        TellHowItEnded(ending);
+    }
+
+    protected override void TellNothingCameInTime(double seconds)
+        => Logger.LogWarning(
+            "The playlist of recording {Recording} had no segment within {Seconds} second(s) of being asked for",
+            Recording.Wire,
+            seconds);
+
+    private void TellHowItEnded(HlsEnding ending)
+    {
+        TranscoderExit? exit = transcode.Completion.IsCompletedSuccessfully ? transcode.Completion.Result : null;
+
+        if (ending is HlsEnding.Broke)
+        {
+            Logger.LogWarning(
+                "Transcoding recording {Recording} for playback stopped part way with exit code {ExitCode}: {KeptErrorLines}",
+                Recording.Wire,
+                exit?.ExitCode,
+                KeptErrorLines.OnOneLine(exit?.Note));
+
+            return;
+        }
+
+        Logger.LogInformation(
+            "Playing recording {Recording} by transcoding ended as {Ending} after {Seconds} second(s)",
+            Recording.Wire,
+            ending,
+            SecondsHeld);
     }
 
     private async Task<HlsEnding> CutToTheEndAsync()
@@ -162,4 +200,6 @@ internal enum HlsEnding
     Whole = 2,
 
     Broke = 3,
+
+    SourceEnded = 4,
 }

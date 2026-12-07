@@ -12,6 +12,7 @@ using Carina.TestSupport;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Api.Tests.Feature.Streaming;
 
@@ -150,7 +151,7 @@ public sealed partial class LiveHlsDeliveryTests
     public async Task AKeyNothingIsAskedWithForThirtySecondsIsRefusedAndItsSeatLetGoOf()
     {
         HandTurnedClock clock = new();
-        await using HlsKeys keys = new(new HlsSettings(), clock);
+        await using HlsKeys keys = new(new HlsSettings(), clock, NullLogger<HlsKeys>.Instance);
         await using AuthProbe probe = Wiring(keys);
         using HttpClient player = Player(probe);
         string key = KeyIn(await (await OpenedAsync(player, WithTicket(await IssuedAsync(probe), "a.m3u8"))).Content.ReadAsStringAsync());

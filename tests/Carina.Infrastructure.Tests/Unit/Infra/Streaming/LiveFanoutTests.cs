@@ -520,7 +520,10 @@ public sealed class LiveFanoutTests
 
         fanout.Break(LiveFragmentFault.StoppedPartWayThrough);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => viewing.Frames.Completion);
+        LiveSourceBrokeException broke =
+            await Assert.ThrowsAsync<LiveSourceBrokeException>(() => viewing.Frames.Completion);
+
+        Assert.Equal(LiveFragmentFault.StoppedPartWayThrough, broke.Fault);
         Assert.True(fanout.Ended);
         Assert.Equal(LiveFragmentFault.StoppedPartWayThrough, fanout.Fault);
         Assert.Null(await fanout.JoinAsync(CancellationToken.None));

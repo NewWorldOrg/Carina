@@ -1,7 +1,9 @@
 using Carina.Api.Events;
+using Carina.Api.Tests.Support;
 using Carina.Infrastructure.Events;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -63,6 +65,8 @@ public sealed class AppEventStreamTests
 
     private static readonly TimeSpan LongEnough = TimeSpan.FromSeconds(5);
 
+    private readonly RecordedStartup said = new();
+
     [Fact]
     public void ASignalFrameCarriesABareDataLineSoAnEventSourceDispatchesItWithoutAPayload()
     {
@@ -92,7 +96,7 @@ public sealed class AppEventStreamTests
         var sink = new Sink();
         HttpContext context = Streaming(sink, out CancellationTokenSource stop);
 
-        Task carrying = AppEventStream.Invoke(context, hub, LongEnough, Quickly);
+        Task carrying = AppEventStream.Invoke(context, hub, Record(), LongEnough, Quickly);
 
         await Until(() => sink.Text().Contains(AppEventStream.Keepalive, StringComparison.Ordinal));
 
@@ -110,7 +114,7 @@ public sealed class AppEventStreamTests
         var sink = new Sink();
         HttpContext context = Streaming(sink, out CancellationTokenSource stop);
 
-        Task carrying = AppEventStream.Invoke(context, hub, LongEnough, Quickly);
+        Task carrying = AppEventStream.Invoke(context, hub, Record(), LongEnough, Quickly);
 
         await Until(() => sink.Text().Contains(AppEventStream.Keepalive, StringComparison.Ordinal));
 
@@ -121,6 +125,76 @@ public sealed class AppEventStreamTests
         await stop.CancelAsync();
         await carrying;
         stop.Dispose();
+    }
+
+    private EventStreamRecord Record() => new(said.For<EventStreamRecord>());
+
+    [Fact]
+    public async Task ListenersTurnedAwayBecauseEveryPlaceIsTakenLeaveOneWarningAndNotOneEach()
+    {
+        var hub = new AppEventHub(1);
+        EventStreamRecord record = Record();
+        HttpContext one = Streaming(new MemoryStream(), out CancellationTokenSource stopOne);
+        HttpContext another = Streaming(new MemoryStream(), out CancellationTokenSource stopAnother);
+
+        Assert.True(hub.TryListen(out AppEventListener? held));
+
+        await AppEventStream.Invoke(one, hub, record, LongEnough, Quickly);
+        await AppEventStream.Invoke(another, hub, record, LongEnough, Quickly);
+
+        held.Dispose();
+        stopOne.Dispose();
+        stopAnother.Dispose();
+
+        Assert.Equal(StatusCodes.Status429TooManyRequests, another.Response.StatusCode);
+
+        SaidLine told = Assert.Single(said.Everything);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal("1", told.Only("Limit"));
+    }
+
+    [Fact]
+    public async Task AListenerSeatedAfterOthersWereTurnedAwayLeavesOneLineSayingHowMany()
+    {
+        var hub = new AppEventHub(1);
+        EventStreamRecord record = Record();
+        HttpContext refused = Streaming(new MemoryStream(), out CancellationTokenSource stopRefused);
+        var sink = new Sink();
+        HttpContext seated = Streaming(sink, out CancellationTokenSource stop);
+
+        Assert.True(hub.TryListen(out AppEventListener? held));
+
+        await AppEventStream.Invoke(refused, hub, record, LongEnough, Quickly);
+
+        held.Dispose();
+
+        Task carrying = AppEventStream.Invoke(seated, hub, record, LongEnough, Quickly);
+
+        await Until(() => sink.Text().Contains(AppEventStream.Keepalive, StringComparison.Ordinal));
+        await stop.CancelAsync();
+        await carrying;
+        stop.Dispose();
+        stopRefused.Dispose();
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], said.Everything.Select(line => line.Level));
+        Assert.Equal("1", said.Everything[1].Only("TurnedAway"));
+    }
+
+    [Fact]
+    public async Task AListenerTurnedAwayBecauseTheAppIsShuttingDownLeavesNoWarning()
+    {
+        var hub = new AppEventHub(1);
+        HttpContext context = Streaming(new MemoryStream(), out CancellationTokenSource stop);
+
+        hub.CloseAll();
+
+        await AppEventStream.Invoke(context, hub, Record(), LongEnough, Quickly);
+
+        stop.Dispose();
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+        Assert.Empty(said.Everything);
     }
 
     private static HttpContext Streaming(Stream body, out CancellationTokenSource stop)

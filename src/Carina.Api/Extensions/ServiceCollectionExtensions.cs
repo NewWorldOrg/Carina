@@ -4,6 +4,7 @@ using Carina.Api.Authentication;
 using Carina.Api.Common;
 using Carina.Api.Events;
 using Carina.Api.Live;
+using Carina.Api.Playback;
 using Carina.Api.Services;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.DataBroadcast;
@@ -43,6 +44,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ProgrammeGuideService>();
         services.AddScoped<ProgrammeFeedService>();
         services.AddSingleton<ProgrammeFeedReaders>();
+        services.AddSingleton<EventStreamRecord>();
+        services.AddSingleton<PlaybackRecord>();
         services.AddScoped<ArchiveService>();
         services.AddScoped<ReservationService>();
         services.AddScoped<RuleService>();

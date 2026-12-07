@@ -59,9 +59,9 @@ public sealed class FfprobeArtefactCodecs(
 
         string path = source.Value;
 
-        if (Stamped(path) is not { } stamp)
+        if (Stamped(path, out Exception? unlooked) is not { } stamp)
         {
-            return ArtefactCodecReading.Unread("the artefact could not be looked at");
+            return ArtefactCodecReading.Unread("the artefact could not be looked at", unlooked);
         }
 
         DateTimeOffset now = clock.GetUtcNow();
@@ -111,8 +111,10 @@ public sealed class FfprobeArtefactCodecs(
             : ArtefactCodecReading.Neither(codec);
     }
 
-    private static FileStamp? Stamped(string path)
+    private static FileStamp? Stamped(string path, out Exception? unlooked)
     {
+        unlooked = null;
+
         try
         {
             FileInfo found = new(path);
@@ -121,6 +123,8 @@ public sealed class FfprobeArtefactCodecs(
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
+            unlooked = failure;
+
             return null;
         }
     }

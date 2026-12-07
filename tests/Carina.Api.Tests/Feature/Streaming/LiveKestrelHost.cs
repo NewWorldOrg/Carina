@@ -94,9 +94,9 @@ internal sealed class LiveKestrelHost : IAsyncDisposable
 
     private sealed class NotedInto(Channel<LiveDeparture> departures, ILiveDepartureLedger kept) : ILiveDepartureLedger
     {
-        public void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried)
+        public void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried, Exception? failure = null)
         {
-            kept.Note(key, departure, carried);
+            kept.Note(key, departure, carried, failure);
             departures.Writer.TryWrite(departure);
         }
 

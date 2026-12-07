@@ -5,15 +5,19 @@ using Carina.Domain.Auth;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Infrastructure.Streaming;
 
-public sealed class HlsKeys(HlsSettings settings, TimeProvider clock) : IHlsKeys, IAsyncDisposable
+public sealed class HlsKeys(HlsSettings settings, TimeProvider clock, ILogger<HlsKeys> logger) : IHlsKeys, IAsyncDisposable
 {
     private readonly Lock gate = new();
 
     private readonly Dictionary<string, HlsRendition> held = new(StringComparer.Ordinal);
 
     private bool disposed;
+
+    private int refusedForBeingFull;
 
     public int Count
     {
@@ -26,13 +30,13 @@ public sealed class HlsKeys(HlsSettings settings, TimeProvider clock) : IHlsKeys
         }
     }
 
-    public IssuedHlsKey? Issue(ILiveViewing seat, Subject watcher, LiveProfile profile)
+    public IssuedHlsKey? Issue(ILiveViewing seat, Subject watcher, LiveSessionKey watched)
     {
         ArgumentNullException.ThrowIfNull(seat);
         ArgumentNullException.ThrowIfNull(watcher);
-        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(watched);
 
-        return Issue(watcher, holding => new LiveHlsRendition(holding, seat, profile, settings, clock, Forget));
+        return Issue(watcher, holding => new LiveHlsRendition(holding, seat, watched, settings, clock, logger, Forget));
     }
 
     public IssuedHlsKey? Issue(IOnTheFlyViewing transcode, Subject watcher, RecordingId recording)
@@ -41,7 +45,7 @@ public sealed class HlsKeys(HlsSettings settings, TimeProvider clock) : IHlsKeys
         ArgumentNullException.ThrowIfNull(watcher);
         ArgumentNullException.ThrowIfNull(recording);
 
-        return Issue(watcher, holding => new RecordingHlsRendition(holding, transcode, recording, settings, clock, Forget));
+        return Issue(watcher, holding => new RecordingHlsRendition(holding, transcode, recording, settings, clock, logger, Forget));
     }
 
     public async Task<int> LetGoOfAsync(Subject watcher, RecordingId recording)
@@ -175,32 +179,69 @@ public sealed class HlsKeys(HlsSettings settings, TimeProvider clock) : IHlsKeys
     private IssuedHlsKey? Issue(Subject watcher, Func<HlsHolding, HlsRendition> making)
     {
         string key = Unguessable.Issue();
-        HlsRendition made;
+        HlsRendition? made;
         HlsRendition? displaced = null;
+        bool firstRefused;
+        int refusedUntilNow = 0;
 
         lock (gate)
         {
-            if (disposed || held.Count >= settings.MostHeldAtOnce)
-            {
-                return null;
-            }
+            bool full = !disposed && held.Count >= settings.MostHeldAtOnce;
 
-            if (held.Values.Count(rendition => rendition.Watcher.Equals(watcher)) >= settings.MostHeldPerWatcher)
-            {
-                displaced = held.Values
-                    .Where(rendition => rendition.Watcher.Equals(watcher))
-                    .MinBy(rendition => rendition.AskedAt);
-                held.Remove(displaced!.Digest);
-            }
+            made = disposed || full ? null : Kept(key, watcher, making, out displaced);
+            firstRefused = full && ++refusedForBeingFull is 1;
 
-            made = making(new HlsHolding(DigestOf(key), watcher));
-            held[made.Digest] = made;
+            if (made is not null)
+            {
+                refusedUntilNow = refusedForBeingFull;
+                refusedForBeingFull = 0;
+            }
+        }
+
+        if (firstRefused)
+        {
+            logger.LogWarning(
+                "All {Limit} playlists that are held at once are held; a new one was refused, "
+                + "and this is not written again until one is issued",
+                settings.MostHeldAtOnce);
+        }
+
+        if (made is null)
+        {
+            return null;
+        }
+
+        if (refusedUntilNow > 0)
+        {
+            logger.LogInformation("A playlist is issued again after {Refused} were refused", refusedUntilNow);
         }
 
         displaced?.Close();
         made.Start();
 
         return new IssuedHlsKey(key, made);
+    }
+
+    private HlsRendition Kept(
+        string key,
+        Subject watcher,
+        Func<HlsHolding, HlsRendition> making,
+        out HlsRendition? displaced)
+    {
+        displaced = null;
+
+        if (held.Values.Count(rendition => rendition.Watcher.Equals(watcher)) >= settings.MostHeldPerWatcher)
+        {
+            displaced = held.Values
+                .Where(rendition => rendition.Watcher.Equals(watcher))
+                .MinBy(rendition => rendition.AskedAt);
+            held.Remove(displaced!.Digest);
+        }
+
+        HlsRendition made = making(new HlsHolding(DigestOf(key), watcher));
+        held[made.Digest] = made;
+
+        return made;
     }
 
     private static string DigestOf(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 
 using Carina.Api.Live;
+using Carina.Api.Playback;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Auth;
 using Carina.Domain.Recordings;
@@ -9,6 +10,8 @@ using Carina.Domain.Streaming;
 using Carina.Domain.Viewing;
 using Carina.Infrastructure.Streaming;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Playback;
 
@@ -150,6 +153,28 @@ public sealed partial class RecordingHlsDeliveryTests
         Assert.Equal(LiveHlsDelivery.RefusalMediaType, answer.Content.Headers.ContentType?.ToString());
     }
 
+    [Fact]
+    public async Task ARecordingsPlaylistRefusedBecauseAsManyAreHeldAsMayBeIsNotSaidToHaveBegunPlaying()
+    {
+        await using PlayFeature feature = Transcoding(new HlsSettings { MostHeldAtOnce = 1 });
+        Recording held = feature.Ended(RecordingOutcome.Complete);
+        Recording refused = feature.Ended(RecordingOutcome.Complete);
+        feature.Player.WritesOn = true;
+
+        using HttpResponseMessage first = await PlaylistAsync(feature.Client, held);
+        using HttpResponseMessage second = await PlaylistAsync(feature.Client, refused);
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, second.StatusCode);
+        Assert.Equal(LiveHlsDelivery.AsManyAsAreHeld, await second.Content.ReadAsStringAsync());
+        Assert.True(feature.Player.Handed!.WasLetGo);
+
+        SaidLine began = Assert.Single(feature.Heard.By<PlaybackRecord>());
+
+        Assert.Equal(held.Id.Wire, began.Only("Recording"));
+        Assert.Single(feature.Heard.By<HlsKeys>(LogLevel.Warning));
+    }
+
     [Fact(DisplayName = "BR-PV-005: a recording whose transcoder writes no segment is refused, and the transcoder is let go of")]
     public async Task ARecordingWhoseTranscoderWritesNoSegmentIsRefused()
     {
@@ -222,9 +247,9 @@ public sealed partial class RecordingHlsDeliveryTests
         Assert.Equal(HttpStatusCode.OK, segment.StatusCode);
     }
 
-    private static PlayFeature Transcoding()
+    private static PlayFeature Transcoding(HlsSettings? playlists = null)
     {
-        PlayFeature feature = new();
+        PlayFeature feature = new(null, playlists);
 
         feature.Player.Picture =
         [
