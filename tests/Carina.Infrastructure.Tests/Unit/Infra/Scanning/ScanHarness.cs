@@ -3,6 +3,7 @@ using Carina.Domain.Driver;
 using Carina.Domain.Scans;
 using Carina.Infrastructure.Driver;
 using Carina.Infrastructure.Scanning;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.TestSupport;
@@ -33,8 +34,11 @@ public sealed class ScanHarness
             new ChannelLineupDomainService(Services, Candidates),
             Events,
             Clock,
-            Settings);
+            Settings,
+            Lines.For<ChannelScanOrchestrator>());
     }
+
+    internal WrittenLines Lines { get; } = new();
 
     public ScriptedDriverClient Driver { get; }
 

@@ -1,9 +1,14 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Common;
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Channels;
 using Carina.Domain.Scans;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Scans;
 
@@ -249,6 +254,59 @@ public sealed class ApplyScanActionTests
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Single(feature.Candidates.Candidates);
+    }
+
+    [Fact(DisplayName = "applying a difference says what was written, with the scan's id")]
+    public async Task ApplyingADifferenceSaysWhatWasWritten()
+    {
+        await using var feature = new ScanFeature
+        {
+            Orchestrator =
+            {
+                Difference = Proposing(
+                    Arriving(101, "Arrived", TuningParameters.Terrestrial(Terrestrial))),
+            },
+        };
+
+        Guid scanId = await feature.StartAsync();
+        await feature.UntilSettled(scanId);
+
+        (HttpStatusCode _, JsonElement body) = await feature.PostAsync($"/api/tuners/scan/{scanId}/apply");
+        JsonElement answered = body.GetProperty("data");
+
+        SaidLine applied = Assert.Single(feature.Heard.By<ScanService>());
+
+        Assert.Equal(LogLevel.Information, applied.Level);
+        Assert.Empty(applied.Thrown);
+        Assert.Equal(scanId.ToString(), applied.Only("ScanRunId"));
+        Assert.Equal("1", applied.Only("ServicesAdded"));
+        Assert.Equal(answered.GetProperty("servicesRemoved").GetInt32().ToString(CultureInfo.InvariantCulture), applied.Only("ServicesRemoved"));
+        Assert.Equal(answered.GetProperty("channelsAdded").GetInt32().ToString(CultureInfo.InvariantCulture), applied.Only("ChannelsAdded"));
+        Assert.Equal(answered.GetProperty("channelsRemoved").GetInt32().ToString(CultureInfo.InvariantCulture), applied.Only("ChannelsRemoved"));
+    }
+
+    [Fact(DisplayName = "an apply that fails is said once, by the request boundary, and not by the scan service as well")]
+    public async Task AnApplyThatFailsIsSaidOnceByTheRequestBoundary()
+    {
+        await using var feature = new ScanFeature
+        {
+            Orchestrator =
+            {
+                Walked = { TuningParameters.Terrestrial(Terrestrial) },
+                Difference = Proposing(
+                    Arriving(101, "Arrived", TuningParameters.Terrestrial(Terrestrial))),
+            },
+            WhenACandidateArrives = () => true,
+        };
+
+        Guid scanId = await feature.StartAsync();
+        await feature.UntilSettled(scanId);
+
+        (HttpStatusCode refused, JsonElement _) = await feature.PostAsync($"/api/tuners/scan/{scanId}/apply");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, refused);
+        Assert.Empty(feature.Heard.By<ScanService>());
+        Assert.Single(feature.Heard.By<UnhandledFailureMiddleware>(LogLevel.Error));
     }
 
     [Fact]

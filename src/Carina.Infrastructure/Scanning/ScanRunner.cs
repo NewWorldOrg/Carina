@@ -251,7 +251,8 @@ public sealed class ScanRunner(IServiceScopeFactory scopes, ILogger<ScanRunner> 
         await runs.SaveAsync(abandoned, cancellationToken);
 
         logger.LogWarning(
-            "A scan left running by an earlier process was settled so that scanning is possible again.");
+            "Scan {ScanRunId} was left running by an earlier process and was settled so that scanning is possible again.",
+            abandoned.Id.Value);
     }
 
     private async Task<ScanOutcome> WalkAsync(
@@ -275,9 +276,16 @@ public sealed class ScanRunner(IServiceScopeFactory scopes, ILogger<ScanRunner> 
             }
             catch (Exception error)
             {
-                logger.LogError(error, "A channel scan ended without concluding.");
-
                 await SettleAsync(announcement.Run);
+
+                if (announcement.Run is { } run)
+                {
+                    logger.LogError(error, "Scan {ScanRunId} ended without concluding.", run.Id.Value);
+                }
+                else
+                {
+                    logger.LogError(error, "A channel scan failed before it was started.");
+                }
 
                 return ScanOutcome.CouldNotStart(UnexpectedEnd);
             }

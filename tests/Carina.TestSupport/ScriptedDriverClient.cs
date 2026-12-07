@@ -100,7 +100,7 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public Task<DriverCall<DriverHello>> GetHealthAsync(CancellationToken cancellationToken)
         => Task.FromResult(GreetingFailure is { } failure
-            ? DriverCall<DriverHello>.Unreachable(failure)
+            ? DriverCall<DriverHello>.Unreachable(failure, UnreachableCause)
             : DriverCall<DriverHello>.Reached(
                 new DriverHello(DriverProtocol.Version, InstanceId, Capabilities)));
 

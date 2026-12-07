@@ -4,6 +4,8 @@ using Carina.Domain.Driver;
 using Carina.Domain.Events;
 using Carina.Domain.Scans;
 
+using Microsoft.Extensions.Logging;
+
 using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Scanning;
@@ -24,6 +26,7 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
     private readonly TunedStreamProbe prober;
     private readonly IDriverClient driver;
     private readonly ScanPlanningDomainService planning;
+    private readonly ILogger<ChannelScanOrchestrator> logger;
 
     public ChannelScanOrchestrator(
         IDriverClient driver,
@@ -34,11 +37,13 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
         ChannelLineupDomainService lineup,
         IAppEventPublisher events,
         TimeProvider clock,
-        ScanSettings settings)
+        ScanSettings settings,
+        ILogger<ChannelScanOrchestrator> logger)
     {
         ArgumentNullException.ThrowIfNull(driver);
         ArgumentNullException.ThrowIfNull(planning);
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(logger);
 
         this.driver = driver;
         this.planning = planning;
@@ -49,8 +54,9 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
         this.events = events;
         this.clock = clock;
         this.settings = settings;
+        this.logger = logger;
 
-        prober = new TunedStreamProbe(driver, settings, clock);
+        prober = new TunedStreamProbe(driver, settings, clock, logger);
     }
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -70,15 +76,22 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
 
         if (!greeting.TryGetValue(out DriverHello? hello))
         {
-            return ScanOutcome.CouldNotStart(
-                greeting.Failure ?? "The driver did not answer, so no tuner can be asked to scan.");
+            string unanswered = greeting.Failure ?? "The driver did not answer, so no tuner can be asked to scan.";
+
+            logger.LogWarning(greeting.Cause, "A scan could not start: {Reason}", unanswered);
+
+            return ScanOutcome.CouldNotStart(unanswered);
         }
 
         if (await planning.PlanAsync(scope, cancellationToken) is not { } plan)
         {
-            return ScanOutcome.NothingATunerCanReceive(
+            string nothing =
                 $"No tuner in service receives {string.Join(", ", scope.Systems.Select(TuneSystemConverter.WireName))},"
-                + " so there is nothing this scan could walk.");
+                + " so there is nothing this scan could walk.";
+
+            logger.LogWarning("A scan could not start: {Reason}", nothing);
+
+            return ScanOutcome.NothingATunerCanReceive(nothing);
         }
 
         ScanRunStart start = await runs.StartAsync(
@@ -91,6 +104,7 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
         }
 
         observer.Started(run);
+        logger.LogInformation("Scan {ScanRunId} started over {Targets} channel(s).", run.Id.Value, plan.Targets.Count);
 
         using CancellationTokenSource interruption = new();
         using IDisposable subscription = signals.Subscribe(name =>
@@ -120,6 +134,7 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
         var probed = new Dictionary<TuningParameters, StreamProbe>();
         var twins = new SatelliteTwinSlots();
         string? failure = null;
+        Exception? cause = null;
 
         foreach (TuningParameters target in targets)
         {
@@ -135,7 +150,7 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
             {
                 probe = await AttemptAsync(target, walking.Token);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (walking.IsCancellationRequested)
             {
                 break;
             }
@@ -143,6 +158,7 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
             if (probe.Verdict is ProbeVerdict.DriverUnreachable)
             {
                 failure = probe.Detail;
+                cause = probe.Cause;
 
                 break;
             }
@@ -185,8 +201,35 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
             await runs.AddAttemptAsync(attempts[^1], CancellationToken.None);
         }
 
-        return await ConcludeAsync(
+        ScanOutcome outcome = await ConcludeAsync(
             run, attempts, carried, probed, observer, interruption, failure, cancellationToken);
+
+        Tell(run, attempts, cause);
+
+        return outcome;
+    }
+
+    private void Tell(ScanRun run, IReadOnlyList<ScanRunAttempt> attempts, Exception? cause)
+    {
+        if (run.State is ScanRunState.Completed)
+        {
+            logger.LogInformation(
+                "Scan {ScanRunId} completed: {Succeeded} of {Attempts} channel(s) carried a stream.",
+                run.Id.Value,
+                attempts.Count(attempt => !attempt.Failed),
+                attempts.Count);
+
+            return;
+        }
+
+        logger.Log(
+            run.State is ScanRunState.Cancelled ? LogLevel.Information : LogLevel.Warning,
+            cause,
+            "Scan {ScanRunId} ended as {State} after {Attempts} channel(s): {Reason}.",
+            run.Id.Value,
+            run.State,
+            attempts.Count,
+            run.Reason ?? "no reason was written down");
     }
 
     private async Task<ScanOutcome> ConcludeAsync(

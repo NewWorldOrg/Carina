@@ -3,8 +3,11 @@ using Carina.BroadcastTestSupport;
 using Carina.Domain.Channels;
 using Carina.Domain.Scans;
 using Carina.Infrastructure.Scanning;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -721,16 +724,134 @@ public sealed class ChannelScanOrchestratorTests
             CandidateChannel.Discover(CandidateChannelId.New(), networkId, serviceId, Channel53, At));
     }
 
-    private sealed class Stopping(ScanStop stop) : IScanRunObserver
+    [Fact(DisplayName = "a scan says when it starts and when it completes, with its id and how many channels carried a stream")]
+    public async Task AScanSaysWhenItStartsAndWhenItCompletes()
     {
-        public ScanStop Stop => stop;
+        ScanHarness harness = Harness(Carrying(new SyntheticService(SomeServiceId, "Carina One")));
 
-        public void Started(ScanRun run)
-        {
-        }
+        ScanOutcome outcome = await harness.Orchestrator.RunAsync(ScanScope.Over([Channel53, Channel55]), Cancel);
+
+        Assert.Equal([LogLevel.Information, LogLevel.Information], harness.Lines.Everything.Select(line => line.Level));
+
+        WrittenLine started = harness.Lines.Everything[0];
+        WrittenLine completed = harness.Lines.Everything[1];
+
+        Assert.StartsWith("Scan ", started.Text, StringComparison.Ordinal);
+        Assert.Contains(" started over ", started.Text, StringComparison.Ordinal);
+        Assert.Equal(outcome.Run!.Id.Value, started.Value("ScanRunId"));
+        Assert.Equal(2, started.Value("Targets"));
+        Assert.Contains(" completed: ", completed.Text, StringComparison.Ordinal);
+        Assert.Equal(outcome.Run.Id.Value, completed.Value("ScanRunId"));
+        Assert.Equal(1, completed.Value("Succeeded"));
+        Assert.Equal(2, completed.Value("Attempts"));
     }
 
-    private static async Task<ScanOutcome> StoppedAsync(ScanStop stop)
+    [Fact(DisplayName = "a scan the driver went away from ends as a warning with its id, how far it got, the reason and what went wrong")]
+    public async Task AScanTheDriverWentAwayFromEndsAsAWarningWithWhatWentWrong()
+    {
+        var unreachable = new HttpRequestException("the connection was refused");
+        var carrying = ChannelScript.Carrying(SyntheticStream.Carrying(
+            SomeStreamId,
+            new SyntheticService(SomeServiceId, "Carina One")).ToBytes());
+        ScriptedDriverClient driver = new ScriptedDriverClient
+        {
+            UnreachableFrom = "the socket went away",
+            UnreachableCause = unreachable,
+        }
+            .Script(Channel53, carrying)
+            .Script(Channel55, carrying);
+        var harness = new ScanHarness(driver);
+
+        ScanOutcome outcome = await harness.Orchestrator.RunAsync(ScanScope.Over([Channel53, Channel55, Channel57]), Cancel);
+
+        WrittenLine ended = Assert.Single(harness.Lines.At(LogLevel.Warning));
+
+        Assert.Same(unreachable, ended.Thrown);
+        Assert.Equal(outcome.Run!.Id.Value, ended.Value("ScanRunId"));
+        Assert.Equal(ScanRunState.Failed, ended.Value("State"));
+        Assert.Equal(1, ended.Value("Attempts"));
+        Assert.Equal("the socket went away", ended.Value("Reason"));
+        Assert.Empty(harness.Lines.Saying(" completed: "));
+    }
+
+    [Fact(DisplayName = "a scan that gave up on busy tuners ends as a warning that says so")]
+    public async Task AScanThatGaveUpOnBusyTunersEndsAsAWarning()
+    {
+        var driver = new ScriptedDriverClient { BusyRefusalsRemaining = int.MaxValue };
+        ScanHarness harness = Harness(driver, new HurriedClock());
+
+        await harness.Orchestrator.RunAsync(ScanScope.Over([Channel53]), Cancel);
+
+        WrittenLine ended = Assert.Single(harness.Lines.At(LogLevel.Warning));
+
+        Assert.Equal(ScanRunState.Failed, ended.Value("State"));
+        Assert.StartsWith(ChannelScanOrchestrator.BusyReason, ended.Only("Reason"), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a scan the operator stopped ends as information, and one the app stopped ends as a warning")]
+    public async Task AScanTheOperatorStoppedEndsAsInformationAndOneTheAppStoppedAsAWarning()
+    {
+        (ScanOutcome _, WrittenLines asked) = await StoppedAndHeardAsync(ScanStop.AsRequested);
+        (ScanOutcome _, WrittenLines stopping) = await StoppedAndHeardAsync(ScanStop.BecauseTheAppIsStopping);
+
+        WrittenLine cancelled = Assert.Single(asked.Saying(" ended as "));
+        WrittenLine failed = Assert.Single(stopping.Saying(" ended as "));
+
+        Assert.Equal(LogLevel.Information, cancelled.Level);
+        Assert.Equal(ScanRunState.Cancelled, cancelled.Value("State"));
+        Assert.Equal(ScanConclusion.CancelledReason, cancelled.Value("Reason"));
+        Assert.Equal(LogLevel.Warning, failed.Level);
+        Assert.Equal(ScanRunState.Failed, failed.Value("State"));
+        Assert.Equal(ScanConclusion.AppStoppingReason, failed.Value("Reason"));
+    }
+
+    [Fact(DisplayName = "a scan that could not start because the driver is out of reach is a warning with what went wrong")]
+    public async Task AScanThatCouldNotStartIsAWarningWithWhatWentWrong()
+    {
+        var unreachable = new HttpRequestException("the connection was refused");
+        var harness = new ScanHarness(new ScriptedDriverClient { GreetingFailure = "no socket", UnreachableCause = unreachable });
+
+        await harness.Orchestrator.RunAsync(ScanScope.Over([Channel53]), Cancel);
+
+        WrittenLine refused = Assert.Single(harness.Lines.Everything);
+
+        Assert.Equal(LogLevel.Warning, refused.Level);
+        Assert.StartsWith("A scan could not start", refused.Text, StringComparison.Ordinal);
+        Assert.Equal("no socket", refused.Value("Reason"));
+        Assert.Same(unreachable, refused.Thrown);
+    }
+
+    [Fact(DisplayName = "a scan no tuner could receive is a warning that says so")]
+    public async Task AScanNoTunerCouldReceiveIsAWarning()
+    {
+        var harness = new ScanHarness(new ScriptedDriverClient(), capacity: GroundOnly);
+
+        ScanOutcome outcome = await harness.Orchestrator.RunAsync(ScanScope.Of(TuneSystem.IsdbSBs), Cancel);
+
+        WrittenLine refused = Assert.Single(harness.Lines.Everything);
+
+        Assert.True(outcome.NoTunerReceivesIt);
+        Assert.Equal(LogLevel.Warning, refused.Level);
+        Assert.Equal(outcome.CouldNotStartBecause, refused.Value("Reason"));
+    }
+
+    [Fact(DisplayName = "a cancellation nobody asked for is not read as the end of the walk")]
+    public async Task ACancellationNobodyAskedForIsNotReadAsTheEndOfTheWalk()
+    {
+        var driver = new ScriptedDriverClient
+        {
+            Starting = _ => throw new TaskCanceledException("a call of its own ran out of time"),
+        };
+        var harness = new ScanHarness(driver);
+
+        await Assert.ThrowsAsync<TaskCanceledException>(
+            () => harness.Orchestrator.RunAsync(ScanScope.Over([Channel53]), Cancel));
+
+        Assert.True(Assert.Single(harness.Runs.Runs).IsRunning);
+        Assert.Empty(harness.Lines.Saying(" completed: "));
+    }
+
+    private static async Task<(ScanOutcome Outcome, WrittenLines Lines)> StoppedAndHeardAsync(ScanStop stop)
     {
         var stream = PacedStream.InChunksOf(
             SyntheticStream.Carrying(50002, new SyntheticService(50101, "Carina One")).ToBytes(),
@@ -750,8 +871,20 @@ public sealed class ChannelScanOrchestratorTests
         stream.AwaitParkedBefore(1);
         await stopping.CancelAsync();
 
-        return await scan;
+        return (await scan, harness.Lines);
     }
+
+    private sealed class Stopping(ScanStop stop) : IScanRunObserver
+    {
+        public ScanStop Stop => stop;
+
+        public void Started(ScanRun run)
+        {
+        }
+    }
+
+    private static async Task<ScanOutcome> StoppedAsync(ScanStop stop)
+        => (await StoppedAndHeardAsync(stop)).Outcome;
 
     [Fact]
     public async Task AScanTheOperatorStoppedIsRecordedAsCancelled()
