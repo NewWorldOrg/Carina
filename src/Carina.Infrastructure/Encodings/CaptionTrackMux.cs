@@ -8,13 +8,15 @@ using Carina.Infrastructure.Machines;
 
 namespace Carina.Infrastructure.Encodings;
 
-public sealed record CaptionTrackMade(EncodeCaptionTrack Outcome, string? Captioned, string Note)
+public sealed record CaptionTrackMade(EncodeCaptionTrack Outcome, string? Captioned, string Note, Exception? Cause = null)
 {
     public static CaptionTrackMade Added(string captioned) => new(EncodeCaptionTrack.Added, captioned, string.Empty);
 
     public static CaptionTrackMade Withheld(string note) => new(EncodeCaptionTrack.Withheld, null, note);
 
     public static CaptionTrackMade Failed(string note) => new(EncodeCaptionTrack.Failed, null, note);
+
+    public static CaptionTrackMade Broke(string note, Exception cause) => new(EncodeCaptionTrack.Failed, null, note, cause);
 }
 
 public sealed record CaptionTrackNames(EncodeFileName Captions, EncodeFileName Captioned)

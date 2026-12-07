@@ -166,7 +166,17 @@ internal sealed class HeardOf<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> said = new();
 
+    private readonly ConcurrentQueue<WrittenLine> lines = new();
+
     public IReadOnlyCollection<string> Said => said;
+
+    public IReadOnlyList<WrittenLine> Lines => [.. lines];
+
+    public IReadOnlyList<WrittenLine> Starting(string text)
+        => [.. lines.Where(line => line.Text.StartsWith(text, StringComparison.Ordinal))];
+
+    public IReadOnlyList<WrittenLine> Saying(string text)
+        => [.. lines.Where(line => line.Text.Contains(text, StringComparison.Ordinal))];
 
     public IEnumerable<string> Warnings => said.Where(line => line.StartsWith("Warning ", StringComparison.Ordinal));
 
@@ -186,5 +196,11 @@ internal sealed class HeardOf<T> : ILogger<T>
         ArgumentNullException.ThrowIfNull(formatter);
 
         said.Enqueue($"{logLevel} {formatter(state, exception)}");
+        lines.Enqueue(new WrittenLine(
+            typeof(T).FullName ?? typeof(T).Name,
+            logLevel,
+            formatter(state, exception),
+            state as IReadOnlyList<KeyValuePair<string, object?>> ?? [],
+            exception));
     }
 }

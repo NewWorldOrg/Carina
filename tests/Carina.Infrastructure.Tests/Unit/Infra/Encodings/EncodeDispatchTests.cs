@@ -5,11 +5,14 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -107,6 +110,88 @@ public sealed class EncodeDispatchTests
 
         Assert.Equal(EncodeJobStatus.Failed, look.Ended);
         Assert.Equal(EncodeFailure.TimedOut, waiting.Failure!.Failure);
+    }
+
+    [Fact(DisplayName = "a job whose run throws with attempts left says so once as a warning that carries what was thrown, the job, the attempt that was discarded and the one it waits for")]
+    public async Task AJobWhoseRunThrowsWithAttemptsLeftSaysItWaitsForTheNext()
+    {
+        var held = new HeldEncodeJobs();
+        EncodeJob waiting = Waiting();
+        held.Jobs.Add(waiting);
+        var heard = new HeardOf<EncodeDispatch>();
+
+        await Dispatch(held, new EncodeSettings { MostAttempts = 3 }, heard: heard).LookAsync(Cancel);
+
+        WrittenLine threw = Assert.Single(heard.Saying(" threw on attempt "));
+        Assert.Equal(LogLevel.Warning, threw.Level);
+        Assert.IsType<InvalidOperationException>(threw.Thrown);
+        Assert.Equal(waiting.Id.Wire, threw.Value("Job"));
+        Assert.Equal(1, threw.Value("Attempt"));
+        Assert.Equal(2, threw.Value("Next"));
+        Assert.Contains("waits for attempt 2", threw.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a job whose run throws on its last attempt says so once as an error that carries what was thrown and that the job is given up, and the ledger says the run threw")]
+    public async Task AJobWhoseRunThrowsOnItsLastAttemptSaysItIsGivenUp()
+    {
+        var held = new HeldEncodeJobs();
+        EncodeJob waiting = Waiting();
+        held.Jobs.Add(waiting);
+        var heard = new HeardOf<EncodeDispatch>();
+
+        await Dispatch(held, new EncodeSettings { MostAttempts = 1 }, heard: heard).LookAsync(Cancel);
+
+        WrittenLine threw = Assert.Single(heard.Saying(" threw on attempt "));
+        Assert.Equal(LogLevel.Error, threw.Level);
+        Assert.IsType<InvalidOperationException>(threw.Thrown);
+        Assert.Equal(waiting.Id.Wire, threw.Value("Job"));
+        Assert.Equal(1, threw.Value("Attempt"));
+        Assert.Equal(1, threw.Value("Attempts"));
+        Assert.Contains("the job is given up", threw.Text, StringComparison.Ordinal);
+        Assert.Contains("the run threw InvalidOperationException", waiting.Failure!.Note, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "while someone is watching, the queue says it waits once when the waiting begins and once when it is over, however many looks fall in between")]
+    public async Task TheQueueSaysItWaitsOnceWhenItBeginsAndOnceWhenItIsOver()
+    {
+        var held = new HeldEncodeJobs();
+        var watching = new Watching(1);
+        var heard = new HeardOf<EncodeDispatch>();
+        EncodeDispatch dispatch = Dispatch(held, OnTheCard, viewers: watching.Budget, heard: heard);
+
+        await dispatch.LookAsync(Cancel);
+        await dispatch.LookAsync(Cancel);
+        await dispatch.LookAsync(Cancel);
+        watching.AllLeave();
+        await dispatch.LookAsync(Cancel);
+        await dispatch.LookAsync(Cancel);
+
+        WrittenLine[] kept = [.. heard.Lines.Where(line => line.Level >= LogLevel.Information)];
+        Assert.Equal(2, kept.Length);
+        Assert.Contains("someone watching, so the queue waits", kept[0].Text, StringComparison.Ordinal);
+        Assert.Contains("no longer waits", kept[1].Text, StringComparison.Ordinal);
+        Assert.Equal(EncodeClaimStanding.AViewerHoldsTheCard, kept[1].Value("Waited"));
+        Assert.All(kept, line => Assert.Equal(LogLevel.Information, line.Level));
+    }
+
+    [Fact(DisplayName = "a queue that never waited says nothing about waiting, and one held back by a running job this process does not run says so once")]
+    public async Task AQueueThatNeverWaitedSaysNothingAndOneHeldBackByARunningJobSaysSoOnce()
+    {
+        var empty = new HeardOf<EncodeDispatch>();
+        EncodeDispatch idle = Dispatch(new HeldEncodeJobs(), new EncodeSettings(), heard: empty);
+        var held = new HeldEncodeJobs();
+        held.Jobs.AddRange([Running(attempt: 1), Waiting()]);
+        var heard = new HeardOf<EncodeDispatch>();
+        EncodeDispatch behind = Dispatch(held, new EncodeSettings(), heard: heard);
+
+        await idle.LookAsync(Cancel);
+        await idle.LookAsync(Cancel);
+        await behind.LookAsync(Cancel);
+        await behind.LookAsync(Cancel);
+
+        Assert.DoesNotContain(empty.Lines, line => line.Level >= LogLevel.Information);
+        WrittenLine waits = Assert.Single(heard.Lines, line => line.Level >= LogLevel.Information);
+        Assert.Contains("a running job this process is not running", waits.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -686,7 +771,8 @@ public sealed class EncodeDispatchTests
         Action<EncodeJob>? whenRun = null,
         SilentEvents? events = null,
         ITranscodeBudget? viewers = null,
-        bool cardIsUsable = true)
+        bool cardIsUsable = true,
+        HeardOf<EncodeDispatch>? heard = null)
     {
         var clock = new HandTurnedClock(new DateTimeOffset(Now));
         var services = new ServiceCollection();
@@ -732,6 +818,6 @@ public sealed class EncodeDispatchTests
             new EncodeQueueTurn(settings, viewers ?? new TranscodeBudget(new TranscodeBudgetSettings()), machine),
             events ?? new SilentEvents(),
             clock,
-            NullLogger<EncodeDispatch>.Instance);
+            heard is null ? NullLogger<EncodeDispatch>.Instance : heard);
     }
 }

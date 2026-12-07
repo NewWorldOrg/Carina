@@ -177,6 +177,7 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.FirstPicture TimeSpan?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Note string",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.SoundsCarried IReadOnlyList<int>",
+        "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.SoundsUnread string?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Start TimeSpan?",
         "/Carina.Domain/Encodings/SourceLengthReading.cs SourceLengthReading.ExitCode int?",
         "/Carina.Domain/Encodings/SourceLengthReading.cs SourceLengthReading.Fault SourceLengthFault?",
@@ -237,6 +238,7 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/EncodeValidation.cs EncodeDestinationDraft.OutputRoot string?",
         "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Label string?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Note string",
+        "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.SoundsUnread string?",
         "/Carina.Domain/Encodings/SourceLengthReading.cs SourceLengthReading.Note string",
     ];
 
