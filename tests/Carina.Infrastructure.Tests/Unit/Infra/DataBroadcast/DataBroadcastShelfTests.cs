@@ -151,6 +151,23 @@ public sealed class DataBroadcastShelfTests : IDisposable
         Assert.Equal(2, lines.At(LogLevel.Warning).Count);
     }
 
+    [Fact(DisplayName = "a record whose head could not be read and that is then gone is no longer remembered, so the same trouble under it later is a warning anew")]
+    public void ARecordThatIsGoneIsNoLongerRemembered()
+    {
+        DataBroadcastShelf shelf = Shelf();
+        RecordingId id = RecordingId.New();
+        Directory.CreateDirectory(shelf.PathOf(id)!);
+
+        Assert.False(shelf.Holds(id));
+        Directory.Delete(shelf.PathOf(id)!);
+        Assert.False(shelf.Holds(id));
+        Directory.CreateDirectory(shelf.PathOf(id)!);
+        Assert.False(shelf.Holds(id));
+
+        Assert.Equal(2, lines.At(LogLevel.Warning).Count);
+        Assert.Empty(lines.At(LogLevel.Debug));
+    }
+
     [Fact(DisplayName = "BR-BS-001: the shelf holds a record only under a recording it keeps one for, and a record forgotten is gone")]
     public async Task TheShelfHoldsOnlyTheRecordsItKeeps()
     {

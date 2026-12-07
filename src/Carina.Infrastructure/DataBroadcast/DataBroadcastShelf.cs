@@ -177,6 +177,8 @@ public sealed class DataBroadcastShelf(CaptionSettings settings, ILogger<DataBro
         }
         catch (Exception missing) when (missing is FileNotFoundException or DirectoryNotFoundException)
         {
+            told.Cleared(HeadTrouble, id.Value);
+
             return false;
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
