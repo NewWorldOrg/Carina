@@ -25,6 +25,8 @@ public sealed class EncodeDispatch(
 
     private int triesAtTheEnding;
 
+    private EncodeClaimStanding? waitsOn;
+
     public async Task<EncodeRestartReport> RecoverAsync(CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
@@ -45,12 +47,47 @@ public sealed class EncodeDispatch(
     {
         EncodeLook look = await LookedAsync(cancellationToken);
 
+        TellTheWait(look.Standing);
+
         if (look.Standing is EncodeClaimStanding.Claimed || look.Ended is not null)
         {
             events.Signal(AppEventName.EncodeJobs);
         }
 
         return look;
+    }
+
+    private void TellTheWait(EncodeClaimStanding standing)
+    {
+        EncodeClaimStanding? waits = standing is EncodeClaimStanding.AnotherIsRunning or EncodeClaimStanding.AViewerHoldsTheCard
+            ? standing
+            : null;
+        EncodeClaimStanding? waited = waitsOn;
+
+        waitsOn = waits;
+
+        if (waits == waited)
+        {
+            logger.LogDebug("A look at the encode queue came to {Standing}, as the look before it did.", standing);
+
+            return;
+        }
+
+        if (waits is EncodeClaimStanding.AnotherIsRunning)
+        {
+            logger.LogInformation("The ledger holds a running job this process is not running, so the queue waits for it.");
+
+            return;
+        }
+
+        if (waits is EncodeClaimStanding.AViewerHoldsTheCard)
+        {
+            logger.LogInformation("The card is making a picture for someone watching, so the queue waits rather than take it from them.");
+
+            return;
+        }
+
+        logger.LogInformation("The encode queue no longer waits; what held it back ({Waited}) is over.", waited);
     }
 
     private async Task<EncodeLook> LookedAsync(CancellationToken cancellationToken)
@@ -101,30 +138,104 @@ public sealed class EncodeDispatch(
         }
         catch (Exception failure)
         {
-            logger.LogError(failure, "Job {Job} threw on attempt {Attempt}; the attempt is discarded.", job.Id.Wire, job.Attempt);
-
             if (job.Status is not EncodeJobStatus.Running)
             {
                 unwritten = job;
 
-                return new EncodeLook(claim.Standing, job.Id, await WriteTheEndingAsync(cancellationToken));
+                return new EncodeLook(claim.Standing, job.Id, await EndedThenThrewAsync(job, failure, cancellationToken));
             }
 
-            EncodeRecovery recovery = job.Recover(settings.MostAttempts, clock.GetUtcNow().UtcDateTime);
-            await jobs.SaveAsync(job, cancellationToken);
-
-            if (recovery is EncodeRecovery.PutBack)
-            {
-                return new EncodeLook(claim.Standing, job.Id, null);
-            }
-
-            await scope.ServiceProvider.GetRequiredService<EncodeScratchCleaner>().ClearAsync(job, cancellationToken);
-
-            return new EncodeLook(claim.Standing, job.Id, job.Status);
+            return new EncodeLook(claim.Standing, job.Id, await BrokeAsync(scope.ServiceProvider, job, failure, cancellationToken));
         }
     }
 
-    private async Task<EncodeJobStatus?> WriteTheEndingAsync(CancellationToken cancellationToken)
+    private async Task<EncodeJobStatus?> EndedThenThrewAsync(EncodeJob job, Exception failure, CancellationToken cancellationToken)
+    {
+        string? ledger = null;
+
+        try
+        {
+            EndingKept kept = await WriteTheEndingAsync(cancellationToken);
+            ledger = kept.Ledger;
+
+            return kept.Held;
+        }
+        finally
+        {
+            logger.LogError(
+                failure,
+                "Job {Job} threw on attempt {Attempt} after it had ended {Status}; the ledger {Ledger}.",
+                job.Id.Wire,
+                job.Attempt,
+                job.Status,
+                ledger ?? (unwritten is null
+                    ? "is no longer owed that ending, but sweeping up after the job broke off"
+                    : "has not taken that ending yet, and it is offered again at the next look"));
+        }
+    }
+
+    private async Task<EncodeJobStatus?> BrokeAsync(
+        IServiceProvider services,
+        EncodeJob job,
+        Exception failure,
+        CancellationToken cancellationToken)
+    {
+        int attempt = job.Attempt;
+        EncodeRecovery recovery = job.Broke(settings.MostAttempts, failure, clock.GetUtcNow().UtcDateTime);
+        bool written = false;
+
+        try
+        {
+            await services.GetRequiredService<IEncodeJobRepository>().SaveAsync(job, cancellationToken);
+            written = true;
+
+            if (recovery is EncodeRecovery.GivenUp)
+            {
+                await services.GetRequiredService<EncodeScratchCleaner>().ClearAsync(job, cancellationToken);
+            }
+        }
+        finally
+        {
+            Told(job, attempt, written ? recovery : null, failure);
+        }
+
+        return recovery is EncodeRecovery.PutBack ? null : job.Status;
+    }
+
+    private void Told(EncodeJob job, int attempt, EncodeRecovery? recovery, Exception failure)
+    {
+        if (recovery is null)
+        {
+            logger.LogError(
+                failure,
+                "Job {Job} threw on attempt {Attempt}, and the ledger could not be told; it still holds the job as running, the queue waits behind it, and the next start of this process puts it back or gives it up.",
+                job.Id.Wire,
+                attempt);
+
+            return;
+        }
+
+        if (recovery is EncodeRecovery.PutBack)
+        {
+            logger.LogWarning(
+                failure,
+                "Job {Job} threw on attempt {Attempt}; the attempt is discarded and it waits for attempt {Next}.",
+                job.Id.Wire,
+                attempt,
+                job.Attempt);
+
+            return;
+        }
+
+        logger.LogError(
+            failure,
+            "Job {Job} threw on attempt {Attempt}; it was the last of its {Attempts} attempts and the job is given up.",
+            job.Id.Wire,
+            attempt,
+            settings.MostAttempts);
+    }
+
+    private async Task<EndingKept> WriteTheEndingAsync(CancellationToken cancellationToken)
     {
         EncodeJob job = unwritten ?? throw new InvalidOperationException("There is no ending waiting to be written.");
         bool written;
@@ -156,7 +267,7 @@ public sealed class EncodeDispatch(
             unwritten = null;
             triesAtTheEnding = 0;
 
-            return closed;
+            return new EndingKept(closed, "refused that ending and the row is closed without it");
         }
 
         triesAtTheEnding = 0;
@@ -164,7 +275,11 @@ public sealed class EncodeDispatch(
 
         if (!written)
         {
-            return await SweptAsync(job.Id, cancellationToken);
+            EncodeJobStatus? held = await SweptAsync(job.Id, cancellationToken);
+
+            return new EndingKept(
+                held,
+                held is null ? "no longer holds the job, so that ending is dropped" : "holds the job as another hand left it, and that stands");
         }
 
         logger.LogWarning(
@@ -176,7 +291,7 @@ public sealed class EncodeDispatch(
         await using AsyncServiceScope sweeping = scopes.CreateAsyncScope();
         await sweeping.ServiceProvider.GetRequiredService<EncodeScratchCleaner>().ClearAsync(job, cancellationToken);
 
-        return job.Status;
+        return new EndingKept(job.Status, "has that ending written to it");
     }
 
     private async Task<EncodeJobStatus?> CloseWithoutItsEndingAsync(EncodeJob ended, CancellationToken cancellationToken)
@@ -276,16 +391,6 @@ public sealed class EncodeDispatch(
                 {
                     waiting = TimeSpan.Zero;
                 }
-
-                if (look.Standing is EncodeClaimStanding.AnotherIsRunning)
-                {
-                    logger.LogInformation("The ledger holds a running job this process is not running, so the queue waits for it.");
-                }
-
-                if (look.Standing is EncodeClaimStanding.AViewerHoldsTheCard)
-                {
-                    logger.LogInformation("The card is making a picture for someone watching, so the queue waits rather than take it from them.");
-                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -298,6 +403,8 @@ public sealed class EncodeDispatch(
         }
     }
 
+    private sealed record EndingKept(EncodeJobStatus? Held, string Ledger);
+
     private void Told(EncodeRestartReport report)
     {
         if (report.Found is 0)
@@ -307,7 +414,7 @@ public sealed class EncodeDispatch(
             return;
         }
 
-        logger.LogWarning(
+        logger.LogInformation(
             "{Found} encode job(s) were left running by the last process: {PutBack} put back in the queue, {GivenUp} given up; {Stopped} programme(s) still running were stopped, {Spared} under a written id belonged to someone else.",
             report.Found,
             report.PutBack,

@@ -17,7 +17,8 @@ public sealed class EncodeProfileService(
     IEncodeProfileRepository profiles,
     EncodeDefinitionDomainService definitions,
     IMachineCapabilityReader machine,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<EncodeProfileService> logger)
 {
     public async Task<ServiceResult<IReadOnlyList<EncodeProfile>>> ListAsync(CancellationToken cancellationToken)
         => ServiceResult<IReadOnlyList<EncodeProfile>>.Success(await profiles.ListAsync(cancellationToken));
@@ -47,6 +48,7 @@ public sealed class EncodeProfileService(
             clock.GetUtcNow().UtcDateTime);
 
         await profiles.AddAsync(defined, cancellationToken);
+        Told("defined", defined);
 
         return ServiceResult<EncodeProfile, EncodingFailure>.Success(defined);
     }
@@ -88,6 +90,7 @@ public sealed class EncodeProfileService(
             new ConstantQuantiser(draft.Quantiser));
 
         await profiles.SaveAsync(profile, cancellationToken);
+        Told("changed", profile);
 
         return ServiceResult<EncodeProfile, EncodingFailure>.Success(profile);
     }
@@ -110,12 +113,12 @@ public sealed class EncodeProfileService(
             case EncodeDefinitionFate.Deleted:
                 await profiles.RemoveAsync(profile, cancellationToken);
 
-                return Gone(new EncodeDefinitionRemoved(profile.Id.Value, EncodeRemoval.Deleted, null));
+                return Gone(profile, new EncodeDefinitionRemoved(profile.Id.Value, EncodeRemoval.Deleted, null));
 
             case EncodeDefinitionFate.Retired:
                 await profiles.SaveAsync(profile, cancellationToken);
 
-                return Gone(new EncodeDefinitionRemoved(profile.Id.Value, EncodeRemoval.Retired, profile.RetiredAt));
+                return Gone(profile, new EncodeDefinitionRemoved(profile.Id.Value, EncodeRemoval.Retired, profile.RetiredAt));
 
             default:
                 return Refused<EncodeDefinitionRemoved>(profile, removal);
@@ -133,8 +136,26 @@ public sealed class EncodeProfileService(
             _ => throw new InvalidOperationException($"A removal is refused for one of the reasons named, and this one came to {removal.Refusal}."),
         };
 
-    private static ServiceResult<EncodeDefinitionRemoved, EncodingFailure> Gone(EncodeDefinitionRemoved removed)
-        => ServiceResult<EncodeDefinitionRemoved, EncodingFailure>.Success(removed);
+    private ServiceResult<EncodeDefinitionRemoved, EncodingFailure> Gone(EncodeProfile profile, EncodeDefinitionRemoved removed)
+    {
+        logger.LogInformation(
+            "Encode profile {Profile} ({Label}) was taken away by request: {Removal}.",
+            profile.Id.Wire,
+            profile.Label.Value,
+            removed.Removal);
+
+        return ServiceResult<EncodeDefinitionRemoved, EncodingFailure>.Success(removed);
+    }
+
+    private void Told(string what, EncodeProfile profile)
+        => logger.LogInformation(
+            "Encode profile {Profile} was {What} by request as {Label}: {Codec}, {Resolution}, {Deinterlace}.",
+            profile.Id.Wire,
+            what,
+            profile.Label.Value,
+            profile.Codec,
+            profile.Resolution,
+            profile.Deinterlace);
 
     private static ServiceResult<EncodeProfile, EncodingFailure> Refused(IReadOnlyList<EncodeRefusal> refusals)
         => Failure<EncodeProfile>(EncodeRefusals.Describe(refusals), EncodingFailure.Refused);

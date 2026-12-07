@@ -551,16 +551,29 @@ public sealed class EncodeJob
     }
 
     public EncodeRecovery Recover(int mostAttempts, DateTime at)
+        => PickedUpAgain(
+            mostAttempts,
+            $"the job was found running when the process came up, on attempt {Attempt} of the {mostAttempts} it gets, so it is not tried again",
+            at);
+
+    public EncodeRecovery Broke(int mostAttempts, Exception thrown, DateTime at)
+    {
+        ArgumentNullException.ThrowIfNull(thrown);
+
+        return PickedUpAgain(
+            mostAttempts,
+            $"the run threw {thrown.GetType().Name} inside the app on attempt {Attempt} of the {mostAttempts} it gets, so it is not tried again; the app's log holds the error",
+            at);
+    }
+
+    private EncodeRecovery PickedUpAgain(int mostAttempts, string whyItIsGivenUp, DateTime at)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(mostAttempts, FirstAttempt);
         Only(EncodeJobStatus.Running, "be picked up again");
 
         if (Attempt >= mostAttempts)
         {
-            Fail(
-                EncodeFailure.TimedOut,
-                $"the job was found running when the process came up, on attempt {Attempt} of the {mostAttempts} it gets, so it is not tried again",
-                at);
+            Fail(EncodeFailure.TimedOut, whyItIsGivenUp, at);
 
             return EncodeRecovery.GivenUp;
         }

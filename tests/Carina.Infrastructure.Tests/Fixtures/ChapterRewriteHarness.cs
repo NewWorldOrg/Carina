@@ -14,6 +14,7 @@ internal sealed class ChapterRewriteHarness : IDisposable
     {
         Encodes = encodes ?? new EncodeHarness();
         Openings = new ArtefactOpenings(Encodes.Clock);
+        Lately = new TroublesToldLately(Encodes.Clock);
     }
 
     public EncodeHarness Encodes { get; }
@@ -25,6 +26,8 @@ internal sealed class ChapterRewriteHarness : IDisposable
     public ArtefactOpenings Openings { get; }
 
     public HeldFreeSpace Room { get; } = new();
+
+    public TroublesToldLately Lately { get; }
 
     public HeardOf<ArtefactChapterRewrites> Log { get; } = new();
 
@@ -41,6 +44,7 @@ internal sealed class ChapterRewriteHarness : IDisposable
         Encodes.Cleaner,
         new ArtefactRewriteDomainService(Openings, Encodes.Clock),
         Room,
+        Lately,
         Encodes.Clock,
         Log);
 

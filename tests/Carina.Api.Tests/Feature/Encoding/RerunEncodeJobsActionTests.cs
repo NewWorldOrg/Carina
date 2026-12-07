@@ -1,8 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
@@ -10,6 +14,24 @@ namespace Carina.Api.Tests.Feature.Encoding;
 public sealed class RerunEncodeJobsActionTests
 {
     private const string Path = "/api/encoding/jobs/retry";
+
+    [Fact(DisplayName = "a failed job run again leaves one line naming the new job, the recording and the job it runs again")]
+    public async Task AFailedJobRunAgainLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        Recording recording = feature.Recorded();
+        EncodeJob failed = feature.Failed(recording, profile, destination);
+
+        await feature.PostAsync(Path, new { ids = new[] { failed.Id.Value } });
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeJobService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(
+            (feature.Jobs.Jobs.Single(job => job.Status is EncodeJobStatus.Queued).Id.Wire, recording.Id.Wire, failed.Id.Wire),
+            (line.Only("Job"), line.Only("Recording"), line.Only("Earlier")));
+    }
 
     [Fact(DisplayName = "BR-ED2-008: each id is taken on its own, the answer holds one row per id in the order asked, and a refusal of one leaves the rest queued")]
     public async Task EachIdIsTakenOnItsOwnAndAnsweredInTheOrderAsked()

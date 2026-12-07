@@ -1,10 +1,22 @@
+using System.Globalization;
+
+using Carina.Domain.Base;
 using Carina.Domain.Machines;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Machines;
 
-public sealed class MachineCapabilityReader(MachineSettings settings, TimeProvider clock) : IMachineCapabilityReader
+public sealed class MachineCapabilityReader(
+    MachineSettings settings,
+    TimeProvider clock,
+    ILogger<MachineCapabilityReader> logger) : IMachineCapabilityReader
 {
+    private const int LongestComplaint = 200;
+
     private readonly Lock asking = new();
+
+    private string told = string.Empty;
 
     private Task<Learned>? asked;
 
@@ -22,7 +34,11 @@ public sealed class MachineCapabilityReader(MachineSettings settings, TimeProvid
             answering = asked;
         }
 
-        return (await answering.WaitAsync(cancellationToken)).Capabilities;
+        Learned learned = await answering.WaitAsync(cancellationToken);
+
+        Tell(learned);
+
+        return learned.Capabilities;
     }
 
     private bool IsSpent(Task<Learned> answer)
@@ -52,8 +68,39 @@ public sealed class MachineCapabilityReader(MachineSettings settings, TimeProvid
         bool ranOutOfTime = card.Standing is CardStanding.ProbeTimedOut
             || new[] { encoders, decoders, h265, av1 }.Any(said => said?.Fault is ProgrammeFault.TimedOut);
 
-        return new Learned(capabilities, ranOutOfTime ? clock.GetUtcNow() + settings.AskAgainAfterATimeOut : null);
+        return new Learned(
+            capabilities,
+            ranOutOfTime ? clock.GetUtcNow() + settings.AskAgainAfterATimeOut : null,
+            ranOutOfTime,
+            capabilities.Faculties.Count is 0 ? "nothing" : string.Join(", ", capabilities.Faculties),
+            Together(Together(capabilities.Note, Refused("H.265", h265)), Refused("AV1", av1)));
     }
+
+    private void Tell(Learned learned)
+    {
+        string standing = $"{learned.Capabilities.Card}\n{learned.Faculties}\n{learned.RanOutOfTime}\n{learned.Note}";
+
+        if (string.Equals(Interlocked.Exchange(ref told, standing), standing, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        bool asExpected = !learned.RanOutOfTime && learned.Capabilities.Card is CardStanding.Usable or CardStanding.NodeMissing;
+
+        logger.Log(
+            asExpected ? LogLevel.Information : LogLevel.Warning,
+            "The {Card} card stands at {Standing}; this machine can {Faculties}{AskedAgain}. {Note}",
+            settings.Card,
+            learned.Capabilities.Card,
+            learned.Faculties,
+            learned.RanOutOfTime ? ", and what timed out is asked again later" : string.Empty,
+            learned.Note);
+    }
+
+    private static string Refused(string codec, ProgrammeSaid? said)
+        => said is null || Encoded(said)
+            ? string.Empty
+            : $"{codec} on the card: {said.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? said.Fault?.ToString()}, {ProgrammeNote.Of(said.Complained, LongestComplaint)}";
 
     private async Task<ProgrammeSaid?> OnTheCardAsync(bool cardEncodesH264, string encoder)
         => cardEncodesH264 ? await SayingAsync(Probing(encoder)) : null;
@@ -127,5 +174,10 @@ public sealed class MachineCapabilityReader(MachineSettings settings, TimeProvid
 
     private readonly record struct CardAnswer(CardStanding Standing, string Note);
 
-    private sealed record Learned(MachineCapabilities Capabilities, DateTimeOffset? KeptUntil);
+    private sealed record Learned(
+        MachineCapabilities Capabilities,
+        DateTimeOffset? KeptUntil,
+        bool RanOutOfTime,
+        string Faculties,
+        string Note);
 }

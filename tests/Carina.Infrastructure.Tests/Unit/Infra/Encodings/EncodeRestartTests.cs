@@ -4,8 +4,10 @@ using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
@@ -55,6 +57,26 @@ public sealed class EncodeRestartTests
         Assert.Equal(0, report.Stopped);
         Assert.Equal(1, report.Spared);
         Assert.Equal(EncodeJobStatus.Queued, job.Status);
+    }
+
+    [Fact(DisplayName = "a programme that could not be stopped is an error that names the job, the process and why, and carries what refused the signal")]
+    public async Task AProgrammeThatCouldNotBeStoppedIsAnErrorThatSaysWhy()
+    {
+        var held = new HeldEncodeJobs();
+        var refused = new InvalidOperationException("refused");
+        var strays = new ScriptedStrays { Said = StrayStop.Refused(refused) };
+        var heard = new HeardOf<EncodeRestart>();
+        EncodeJob job = Running(Ffmpeg);
+        held.Jobs.Add(job);
+
+        await Restart(held, strays, heard: heard).RecoverAsync(Cancel);
+
+        HeardLine line = Assert.Single(heard.Saying("could not be stopped"));
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Same(refused, line.Thrown);
+        Assert.Equal(job.Id.Wire, line.Value("Job"));
+        Assert.Equal(Ffmpeg.ProcessId, line.Value("Process"));
+        Assert.Equal(StrayStop.Refused(refused).Why, line.Value("Reason"));
     }
 
     [Fact(DisplayName = "a running job that wrote no programme down asks nothing to be stopped")]
@@ -166,7 +188,11 @@ public sealed class EncodeRestartTests
             null,
             null);
 
-    private static EncodeRestart Restart(HeldEncodeJobs held, ScriptedStrays strays, int mostAttempts = 3)
+    private static EncodeRestart Restart(
+        HeldEncodeJobs held,
+        ScriptedStrays strays,
+        int mostAttempts = 3,
+        HeardOf<EncodeRestart>? heard = null)
     {
         HeldEncodeScratch scratch = new();
         HandTurnedClock clock = new(new DateTimeOffset(Now));
@@ -189,6 +215,6 @@ public sealed class EncodeRestartTests
                 NullLogger<EncodeArtefactSuccession>.Instance),
             new EncodeSettings { MostAttempts = mostAttempts },
             clock,
-            NullLogger<EncodeRestart>.Instance);
+            heard is null ? NullLogger<EncodeRestart>.Instance : heard);
     }
 }

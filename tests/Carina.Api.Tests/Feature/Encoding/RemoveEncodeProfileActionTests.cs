@@ -1,14 +1,34 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
 [Trait("Category", "Feature")]
 public sealed class RemoveEncodeProfileActionTests
 {
+    [Fact(DisplayName = "taking a profile away leaves one line naming it and whether it was deleted or retired, and a refusal leaves none")]
+    public async Task TakingAProfileAwayLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile unused = feature.Defined("Unused");
+        EncodeProfile named = feature.Defined();
+        feature.Placed(named);
+
+        await feature.DeleteAsync($"/api/encoding/profiles/{unused.Id.Value}");
+        await feature.DeleteAsync($"/api/encoding/profiles/{named.Id.Value}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeProfileService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal((unused.Id.Wire, "Unused", nameof(EncodeRemoval.Deleted)), (line.Only("Profile"), line.Only("Label"), line.Only("Removal")));
+    }
+
     [Fact(DisplayName = "a profile a running job names is not taken away either")]
     public async Task AProfileARunningJobNamesIsNotTakenAway()
     {

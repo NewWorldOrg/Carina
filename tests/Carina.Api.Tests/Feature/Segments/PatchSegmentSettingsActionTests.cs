@@ -1,6 +1,10 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
+
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
 namespace Carina.Api.Tests.Feature.Segments;
@@ -8,6 +12,19 @@ namespace Carina.Api.Tests.Feature.Segments;
 [Trait("Category", "Feature")]
 public sealed class PatchSegmentSettingsActionTests
 {
+    [Fact(DisplayName = "changing the threshold leaves one line with what it was set to, and asking for what it already is leaves none")]
+    public async Task ChangingTheThresholdLeavesALine()
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        await feature.PatchAsync(new { skipThreshold = 0.65 });
+        await feature.PatchAsync(new { skipThreshold = 0.65 });
+
+        SaidLine line = Assert.Single(feature.Heard.By<SegmentSettingsService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(0.65, Assert.Single(line.Values, value => value.Key == "Threshold").Value);
+    }
+
     [Fact(DisplayName = "BR-CV-002: changing the threshold on no row answers when it changed, and is read back")]
     public async Task ChangingTheThresholdOnNoRowIsReadBack()
     {

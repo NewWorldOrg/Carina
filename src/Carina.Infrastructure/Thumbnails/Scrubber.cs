@@ -1,14 +1,21 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
+using Carina.Infrastructure.Encodings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Thumbnails;
 
 public sealed class Scrubber(
     IRecordingDirectory recordings,
     IThumbnailRenderer renderer,
-    IntegritySettings mounts) : IScrubFrames
+    IntegritySettings mounts,
+    TroublesToldLately lately,
+    ILogger<Scrubber> logger) : IScrubFrames
 {
+    private const string NoFrame = "scrub:no-frame";
+
     public async Task<ScrubFrame> AtAsync(RecordingId id, TimeSpan at, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
@@ -43,12 +50,26 @@ public sealed class Scrubber(
                 RecordingSeam.KeepClear(at, RecordingGap.SeamsIn(recording.StartedAtActual, recording.Gaps))),
             cancellationToken);
 
-        return drawn.Picture is { } picture
-            ? ScrubFrame.Of(picture)
-            : ScrubFrame.Refused(
-                drawn.Fault is ThumbnailFault.SourceOutOfReach
-                    ? ScrubRefusal.SourceOutOfReach
-                    : ScrubRefusal.NothingWasDrawn);
+        if (drawn.Picture is { } picture)
+        {
+            return ScrubFrame.Of(picture);
+        }
+
+        if (drawn.Fault is ThumbnailFault.SourceOutOfReach)
+        {
+            return ScrubFrame.Refused(ScrubRefusal.SourceOutOfReach);
+        }
+
+        logger.Log(
+            lately.IsNews(NoFrame, id.Value, $"{drawn.Fault}") ? LogLevel.Warning : LogLevel.Debug,
+            "Recording {Recording} gave no frame at {At}: {Fault} ({ExitCode}). {Note}",
+            id.Wire,
+            at,
+            drawn.Fault,
+            drawn.ExitCode,
+            drawn.Note);
+
+        return ScrubFrame.Refused(ScrubRefusal.NothingWasDrawn);
     }
 
     private string? Mounted(OutputRoot root)

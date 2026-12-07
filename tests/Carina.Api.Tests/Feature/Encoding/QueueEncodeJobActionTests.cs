@@ -1,8 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -11,6 +15,23 @@ namespace Carina.Api.Tests.Feature.Encoding;
 [Trait("Category", "Feature")]
 public sealed class QueueEncodeJobActionTests
 {
+    [Fact(DisplayName = "a job queued by hand leaves one line naming the job and the recording and saying it was by request, and a refusal leaves none")]
+    public async Task AJobQueuedByHandLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        Recording recording = feature.Recorded();
+
+        await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire, destinationId = destination.Id.Value });
+        await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire, destinationId = destination.Id.Value });
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeJobService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("by request", line.Text, StringComparison.Ordinal);
+        Assert.Equal((Assert.Single(feature.Jobs.Jobs).Id.Wire, recording.Id.Wire), (line.Only("Job"), line.Only("Recording")));
+    }
+
     [Fact(DisplayName = "a recording that has ended is queued by hand and stands as queued on attempt 1")]
     public async Task ARecordingThatHasEndedIsQueuedByHand()
     {

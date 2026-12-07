@@ -11,6 +11,8 @@ using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
 [SupportedOSPlatform("linux")]
@@ -112,7 +114,7 @@ public sealed class ArtefactChapterRewritesMaterialTests
     {
         var machine = new MachineSettings();
         harness.Programmes = machine;
-        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(machine, TimeProvider.System);
         harness.HeadReader = new AHeadOfItsOwn(new FfprobeSourceHead(machine, TimeProvider.System), HeadOfItsOwn);
 

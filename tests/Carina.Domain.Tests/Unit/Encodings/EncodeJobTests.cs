@@ -318,6 +318,42 @@ public sealed class EncodeJobTests
         Assert.Equal(Ended, job.EndedAt);
     }
 
+    [Fact(DisplayName = "a job whose run threw goes back to the queue with its attempt counted while it has attempts left")]
+    public void AJobWhoseRunThrewGoesBackToTheQueue()
+    {
+        EncodeJob job = Running();
+
+        EncodeRecovery recovery = job.Broke(3, new InvalidOperationException("the run could not go on"), Ended);
+
+        Assert.Equal(EncodeRecovery.PutBack, recovery);
+        Assert.Equal(EncodeJobStatus.Queued, job.Status);
+        Assert.Equal(EncodeJob.FirstAttempt + 1, job.Attempt);
+        Assert.Null(job.Failure);
+    }
+
+    [Fact(DisplayName = "a job whose run threw on its last attempt is given up, and the ledger says the run threw and what, not that it was found running at a start")]
+    public void AJobWhoseRunThrewOnItsLastAttemptIsGivenUpSayingItThrew()
+    {
+        EncodeJob job = Running();
+
+        EncodeRecovery recovery = job.Broke(1, new InvalidOperationException("the run could not go on"), Ended);
+
+        Assert.Equal(EncodeRecovery.GivenUp, recovery);
+        Assert.Equal(EncodeJobStatus.Failed, job.Status);
+        Assert.Equal(EncodeFailure.TimedOut, job.Failure!.Failure);
+        Assert.Contains("the run threw InvalidOperationException", job.Failure.Note, StringComparison.Ordinal);
+        Assert.Contains("attempt 1 of the 1", job.Failure.Note, StringComparison.Ordinal);
+        Assert.DoesNotContain("found running", job.Failure.Note, StringComparison.Ordinal);
+        Assert.Equal(Ended, job.EndedAt);
+    }
+
+    [Fact(DisplayName = "only a running job breaks, and it says what was thrown")]
+    public void OnlyARunningJobBreaks()
+    {
+        Assert.Throws<InvalidOperationException>(() => Waiting().Broke(3, new InvalidOperationException("thrown"), Ended));
+        Assert.Throws<ArgumentNullException>(() => Running().Broke(3, null!, Ended));
+    }
+
     [Fact(DisplayName = "only a job the ledger holds as running is picked up again, and it gets at least one attempt")]
     public void OnlyARunningJobIsPickedUpAgain()
     {
