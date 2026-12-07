@@ -158,6 +158,7 @@ public sealed class NotificationDeliveryJobTests
             services.AddSingleton(Bench.Push.Messages);
             services.AddSingleton(Bench.Dispatch);
             services.AddSingleton(Bench.Unwritten);
+            services.AddSingleton(Bench.Told);
             services.AddSingleton<TimeProvider>(Bench.Clock);
             services.AddScoped<NotificationDeliveryDomainService>();
             services.AddScoped<PushHandlingDomainService>();

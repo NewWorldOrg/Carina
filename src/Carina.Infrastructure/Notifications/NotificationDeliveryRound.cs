@@ -1,4 +1,5 @@
 using Carina.Domain.Notifications;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 
@@ -29,9 +30,12 @@ public sealed class NotificationDeliveryRound(
     NoticeDispatch dispatch,
     UnwrittenDeliveries unwritten,
     NotificationDeliverySettings settings,
+    TroublesAlreadyTold told,
     TimeProvider clock,
     ILogger<NotificationDeliveryRound> logger)
 {
+    private const string ServerKeyTrouble = "push-server-key";
+
     private delegate Task<NoticeAnswer> Way(NoticeOnItsWay row, CancellationToken cancellationToken);
 
     public async Task<NotificationDeliveries> SendAsync(CancellationToken cancellationToken)
@@ -82,7 +86,7 @@ public sealed class NotificationDeliveryRound(
 
             if (settlement.ReasonToGiveUp(row, destination, way is not null, now, settings.TooOldAfter) is { } reason)
             {
-                moved = moved.With(await GiveUpAsync(row.Delivery, reason, cancellationToken));
+                moved = moved.With(await GiveUpAsync(row, destination, reason, cancellationToken));
 
                 continue;
             }
@@ -108,18 +112,36 @@ public sealed class NotificationDeliveryRound(
             return null;
         }
 
-        Way? way = destination.Target is WebhookTarget.Push ? ToTheBrowser(destination) : ToTheWebhook(destination);
+        Exception? keyUnread = null;
+        Way? way = destination.Target is WebhookTarget.Push ? ToTheBrowser(destination, out keyUnread) : ToTheWebhook(destination);
 
-        if (way is null)
+        if (way is not null)
         {
-            destination.NoteUnreadable(Now());
-            await KeepResultAsync(destination, cancellationToken);
+            return way;
+        }
+
+        destination.NoteUnreadable(Now());
+        await KeepResultAsync(destination, cancellationToken);
+
+        if (keyUnread is null)
+        {
             logger.LogWarning(
                 "The address of destination {Destination} does not open with the keys held; nothing is sent to it.",
                 destination.Id);
+
+            return null;
         }
 
-        return way;
+        logger.Log(
+            told.IsNews(ServerKeyTrouble, Guid.Empty, keyUnread.GetType().Name) ? LogLevel.Error : LogLevel.Debug,
+            keyUnread,
+            "The Web Push server key cannot be read; nothing is sent to any browser until it can.");
+        logger.LogWarning(
+            "Destination {Destination} is a browser and is not sent to while the Web Push server key cannot be read; "
+            + "what waits for it is given up.",
+            destination.Id);
+
+        return null;
     }
 
     private Way? ToTheWebhook(NotificationDestination destination)
@@ -138,13 +160,20 @@ public sealed class NotificationDeliveryRound(
             cancellationToken);
     }
 
-    private Way? ToTheBrowser(NotificationDestination destination)
+    private Way? ToTheBrowser(NotificationDestination destination, out Exception? keyUnread)
     {
+        keyUnread = null;
+
         PushSubscription? subscription = pushSeal.Open(destination.SealedUrl);
 
-        if (subscription is null || !messages.CanSign())
+        if (subscription is null || !messages.CanSign(out keyUnread))
         {
             return null;
+        }
+
+        if (told.Cleared(ServerKeyTrouble, Guid.Empty))
+        {
+            logger.LogInformation("The Web Push server key can be read again; notices are sent to browsers from now on.");
         }
 
         return async (row, cancellationToken) => await dispatch.SendAsync(
@@ -155,15 +184,31 @@ public sealed class NotificationDeliveryRound(
     }
 
     private async Task<NotificationDeliveries> GiveUpAsync(
-        NotificationDelivery delivery,
+        NoticeOnItsWay row,
+        NotificationDestination destination,
         NoticeFailure reason,
         CancellationToken cancellationToken)
     {
-        delivery.GiveUp(reason);
+        row.Delivery.GiveUp(reason);
 
-        return await IsWrittenAsync(delivery, cancellationToken)
-            ? new NotificationDeliveries(0, 0, 1)
-            : NotificationDeliveries.None;
+        if (!await IsWrittenAsync(row.Delivery, cancellationToken))
+        {
+            return NotificationDeliveries.None;
+        }
+
+        logger.Log(
+            reason is NoticeFailure.TooOld ? LogLevel.Warning : LogLevel.Debug,
+            "A {Kind} notice from row {Source} for {Target} destination {Destination} was given up after {Attempts} attempt(s): "
+            + "{Reason}. That was delivery {Delivery}.",
+            row.Notice.Kind,
+            row.Notice.SourceId,
+            destination.Target,
+            destination.Id,
+            row.Delivery.Attempts,
+            reason,
+            row.Delivery.Id);
+
+        return new NotificationDeliveries(0, 0, 1);
     }
 
     private async Task WriteAsTakenAsync(NotificationDelivery delivery, DateTime takenAt, CancellationToken cancellationToken)
@@ -191,6 +236,7 @@ public sealed class NotificationDeliveryRound(
         catch (Exception failure)
         {
             logger.LogError(
+                failure,
                 "Delivery {Delivery} could not be written as {State} ({Failure}); the rest of this pass goes on.",
                 delivery.Id,
                 delivery.State,
@@ -213,6 +259,7 @@ public sealed class NotificationDeliveryRound(
         catch (Exception failure)
         {
             logger.LogError(
+                failure,
                 "What came of the last send to destination {Destination} could not be written ({Failure}); the rest of this pass goes on.",
                 destination.Id,
                 failure.GetType().Name);
@@ -225,6 +272,7 @@ public sealed class NotificationDeliveryRound(
         Way way,
         CancellationToken cancellationToken)
     {
+        int attempt = row.Delivery.Attempts + 1;
         NoticeAnswer answer = await way(row, cancellationToken);
         DateTime at = Now();
         NotificationDeliveries came = Counted(
@@ -240,10 +288,18 @@ public sealed class NotificationDeliveryRound(
         if (answer.Failure is { } failure)
         {
             logger.LogWarning(
-                "A {Kind} notice did not reach destination {Destination}: {Failure}. The delivery is now {State}.",
+                "A {Kind} notice from row {Source} did not reach {Target} destination {Destination} on attempt {Attempt}: "
+                + "{Failure} (status {Status}, obstacle {Obstacle}, thrown {Thrown}). Delivery {Delivery} is now {State}.",
                 row.Notice.Kind,
+                row.Notice.SourceId,
+                destination.Target,
                 destination.Id,
+                attempt,
                 failure,
+                answer.Status,
+                answer.Obstacle,
+                answer.Thrown,
+                row.Delivery.Id,
                 row.Delivery.State);
         }
 

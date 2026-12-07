@@ -11,11 +11,28 @@ using Carina.Infrastructure.Net;
 
 namespace Carina.Infrastructure.Notifications;
 
+public enum NoticeObstacle
+{
+    NameNotResolved = 1,
+
+    NotAPublicAddress = 2,
+
+    CouldNotConnect = 3,
+
+    BrokeOff = 4,
+}
+
 public sealed record NoticeAnswer(NoticeFailure? Failure, bool AddressGone, TimeSpan? Asked)
 {
     public static NoticeAnswer Taken { get; } = new(null, false, null);
 
     public bool IsTaken => Failure is null;
+
+    public int? Status { get; init; }
+
+    public NoticeObstacle? Obstacle { get; init; }
+
+    public string? Thrown { get; init; }
 
     public static NoticeAnswer Failed(NoticeFailure failure) => new(failure, false, null);
 }
@@ -27,6 +44,8 @@ public sealed class NoticeLine : IDisposable
     private const string ResetAfter = "X-RateLimit-Reset-After";
 
     private const string ContentCoding = "aes128gcm";
+
+    private const string NotPublic = "Carina.NotAPublicAddress";
 
     private static readonly MediaTypeHeaderValue Json = new("application/json");
 
@@ -111,8 +130,49 @@ public sealed class NoticeLine : IDisposable
         }
         catch (Exception failure) when (Named(failure) is { } named)
         {
-            return NoticeAnswer.Failed(named);
+            return NoticeAnswer.Failed(named) with
+            {
+                Obstacle = named is NoticeFailure.Unreachable ? ObstacleOf(failure) : null,
+                Thrown = Described(failure),
+            };
         }
+    }
+
+    private static NoticeObstacle ObstacleOf(Exception failure)
+    {
+        for (Exception? at = failure; at is not null; at = at.InnerException)
+        {
+            if (at.Data.Contains(NotPublic))
+            {
+                return NoticeObstacle.NotAPublicAddress;
+            }
+
+            if (at is SocketException socket)
+            {
+                return socket.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain
+                    ? NoticeObstacle.NameNotResolved
+                    : NoticeObstacle.CouldNotConnect;
+            }
+        }
+
+        return NoticeObstacle.BrokeOff;
+    }
+
+    private static string Described(Exception failure)
+    {
+        List<string> thrown = [];
+
+        for (Exception? at = failure; at is not null; at = at.InnerException)
+        {
+            thrown.Add(at switch
+            {
+                SocketException socket => $"{nameof(SocketException)} {socket.SocketErrorCode}",
+                HttpRequestException request => $"{nameof(HttpRequestException)} {request.HttpRequestError}",
+                _ => at.GetType().Name,
+            });
+        }
+
+        return string.Join(" < ", thrown);
     }
 
     private static NoticeFailure? Named(Exception failure)
@@ -134,15 +194,15 @@ public sealed class NoticeLine : IDisposable
 
         if (gone.Contains(status))
         {
-            return new NoticeAnswer(NoticeFailure.Rejected, true, null);
+            return new NoticeAnswer(NoticeFailure.Rejected, true, null) { Status = status };
         }
 
         return status switch
         {
             >= 200 and < 300 => NoticeAnswer.Taken,
-            429 => new NoticeAnswer(NoticeFailure.RateLimited, false, Asked(response)),
-            >= 500 => NoticeAnswer.Failed(NoticeFailure.ServerFailed),
-            _ => NoticeAnswer.Failed(NoticeFailure.Rejected),
+            429 => new NoticeAnswer(NoticeFailure.RateLimited, false, Asked(response)) { Status = status },
+            >= 500 => NoticeAnswer.Failed(NoticeFailure.ServerFailed) with { Status = status },
+            _ => NoticeAnswer.Failed(NoticeFailure.Rejected) with { Status = status },
         };
     }
 
@@ -213,9 +273,17 @@ public sealed class NoticeLine : IDisposable
         DnsEndPoint endpoint = context.DnsEndPoint;
         IReadOnlyList<IPAddress> addresses = await AddressesOfAsync(endpoint.Host, cancellationToken);
 
-        if (addresses.Count is 0 || !addresses.All(address => PublicAddresses.IsPublic(PublicAddresses.Unmapped(address))))
+        if (addresses.Count is 0)
         {
-            throw new SocketException((int)SocketError.NetworkUnreachable);
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        if (!addresses.All(address => PublicAddresses.IsPublic(PublicAddresses.Unmapped(address))))
+        {
+            SocketException inwards = new((int)SocketError.NetworkUnreachable);
+            inwards.Data[NotPublic] = true;
+
+            throw inwards;
         }
 
         SocketException? last = null;

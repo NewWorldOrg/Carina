@@ -483,6 +483,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<PushMessages>();
         services.TryAddSingleton<NoticeDispatch>();
         services.TryAddSingleton<UnwrittenDeliveries>();
+        services.TryAddSingleton<LooksThatFailed>();
+        services.TryAddSingleton<TroublesAlreadyTold>();
         services.TryAddSingleton<EncodeQueueTurn>();
         services.TryAddSingleton<OutputRootDeclarations>();
         services.TryAddSingleton<IRenameProbe, DirectoryRenameProbe>();

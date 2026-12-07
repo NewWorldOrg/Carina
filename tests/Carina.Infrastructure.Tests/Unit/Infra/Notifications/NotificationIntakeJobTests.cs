@@ -146,6 +146,119 @@ public sealed class NotificationIntakeJobTests
         Assert.Empty(Errors(machine.SaidOfLooks));
     }
 
+    [Fact(DisplayName = "a notice that cannot be written look after look is an error once that carries what was thrown, and only Debug while it lasts")]
+    public async Task ANoticeThatCannotBeWrittenLookAfterLookIsAnErrorOnce()
+    {
+        Loop machine = new();
+        Guid refused = machine.RecordingBegan(Began.AddSeconds(5));
+        machine.Notices.Refusing = refused;
+
+        using NotificationIntakeJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.LooksAsync(3);
+        await job.StopAsync(Cancel);
+
+        IReadOnlyList<HeardLine> told = machine.SaidOfNotices.Lines;
+        Assert.Equal([LogLevel.Error, LogLevel.Debug, LogLevel.Debug], told.Select(line => line.Level));
+        Assert.All(told, line => Assert.IsType<InvalidOperationException>(line.Thrown));
+        Assert.All(
+            told,
+            line => Assert.Equal((nameof(NoticeKind.RecordingStarted), refused.ToString()), (line.Only("Kind"), line.Only("Source"))));
+        Assert.Equal(["1", "2", "3"], told.Select(line => line.Only("Failures")));
+    }
+
+    [Fact(DisplayName = "a notice that can be written at last says so once, with how many looks failed before")]
+    public async Task ANoticeThatCanBeWrittenAtLastSaysSoOnce()
+    {
+        Loop machine = new();
+        Guid refused = machine.RecordingBegan(Began.AddSeconds(5));
+        machine.Notices.Refusing = refused;
+
+        using NotificationIntakeJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.LooksAsync(2);
+        machine.Notices.Refusing = null;
+        await machine.LooksAsync(2);
+        await job.StopAsync(Cancel);
+
+        HeardLine taken = Assert.Single(machine.SaidOfNotices.Lines, line => line.Level is LogLevel.Information);
+        Assert.Equal(
+            (nameof(NoticeKind.RecordingStarted), refused.ToString(), "2"),
+            (taken.Only("Kind"), taken.Only("Source"), taken.Only("Failures")));
+        Assert.Single(Errors(machine.SaidOfNotices));
+        Assert.Equal(refused, Assert.Single(machine.Notices.Held).SourceId);
+    }
+
+    [Fact(DisplayName = "a notice that was never taken says so once as a warning when a look no longer finds it, and a notice that never failed says nothing")]
+    public async Task ANoticeThatWasNeverTakenSaysSoWhenALookNoLongerFindsIt()
+    {
+        Loop machine = new();
+        Guid refused = machine.RecordingBegan(Began.AddSeconds(5));
+        machine.RecordingBegan(Began.AddSeconds(6));
+        machine.Notices.Refusing = refused;
+
+        using NotificationIntakeJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.LooksAsync(2);
+        machine.Clock.Turn(LooksBack);
+        await machine.WaitingAgain("the loop never came back from the look past what a look goes back");
+        machine.Clock.Turn(BetweenLooks);
+        await machine.WaitingAgain("the loop never came back from the look after that");
+        await job.StopAsync(Cancel);
+
+        HeardLine never = Assert.Single(machine.SaidOfNotices.Lines, line => line.Level is LogLevel.Warning);
+        Assert.Equal(
+            (nameof(NoticeKind.RecordingStarted), refused.ToString(), "2"),
+            (never.Only("Kind"), never.Only("Source"), never.Only("Failures")));
+        Assert.StartsWith("A RecordingStarted notice from row", never.Text, StringComparison.Ordinal);
+        Assert.Contains("was never taken", never.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a programme that cannot be told of look after look is an error once, only Debug while it lasts, and one line says when it could be looked at again")]
+    public async Task AProgrammeThatCannotBeToldOfLookAfterLookIsAnErrorOnce()
+    {
+        Loop machine = new();
+        ProgrammeWatchId watch = machine.AskedToBeToldOf(Began + BeforeFirstLook + TimeSpan.FromMinutes(2), machine.Destination());
+        machine.GuideCannotBeRead = true;
+
+        using NotificationIntakeJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.LooksAsync(3);
+
+        IReadOnlyList<HeardLine> told = machine.SaidOfWatches.Lines;
+        Assert.Equal([LogLevel.Error, LogLevel.Debug, LogLevel.Debug], told.Select(line => line.Level));
+        Assert.All(told, line => Assert.IsType<InvalidOperationException>(line.Thrown));
+        Assert.All(told, line => Assert.Equal(watch.Value.ToString(), line.Only("Watch")));
+        Assert.Equal(["1", "2", "3"], told.Select(line => line.Only("Failures")));
+
+        machine.GuideCannotBeRead = false;
+        await machine.LooksAsync(2);
+        await job.StopAsync(Cancel);
+
+        HeardLine again = Assert.Single(machine.SaidOfWatches.Lines, line => line.Level is LogLevel.Information);
+        Assert.Equal((watch.Value.ToString(), "3"), (again.Only("Watch"), again.Only("Failures")));
+        Assert.Equal(watch.Value, Assert.Single(machine.Notices.Held).SourceId);
+    }
+
+    [Fact(DisplayName = "a programme that could not be told of and is no longer followed says so once as a warning")]
+    public async Task AProgrammeNoLongerFollowedAfterFailingSaysSo()
+    {
+        Loop machine = new();
+        ProgrammeWatchId watch = machine.AskedToBeToldOf(Began + BeforeFirstLook + TimeSpan.FromMinutes(2), machine.Destination());
+        machine.GuideCannotBeRead = true;
+
+        using NotificationIntakeJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.LooksAsync(2);
+        machine.Watches.Watches.Clear();
+        await machine.LooksAsync(2);
+        await job.StopAsync(Cancel);
+
+        HeardLine gone = Assert.Single(machine.SaidOfWatches.Lines, line => line.Level is LogLevel.Warning);
+        Assert.Equal((watch.Value.ToString(), "2"), (gone.Only("Watch"), gone.Only("Failures")));
+        Assert.Contains("is no longer followed", gone.Text, StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "a notice that cannot be written does not keep the others of the same look from being written")]
     public async Task ANoticeThatCannotBeWrittenDoesNotKeepTheOthersFromBeingWritten()
     {
@@ -269,6 +382,8 @@ public sealed class NotificationIntakeJobTests
 
         public HeardOf<ProgrammeWatchRound> SaidOfWatches { get; } = new();
 
+        public bool GuideCannotBeRead { get; set; }
+
         public NotificationIntakeJob Job()
         {
             ServiceCollection services = new();
@@ -281,10 +396,11 @@ public sealed class NotificationIntakeJobTests
             services.AddSingleton(NoticeLinkBase.None);
             services.AddSingleton<TimeProvider>(Clock);
             services.AddScoped<NotificationIntakeDomainService>();
+            services.AddSingleton<LooksThatFailed>();
             services.AddScoped<NotificationIntakeRound>();
             services.AddSingleton<ILogger<ProgrammeWatchRound>>(SaidOfWatches);
             services.AddScoped<IProgrammeWatchRepository>(_ => Watches);
-            services.AddScoped<IAnnouncedProgrammes>(_ => new HeldProgrammes());
+            services.AddScoped<IAnnouncedProgrammes>(_ => new ProgrammesThatMayNotBeRead(() => GuideCannotBeRead));
             services.AddScoped<IBroadcastServiceRepository>(_ => new HeldServices());
             services.AddScoped<IAtomicWrite>(_ => new UnguardedWrites());
             services.AddScoped<ProgrammeWatchRound>();
@@ -297,6 +413,17 @@ public sealed class NotificationIntakeJobTests
         }
 
         public Task WaitingAgain(string what) => Eventually.Happens(() => Clock.Pending is 1, what);
+
+        public async Task LooksAsync(int looks)
+        {
+            await WaitingAgain("the loop never settled into a wait");
+
+            for (int look = 0; look < looks; look++)
+            {
+                Clock.Turn(BetweenLooks);
+                await WaitingAgain("the loop never came back from a look");
+            }
+        }
 
         public Guid RecordingBegan(DateTime at)
         {
@@ -355,6 +482,19 @@ public sealed class NotificationIntakeJobTests
 
         private static NotificationIntakeSettings Settings()
             => new() { BeforeFirstLook = BeforeFirstLook, BetweenLooks = BetweenLooks, LooksBack = LooksBack };
+    }
+
+    private sealed class ProgrammesThatMayNotBeRead(Func<bool> unreadable) : IAnnouncedProgrammes
+    {
+        private readonly HeldProgrammes held = new();
+
+        public Task<Programme?> FindAsync(ProgrammeId id, CancellationToken cancellationToken)
+            => unreadable() ? throw new InvalidOperationException("The guide could not be read.") : held.FindAsync(id, cancellationToken);
+
+        public Task<DateTime?> HeardWholeAtAsync(int networkId, int serviceId, CancellationToken cancellationToken)
+            => unreadable()
+                ? throw new InvalidOperationException("The guide could not be read.")
+                : held.HeardWholeAtAsync(networkId, serviceId, cancellationToken);
     }
 
     private sealed class HeldSources : INoticeSourceReader
