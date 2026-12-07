@@ -256,12 +256,7 @@ public sealed class StreamVisitorTests(RepositoryDatabase database)
         {
             replace.AddSingleton<IDriverClient>(driver);
             replace.AddSingleton(settings);
-            replace.AddScoped(scope => new ProgrammeWriter(
-                scope.GetRequiredService<IProgrammeRepository>(),
-                new WritesThatNeverEnd(),
-                new StillClock(),
-                new SilentEvents(),
-                new CountedNotices()));
+            CollectionFixtures.WriterThatNeverEnds(replace);
         });
         await using AsyncServiceScope scope = container.CreateAsyncScope();
         VisitResult result = await Visitor(scope).VisitAsync(Channel, hurried: false, Cancel);
@@ -269,19 +264,8 @@ public sealed class StreamVisitorTests(RepositoryDatabase database)
         Assert.Equal(VisitOutcome.Interrupted, result.Outcome);
         Assert.StartsWith("writing the guide down was still going after", result.Detail, StringComparison.Ordinal);
         Assert.IsAssignableFrom<OperationCanceledException>(result.Cause);
+        Assert.Equal(VisitEnding.WritingRanOutOfTime, result.Ending);
         Assert.Single(driver.Stopped);
-    }
-
-    private sealed class WritesThatNeverEnd : IAtomicWrite
-    {
-        public async Task<T> AllOrNothingAsync<T>(
-            Func<CancellationToken, Task<T>> write,
-            CancellationToken cancellationToken)
-        {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-
-            throw new InvalidOperationException("The wait was meant to be called off.");
-        }
     }
 
     private ServiceProvider Container(ScriptedDriverClient driver)

@@ -23,6 +23,8 @@ public sealed record VisitResult(
 
     public bool WorthWaitingOut { get; init; }
 
+    public VisitEnding Ending { get; init; }
+
     public Exception? Cause { get; init; }
 
     public Exception? Thrown { get; init; }
@@ -65,6 +67,7 @@ public sealed class StreamVisitor(
                 Said(start, "the driver described no session"))
             {
                 WorthWaitingOut = SessionRefusalReading.IsWorthWaitingOut(start.Problem),
+                Ending = VisitEnding.SessionRefused,
                 Cause = start.Cause,
             };
         }
@@ -80,7 +83,10 @@ public sealed class StreamVisitor(
                         _ => VisitOutcome.NoLock,
                     },
                     new ProgrammesWritten(0, 0, 0),
-                    session.FailureCause ?? session.FirstFault ?? "the driver could not tune this channel");
+                    session.FailureCause ?? session.FirstFault ?? "the driver could not tune this channel")
+                {
+                    Ending = VisitEnding.TuneFailed,
+                };
             }
 
             return await ReadAsync(session.SessionId, abort);
@@ -102,6 +108,7 @@ public sealed class StreamVisitor(
                 new ProgrammesWritten(0, 0, 0),
                 Said(opened, "the driver opened no stream"))
             {
+                Ending = VisitEnding.StreamNotOpened,
                 Cause = opened.Cause,
             };
         }
@@ -110,6 +117,7 @@ public sealed class StreamVisitor(
         bool anyBytes = false;
         bool interrupted = false;
         string? ended = null;
+        VisitEnding ending = VisitEnding.Unsaid;
         Exception? broke = null;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 188);
         using CancellationTokenSource reading = CancellationTokenSource.CreateLinkedTokenSource(abort);
@@ -128,6 +136,7 @@ public sealed class StreamVisitor(
                 {
                     interrupted = anyBytes;
                     ended = anyBytes ? "the stream ended before the guide was whole" : "the stream ended without a byte";
+                    ending = VisitEnding.StreamEnded;
 
                     break;
                 }
@@ -140,17 +149,20 @@ public sealed class StreamVisitor(
         {
             interrupted = true;
             ended = "the walk was called off while the stream was read";
+            ending = VisitEnding.CalledOff;
         }
         catch (OperationCanceledException)
         {
             ended = string.Create(
                 CultureInfo.InvariantCulture,
                 $"the guide was not whole after the {settings.LongestVisit} a visit may last");
+            ending = VisitEnding.VisitRanOutOfTime;
         }
         catch (IOException failure)
         {
             interrupted = true;
             ended = "the stream broke off while it was read";
+            ending = VisitEnding.StreamBroke;
             broke = failure;
         }
         finally
@@ -167,7 +179,10 @@ public sealed class StreamVisitor(
             return new VisitResult(
                 VisitOutcome.NoLock,
                 new ProgrammesWritten(0, 0, 0),
-                "the tuner reported no lock and no byte arrived");
+                "the tuner reported no lock and no byte arrived")
+            {
+                Ending = VisitEnding.LockLost,
+            };
         }
 
         HarvestedStream done = harvest.Conclude(interrupted, anyBytes);
@@ -184,6 +199,7 @@ public sealed class StreamVisitor(
             {
                 Descriptions = done.Descriptions,
                 Tally = done.Progress.Tally(),
+                Ending = Gathers(done.Outcome) ? VisitEnding.Unsaid : ending,
                 Cause = broke ?? tuners?.Cause,
             });
         }
@@ -196,6 +212,7 @@ public sealed class StreamVisitor(
                     CultureInfo.InvariantCulture,
                     $"writing the guide down was still going after {settings.LongestVisit}")) with
             {
+                Ending = VisitEnding.WritingRanOutOfTime,
                 Cause = tookTooLong,
             });
         }

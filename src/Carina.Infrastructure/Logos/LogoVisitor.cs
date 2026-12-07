@@ -13,10 +13,16 @@ public sealed record LogoVisitResult(
     IReadOnlyList<HarvestedLogo> Logos,
     IReadOnlyList<HarvestedLogoLink> Links)
 {
-    public static LogoVisitResult NothingCameOfIt(LogoVisitOutcome outcome, string reason, Exception? cause = null)
-        => new(outcome, [], []) { Reason = reason, Cause = cause };
+    public static LogoVisitResult NothingCameOfIt(
+        LogoVisitOutcome outcome,
+        VisitEnding ending,
+        string reason,
+        Exception? cause = null)
+        => new(outcome, [], []) { Ending = ending, Reason = reason, Cause = cause };
 
     public bool WorthWaitingOut { get; init; }
+
+    public VisitEnding Ending { get; init; }
 
     public string? Reason { get; init; }
 
@@ -47,6 +53,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
         {
             return LogoVisitResult.NothingCameOfIt(
                 Refused(start.Problem),
+                VisitEnding.SessionRefused,
                 Said(start, "the driver described no session"),
                 start.Cause) with
             {
@@ -59,6 +66,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
             return session.State is SessionState.Failed
                 ? LogoVisitResult.NothingCameOfIt(
                     LogoVisitOutcome.NoLock,
+                    VisitEnding.TuneFailed,
                     session.FailureCause ?? session.FirstFault ?? "the driver could not tune this channel")
                 : await ReadAsync(stream, session.SessionId, abort);
         }
@@ -85,6 +93,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
         {
             return LogoVisitResult.NothingCameOfIt(
                 LogoVisitOutcome.Interrupted,
+                VisitEnding.StreamNotOpened,
                 Said(opened, "the driver opened no stream"),
                 opened.Cause);
         }
@@ -93,6 +102,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
         byte[] buffer = ArrayPool<byte>.Shared.Rent(ReadBufferSize);
         bool interrupted = false;
         string? reason = null;
+        VisitEnding ending = VisitEnding.Unsaid;
         Exception? broke = null;
         using CancellationTokenSource reading = CancellationTokenSource.CreateLinkedTokenSource(abort);
         using ITimer deadline = clock.CreateTimer(
@@ -121,6 +131,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
         {
             interrupted = true;
             reason = "the sweep was called off while the stream was read";
+            ending = VisitEnding.CalledOff;
         }
         catch (OperationCanceledException)
         {
@@ -129,6 +140,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
         {
             interrupted = true;
             reason = "the stream broke off while it was read";
+            ending = VisitEnding.StreamBroke;
             broke = failure;
         }
         finally
@@ -138,6 +150,7 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
 
         return new LogoVisitResult(LogoVisit.OutcomeOf(interrupted, harvest.Logos.Count), harvest.Logos, harvest.Links)
         {
+            Ending = ending,
             Reason = reason,
             Cause = broke,
         };

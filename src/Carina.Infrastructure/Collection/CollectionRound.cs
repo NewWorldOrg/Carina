@@ -92,7 +92,7 @@ public sealed class CollectionRound(
 
             walked = walked.With(pass.Counted);
 
-            if (pass.TheDriverWentAway
+            if (pass.TheWalkIsOver
                 || turnedAway.Count == 0
                 || attempt >= settings.WhenTunersAreFull.FailureCeiling
                 || !await WaitedForATunerAsync(attempt, walking.Token, abort))
@@ -139,7 +139,7 @@ public sealed class CollectionRound(
 
             if (visit is null)
             {
-                return new Pass(counted, TheDriverWentAway: true);
+                return new Pass(counted, TheWalkIsOver: true);
             }
 
             if (visit.WorthWaitingOut)
@@ -151,11 +151,22 @@ public sealed class CollectionRound(
 
             counted = counted.With(Counted(visit));
 
-            await SettleAsync(stream, visit, clock.GetElapsedTime(began), abort);
-            Tell(stream, visit);
+            try
+            {
+                await SettleAsync(stream, visit, clock.GetElapsedTime(began), abort);
+            }
+            finally
+            {
+                Tell(stream, visit);
+            }
+
+            if (visit.Ending is VisitEnding.WritingRanOutOfTime)
+            {
+                return new Pass(counted, TheWalkIsOver: true);
+            }
         }
 
-        return new Pass(counted, TheDriverWentAway: false);
+        return new Pass(counted, TheWalkIsOver: false);
     }
 
     private static RoundResult Counted(VisitResult visit)
@@ -202,10 +213,15 @@ public sealed class CollectionRound(
             return;
         }
 
-        string detail = visit.Detail ?? "the visit gave no reason";
+        bool endsTheWalk = visit.Ending is VisitEnding.WritingRanOutOfTime;
+        string reason = visit.Detail ?? "the visit gave no reason";
+        string detail = endsTheWalk
+            ? $"{reason}, so the rest of this walk is given up and the next sweep starts over"
+            : reason;
+        bool news = told.IsNews(VisitTrouble, subject, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause));
 
         logger.Log(
-            told.IsNews(VisitTrouble, subject, visit.Outcome.ToString()) ? LogLevel.Warning : LogLevel.Debug,
+            news || endsTheWalk ? LogLevel.Warning : LogLevel.Debug,
             visit.Cause,
             "Visiting {NetworkId}-{TransportStreamId} ended as {Outcome}: {Detail}. {UnreadablePackets} packet(s) could not "
             + "be read, and {RejectedSections} section(s) and {RejectedTables} table(s) were thrown away. It is tried again "
@@ -417,7 +433,7 @@ public sealed class CollectionRound(
 
     private sealed record TurnedAway(BroadcastStream Stream, VisitResult Visit, TimeSpan Took);
 
-    private sealed record Pass(RoundResult Counted, bool TheDriverWentAway);
+    private sealed record Pass(RoundResult Counted, bool TheWalkIsOver);
 
     private async Task<IReadOnlyList<StreamCoverage>> CoverageAsync(
         IReadOnlyList<BroadcastStream> streams,

@@ -293,6 +293,37 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         Assert.Equal(settings.BetweenSweeps, torn.Value("Retry"));
     }
 
+    [Fact(DisplayName = "a visit that is broken off for another reason than before is a warning anew that carries the new reason")]
+    public async Task AVisitBrokenOffForAnotherReasonThanBeforeIsAWarningAnew()
+    {
+        int network = BroadcastIds.NextNetwork();
+        await SeedAsync(network, SomeServiceId, SilentServiceId);
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        var unreachable = new HttpRequestException("the connection was refused");
+        BroadcastStream transport = Streams(network, 1)[0];
+
+        driver.Script(Tuned(27), new ChannelScript { Paced = PacedStream.Torn });
+
+        await using ServiceProvider provider = Provider(network, driver, log: lines);
+
+        await WalkedAsync(provider, transport);
+        await WalkedAsync(provider, transport);
+
+        driver.UnreachableFrom = "the driver did not answer";
+        driver.UnreachableCause = unreachable;
+
+        await WalkedAsync(provider, transport);
+        await WalkedAsync(provider, transport);
+
+        WrittenLine[] swept = [.. lines.Starting("A logo sweep of")];
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug], swept.Select(line => line.Level));
+        Assert.All(swept, line => Assert.Equal(LogoVisitOutcome.Interrupted, line.Value("Outcome")));
+        Assert.IsType<IOException>(swept[0].Thrown);
+        Assert.Same(unreachable, swept[2].Thrown);
+    }
+
     [Fact(DisplayName = "a logo sweep that fails is one error with the exception")]
     public async Task ALogoSweepThatFailsIsOneErrorWithTheException()
     {

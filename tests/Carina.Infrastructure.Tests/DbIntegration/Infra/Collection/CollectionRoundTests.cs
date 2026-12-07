@@ -264,6 +264,105 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
         Assert.Equal(1, back.Value("TransportStreamId"));
     }
 
+    [Fact(DisplayName = "a stream that is broken off for another reason than before is a warning anew that carries the new reason")]
+    public async Task AStreamBrokenOffForAnotherReasonThanBeforeIsAWarningAnew()
+    {
+        int network = NextNetwork();
+        var unreachable = new HttpRequestException("the connection was refused");
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        BroadcastStream[] offered = [Stream(network, 1, 22)];
+
+        driver.Script(TuningParameters.Terrestrial(22), new ChannelScript { Paced = () => PacedStream.Torn() });
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        driver.UnreachableFrom = "the driver did not answer";
+        driver.UnreachableCause = unreachable;
+
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        WrittenLine[] said = [.. lines.Starting("Visiting ")];
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug], said.Select(line => line.Level));
+        Assert.All(said, line => Assert.Equal(VisitOutcome.Interrupted, line.Value("Outcome")));
+        Assert.IsType<IOException>(said[0].Thrown);
+        Assert.Same(unreachable, said[2].Thrown);
+    }
+
+    [Fact(DisplayName = "a visit that came back short is still said, with its stream and why, when writing it down throws")]
+    public async Task AVisitThatCameBackShortIsStillSaidWhenWritingItDownThrows()
+    {
+        int network = NextNetwork();
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        var unwritten = new InvalidOperationException("the ledger fell over");
+
+        driver.Script(TuningParameters.Terrestrial(22), ChannelScript.NoLock());
+
+        await using ServiceProvider container = Container(
+            driver,
+            logger: lines.For<CollectionRound>(),
+            also: replace => replace.AddSingleton<IAppEventPublisher>(new EventsThatCannotBeSignalled(unwritten)));
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        InvalidOperationException surfaced = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Round(scope).WalkAsync([Stream(network, 1, 22)], Cancel, Cancel));
+
+        Assert.Same(unwritten, surfaced);
+
+        WrittenLine said = Assert.Single(lines.Starting("Visiting "));
+
+        Assert.Equal(LogLevel.Warning, said.Level);
+        Assert.Equal((network, 1, VisitOutcome.NoLock), (said.Value("NetworkId"), said.Value("TransportStreamId"), said.Value("Outcome")));
+    }
+
+    [Fact(DisplayName = "writing the guide down past the longest visit is written down and said as a warning every time, and ends the walk there without the streams behind it")]
+    public async Task WritingTheGuideDownPastTheLongestVisitEndsTheWalkThere()
+    {
+        int network = NextNetwork();
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        BroadcastStream[] offered = [Stream(network, 1, 22), Stream(network, 2, 24)];
+
+        driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));
+        driver.Script(TuningParameters.Terrestrial(24), Carrying(network, 2));
+
+        await using ServiceProvider container = Container(
+            driver,
+            new CollectionSettings { LongestVisit = TimeSpan.FromMilliseconds(300) },
+            logger: lines.For<CollectionRound>(),
+            also: CollectionFixtures.WriterThatNeverEnds);
+
+        RoundResult first = await WalkedInAScopeOfItsOwnAsync(container, offered);
+        RoundResult second = await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        Assert.Equal(new RoundResult(1, 0, 0) { Interrupted = 1 }, first);
+        Assert.Equal(first, second);
+        Assert.Equal([TuningParameters.Terrestrial(22), TuningParameters.Terrestrial(22)], driver.Started);
+
+        WrittenLine[] said = [.. lines.Starting("Visiting ")];
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], said.Select(line => line.Level));
+        Assert.All(said, line => Assert.IsAssignableFrom<OperationCanceledException>(line.Thrown));
+        Assert.All(said, line => Assert.Equal((network, 1), (line.Value("NetworkId"), line.Value("TransportStreamId"))));
+        Assert.All(
+            said,
+            line => Assert.Contains("the rest of this walk is given up and the next sweep starts over", line.Text, StringComparison.Ordinal));
+        Assert.Empty(lines.Saying("The driver went away"));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        Assert.Equal(
+            VisitOutcome.Interrupted,
+            (await Visits(reading).FindAsync(new NetworkId(network), new TransportStreamId(1), Cancel))!.Outcome);
+        Assert.Null(await Visits(reading).FindAsync(new NetworkId(network), new TransportStreamId(2), Cancel));
+    }
+
     [Fact(DisplayName = "a visit that throws is one error with the exception, is counted as broken off and does not stop the stream behind it")]
     public async Task AVisitThatThrowsIsOneErrorWithTheExceptionAndTheWalkCarriesOn()
     {
@@ -720,7 +819,8 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
         TimeProvider? clock = null,
         RescanNoticeBoard? board = null,
         RememberedTuneReports? reports = null,
-        ILogger<CollectionRound>? logger = null)
+        ILogger<CollectionRound>? logger = null,
+        Action<IServiceCollection>? also = null)
         => database.Infrastructure(replace =>
         {
             replace.AddSingleton<IDriverClient>(driver);
@@ -731,7 +831,13 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
             replace.AddSingleton<IAppEventPublisher>(new SilentEvents());
             replace.AddSingleton(logger ?? NullLogger<CollectionRound>.Instance);
             CollectionFixtures.WriterOnAStillClock(replace);
+            also?.Invoke(replace);
         });
+
+    private sealed class EventsThatCannotBeSignalled(Exception thrown) : IAppEventPublisher
+    {
+        public void Signal(AppEventName name) => throw thrown;
+    }
 
     private static CollectionRound Round(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<CollectionRound>();

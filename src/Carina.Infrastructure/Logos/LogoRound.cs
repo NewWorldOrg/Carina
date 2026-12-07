@@ -80,6 +80,7 @@ public sealed class LogoRound(
         {
             return LogoVisitResult.NothingCameOfIt(
                 LogoVisitOutcome.Interrupted,
+                VisitEnding.CalledOff,
                 "the visit was called off before it ended");
         }
     }
@@ -99,8 +100,10 @@ public sealed class LogoRound(
 
         if (visit.Outcome is LogoVisitOutcome.NoLock or LogoVisitOutcome.Interrupted)
         {
+            bool news = told.IsNews(VisitTrouble, subject, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause));
+
             logger.Log(
-                told.IsNews(VisitTrouble, subject, visit.Outcome.ToString()) ? LogLevel.Warning : LogLevel.Debug,
+                news ? LogLevel.Warning : LogLevel.Debug,
                 visit.Cause,
                 "A logo sweep of {NetworkId}-{TransportStreamId} ended as {Outcome}: {Reason}. It kept {Pictures} picture(s) "
                 + "and is tried again after {Retry}.",
