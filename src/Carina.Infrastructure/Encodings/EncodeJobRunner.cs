@@ -35,9 +35,9 @@ public sealed class EncodeJobRunner(
 {
     public const int Tenths = 10;
 
-    public static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(10);
-
     private const int LongestComplaint = 500;
+
+    public static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(10);
 
     public async Task<EncodeJobStatus> RunAsync(EncodeJob job, CancellationToken cancellationToken)
     {
@@ -132,6 +132,14 @@ public sealed class EncodeJobRunner(
                 cancellationToken);
         }
 
+        if (head.SoundsUnread is { } unread)
+        {
+            logger.LogWarning(
+                "Job {Job} could not read which sound streams its source carries, so every one is mapped: {Note}",
+                job.Id.Wire,
+                unread);
+        }
+
         var timeline = new EncodeTimeline(head.Start!.Value, headSkip, whole.Length, null);
         job.Aligned(timeline);
 
@@ -219,7 +227,7 @@ public sealed class EncodeJobRunner(
             return await RefuseAsync(
                 job,
                 EncodeFailure.TimedOut,
-                $"no headway was made for {settings.StalledAfter}, so the programme was stopped where it stood: {ran.Complained}",
+                Said($"no headway was made for {settings.StalledAfter}, so the programme was stopped where it stood", ran.Complained),
                 cancellationToken);
         }
 
@@ -228,7 +236,7 @@ public sealed class EncodeJobRunner(
             return await RefuseAsync(
                 job,
                 FfmpegComplaint.Classified(ran.Complained),
-                $"the programme exited {ran.ExitCode}: {ran.Complained}",
+                Said($"the programme exited {ran.ExitCode}", ran.Complained),
                 cancellationToken);
         }
 
@@ -238,10 +246,16 @@ public sealed class EncodeJobRunner(
         await CaptionAsync(job, kept, cancellationToken);
 
         EncodePlacementOutcome placed = await placer.PlaceAsync(job, cancellationToken);
+        EncodeJobStatus ended;
 
-        logger.LogInformation("Job {Job} ends {Status}; its artefact was {Placed}.", job.Id.Wire, job.Status, placed);
-
-        EncodeJobStatus ended = await SweptAsync(job, cancellationToken);
+        try
+        {
+            ended = await SweptAsync(job, cancellationToken);
+        }
+        finally
+        {
+            ToldTheEnd(job, placed);
+        }
 
         if (ended is EncodeJobStatus.Completed)
         {
@@ -249,6 +263,25 @@ public sealed class EncodeJobRunner(
         }
 
         return ended;
+    }
+
+    private void ToldTheEnd(EncodeJob job, EncodePlacementOutcome placed)
+    {
+        if (job.Failure is { } failure)
+        {
+            logger.LogError("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure.Failure, failure.Note);
+
+            return;
+        }
+
+        logger.LogInformation("Job {Job} ends {Status}; its artefact was {Placed}.", job.Id.Wire, job.Status, placed);
+    }
+
+    private static string Said(string what, string complained)
+    {
+        int room = ProgrammeNote.Longest - what.Length - 2;
+
+        return room < 1 || complained.Length is 0 ? what : $"{what}: {ProgrammeNote.Of(complained, room)}";
     }
 
     private async Task SucceedAsync(EncodeJob job, CancellationToken cancellationToken)
@@ -412,8 +445,8 @@ public sealed class EncodeJobRunner(
 
     private static string WhyTheHeadWentUnread(SourceHeadReading head)
         => head.Fault is SourceHeadFault.Refused
-            ? $"the programme exited {head.ExitCode} while reading the head of the source: {head.Note}"
-            : $"the head of the source could not be read ({head.Fault}), so nothing says where the artefact's clock would begin: {head.Note}";
+            ? Said($"the programme exited {head.ExitCode} while reading the head of the source", head.Note)
+            : Said($"the head of the source could not be read ({head.Fault}), so nothing says where the artefact's clock would begin", head.Note);
 
     private async Task MeasureAsync(EncodeJob job, string work, CancellationToken cancellationToken)
     {
@@ -472,6 +505,7 @@ public sealed class EncodeJobRunner(
 
         logger.Log(
             made.Outcome is EncodeCaptionTrack.Failed ? LogLevel.Warning : LogLevel.Information,
+            made.Cause,
             "Job {Job} came to {Outcome} for the text track of captions in its artefact. {Note}",
             job.Id.Wire,
             made.Outcome,
@@ -484,9 +518,11 @@ public sealed class EncodeJobRunner(
         {
             return await captionTracks.MakeAsync(job, work, record, CaptionTrackNames.Making(job), cancellationToken);
         }
-        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception failure) when (failure is not EncodeJobMovedMeanwhileException && !cancellationToken.IsCancellationRequested)
         {
-            return CaptionTrackMade.Failed($"putting it in ended in {failure.GetType().Name}: {ProgrammeNote.Of(failure.Message, LongestComplaint)}");
+            return CaptionTrackMade.Broke(
+                $"putting it in ended in {failure.GetType().Name}: {ProgrammeNote.Of(failure.Message, LongestComplaint)}",
+                failure);
         }
     }
 
@@ -538,9 +574,14 @@ public sealed class EncodeJobRunner(
         job.Fail(failure, note, clock.GetUtcNow().UtcDateTime);
         await jobs.SaveAsync(job, cancellationToken);
 
-        logger.LogWarning("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure, job.Failure!.Note);
-
-        return await SweptAsync(job, cancellationToken);
+        try
+        {
+            return await SweptAsync(job, cancellationToken);
+        }
+        finally
+        {
+            logger.LogError("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure, job.Failure!.Note);
+        }
     }
 
     private async Task<EncodeJobStatus> SweptAsync(EncodeJob job, CancellationToken cancellationToken)

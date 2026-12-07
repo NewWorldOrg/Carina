@@ -1,9 +1,13 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -13,6 +17,62 @@ namespace Carina.Api.Tests.Feature.Encoding;
 public sealed class CancelEncodeJobActionTests
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
+
+    [Fact(DisplayName = "calling a waiting job off leaves one line naming the job and where it stood")]
+    public async Task CallingAWaitingJobOffLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        EncodeJob job = feature.Queued(feature.Recorded(), profile, destination);
+
+        await feature.PostAsync($"/api/encoding/jobs/{job.Id.Value}/cancel");
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeJobService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("was called off while", line.Text, StringComparison.Ordinal);
+        Assert.Equal((job.Id.Wire, nameof(EncodeJobStatus.Queued)), (line.Only("Job"), line.Only("Status")));
+    }
+
+    [Fact(DisplayName = "calling off a running job whose programme was stopped leaves one line at information with the process and what became of it")]
+    public async Task CallingOffARunningJobWhoseProgrammeWasStoppedIsInformation()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        EncodeJob job = feature.Queued(feature.Recorded(), profile, destination);
+        job.Start(EncodingFeature.Noon.AddMinutes(-20));
+        job.Spawned(new RunningProgramme(4242, EncodingFeature.Noon.AddMinutes(-20)));
+
+        await feature.PostAsync($"/api/encoding/jobs/{job.Id.Value}/cancel");
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeJobService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal((job.Id.Wire, "4242", nameof(StrayFate.Stopped)), (line.Only("Job"), line.Only("Process"), line.Only("Fate")));
+    }
+
+    [Fact(DisplayName = "calling off a running job whose programme could not be stopped is an error saying it is still running and why, with what refused the signal, and the job is called off all the same")]
+    public async Task CallingOffAJobWhoseProgrammeCouldNotBeStoppedIsAnError()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        EncodeJob job = feature.Queued(feature.Recorded(), profile, destination);
+        job.Start(EncodingFeature.Noon.AddMinutes(-20));
+        job.Spawned(new RunningProgramme(4242, EncodingFeature.Noon.AddMinutes(-20)));
+        StrayStop refused = StrayStop.Refused(new InvalidOperationException("the signal was not let through"));
+        feature.Strays.Said = refused;
+
+        (HttpStatusCode status, _) = await feature.PostAsync($"/api/encoding/jobs/{job.Id.Value}/cancel");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(EncodeJobStatus.Cancelled, job.Status);
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeJobService>());
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Contains("is still running", line.Text, StringComparison.Ordinal);
+        Assert.Contains("the signal was not let through", line.Thrown, StringComparison.Ordinal);
+        Assert.Equal((job.Id.Wire, "4242", refused.Why), (line.Only("Job"), line.Only("Process"), line.Only("Reason")));
+    }
 
     [Fact(DisplayName = "calling a waiting job off is a person's act and is kept apart from a failure")]
     public async Task CallingAWaitingJobOffIsKeptApartFromAFailure()

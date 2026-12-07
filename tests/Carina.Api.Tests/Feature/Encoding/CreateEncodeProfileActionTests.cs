@@ -1,11 +1,40 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
+
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Api.Tests.Feature.Encoding;
 
 [Trait("Category", "Feature")]
 public sealed class CreateEncodeProfileActionTests
 {
+    [Fact(DisplayName = "defining a profile leaves one line naming it and what it encodes to, and a refusal leaves none")]
+    public async Task DefiningAProfileLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+
+        (_, JsonElement body) = await feature.PostAsync("/api/encoding/profiles", new
+        {
+            label = "Viewing",
+            codec = "h264",
+            resolution = "asSource",
+            deinterlace = "everyFrame",
+            rateFactor = 22,
+            quantiser = 24,
+        });
+        await feature.PostAsync("/api/encoding/profiles", new { label = "Viewing" });
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeProfileService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("was defined", line.Text, StringComparison.Ordinal);
+        Assert.Equal(
+            (body.GetProperty("data").GetProperty("id").GetGuid().ToString("N"), "Viewing", "H264"),
+            (line.Only("Profile"), line.Only("Label"), line.Only("Codec")));
+    }
+
     [Fact(DisplayName = "a profile is defined out of enumerated values and numbers, and comes back on the list")]
     public async Task AProfileIsDefinedAndComesBackOnTheList()
     {

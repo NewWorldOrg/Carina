@@ -8,13 +8,15 @@ using Carina.Infrastructure.Machines;
 
 namespace Carina.Infrastructure.Encodings;
 
-public sealed record CaptionTrackMade(EncodeCaptionTrack Outcome, string? Captioned, string Note)
+public sealed record CaptionTrackMade(EncodeCaptionTrack Outcome, string? Captioned, string Note, Exception? Cause = null)
 {
     public static CaptionTrackMade Added(string captioned) => new(EncodeCaptionTrack.Added, captioned, string.Empty);
 
     public static CaptionTrackMade Withheld(string note) => new(EncodeCaptionTrack.Withheld, null, note);
 
     public static CaptionTrackMade Failed(string note) => new(EncodeCaptionTrack.Failed, null, note);
+
+    public static CaptionTrackMade Broke(string note, Exception cause) => new(EncodeCaptionTrack.Failed, null, note, cause);
 }
 
 public sealed record CaptionTrackNames(EncodeFileName Captions, EncodeFileName Captioned)
@@ -125,12 +127,18 @@ public sealed class CaptionTrackMux(EncodeScratchFiles scratch, MachineSettings 
 
     private async Task<CaptionTrackMade> CheckedAsync(string artefact, string captioned, CancellationToken cancellationToken)
     {
-        CaptionTrackCarried? source = await CarriedAsync(artefact, cancellationToken);
-        CaptionTrackCarried? made = await CarriedAsync(captioned, cancellationToken);
+        (CaptionTrackCarried? source, string sourceUnread) = await CarriedAsync(artefact, cancellationToken);
 
-        if (source is null || made is null)
+        if (source is null)
         {
-            return CaptionTrackMade.Failed("what the artefact and the copy carry could not be read");
+            return CaptionTrackMade.Failed($"what the artefact carries could not be read: {sourceUnread}");
+        }
+
+        (CaptionTrackCarried? made, string madeUnread) = await CarriedAsync(captioned, cancellationToken);
+
+        if (made is null)
+        {
+            return CaptionTrackMade.Failed($"what the copy carries could not be read: {madeUnread}");
         }
 
         return CaptionTrackCarried.Differs(source, made) is { } why
@@ -138,7 +146,7 @@ public sealed class CaptionTrackMux(EncodeScratchFiles scratch, MachineSettings 
             : CaptionTrackMade.Added(captioned);
     }
 
-    private async Task<CaptionTrackCarried?> CarriedAsync(string file, CancellationToken cancellationToken)
+    private async Task<(CaptionTrackCarried? Carried, string Unread)> CarriedAsync(string file, CancellationToken cancellationToken)
     {
         ProgrammeSaid said = await AnotherProgramme.SayAsync(
             machine.Prober,
@@ -147,6 +155,6 @@ public sealed class CaptionTrackMux(EncodeScratchFiles scratch, MachineSettings 
             clock,
             cancellationToken);
 
-        return said.ExitCode is 0 ? CaptionTrackCarried.Read(said.Said) : null;
+        return (said.ExitCode is 0 ? CaptionTrackCarried.Read(said.Said) : null, ProbeComplaint.Of(said));
     }
 }

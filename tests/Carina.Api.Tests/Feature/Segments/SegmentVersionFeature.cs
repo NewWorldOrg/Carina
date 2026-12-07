@@ -36,6 +36,7 @@ internal sealed class SegmentVersionFeature : IAsyncDisposable
             services.AddSingleton<ISegmentModelVersionRepository>(Versions);
             services.AddSingleton<IOccupancyReader>(new Unoccupied());
             services.AddSingleton<IDetectionWorklist>(Worklist);
+            services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
         }));
 
         Client = Built.WithTestScheme().CreateClient();
@@ -45,6 +46,8 @@ internal sealed class SegmentVersionFeature : IAsyncDisposable
     public WebApplicationFactory<global::Program> Built { get; }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldSegmentModelVersions Versions { get; } = new();
 

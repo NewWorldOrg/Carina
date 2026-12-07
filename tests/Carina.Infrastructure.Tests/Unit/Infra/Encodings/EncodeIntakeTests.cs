@@ -5,11 +5,13 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Logs;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
-
 using Puppis.Contracts;
+
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
@@ -218,6 +220,66 @@ public sealed class EncodeIntakeTests
         Assert.Empty(machine.Jobs.Jobs);
     }
 
+    [Fact(DisplayName = "a machine that cannot settle where an artefact goes warns once, says so only at debug while nothing changes, warns again when more recordings wait, and says once that it is over")]
+    public async Task AMachineThatCannotSettleWarnsOnceWhileNothingChanges()
+    {
+        var machine = new Machine();
+        machine.Recorded(RecordingOutcome.Complete);
+        EncodeDestination shelf = machine.Destination;
+        machine.Destinations.Destinations.Clear();
+
+        await machine.Round().TakeAsync(Cancel);
+        await machine.Round().TakeAsync(Cancel);
+        await machine.Round().TakeAsync(Cancel);
+        machine.Recorded(RecordingOutcome.Complete, Began.AddHours(1));
+        await machine.Round().TakeAsync(Cancel);
+
+        HeardLine[] unsettled = [.. machine.Log.Saying("cannot settle where an artefact goes")];
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug, LogLevel.Warning], unsettled.Select(line => line.Level));
+        Assert.Equal([1, 1, 1, 2], unsettled.Select(line => line.Value("Waiting")));
+        Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, unsettled[0].Value("Standing"));
+        Assert.Empty(machine.Log.Saying("No recording waits any more"));
+
+        machine.Destinations.Destinations.Add(shelf);
+        await machine.Round().TakeAsync(Cancel);
+        await machine.Round().TakeAsync(Cancel);
+
+        HeardLine over = Assert.Single(machine.Log.Saying("No recording waits any more"));
+        Assert.Equal(LogLevel.Information, over.Level);
+    }
+
+    [Fact(DisplayName = "a machine that never failed to settle says nothing about that being over")]
+    public async Task AMachineThatNeverFailedToSettleSaysNothingAboutThatBeingOver()
+    {
+        var machine = new Machine();
+        machine.Recorded(RecordingOutcome.Complete);
+
+        await machine.Round().TakeAsync(Cancel);
+        await machine.Round().TakeAsync(Cancel);
+
+        Assert.Empty(machine.Log.Saying("No recording waits any more"));
+    }
+
+    [Fact(DisplayName = "each recording queued without being asked for is told with its job and its recording")]
+    public async Task EachRecordingQueuedWithoutBeingAskedForIsToldWithItsJobAndRecording()
+    {
+        var machine = new Machine();
+        Recording first = machine.Recorded(RecordingOutcome.Complete);
+        Recording second = machine.Recorded(RecordingOutcome.Complete, Began.AddHours(1));
+
+        await machine.Round().TakeAsync(Cancel);
+
+        HeardLine[] queued = [.. machine.Log.Saying("was queued for recording")];
+        Assert.Equal(2, queued.Length);
+        Assert.All(queued, line => Assert.Equal(LogLevel.Information, line.Level));
+        Assert.Equal(
+            machine.Jobs.Jobs.Select(job => (job.Id.Wire, job.RecordingId.Wire)).Order(),
+            queued.Select(line => (line.Only("Job"), line.Only("Recording"))).Order());
+        Assert.Contains(first.Id.Wire, queued.Select(line => line.Only("Recording")));
+        Assert.Contains(second.Id.Wire, queued.Select(line => line.Only("Recording")));
+        Assert.DoesNotContain(machine.Log.Lines, line => line.Level >= LogLevel.Information && line.Text.Contains("recording(s) that had ended were put", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "a machine that could not settle a destination queues what it passed over once it can")]
     public async Task AMachineThatCouldNotSettleADestinationQueuesWhatItPassedOverOnceItCan()
     {
@@ -342,6 +404,10 @@ public sealed class EncodeIntakeTests
 
         public StandingEncodeAutoRun AutoRun { get; } = new();
 
+        public TroublesAlreadyTold Told { get; } = new();
+
+        public HeardOf<EncodeIntakeRound> Log { get; } = new();
+
         public EncodeIntakeRound Round()
             => new(
                 new HeldEncodeIntake(Recordings, Jobs),
@@ -350,8 +416,9 @@ public sealed class EncodeIntakeTests
                 Profiles,
                 AutoRun,
                 Events,
+                Told,
                 new HandTurnedClock(new DateTimeOffset(Now)),
-                NullLogger<EncodeIntakeRound>.Instance);
+                Log);
 
         public Recording Recorded(RecordingOutcome outcome, DateTime? began = null, bool encode = true)
         {

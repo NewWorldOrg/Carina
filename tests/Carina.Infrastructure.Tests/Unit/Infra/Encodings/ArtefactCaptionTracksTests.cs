@@ -3,9 +3,10 @@ using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
@@ -26,10 +27,15 @@ public sealed class ArtefactCaptionTracksTests : IDisposable
 
     private readonly ArtefactOpenings reads;
 
+    private readonly TroublesToldLately lately;
+
+    private readonly HeardOf<ArtefactCaptionTracks> log = new();
+
     public ArtefactCaptionTracksTests()
     {
         clock = new HandTurnedClock(new DateTimeOffset(2026, 9, 5, 4, 0, 0, TimeSpan.Zero));
         reads = new ArtefactOpenings(clock);
+        lately = new TroublesToldLately(clock);
     }
 
     public void Dispose() => harness.Dispose();
@@ -117,6 +123,62 @@ public sealed class ArtefactCaptionTracksTests : IDisposable
         Assert.DoesNotContain(Directory.EnumerateFiles(harness.WorkDirectory), file => !file.EndsWith(EncodeFileName.ArtefactExtension, StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "an artefact that is not where the ledger says is warned about once, and while it stays missing the looks after that say so only at debug, until a day has gone by")]
+    public async Task AnArtefactThatStaysMissingIsWarnedAboutOnce()
+    {
+        EncodeJob job = Awaiting(Spoken());
+        File.Delete(harness.ArtefactPathOf(job));
+
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+
+        HeardLine[] missing = [.. log.Saying("is not where the ledger says")];
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], missing.Select(line => line.Level));
+        Assert.All(missing, line => Assert.Equal(job.Id.Wire, line.Value("Job")));
+
+        clock.Turn(TroublesToldLately.ToldAgainAfter);
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+
+        Assert.Equal(LogLevel.Warning, log.Saying("is not where the ledger says")[^1].Level);
+        Assert.Equal(1, lately.Held);
+    }
+
+    [Fact(DisplayName = "an artefact that was missing and is back is warned about afresh if it goes missing again")]
+    public async Task AnArtefactThatCameBackAndWentAgainIsWarnedAboutAfresh()
+    {
+        EncodeJob job = Awaiting(Spoken());
+        string artefact = harness.ArtefactPathOf(job);
+        byte[] held = File.ReadAllBytes(artefact);
+        File.Delete(artefact);
+
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+        File.WriteAllBytes(artefact, held);
+        reads.Opened(job.OutputRoot, job.ArtefactName!.Value);
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+        File.Delete(artefact);
+        await Tracks().CaptionAsync(4, NotBusy, Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], log.Saying("is not where the ledger says").Select(line => line.Level));
+    }
+
+    [Fact(DisplayName = "a text track that throws while it is put in is told once, with what was thrown, and not a second time as a track that came to failed for no reason")]
+    public async Task ATextTrackThatThrowsIsToldOnce()
+    {
+        EncodeJob job = Awaiting(Spoken());
+        harness.Scratch.WhenRecording = _ => throw new InvalidOperationException("the ledger was asked something it cannot answer");
+
+        ArtefactCaptioningRound round = await Tracks().CaptionAsync(4, NotBusy, Cancel);
+
+        Assert.Equal(1, round.Failed);
+        Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
+        HeardLine told = Assert.Single(log.Lines, line => line.Level >= LogLevel.Warning);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.IsType<InvalidOperationException>(told.Thrown);
+        Assert.Equal(job.Id.Wire, told.Value("Job"));
+        Assert.Contains("threw", told.Text, StringComparison.Ordinal);
+    }
+
     private static Task<bool> NotBusy(CancellationToken cancellationToken) => Task.FromResult(false);
 
     private static CaptionRecord Spoken()
@@ -168,7 +230,8 @@ public sealed class ArtefactCaptionTracksTests : IDisposable
             harness.Placer,
             harness.Cleaner,
             new ArtefactRewriteDomainService(reads, clock),
-            NullLogger<ArtefactCaptionTracks>.Instance);
+            lately,
+            log);
 
     private sealed class HeldCaptionTrackWorklist : ICaptionTrackWorklist
     {

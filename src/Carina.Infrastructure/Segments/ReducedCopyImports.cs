@@ -9,7 +9,8 @@ public sealed class ReducedCopyImports(
     IReducedCopyImporter importer,
     LearningRecords records,
     TimeProvider clock,
-    ILogger<ReducedCopyImports> logger)
+    ILogger<ReducedCopyImports> logger,
+    Func<string, ReducedCopyRead>? reader = null)
 {
     private static readonly ExtractionVersion Reduced = ExtractionVersion.CurrentFromReducedCopy;
 
@@ -34,12 +35,8 @@ public sealed class ReducedCopyImports(
 
         foreach (string directory in directories.Where(Unseen))
         {
-            ReducedCopyRead read = Read(directory);
-
-            if (read.Copy is not { } copy)
+            if (Readable(directory) is not { } copy)
             {
-                Refused(directory, read.Refusal);
-
                 continue;
             }
 
@@ -80,16 +77,32 @@ public sealed class ReducedCopyImports(
         }
     }
 
-    private static ReducedCopyRead Read(string directory)
+    private ReducedCopy? Readable(string directory)
     {
+        ReducedCopyRead read;
+
         try
         {
-            return ReducedCopyReader.Read(directory);
+            read = (reader ?? ReducedCopyReader.Read)(directory);
         }
         catch (Exception unexpected) when (unexpected is not OperationCanceledException)
         {
-            return new ReducedCopyRead(null, $"it could not be read: {unexpected.Message}");
+            NotImported(directory);
+            logger.LogError(
+                unexpected,
+                "Reading the reduced copy in {Directory} broke off, so it is not imported; it is not looked at again until the app starts again.",
+                directory);
+
+            return null;
         }
+
+        if (read.Copy is null)
+        {
+            NotImported(directory);
+            logger.LogWarning(read.Cause, "The reduced copy in {Directory} is not imported: {Reason}", directory, read.Refusal);
+        }
+
+        return read.Copy;
     }
 
     private async Task<ExtractionChange> ClaimAsync(ReducedCopy copy, CancellationToken cancellationToken)
@@ -134,10 +147,13 @@ public sealed class ReducedCopyImports(
         {
             if (!unlisted)
             {
-                logger.LogWarning("The reduced copies under {Shelf} cannot be listed: {Reason}", shelf, unreadable.Message);
+                unlisted = true;
+                logger.LogWarning(
+                    unreadable,
+                    "The reduced copies under {Shelf} cannot be listed, so none is imported; they are looked for again at every look: {Reason}",
+                    shelf,
+                    unreadable.Message);
             }
-
-            unlisted = true;
 
             return null;
         }
@@ -159,7 +175,7 @@ public sealed class ReducedCopyImports(
         }
     }
 
-    private void Refused(string directory, string? why)
+    private void NotImported(string directory)
     {
         lock (gate)
         {
@@ -167,8 +183,6 @@ public sealed class ReducedCopyImports(
             notImported++;
             toldSince = false;
         }
-
-        logger.LogWarning("The reduced copy in {Directory} is not imported: {Reason}", directory, why);
     }
 
     private void TellOnce(string shelf)

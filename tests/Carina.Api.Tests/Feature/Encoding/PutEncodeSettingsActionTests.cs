@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -10,6 +14,19 @@ namespace Carina.Api.Tests.Feature.Encoding;
 [Trait("Category", "Feature")]
 public sealed class PutEncodeSettingsActionTests
 {
+    [Fact(DisplayName = "settling the auto-run leaves one line saying whether it is on and over how many cores, and a refusal leaves none")]
+    public async Task SettlingTheAutoRunLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+
+        await feature.PutAsync("/api/encoding/settings", new { automatically = false, mostCores = 4 });
+        await feature.PutAsync("/api/encoding/settings", new { automatically = true, mostCores = 0 });
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeAutoRunService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(("off", "4"), (line.Only("Switch"), line.Only("Cores")));
+    }
+
     [Fact(DisplayName = "settling the auto-run writes one row, answers it as settled, and signals")]
     public async Task SettlingTheAutoRunWritesOneRowAndSignals()
     {

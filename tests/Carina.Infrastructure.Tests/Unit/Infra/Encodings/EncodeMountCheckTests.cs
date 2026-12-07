@@ -6,6 +6,8 @@ using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
 [Trait("Category", "Unit")]
@@ -37,7 +39,7 @@ public sealed class EncodeMountCheckTests
         using var shelf = new TempTree();
         var log = new HeardOf<EncodeMountCheck>();
 
-        await Check(workshop.Root, shelf.Root, new DirectoryRenameProbe(), log).StartAsync(Cancel);
+        await Check(workshop.Root, shelf.Root, new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance), log).StartAsync(Cancel);
 
         Assert.Contains(log.Said, line => line.Contains("takes a work file by rename", StringComparison.Ordinal));
         Assert.Empty(log.Warnings);
@@ -108,7 +110,7 @@ public sealed class EncodeMountCheckTests
         using var shelf = new TempTree();
         var log = new HeardOf<EncodeMountCheck>();
 
-        await Check(null, shelf.Under("nowhere"), new DirectoryRenameProbe(), log).StartAsync(Cancel);
+        await Check(null, shelf.Under("nowhere"), new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance), log).StartAsync(Cancel);
 
         Assert.Single(log.Warnings);
         Assert.Empty(shelf.Snapshot());

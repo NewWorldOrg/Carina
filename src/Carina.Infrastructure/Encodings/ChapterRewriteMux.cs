@@ -85,11 +85,11 @@ public sealed class ChapterRewriteMux(EncodeScratchFiles scratch, MachineSetting
         IReadOnlyList<ChapterSegment> wanted,
         CancellationToken cancellationToken)
     {
-        CaptionTrackCarried? source = await CarriedAsync(artefact, cancellationToken);
+        (CaptionTrackCarried? source, string unread) = await CarriedAsync(artefact, cancellationToken);
 
         if (source is null)
         {
-            return ChapterRewriteMade.Failed("what the artefact carries could not be read");
+            return ChapterRewriteMade.Failed($"what the artefact carries could not be read: {unread}");
         }
 
         if (source.Subtitles.Count is not 0 && Mp4TrackFlags.TurnOffSubtitles(rewritten) != source.Subtitles.Count)
@@ -97,12 +97,18 @@ public sealed class ChapterRewriteMux(EncodeScratchFiles scratch, MachineSetting
             return ChapterRewriteMade.Failed("the copy did not carry the subtitle tracks the artefact carries to turn off by default");
         }
 
-        CaptionTrackCarried? made = await CarriedAsync(rewritten, cancellationToken);
-        IReadOnlyList<CarriedChapter>? chapters = await ChaptersAsync(rewritten, cancellationToken);
+        (CaptionTrackCarried? made, string madeUnread) = await CarriedAsync(rewritten, cancellationToken);
 
-        if (made is null || chapters is null)
+        if (made is null)
         {
-            return ChapterRewriteMade.Failed("what the copy carries could not be read");
+            return ChapterRewriteMade.Failed($"what the copy carries could not be read: {madeUnread}");
+        }
+
+        (IReadOnlyList<CarriedChapter>? chapters, string chaptersUnread) = await ChaptersAsync(rewritten, cancellationToken);
+
+        if (chapters is null)
+        {
+            return ChapterRewriteMade.Failed($"the chapters the copy carries could not be read: {chaptersUnread}");
         }
 
         string? why = Differs(source, made) ?? ChaptersCarried.Differs(chapters, wanted);
@@ -126,7 +132,7 @@ public sealed class ChapterRewriteMux(EncodeScratchFiles scratch, MachineSetting
             : null;
     }
 
-    private async Task<CaptionTrackCarried?> CarriedAsync(string file, CancellationToken cancellationToken)
+    private async Task<(CaptionTrackCarried? Carried, string Unread)> CarriedAsync(string file, CancellationToken cancellationToken)
     {
         ProgrammeSaid said = await AnotherProgramme.SayAsync(
             machine.Prober,
@@ -135,10 +141,10 @@ public sealed class ChapterRewriteMux(EncodeScratchFiles scratch, MachineSetting
             clock,
             cancellationToken);
 
-        return said.ExitCode is 0 ? CaptionTrackCarried.Read(said.Said) : null;
+        return (said.ExitCode is 0 ? CaptionTrackCarried.Read(said.Said) : null, ProbeComplaint.Of(said));
     }
 
-    private async Task<IReadOnlyList<CarriedChapter>?> ChaptersAsync(string file, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<CarriedChapter>? Chapters, string Unread)> ChaptersAsync(string file, CancellationToken cancellationToken)
     {
         ProgrammeSaid said = await AnotherProgramme.SayAsync(
             machine.Prober,
@@ -147,6 +153,6 @@ public sealed class ChapterRewriteMux(EncodeScratchFiles scratch, MachineSetting
             clock,
             cancellationToken);
 
-        return said.ExitCode is 0 ? ChaptersCarried.Read(said.Said) : null;
+        return (said.ExitCode is 0 ? ChaptersCarried.Read(said.Said) : null, ProbeComplaint.Of(said));
     }
 }

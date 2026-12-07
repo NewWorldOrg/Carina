@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
@@ -16,6 +17,8 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
     public const string ChannelsKey = "channels";
 
     public const string IndexKey = "index";
+
+    private const int LongestComplaint = 500;
 
     public async Task<SourceHeadReading> ReadAsync(string source, ServiceId service, CancellationToken cancellationToken)
     {
@@ -61,7 +64,19 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
                 $"the programme placed the first picture at {first.TotalSeconds:0.######} s, before the source begins at {begins.TotalSeconds:0.######} s");
         }
 
-        return SourceHeadReading.Read(begins, first, await SoundsCarriedAsync(source, service, cancellationToken));
+        ProgrammeSaid sounds = await SayAsync(FfprobeHeadInvocation.Sounds(source, service), cancellationToken);
+
+        if (sounds.Fault is { } fault)
+        {
+            return SourceHeadReading.Read(begins, first).WithItsSoundsUnread($"the prober was not heard out ({fault}): {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
+        }
+
+        if (sounds.ExitCode is not 0)
+        {
+            return SourceHeadReading.Read(begins, first).WithItsSoundsUnread($"the prober exited {sounds.ExitCode}: {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
+        }
+
+        return SourceHeadReading.Read(begins, first, SoundsCarried(FfprobeRecords.From(sounds.Said)));
     }
 
     public static IReadOnlyList<int> SoundsCarried(IReadOnlyList<FfprobeRecord> records)
@@ -79,12 +94,7 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
         ];
     }
 
-    private async Task<IReadOnlyList<int>> SoundsCarriedAsync(string source, ServiceId service, CancellationToken cancellationToken)
-    {
-        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Sounds(source, service), cancellationToken);
 
-        return said.Fault is null && said.ExitCode is 0 ? SoundsCarried(FfprobeRecords.From(said.Said)) : [];
-    }
 
     private Task<ProgrammeSaid> SayAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         => AnotherProgramme.SayAsync(settings.Prober, arguments, settings.LongestRead, clock, cancellationToken);

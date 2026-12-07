@@ -38,9 +38,19 @@ public sealed class ArtefactChapterRewrites(
     EncodeScratchCleaner cleaner,
     ArtefactRewriteDomainService rewrites,
     IFreeSpaceReader room,
+    TroublesToldLately lately,
     TimeProvider clock,
     ILogger<ArtefactChapterRewrites> logger)
 {
+    private const string OutOfPlace = "chapter-rewrite:artefact-out-of-place";
+
+    private const string NoWorkPlace = "chapter-rewrite:no-work-place";
+
+    private const string RoomUnmeasured = "chapter-rewrite:room-unmeasured";
+
+    private const string NoRoom = "chapter-rewrite:no-room";
+
+    private static readonly string[] WaitsForRoom = [NoWorkPlace, RoomUnmeasured, NoRoom];
     public async Task<ChapterRewriteRound> RewriteAsync(
         int modelVersion,
         int atMost,
@@ -164,13 +174,16 @@ public sealed class ArtefactChapterRewrites(
     {
         if (Where(job) is not { } artefact || !File.Exists(artefact))
         {
-            logger.LogWarning(
+            logger.Log(
+                lately.IsNews(OutOfPlace, job.Id.Value) ? LogLevel.Warning : LogLevel.Debug,
                 "The artefact of job {Job} is not where the ledger says under output root {Root}, so its chapters are not written again.",
                 job.Id.Wire,
                 job.OutputRoot.Value);
 
             return ChapterRewriteOutcome.PassedOver;
         }
+
+        lately.Cleared(OutOfPlace, job.Id.Value);
 
         FileInfo before = new(artefact);
         (long Bytes, DateTime WrittenAt) was = (before.Length, before.LastWriteTimeUtc);
@@ -237,17 +250,56 @@ public sealed class ArtefactChapterRewrites(
 
     private bool RoomFor(EncodeJob job, long bytes)
     {
-        if (places.WhereTheWorkGoes(job.OutputRoot) is { } workshop && room.FreeBytes(workshop) is { } free && free >= bytes)
+        if (places.WhereTheWorkGoes(job.OutputRoot) is not { } workshop)
         {
-            return true;
+            logger.Log(
+                ToldAt(LogLevel.Warning, job, NoWorkPlace),
+                "The chapters of the artefact of job {Job} are not written again yet, because nothing tells this process where the work of output root {Root} is done.",
+                job.Id.Wire,
+                job.OutputRoot.Value);
+
+            return false;
         }
 
-        logger.LogInformation(
-            "The chapters of the artefact of job {Job} are not written again yet, because the room its copy would be written in does not hold the artefact's {Bytes} bytes.",
-            job.Id.Wire,
-            bytes);
+        if (room.FreeBytes(workshop) is not { } free)
+        {
+            logger.Log(
+                ToldAt(LogLevel.Warning, job, RoomUnmeasured),
+                "The room for the copy of the artefact of job {Job} could not be measured, so its chapters are not written again yet.",
+                job.Id.Wire);
 
-        return false;
+            return false;
+        }
+
+        if (free < bytes)
+        {
+            logger.Log(
+                ToldAt(LogLevel.Information, job, NoRoom),
+                "The chapters of the artefact of job {Job} are not written again yet, because the room its copy would be written in does not hold the artefact's {Bytes} bytes.",
+                job.Id.Wire,
+                bytes);
+
+            return false;
+        }
+
+        NoLongerWaitsFor(job, null);
+
+        return true;
+    }
+
+    private LogLevel ToldAt(LogLevel whenNews, EncodeJob job, string trouble)
+    {
+        NoLongerWaitsFor(job, trouble);
+
+        return lately.IsNews(trouble, job.Id.Value) ? whenNews : LogLevel.Debug;
+    }
+
+    private void NoLongerWaitsFor(EncodeJob job, string? except)
+    {
+        foreach (string other in WaitsForRoom.Where(other => other != except))
+        {
+            lately.Cleared(other, job.Id.Value);
+        }
     }
 
     private async Task<bool> StillAsItWasAsync(

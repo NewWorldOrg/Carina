@@ -16,6 +16,7 @@ using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Fixtures.Encodings;
 
@@ -104,7 +105,7 @@ internal sealed class EncodeHarness : IDisposable
 
     public StandingEncodeAutoRun AutoRun { get; } = new();
 
-    public IRenameProbe Probe { get; set; } = new DirectoryRenameProbe();
+    public IRenameProbe Probe { get; set; } = new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance);
 
     public HeardOf<EncodeArtefactPlacer> PlacerLog { get; } = new();
 
@@ -467,10 +468,12 @@ internal sealed class ScriptedStrays : IStrayProgrammes
 
     public StrayFate Answer { get; set; } = StrayFate.Stopped;
 
-    public StrayFate Stop(RunningProgramme written)
+    public StrayStop? Said { get; set; }
+
+    public StrayStop Stop(RunningProgramme written)
     {
         Asked.Add(written);
 
-        return Answer;
+        return Said ?? (Answer is StrayFate.CouldNotBeStopped ? StrayStop.Outlasted(TimeSpan.FromSeconds(10)) : StrayStop.Of(Answer));
     }
 }

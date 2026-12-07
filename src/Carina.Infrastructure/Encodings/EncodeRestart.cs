@@ -32,10 +32,10 @@ public sealed class EncodeRestart(
         {
             if (job.Programme is { } left)
             {
-                StrayFate fate = strays.Stop(left);
-                Told(job, left, fate);
-                stopped += fate is StrayFate.Stopped ? 1 : 0;
-                spared += fate is StrayFate.AnotherProgrammeHasThatId ? 1 : 0;
+                StrayStop stop = strays.Stop(left);
+                Told(job, left, stop);
+                stopped += stop.Fate is StrayFate.Stopped ? 1 : 0;
+                spared += stop.Fate is StrayFate.AnotherProgrammeHasThatId ? 1 : 0;
             }
 
             int attemptItWasOn = job.Attempt;
@@ -87,9 +87,9 @@ public sealed class EncodeRestart(
         }
     }
 
-    private void Told(EncodeJob job, RunningProgramme left, StrayFate fate)
+    private void Told(EncodeJob job, RunningProgramme left, StrayStop stop)
     {
-        switch (fate)
+        switch (stop.Fate)
         {
             case StrayFate.Stopped:
                 logger.LogWarning(
@@ -107,10 +107,12 @@ public sealed class EncodeRestart(
                 break;
             case StrayFate.CouldNotBeStopped:
                 logger.LogError(
-                    "Job {Job} left process {Process} (begun {Began:O}) running, and it could not be stopped.",
+                    stop.Cause,
+                    "Job {Job} left process {Process} (begun {Began:O}) running, and it could not be stopped: {Reason}",
                     job.Id.Wire,
                     left.ProcessId,
-                    left.StartedAt);
+                    left.StartedAt,
+                    stop.Why);
                 break;
             default:
                 logger.LogInformation(

@@ -10,6 +10,8 @@ public sealed class HeldEncodeScratch : IEncodeScratchLedger
 
     public Action<EncodeScratchFile>? WhenRecording { get; set; }
 
+    public Action<EncodeScratchFile>? WhenSettling { get; set; }
+
     public Task RecordAsync(EncodeScratchFile scratch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scratch);
@@ -35,6 +37,7 @@ public sealed class HeldEncodeScratch : IEncodeScratchLedger
     {
         ArgumentNullException.ThrowIfNull(scratch);
 
+        WhenSettling?.Invoke(scratch);
         Moves.Add($"settled {scratch.FileName.Value} {scratch.Fate}");
 
         return Task.CompletedTask;

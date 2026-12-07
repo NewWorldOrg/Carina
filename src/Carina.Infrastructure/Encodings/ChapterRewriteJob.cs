@@ -51,6 +51,7 @@ public sealed class ChapterRewriteJob(
             cancellationToken);
 
         Remember(round.Failed);
+        Told(round);
 
         return new ChapterRewriteLook(verdict, round);
     }
@@ -65,7 +66,7 @@ public sealed class ChapterRewriteJob(
 
             try
             {
-                Told(await LookAsync(stoppingToken));
+                await LookAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -122,14 +123,15 @@ public sealed class ChapterRewriteJob(
         }
     }
 
-    private void Told(ChapterRewriteLook look)
+    private void Told(ChapterRewriteRound round)
     {
-        if (look.Round is not { Read: > 0 } round)
+        if (round.Read is 0)
         {
             return;
         }
 
-        logger.LogInformation(
+        logger.Log(
+            round.Rewritten + round.Abandoned + round.Failed.Count > 0 ? LogLevel.Information : LogLevel.Debug,
             "A look at the chapters of standing artefacts read {Read}: {Rewritten} written again, {AsCarried} as they were, {PassedOver} passed over, {Abandoned} dropped for later, {Failed} failed{Yielded}.",
             round.Read,
             round.Rewritten,
