@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Driver;
 using Carina.Domain.Encodings;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -42,6 +44,32 @@ public sealed class DeleteIntegrityFindingActionTests
     private static readonly string KeptArtefact = Kept.Wire + ".0000000a000000000000000000000001.mp4";
 
     private static readonly string GoneArtefact = Gone.Wire + ".0000000a000000000000000000000001.mp4";
+
+    [Fact]
+    public async Task AFileThatCouldNotBeThrownAwayIsWrittenOnceAsAWarningWithTheFindingThePathAndTheFault()
+    {
+        using var store = new RecordingStore();
+        store.Holding("leftover.tmp", 400);
+        await using IntegrityFeature feature = Removing(store);
+        IntegrityFinding finding = await CheckedAsync(feature, "leftover.tmp");
+        feature.Driver.Roots.Clear();
+
+        await DeleteAsync(feature, finding.Id.Value.ToString());
+
+        SaidLine line = Assert.Single(
+            feature.Heard.Everything,
+            said => said.Level >= LogLevel.Warning
+                && said.Category.StartsWith("Carina.", StringComparison.Ordinal));
+
+        Assert.Equal(typeof(IntegrityService).FullName, line.Category);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(finding.Id.Value.ToString(), line.Only("FindingId"));
+        Assert.Equal("leftover.tmp", line.Only("Path"));
+        Assert.Equal("primary", line.Only("Root"));
+        Assert.Equal(nameof(StrayErasureFault.RootOutOfReach), line.Only("Fault"));
+        Assert.NotEmpty(line.Only("Note"));
+        Assert.Contains("stays listed", line.Text, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task AFileNoRecordingOwnsIsThrownAwayByTheDriverAndItsFindingLeavesTheList()

@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Reservations;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -10,6 +14,32 @@ namespace Carina.Api.Tests.Feature.Rules;
 [Trait("Category", "Feature")]
 public sealed class CreateRuleActionTests
 {
+    [Fact]
+    public async Task ARuleWrittenByHandIsWrittenDownWithItsIdentifierItsNameAndWhetherItIsOn()
+    {
+        await using var feature = new RuleFeature();
+
+        await feature.PostAsync("/api/rules", new { name = "hills", query = "keyword=hill", enabled = false });
+
+        SaidLine line = Assert.Single(feature.Heard.By<RuleService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(feature.Rules.Rules[0].Id.Value.ToString(), line.Only("Rule"));
+        Assert.Equal("hills", line.Only("Name"));
+        Assert.Equal("off", line.Only("Switch"));
+    }
+
+    [Fact]
+    public async Task ARuleThatWasRefusedWritesNothing()
+    {
+        await using var feature = new RuleFeature();
+
+        await feature.PostAsync("/api/rules", new { name = "everything", query = string.Empty });
+
+        Assert.Empty(feature.Rules.Rules);
+        Assert.Empty(feature.Heard.By<RuleService>());
+    }
+
     [Fact]
     public async Task ARuleThatNarrowsSomethingIsWrittenAndAnsweredWhereItLives()
     {

@@ -113,6 +113,15 @@ public sealed class IntegrityService(
         catch (OperationCanceledException) when (limit.IsCancellationRequested
                                                  && !cancellationToken.IsCancellationRequested)
         {
+            logger.LogWarning(
+                "Throwing away '{Path}' under output root '{Root}', which finding {FindingId} names, was still "
+                + "going after {Limit} and was given up on; the finding stays listed and asking again checks the "
+                + "file again first.",
+                finding.Path,
+                finding.Root.Value,
+                id.Value,
+                disposals.Longest);
+
             return Refused(
                 $"Throwing '{finding.Path}' away was still going after {disposals.Longest}, so it was given up "
                 + "on. The finding is still listed, and asking again checks the file again first.",
@@ -121,6 +130,15 @@ public sealed class IntegrityService(
 
         if (erasure.Fault is { } fault)
         {
+            logger.LogWarning(
+                "'{Path}' under output root '{Root}', which finding {FindingId} names, could not be thrown away "
+                + "({Fault}: {Note}); the finding stays listed.",
+                finding.Path,
+                finding.Root.Value,
+                id.Value,
+                fault,
+                erasure.Note);
+
             return Refused(erasure.Note!, Failed(fault));
         }
 

@@ -1,13 +1,40 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Rules;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Rules;
 
 [Trait("Category", "Feature")]
 public sealed class SwitchRuleActionTests
 {
+    [Theory]
+    [InlineData(false, "off", "1")]
+    [InlineData(true, "on", "0")]
+    public async Task ASwitchByHandIsWrittenDownWithTheRuleWhichWayItWentAndHowManyReservationsCameBack(
+        bool enabled,
+        string switched,
+        string withdrawn)
+    {
+        await using var feature = new RuleFeature();
+        feature.Collected();
+        Rule written = feature.Written(enabled: !enabled);
+        feature.Booked(feature.Announced(1), written.Id);
+
+        await feature.PatchAsync($"/api/rules/{written.Id.Value}/enabled", new { enabled });
+
+        SaidLine line = Assert.Single(feature.Heard.By<RuleService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(written.Id.Value.ToString(), line.Only("Rule"));
+        Assert.Equal(switched, line.Only("Switch"));
+        Assert.Equal(withdrawn, line.Only("Withdrawn"));
+    }
+
     [Fact]
     public async Task SwitchingARuleOffPullsWhatItMadeBackAndSaysHowMuchCameBack()
     {

@@ -1,8 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -11,6 +15,25 @@ namespace Carina.Api.Tests.Feature.Rules;
 [Trait("Category", "Feature")]
 public sealed class DeleteRuleActionTests
 {
+    [Fact]
+    public async Task ADeletionByHandIsWrittenDownWithTheRuleAndHowManyReservationsWentWithIt()
+    {
+        await using var feature = new RuleFeature();
+        feature.Collected();
+        Rule written = feature.Written();
+        feature.Booked(feature.Announced(1), written.Id);
+
+        await feature.DeleteAsync($"/api/rules/{written.Id.Value}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<RuleService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(written.Id.Value.ToString(), line.Only("Rule"));
+        Assert.Equal(written.Name, line.Only("Name"));
+        Assert.Equal("1", line.Only("Withdrawn"));
+        Assert.Equal("0", line.Only("Swept"));
+    }
+
     [Fact]
     public async Task DeletingARuleTakesTheReservationsItMadeWithIt()
     {

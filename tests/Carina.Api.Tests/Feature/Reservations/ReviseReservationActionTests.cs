@@ -1,11 +1,13 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Channels;
 using Carina.Domain.Reservations;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Reservations;
 
@@ -13,6 +15,33 @@ namespace Carina.Api.Tests.Feature.Reservations;
 public sealed class ReviseReservationActionTests
 {
     private static readonly DateTime Noon = ReservationFeature.Noon;
+
+    [Fact]
+    public async Task AChangeByHandIsWrittenWithTheReservationAndWhatWasChanged()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation booked = feature.Booked(4001, priority: 10);
+
+        await feature.PatchAsync($"/api/reservations/{booked.Id.Value}", new { priority = 90, encodeWhenRecorded = false });
+
+        SaidLine line = Assert.Single(feature.Heard.By<ReservationService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(booked.Id.Value.ToString(), line.Only("Reservation"));
+        Assert.Equal("priority 90, no encode when recorded", line.Only("Changed"));
+    }
+
+    [Fact]
+    public async Task AChangeThatWasNotWrittenWritesNothing()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation booked = feature.Booked(4001, priority: 10);
+        feature.Seating.Capacity = null;
+
+        await feature.PatchAsync($"/api/reservations/{booked.Id.Value}", new { priority = 90 });
+
+        Assert.Empty(feature.Heard.By<ReservationService>());
+    }
 
     [Fact(DisplayName = "what a reservation asks about encoding is changed on its own, leaving the margins where they were")]
     public async Task WhatAReservationAsksAboutEncodingIsChangedOnItsOwn()

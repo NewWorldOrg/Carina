@@ -2,9 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
+using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Domain.Viewing;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -14,6 +18,63 @@ namespace Carina.Api.Tests.Feature.Recordings;
 public sealed class StopRecordingActionTests
 {
     private static readonly SessionId Session = SessionId.Parse("session-a");
+
+    [Fact]
+    public async Task AStopByHandIsWrittenWithTheRecordingTheSessionAndTheReasonGiven()
+    {
+        await using var feature = new RecordingFeature();
+        Recording recording = feature.Held();
+        feature.Driver.Writing(Session, recording.Id.Wire);
+
+        await feature.PostAsync($"/api/recordings/{recording.Id.Wire}/stop", new { reason = "the wrong programme" });
+
+        SaidLine line = Assert.Single(feature.Heard.By<RecordingService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(recording.Id.Wire, line.Only("Recording"));
+        Assert.Equal(Session.Value, line.Only("Session"));
+        Assert.Equal("the wrong programme", line.Only("Reason"));
+        Assert.Contains("by hand", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStopByHandTheDriverRefusedIsWrittenAsAWarningThatSaysTheRecordingGoesOn()
+    {
+        await using var feature = new RecordingFeature();
+        Recording recording = feature.Held();
+        feature.Driver.Writing(Session, recording.Id.Wire);
+        feature.Driver.RefusesToStop = new DriverProblem(SessionRefusalTitles.Rejected, ["it said no"]);
+
+        await feature.PostAsync($"/api/recordings/{recording.Id.Wire}/stop", new { reason = "too long" });
+
+        SaidLine line = Assert.Single(feature.Heard.By<RecordingService>());
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(recording.Id.Wire, line.Only("Recording"));
+        Assert.Equal(Session.Value, line.Only("Session"));
+        Assert.Equal(nameof(DriverCallOutcome.Refused), line.Only("Outcome"));
+        Assert.Contains("it said no", line.Only("Reason"), StringComparison.Ordinal);
+        Assert.Contains("goes on being written", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStopByHandWhileTheDriverCannotBeReachedIsWrittenAsAWarningAndStopsNothing()
+    {
+        await using var feature = new RecordingFeature();
+        Recording recording = feature.Held();
+        feature.Driver.Writing(Session, recording.Id.Wire);
+        feature.Driver.Unreachable = "the socket was not there";
+
+        await feature.PostAsync($"/api/recordings/{recording.Id.Wire}/stop", new { reason = "too long" });
+
+        SaidLine line = Assert.Single(feature.Heard.By<RecordingService>());
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(recording.Id.Wire, line.Only("Recording"));
+        Assert.Equal(nameof(DriverCallOutcome.Unreachable), line.Only("Outcome"));
+        Assert.Equal("the socket was not there", line.Only("Reason"));
+        Assert.Empty(feature.Driver.Stopped);
+    }
 
     [Theory]
     [InlineData(null)]

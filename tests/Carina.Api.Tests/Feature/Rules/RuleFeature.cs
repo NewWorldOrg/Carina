@@ -172,6 +172,7 @@ internal sealed class RuleFeature : IAsyncDisposable
                 services.AddSingleton<IAppEventPublisher>(Events);
                 services.AddSingleton<IRecalculationPass>(Passes);
                 services.AddSingleton<TimeProvider>(new FixedTimeProvider(Noon));
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         Client = configured.WithTestScheme().CreateClient();
@@ -184,6 +185,8 @@ internal sealed class RuleFeature : IAsyncDisposable
     }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldRuleLedger Rules { get; } = new();
 

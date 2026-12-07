@@ -2,8 +2,10 @@ using Carina.Domain.Driver;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -179,6 +181,45 @@ public sealed class DriverStrayFileEraserTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileTheDriverTookOffTheDiskIsWrittenWithItsPathAndItsRoot()
+    {
+        var log = new WrittenLines();
+        Holding("nested/leftover.tmp");
+
+        await Eraser(log).EraseAsync(Found("nested/leftover.tmp"), Cancel);
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal("nested/leftover.tmp", line.Only("Path"));
+        Assert.Equal("primary", line.Only("Root"));
+    }
+
+    [Fact]
+    public async Task ARefusalIsLeftToWhoeverAskedToWriteDownAndNamesTheFileForDebugging()
+    {
+        var log = new WrittenLines();
+        string stray = Holding("leftover.tmp");
+        IntegrityFinding finding = Found("leftover.tmp");
+        await File.AppendAllTextAsync(stray, "more");
+
+        await Eraser(log).EraseAsync(finding, Cancel);
+
+        driver.Declaring = DriverCall<IReadOnlyList<StorageRootDto>>.Reached(
+            [new StorageRootDto { Name = "bulk", Writable = true }]);
+
+        await Eraser(log).EraseAsync(finding, Cancel);
+
+        driver.Declaring = DriverCall<IReadOnlyList<StorageRootDto>>.Unreachable("the socket was not there");
+
+        await Eraser(log).EraseAsync(finding, Cancel);
+
+        Assert.Empty(log.Kept);
+        Assert.All(log.At(LogLevel.Debug), line => Assert.Equal("leftover.tmp", line.Only("Path")));
+        Assert.Equal(2, log.At(LogLevel.Debug).Count);
+    }
+
+    [Fact]
     public async Task AFindingThatIsNotAFileNobodyOwnsIsNeverHandedOver()
     {
         Holding("one.m2ts");
@@ -202,13 +243,13 @@ public sealed class DriverStrayFileEraserTests : IDisposable
         Assert.Empty(driver.AskedAboutStrays);
     }
 
-    private IStrayFileEraser Eraser()
+    private IStrayFileEraser Eraser(WrittenLines? log = null)
         => new DriverStrayFileEraser(
             driver,
             new LocalRecordingFileSurvey(
                 new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, root)] },
                 NullLogger<LocalRecordingFileSurvey>.Instance),
-            NullLogger<DriverStrayFileEraser>.Instance);
+            (log ?? new WrittenLines()).For<DriverStrayFileEraser>());
 
     private string Holding(string path, int size = 64)
     {

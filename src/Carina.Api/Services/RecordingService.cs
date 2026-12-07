@@ -172,6 +172,14 @@ public sealed class RecordingService(
 
         if (!live.TryGetValue(out IReadOnlyList<SessionSnapshot>? sessions))
         {
+            logger.LogWarning(
+                live.Cause,
+                "Recording {Recording} was asked to stop by hand and the driver would not say which session is "
+                + "writing it ({Outcome}: {Reason}); nothing was stopped and it goes on being written.",
+                id.Wire,
+                live.Outcome,
+                Describe(live));
+
             return Unanswered<RecordingStopAsked, IReadOnlyList<SessionSnapshot>>(live);
         }
 
@@ -193,8 +201,24 @@ public sealed class RecordingService(
 
         if (stopped.Outcome is not DriverCallOutcome.Reached)
         {
+            logger.LogWarning(
+                stopped.Cause,
+                "Recording {Recording} was asked to stop by hand and the driver did not take the request for "
+                + "session {Session} ({Outcome}: {Reason}); it goes on being written.",
+                id.Wire,
+                writing.SessionId.Value,
+                stopped.Outcome,
+                Describe(stopped));
+
             return Unanswered<RecordingStopAsked, SessionSnapshot>(stopped);
         }
+
+        logger.LogInformation(
+            "Recording {Recording} was asked to stop by hand ({Reason}) and the driver took the request for "
+            + "session {Session}.",
+            id.Wire,
+            reason.Value,
+            writing.SessionId.Value);
 
         DateTime asked = clock.GetUtcNow().UtcDateTime;
         RecordingHalt halt = await recordings.HaltAsync(id, reason, asked, cancellationToken);
@@ -368,6 +392,12 @@ public sealed class RecordingService(
         }
         catch (OperationCanceledException) when (GaveUp(limit, cancellationToken))
         {
+            logger.LogWarning(
+                "Throwing recording {Recording} away was still going after {Limit} and was given up on; its row "
+                + "stays in the ledger and asking again carries on from here.",
+                id.Wire,
+                deletions.Longest);
+
             return ServiceResult<RecordingDiscarded, RecordingFailure>.Failure(
                 $"Throwing recording {id.Wire} away was still going after {deletions.Longest}, so it was given "
                 + $"up on. Recording {id.Wire} is still in the ledger, which is what says the throwing away is "
@@ -377,6 +407,12 @@ public sealed class RecordingService(
 
         if (erasure.Fault is { } fault)
         {
+            logger.LogWarning(
+                "Recording {Recording} could not be thrown away ({Fault}: {Note}); its row stays in the ledger.",
+                id.Wire,
+                fault,
+                erasure.Note);
+
             if (erasure.LeftFilesBehind
                 && await recordings.NoteErasureAsync(id, erasure, clock.GetUtcNow().UtcDateTime, cancellationToken)
                     is RecordingErasureNote.Noted)
