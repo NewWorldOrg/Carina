@@ -187,7 +187,7 @@ public sealed class LogLineWriterJobTests
             (noted.Source, noted.Level, noted.Category, noted.Message, noted.Exception));
     }
 
-    [Fact(DisplayName = "FR-001: lines the database refuses for what they hold are not written again and again, and are not taken for the database being away")]
+    [Fact(DisplayName = "FR-001: lines the database refuses for what they hold are not written again and again, and their count is written after the second's wait")]
     public async Task LinesRefusedForWhatTheyHoldAreNotWrittenAgainAndAgain()
     {
         Loop machine = new();
@@ -198,8 +198,14 @@ public sealed class LogLineWriterJobTests
         await job.StartAsync(Cancel);
         await machine.WaitingAgain("the writer never settled into its first wait");
         machine.Clock.Turn(Second);
-        await machine.Written(1, "the count of the lines let go was never written");
+        await machine.Attempted(3, "the lines were never tried one by one");
         await machine.WaitingAgain("the writer never came back from the refusal");
+
+        Assert.Equal((3, 0), (machine.Lines.Attempts, machine.Lines.Held.Count));
+
+        machine.Clock.Turn(Second);
+        await machine.Written(1, "the count of the lines let go was never written");
+        await machine.WaitingAgain("the writer never came back from writing the count");
         machine.Clock.Turn(Second);
         await machine.WaitingAgain("the writer never came back from a second with nothing held");
         await job.StopAsync(Cancel);
@@ -207,6 +213,117 @@ public sealed class LogLineWriterJobTests
         Assert.Equal(4, machine.Lines.Attempts);
         Assert.Equal([$"2 {LogLineWriterJob.RefusedLines}"], machine.Lines.Held.Select(line => line.Message));
         Assert.Equal(["Warning 2 log line(s) were refused by the database and let go."], machine.Heard.Said);
+    }
+
+    [Fact(DisplayName = "FR-001: while the database refuses every line for what it holds, the writer's own count among them, the writer tries once a second and says so once")]
+    public async Task WhileEveryLineIsRefusedTheWriterTriesOnceASecondAndSaysSoOnce()
+    {
+        Loop machine = new();
+        machine.Said(3);
+        Exception refusal = RefusedByTheServer("23502");
+        machine.Lines.Refusal = _ => refusal;
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await machine.Attempted(4, "the lines were never tried one by one");
+        await machine.WaitingAgain("the writer never came back from the first refusal");
+
+        Assert.Equal((4, 0), (machine.Lines.Attempts, machine.Buffer.Count));
+
+        machine.Clock.Turn(Second);
+        await machine.Attempted(5, "the count was never tried after the second");
+        await machine.WaitingAgain("the writer never came back from the second refusal");
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+        Assert.Equal(5, machine.Lines.Attempts);
+
+        machine.Clock.Turn(Second);
+        await machine.Attempted(6, "the count was never tried after another second");
+        await machine.WaitingAgain("the writer never came back from the third refusal");
+
+        Assert.Equal((6, 0), (machine.Lines.Attempts, machine.Lines.Held.Count));
+
+        HeardLine heard = Assert.Single(machine.Heard.Lines);
+        Assert.Equal(
+            (Microsoft.Extensions.Logging.LogLevel.Warning, "3 log line(s) were refused by the database and let go.", refusal),
+            (heard.Level, heard.Text, heard.Thrown));
+
+        await job.StopAsync(Cancel).WaitAsync(Eventually.Patience);
+    }
+
+    [Fact(DisplayName = "FR-001: while the database refuses every line for what it holds, a full batch does not make the writer try again before the second")]
+    public async Task WhileEveryLineIsRefusedAFullBatchDoesNotMakeTheWriterTryAgainBeforeTheSecond()
+    {
+        Loop machine = new();
+        machine.Said(LogLineBuffer.BatchSize * 2);
+        machine.Lines.Refusal = _ => RefusedByTheServer("23505");
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.Attempted(LogLineBuffer.BatchSize + 1, "the first batch was never tried line by line");
+        await machine.WaitingAgain("the writer never came back from the refusal");
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+        Assert.Equal(
+            (LogLineBuffer.BatchSize + 1, LogLineBuffer.BatchSize),
+            (machine.Lines.Attempts, machine.Buffer.Count));
+
+        await job.StopAsync(Cancel).WaitAsync(Eventually.Patience);
+    }
+
+    [Fact(DisplayName = "FR-001: the count of the lines let go while everything was refused is written with the next lines the database takes, and the total is said")]
+    public async Task TheCountOfTheLinesLetGoIsWrittenWithTheNextLinesTheDatabaseTakes()
+    {
+        Loop machine = new();
+        machine.Said(3);
+        machine.Lines.Refusal = _ => RefusedByTheServer("23502");
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await machine.Attempted(4, "the lines were never tried one by one");
+        await machine.WaitingAgain("the writer never came back from the first refusal");
+        machine.Said(2);
+        machine.Clock.Turn(Second);
+        await machine.Attempted(7, "the lines said meanwhile were never tried one by one");
+        await machine.WaitingAgain("the writer never came back from the second refusal");
+        machine.Lines.Refusal = null;
+        LogLine[] taken = machine.Said(1);
+        machine.Clock.Turn(Second);
+        await machine.Written(1, "the line the database takes was never written");
+        await machine.WaitingAgain("the writer never came back from writing");
+        await job.StopAsync(Cancel);
+
+        IReadOnlyList<LogLine> written = Assert.Single(machine.Lines.Writes);
+        Assert.Equal(taken[0], written[0]);
+        Assert.Equal(
+            (2, LineLevel.Warning, typeof(LogLineWriterJob).FullName, $"5 {LogLineWriterJob.RefusedLines}"),
+            (written.Count, written[1].Level, written[1].Category, written[1].Message));
+        Assert.Equal(
+            [
+                "Warning 3 log line(s) were refused by the database and let go.",
+                "Warning 5 log line(s) were refused by the database and let go.",
+            ],
+            machine.Heard.Said);
+        Assert.Null(machine.Heard.Lines[1].Thrown);
+    }
+
+    [Fact(DisplayName = "FR-001: when the application stops while the database refuses every line for what it holds, the last write ends")]
+    public async Task WhenTheApplicationStopsWhileEveryLineIsRefusedTheLastWriteEnds()
+    {
+        Loop machine = new();
+        machine.Lines.Refusal = _ => RefusedByTheServer("23502");
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Said(3);
+        await job.StopAsync(Cancel).WaitAsync(Eventually.Patience);
+
+        Assert.Equal((4, 0, 0), (machine.Lines.Attempts, machine.Buffer.Count, machine.Lines.Held.Count));
     }
 
     [Fact(DisplayName = "FR-001: when the database goes away while the lines are written one by one, the lines not yet written are held in their order and none is let go")]

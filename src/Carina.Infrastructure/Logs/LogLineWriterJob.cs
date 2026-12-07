@@ -26,6 +26,12 @@ public sealed class LogLineWriterJob(
 
     private bool refused;
 
+    private bool heldBack;
+
+    private long letGo;
+
+    private long saidLetGo;
+
     public static TimeSpan BetweenWrites { get; } = TimeSpan.FromSeconds(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -43,7 +49,7 @@ public sealed class LogLineWriterJob(
         using CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         Task elapsed = Task.Delay(BetweenWrites, clock, waiting.Token);
 
-        await Task.WhenAny(elapsed, refused ? elapsed : buffer.Filled);
+        await Task.WhenAny(elapsed, heldBack ? elapsed : buffer.Filled);
         await waiting.CancelAsync();
 
         return !stoppingToken.IsCancellationRequested;
@@ -51,29 +57,35 @@ public sealed class LogLineWriterJob(
 
     private async Task WriteHeldAsync(CancellationToken cancellationToken)
     {
-        while (buffer.Take(LogLineBuffer.BatchSize) is { Count: > 0 } taken)
+        heldBack = false;
+
+        while (!heldBack && Taken() is { } taken)
         {
-            if (!await WriteAsync(taken, cancellationToken))
-            {
-                return;
-            }
+            heldBack = !await WriteAsync(taken, cancellationToken);
         }
+    }
+
+    private IReadOnlyList<LogLine>? Taken()
+    {
+        IReadOnlyList<LogLine> taken = buffer.Take(LogLineBuffer.BatchSize);
+
+        return taken.Count > 0 || letGo > 0 ? taken : null;
     }
 
     private async Task<bool> WriteAsync(IReadOnlyList<LogLine> taken, CancellationToken cancellationToken)
     {
         long dropped = buffer.TakeDropped();
-        IReadOnlyList<LogLine> writing = dropped > 0 ? [.. taken, Dropped(dropped)] : taken;
+        long counted = letGo;
 
         try
         {
-            await AddAsync(writing, cancellationToken);
+            await AddAsync([.. taken, .. Counts(dropped, counted)], cancellationToken);
         }
         catch (Exception refusal) when (RefusesWhatALineHolds(refusal))
         {
             buffer.PutBack([], dropped);
 
-            return await WriteLineByLineAsync(taken, cancellationToken);
+            return await WriteLineByLineAsync(taken, refusal, cancellationToken);
         }
         catch (Exception failure)
         {
@@ -83,15 +95,18 @@ public sealed class LogLineWriterJob(
             return false;
         }
 
-        Written(dropped);
+        Written(dropped, counted);
 
         return true;
     }
 
-    private async Task<bool> WriteLineByLineAsync(IReadOnlyList<LogLine> taken, CancellationToken cancellationToken)
+    private async Task<bool> WriteLineByLineAsync(
+        IReadOnlyList<LogLine> taken,
+        Exception batchRefusal,
+        CancellationToken cancellationToken)
     {
-        long letGo = 0;
-        Exception? lastRefusal = null;
+        long refusedHere = 0;
+        Exception lastRefusal = batchRefusal;
 
         for (int at = 0; at < taken.Count; at++)
         {
@@ -101,21 +116,27 @@ public sealed class LogLineWriterJob(
             }
             catch (Exception refusal) when (RefusesWhatALineHolds(refusal))
             {
-                letGo++;
+                refusedHere++;
                 lastRefusal = refusal;
             }
             catch (Exception failure)
             {
                 buffer.PutBack([.. taken.Skip(at)], 0);
-                LetGo(letGo, lastRefusal);
+                LetGo(refusedHere, lastRefusal);
                 Refused(failure, cancellationToken);
 
                 return false;
             }
         }
 
-        LetGo(letGo, lastRefusal);
-        Written(0);
+        LetGo(refusedHere, lastRefusal);
+
+        if (refusedHere == taken.Count)
+        {
+            return false;
+        }
+
+        Written(0, 0);
 
         return true;
     }
@@ -144,15 +165,20 @@ public sealed class LogLineWriterJob(
         => sqlState.StartsWith(DataException, StringComparison.Ordinal)
            || sqlState.StartsWith(IntegrityConstraintViolation, StringComparison.Ordinal);
 
-    private void LetGo(long letGo, Exception? lastRefusal)
+    private void LetGo(long refusedHere, Exception lastRefusal)
     {
-        if (letGo is 0)
+        if (refusedHere is 0)
         {
             return;
         }
 
-        logger.LogWarning(lastRefusal, "{Dropped} " + RefusedLines, letGo);
-        buffer.Hold(Said($"{letGo} {RefusedLines}"));
+        letGo += refusedHere;
+
+        if (saidLetGo is 0)
+        {
+            saidLetGo = refusedHere;
+            logger.LogWarning(lastRefusal, "{Dropped} " + RefusedLines, refusedHere);
+        }
     }
 
     private void Refused(Exception failure, CancellationToken cancellationToken)
@@ -169,11 +195,22 @@ public sealed class LogLineWriterJob(
             LogLineBuffer.Capacity);
     }
 
-    private void Written(long dropped)
+    private void Written(long dropped, long counted)
     {
         if (dropped > 0)
         {
             logger.LogWarning("{Dropped} " + DroppedLines, dropped);
+        }
+
+        if (counted > saidLetGo)
+        {
+            logger.LogWarning("{Dropped} " + RefusedLines, counted);
+        }
+
+        if (counted > 0)
+        {
+            letGo -= counted;
+            saidLetGo = 0;
         }
 
         if (refused)
@@ -183,7 +220,18 @@ public sealed class LogLineWriterJob(
         }
     }
 
-    private LogLine Dropped(long dropped) => Said($"{dropped} {DroppedLines}");
+    private IEnumerable<LogLine> Counts(long dropped, long counted)
+    {
+        if (dropped > 0)
+        {
+            yield return Said($"{dropped} {DroppedLines}");
+        }
+
+        if (counted > 0)
+        {
+            yield return Said($"{counted} {RefusedLines}");
+        }
+    }
 
     private LogLine Said(string message)
         => LogLine.Write(
