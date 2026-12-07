@@ -328,6 +328,21 @@ public sealed class HybridcastRelay : IHybridcastRelay, IDisposable
 
                 return RelayResult.Disconnected;
             }
+            catch (Exception failure)
+            {
+                viewer.Abort();
+                upstream.Abort();
+
+                Exception?[] ended = await Task.WhenAll(pumps.Select(UnexpectedAsync));
+                Exception[] others = [.. ended.OfType<Exception>().Where(other => !ReferenceEquals(other, failure))];
+
+                if (others.Length is 0)
+                {
+                    throw;
+                }
+
+                throw new AggregateException([failure, .. others]);
+            }
         }
 
         private static bool IsAnEnding(Exception failure)
@@ -341,6 +356,24 @@ public sealed class HybridcastRelay : IHybridcastRelay, IDisposable
             }
             catch (Exception failure) when (IsAnEnding(failure) || failure is ObjectDisposedException)
             {
+            }
+        }
+
+        private static async Task<Exception?> UnexpectedAsync(Task<long> pump)
+        {
+            try
+            {
+                await pump;
+
+                return null;
+            }
+            catch (Exception failure) when (IsAnEnding(failure) || failure is ObjectDisposedException)
+            {
+                return null;
+            }
+            catch (Exception failure)
+            {
+                return failure;
             }
         }
 

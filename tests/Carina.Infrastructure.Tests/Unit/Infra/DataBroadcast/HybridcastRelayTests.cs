@@ -271,6 +271,42 @@ public sealed class HybridcastRelayTests
         Assert.Empty(rig.Log.Lines);
     }
 
+    [Fact(DisplayName = "a WebSocket one way of which ends with something nobody expects is closed on both sides, and the other way is waited for before it is thrown")]
+    public async Task AWebSocketOneWayOfWhichEndsUnexpectedlyIsClosedAndWaitedForBeforeThrowing()
+    {
+        await using SocketRig rig = new(SayOneThingAsync);
+        RelayedSocket opened = await rig.Relay.OpenSocketAsync(Channel, new Uri($"ws://{Host}/live"), Boundary, [], CancellationToken.None);
+        await using IHybridcastSocket socket = opened.Socket!;
+        InvalidOperationException unexpected = new("a mistake in the relay");
+        using ViewerWhoseSendingBreaks viewer = new(new WebSocketException(WebSocketError.InvalidState), unexpected);
+
+        Exception thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => socket.CarryAsync(viewer, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Same(unexpected, thrown);
+        Assert.Equal(WebSocketState.Aborted, viewer.State);
+        Assert.True(viewer.SendingEnded);
+        Assert.Empty(rig.Log.Lines);
+    }
+
+    [Fact(DisplayName = "a WebSocket both ways of which end with something nobody expects throws both, the one that ended first before the other")]
+    public async Task AWebSocketBothWaysOfWhichEndUnexpectedlyThrowsBoth()
+    {
+        await using SocketRig rig = new(SayOneThingAsync);
+        RelayedSocket opened = await rig.Relay.OpenSocketAsync(Channel, new Uri($"ws://{Host}/live"), Boundary, [], CancellationToken.None);
+        await using IHybridcastSocket socket = opened.Socket!;
+        InvalidOperationException first = new("a mistake in the relay");
+        ArgumentException second = new("another mistake in the relay");
+        using ViewerWhoseSendingBreaks viewer = new(second, first);
+
+        AggregateException thrown = await Assert.ThrowsAsync<AggregateException>(
+            () => socket.CarryAsync(viewer, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal([first, second], thrown.InnerExceptions);
+        Assert.True(viewer.SendingEnded);
+        Assert.Empty(rig.Log.Lines);
+    }
+
     [Theory(DisplayName = "BR-BA-004: a WebSocket outside the boundary, on another port or not a WebSocket at all is refused before connecting")]
     [InlineData("ws://elsewhere.example/live")]
     [InlineData("ws://station.example.jp:8080/live")]
@@ -608,7 +644,7 @@ public sealed class HybridcastRelayTests
         }
     }
 
-    private sealed class ViewerWhoseSendingBreaks(Exception breaksWith) : WebSocket
+    private sealed class ViewerWhoseSendingBreaks(Exception breaksWith, Exception? receivingBreaksWith = null) : WebSocket
     {
         private readonly TaskCompletionSource sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -621,6 +657,8 @@ public sealed class HybridcastRelayTests
         public override WebSocketState State => aborted.Task.IsCompleted ? WebSocketState.Aborted : WebSocketState.Open;
 
         public override string? SubProtocol => null;
+
+        public bool SendingEnded { get; private set; }
 
         public override void Abort() => aborted.TrySetResult();
 
@@ -638,7 +676,7 @@ public sealed class HybridcastRelayTests
         {
             await sending.Task;
 
-            throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
+            throw receivingBreaksWith ?? new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
         }
 
         public override async Task SendAsync(
@@ -649,6 +687,7 @@ public sealed class HybridcastRelayTests
         {
             sending.TrySetResult();
             await aborted.Task;
+            SendingEnded = true;
 
             throw breaksWith;
         }
