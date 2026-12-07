@@ -574,7 +574,7 @@ public sealed class DriverLiveSupplyTests
     }
 
     [Fact]
-    public async Task ADriverThatCannotSayWhetherItReplacesASessionLeavesOneWarningCarryingWhatBrokeTheCall()
+    public async Task ADriverThatCannotSayWhetherItReplacesASessionLeavesThatForDebuggingRatherThanAsAWarning()
     {
         IOException cause = new("the socket was not there.");
         SessionId left = SessionId.Parse("live-left");
@@ -586,11 +586,96 @@ public sealed class DriverLiveSupplyTests
 
         Assert.True(opened.Flowing, opened.Note);
         Assert.Null(Assert.Single(driver.Started).ReplacesSessionId);
+        Assert.Empty(written.Kept);
 
-        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+        WrittenLine told = Assert.Single(written.At(LogLevel.Debug));
 
         Assert.StartsWith("The driver could not be asked whether it replaces the live session live-left", told.Text, StringComparison.Ordinal);
         Assert.Same(cause, told.Thrown);
+    }
+
+    [Fact]
+    public async Task ADriverOutOfReachFromTheFirstCallLeavesTheWarningToWhoeverIsHandedTheRefusal()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.Unreachable = true;
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, SessionId.Parse("live-left"), CancellationToken.None);
+
+        Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
+        Assert.Same(cause, refused.Cause);
+        Assert.Empty(written.Kept);
+        Assert.Empty(leases.Held);
+
+        IReadOnlyList<WrittenLine> told = written.At(LogLevel.Debug);
+
+        Assert.Equal(2, told.Count);
+        Assert.StartsWith("The driver could not be asked whether it replaces the live session", told[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("The driver could not be reached to stop the live session", told[1].Text, StringComparison.Ordinal);
+        Assert.All(told, line => Assert.Same(cause, line.Thrown));
+    }
+
+    [Fact]
+    public async Task AStopThatNeverReachedTheDriverAfterAStreamItCouldNotBeAskedForIsLeftToTheRefusalThatFollows()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.OpeningUnreachable = true;
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        Assert.Same(cause, refused.Cause);
+        Assert.Empty(written.Kept);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Debug));
+
+        Assert.StartsWith("The driver could not be reached to stop the live session", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+        Assert.Empty(leases.Held);
+    }
+
+    [Fact]
+    public async Task AStopThatNeverReachedTheDriverAfterAStartThatThrewStillLeavesItsWarning()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.ThrowOnStart = new InvalidOperationException("nothing here knows this one");
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Supply().OpenAsync(Network, Service, null, CancellationToken.None));
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be reached to stop the live session", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+    }
+
+    [Fact]
+    public async Task AStopThatNeverReachedTheDriverAfterTheViewerGaveUpWaitingStillLeavesItsWarning()
+    {
+        IOException cause = new("the socket was not there.");
+        using CancellationTokenSource givingUp = new();
+
+        driver.BeforeOpening = new TaskCompletionSource();
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        Task<LiveSupplyStart> opening = Supply().OpenAsync(Network, Service, null, givingUp.Token);
+
+        await givingUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be reached to stop the live session", told.Text, StringComparison.Ordinal);
+        Assert.Equal([DriverLiveSupply.GivenUpBecause], driver.Stopped.Select(stop => stop.Reason));
     }
 
     [Fact]

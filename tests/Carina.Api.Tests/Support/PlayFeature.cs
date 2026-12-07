@@ -34,7 +34,7 @@ internal sealed class PlayFeature : IAsyncDisposable
 
     private readonly DirectoryInfo shelved = Directory.CreateTempSubdirectory("carina-play-shelf-");
 
-    public PlayFeature(IReadOnlyList<VideoCodec>? formats = null)
+    public PlayFeature(IReadOnlyList<VideoCodec>? formats = null, HlsSettings? playlists = null)
     {
         WebApplicationFactory<Program> configured = factory
             .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
@@ -42,6 +42,11 @@ internal sealed class PlayFeature : IAsyncDisposable
                 if (formats is not null)
                 {
                     services.AddSingleton<ILiveEncoderSelector>(new AlreadyChosen(LiveEncoder.Vaapi, formats));
+                }
+
+                if (playlists is not null)
+                {
+                    services.AddSingleton(playlists);
                 }
 
                 services.RemoveAll<IHostedService>();

@@ -17,6 +17,8 @@ public sealed class HlsKeys(HlsSettings settings, TimeProvider clock, ILogger<Hl
 
     private bool disposed;
 
+    private int refusedForBeingFull;
+
     public int Count
     {
         get
@@ -179,24 +181,39 @@ public sealed class HlsKeys(HlsSettings settings, TimeProvider clock, ILogger<Hl
         string key = Unguessable.Issue();
         HlsRendition? made;
         HlsRendition? displaced = null;
-        bool full;
+        bool firstRefused;
+        int refusedUntilNow = 0;
 
         lock (gate)
         {
-            full = !disposed && held.Count >= settings.MostHeldAtOnce;
+            bool full = !disposed && held.Count >= settings.MostHeldAtOnce;
+
             made = disposed || full ? null : Kept(key, watcher, making, out displaced);
+            firstRefused = full && ++refusedForBeingFull is 1;
+
+            if (made is not null)
+            {
+                refusedUntilNow = refusedForBeingFull;
+                refusedForBeingFull = 0;
+            }
         }
 
-        if (full)
+        if (firstRefused)
         {
-            logger.LogInformation(
-                "As many playlists as are held at once ({Limit}) are held, so a new one was refused",
+            logger.LogWarning(
+                "All {Limit} playlists that are held at once are held; a new one was refused, "
+                + "and this is not written again until one is issued",
                 settings.MostHeldAtOnce);
         }
 
         if (made is null)
         {
             return null;
+        }
+
+        if (refusedUntilNow > 0)
+        {
+            logger.LogInformation("A playlist is issued again after {Refused} were refused", refusedUntilNow);
         }
 
         displaced?.Close();

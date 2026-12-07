@@ -78,7 +78,7 @@ public sealed class DriverLiveSupply(
         {
             if (started.Outcome is DriverCallOutcome.Unreachable)
             {
-                await LetGoAsync(sessionId, NeverAnsweredBecause);
+                await LetGoAsync(sessionId, NeverAnsweredBecause, LogLevel.Debug);
             }
             else
             {
@@ -115,7 +115,10 @@ public sealed class DriverLiveSupply(
 
         if (!opened.TryGetValue(out Stream? bytes))
         {
-            await LetGoAsync(sessionId, NoStreamBecause);
+            await LetGoAsync(
+                sessionId,
+                NoStreamBecause,
+                opened.Outcome is DriverCallOutcome.Unreachable ? LogLevel.Debug : LogLevel.Warning);
 
             return await RefusedAsync(opened, tune, cancellationToken);
         }
@@ -237,7 +240,7 @@ public sealed class DriverLiveSupply(
 
         if (health.Outcome is DriverCallOutcome.Unreachable)
         {
-            logger.LogWarning(
+            logger.LogDebug(
                 health.Cause,
                 "The driver could not be asked whether it replaces the live session {SessionId} ({Failure}); "
                 + "a session is started without replacing it",
@@ -250,7 +253,7 @@ public sealed class DriverLiveSupply(
             : null;
     }
 
-    private async Task LetGoAsync(SessionId session, string because)
+    private async Task LetGoAsync(SessionId session, string because, LogLevel whenItCannotBeReached = LogLevel.Warning)
     {
         DriverCall<SessionSnapshot> stopped;
 
@@ -265,7 +268,8 @@ public sealed class DriverLiveSupply(
 
         if (stopped.Outcome is DriverCallOutcome.Unreachable)
         {
-            logger.LogWarning(
+            logger.Log(
+                whenItCannotBeReached,
                 stopped.Cause,
                 "The driver could not be reached to stop the live session {SessionId} ({Failure}); "
                 + "the sweep for stray sessions lets it go",

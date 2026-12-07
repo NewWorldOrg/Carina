@@ -50,6 +50,8 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
     public DriverProblem? RefusingToOpen { get; set; }
 
+    public bool OpeningUnreachable { get; set; }
+
     public bool StreamRefusesToClose { get; set; }
 
     public TaskCompletionSource? BeforeOpening { get; set; }
@@ -148,6 +150,11 @@ internal sealed class LiveDriverStandIn : IDriverClient
         lock (gate)
         {
             Opened.Add((sessionId, subscriber));
+        }
+
+        if (OpeningUnreachable)
+        {
+            return DriverCall<Stream>.Unreachable("The driver's socket could not be reached.", UnreachableBecause);
         }
 
         if (RefusingToOpen is { } refusal)

@@ -61,6 +61,44 @@ public sealed class LiveWireTests
     }
 
     [Fact]
+    public async Task AWireWhoseSourceThrewIsWrittenDownAsHavingEndedAndTheViewerIsToldWhyBeforeTheWireIsClosed()
+    {
+        ScriptedWebSocket socket = new();
+        HeldLiveSource source = new();
+        LiveDepartureLedger ledger = Ledger();
+
+        source.Break(new NotSupportedException("nothing here knows this one"));
+
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(source), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires());
+
+        LiveFrame said = LiveFrame.Read(Assert.Single(socket.Sent)).Frame!;
+
+        Assert.Equal(1L, Counted(ledger, LiveDeparture.SourceBroke).Times);
+        Assert.Equal(LiveSupplyEnd.DriverLost, LiveEndingReport.Read(said.Payload.Span).Report!.Why);
+        Assert.Equal(WebSocketCloseStatus.InternalServerError, socket.Closed);
+    }
+
+    [Fact]
+    public async Task AWireWhoseSourceThrewLeavesOneErrorCarryingWhatWasThrownAndStillClosesTheWire()
+    {
+        ScriptedWebSocket socket = new();
+        HeldLiveSource source = new();
+        RecordedStartup said = new();
+        LiveDepartureLedger ledger = new(new HandTurnedClock(Opened), said.For<LiveDepartureLedger>());
+
+        source.Break(new NotSupportedException("nothing here knows this one"));
+
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(source), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires());
+
+        SaidLine told = Assert.Single(said.Everything);
+
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.StartsWith("A live wire on ", told.Text, StringComparison.Ordinal);
+        Assert.Contains("nothing here knows this one", told.Thrown, StringComparison.Ordinal);
+        Assert.Equal(WebSocketCloseStatus.InternalServerError, socket.Closed);
+    }
+
+    [Fact]
     public async Task AWireTheViewerLeftLeavesOneLineAtInformationCarryingNothingThrown()
     {
         var socket = new ScriptedWebSocket { ReceiveThrows = new ObjectDisposedException(nameof(WebSocket)) };

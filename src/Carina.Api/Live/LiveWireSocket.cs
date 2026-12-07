@@ -38,12 +38,10 @@ public sealed class LiveWireSocket(
 
         if (firstDone.IsFaulted)
         {
-            await leash.CancelAsync();
-            await SwallowAsync(firstDone == carrying ? listening : carrying);
-            socket.Abort();
+            await Task.WhenAll(firstDone, PartAfterAFailureAsync(firstDone == carrying, listening, carrying, leash));
         }
 
-        LiveDeparture departure = stopping.IsCancellationRequested && !firstDone.IsFaulted
+        LiveDeparture departure = stopping.IsCancellationRequested
             ? LiveDeparture.ServerStopping
             : await firstDone;
 
@@ -61,6 +59,28 @@ public sealed class LiveWireSocket(
         }
 
         return departure;
+    }
+
+    private async Task PartAfterAFailureAsync(
+        bool theSendingFailed,
+        Task<LiveDeparture> listening,
+        Task<LiveDeparture> carrying,
+        CancellationTokenSource leash)
+    {
+        try
+        {
+            if (theSendingFailed)
+            {
+                await SayWhyItEndedIfItCanAsync(LiveDeparture.SourceBroke, leash.Token);
+                await GoodbyeAsync(LiveDeparture.SourceBroke, listening);
+            }
+        }
+        finally
+        {
+            await leash.CancelAsync();
+            await SwallowAsync(theSendingFailed ? listening : carrying);
+            socket.Abort();
+        }
     }
 
     public async Task RefuseAsync(LiveJoin refused, CancellationToken cancellationToken)

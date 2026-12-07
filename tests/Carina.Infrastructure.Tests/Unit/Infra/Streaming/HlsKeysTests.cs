@@ -570,18 +570,80 @@ public sealed class HlsKeysTests
     }
 
     [Fact]
-    public async Task AKeyRefusedBecauseAsManyAsMayBeHeldAreHeldLeavesOneLineSayingHowManyThatIs()
+    public async Task KeysRefusedWhileAsManyAsMayBeHeldAreHeldLeaveOneWarningHoweverManyAreRefused()
     {
         await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
 
         keys.Issue(new HeldSeat(), Watcher, Watched);
 
         Assert.Null(keys.Issue(new HeldSeat(), Another, Watched));
+        Assert.Null(keys.Issue(new HeldSeat(), Another, Watched));
+        Assert.Null(keys.Issue(new HeldSeat(), Another, Watched));
 
         WrittenLine told = Assert.Single(written.Saying("a new one was refused"));
 
-        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(LogLevel.Warning, told.Level);
         Assert.Equal(1, told.Value("Limit"));
+    }
+
+    [Fact]
+    public async Task TheNextKeyIssuedAfterSomeWereRefusedLeavesOneLineSayingHowManyThatWas()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+        IssuedHlsKey first = keys.Issue(new HeldSeat(), Watcher, Watched)!;
+
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.LetGo(first.Key);
+
+        IssuedHlsKey second = keys.Issue(new HeldSeat(), Another, Watched)!;
+
+        keys.LetGo(second.Key);
+
+        Assert.NotNull(keys.Issue(new HeldSeat(), Another, Watched));
+
+        WrittenLine told = Assert.Single(written.Saying("is issued again"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(2, told.Value("Refused"));
+    }
+
+    [Fact]
+    public async Task KeysRefusedAgainAfterOneWasIssuedAreWrittenAgain()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+        IssuedHlsKey first = keys.Issue(new HeldSeat(), Watcher, Watched)!;
+
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.LetGo(first.Key);
+        keys.Issue(new HeldSeat(), Another, Watched);
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+
+        Assert.Equal(2, written.Saying("a new one was refused").Count);
+    }
+
+    [Fact]
+    public async Task AKeyIssuedWhenNoneWasRefusedSaysNothingOfRefusals()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 2 }, clock, written.For<HlsKeys>());
+
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+        keys.Issue(new HeldSeat(), Another, Watched);
+
+        Assert.Empty(written.Saying("is issued again"));
+        Assert.Empty(written.Saying("a new one was refused"));
+    }
+
+    [Fact]
+    public async Task ManyKeysRefusedAtTheSameMomentLeaveOneWarning()
+    {
+        await using HlsKeys keys = new(new HlsSettings { MostHeldAtOnce = 1 }, clock, written.For<HlsKeys>());
+
+        keys.Issue(new HeldSeat(), Watcher, Watched);
+
+        Parallel.For(0, 64, _ => keys.Issue(new HeldSeat(), Another, Watched));
+
+        Assert.Single(written.Saying("a new one was refused"));
     }
 
     [Fact]

@@ -139,8 +139,6 @@ public static class RecordingHlsDelivery
             return;
         }
 
-        record.Began(recording, transcode.Standing);
-
         await OpenAsync(context, transcode, watcher, recording, keys);
     }
 
@@ -171,6 +169,8 @@ public static class RecordingHlsDelivery
 
             return;
         }
+
+        context.RequestServices.GetRequiredService<PlaybackRecord>().Began(recording, transcode.Standing);
 
         if (!await issued.Rendition.ReadyAsync(context.RequestAborted))
         {

@@ -35,6 +35,8 @@ internal sealed class ScriptedWebSocket : WebSocket
 
     public Exception? ReceiveThrows { get; set; }
 
+    public Exception? SendThrows { get; set; }
+
     public IReadOnlyList<byte[]> Sent
     {
         get
@@ -129,6 +131,11 @@ internal sealed class ScriptedWebSocket : WebSocket
         CancellationToken cancellationToken)
     {
         ThrowIfTheWireIsNoLongerOpen();
+
+        if (SendThrows is { } refused)
+        {
+            throw refused;
+        }
 
         if (HoldEverySend > TimeSpan.Zero)
         {
