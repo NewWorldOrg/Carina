@@ -4,7 +4,7 @@ namespace Carina.Domain.Streaming;
 
 public interface ILiveDepartureLedger
 {
-    void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried);
+    void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried, Exception? failure = null);
 
     LiveDepartureTally Read();
 }

@@ -43,6 +43,8 @@ public sealed class HeldTranscoders(ITranscodeBudget budget) : ILiveTranscoderFa
 
     public TranscoderFault? Failing { get; set; }
 
+    public Exception? FailingToStart { get; set; }
+
     public bool WithoutACaptionStream { get; set; }
 
     public bool FindsNothingOnABriefProbe { get; set; }
@@ -73,6 +75,13 @@ public sealed class HeldTranscoders(ITranscodeBudget budget) : ILiveTranscoderFa
         if (HeldUntil is { } held)
         {
             await held.Task.WaitAsync(cancellationToken);
+        }
+
+        if (FailingToStart is { } failure)
+        {
+            seat.Dispose();
+
+            throw failure;
         }
 
         if (Failing is { } fault)
@@ -229,6 +238,17 @@ public sealed class HeldTranscoder : ILiveTranscoder
     public void NoMore()
     {
         Complete();
+        captions.Writer.TryComplete();
+        exit.TrySetResult(TranscoderExit.Finished());
+    }
+
+    public void Break(Exception why)
+    {
+        ArgumentNullException.ThrowIfNull(why);
+
+        still.TrySetResult(LiveStill.Missing("the transcoder ended without writing a still."));
+        completed = true;
+        pipe.Writer.Complete(why);
         captions.Writer.TryComplete();
         exit.TrySetResult(TranscoderExit.Finished());
     }

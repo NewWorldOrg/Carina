@@ -2,6 +2,8 @@ using System.Threading.Channels;
 
 using Carina.Domain.Streaming;
 
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Infrastructure.Streaming;
 
 internal sealed class LiveHandedOverReading : ILiveHandedOver
@@ -16,6 +18,10 @@ internal sealed class LiveHandedOverReading : ILiveHandedOver
 
     private readonly TimeProvider clock;
 
+    private readonly ILogger logger;
+
+    private readonly long began;
+
     private readonly Channel<byte[]> queued;
 
     private readonly Stream written;
@@ -26,7 +32,7 @@ internal sealed class LiveHandedOverReading : ILiveHandedOver
 
     private bool letGo;
 
-    internal LiveHandedOverReading(LiveReception reading, LiveSessionSettings settings, TimeProvider clock)
+    internal LiveHandedOverReading(LiveReception reading, LiveSessionSettings settings, TimeProvider clock, ILogger logger)
     {
         queued = Channel.CreateBounded<byte[]>(
             new BoundedChannelOptions(MouthfulsHeldForTheReader)
@@ -40,6 +46,8 @@ internal sealed class LiveHandedOverReading : ILiveHandedOver
         this.reading = reading;
         this.settings = settings;
         this.clock = clock;
+        this.logger = logger;
+        began = clock.GetTimestamp();
         written = new Queueing(queued.Writer);
         seat = reading.Take(written, LongestTheReaderMayHoldTheFeed);
         Bytes = new Queued(queued.Reader);
@@ -59,8 +67,18 @@ internal sealed class LiveHandedOverReading : ILiveHandedOver
         {
             return await queued.Reader.WaitToReadAsync(leash.Token);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
         catch (OperationCanceledException)
         {
+            logger.LogWarning(
+                "Nothing of the live reception of {Network}:{Service} reached the reader it was handed to within {Seconds} second(s)",
+                reading.Network.Value,
+                reading.Service.Value,
+                settings.LongestRaise.TotalSeconds);
+
             return false;
         }
     }
@@ -73,12 +91,26 @@ internal sealed class LiveHandedOverReading : ILiveHandedOver
         }
 
         letGo = true;
-        await reading.Drop(seat);
 
-        await written.DisposeAsync();
-        await Bytes.DisposeAsync();
+        try
+        {
+            await reading.Drop(seat);
+        }
+        finally
+        {
+            await written.DisposeAsync();
+            await Bytes.DisposeAsync();
 
-        reading.Detach();
+            reading.Detach();
+        }
+
+        logger.LogInformation(
+            "The reader handed the live reception of {Network}:{Service} left after {Seconds} second(s), "
+            + "having dropped {Dropped} chunk(s)",
+            reading.Network.Value,
+            reading.Service.Value,
+            Math.Round(clock.GetElapsedTime(began).TotalSeconds, 1),
+            ChunksDroppedSinceTheSupplyOpened);
     }
 
     private sealed class Queueing(ChannelWriter<byte[]> into) : Stream

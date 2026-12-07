@@ -5,7 +5,7 @@ namespace Carina.Domain.Streaming;
 
 public interface IHlsKeys : IHlsKeyRevocation
 {
-    IssuedHlsKey? Issue(ILiveViewing seat, Subject watcher, LiveProfile profile);
+    IssuedHlsKey? Issue(ILiveViewing seat, Subject watcher, LiveSessionKey watched);
 
     IssuedHlsKey? Issue(IOnTheFlyViewing transcode, Subject watcher, RecordingId recording);
 

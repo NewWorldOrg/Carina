@@ -25,11 +25,16 @@ public static class ProgrammeFeedStream
 
     private static readonly TimeSpan APlaceOpensUpIn = TimeSpan.FromSeconds(1);
 
-    public static async Task Invoke(HttpContext context, ProgrammeFeedService feed, ProgrammeFeedReaders readers)
+    public static async Task Invoke(
+        HttpContext context,
+        ProgrammeFeedService feed,
+        ProgrammeFeedReaders readers,
+        EventStreamRecord record)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(feed);
         ArgumentNullException.ThrowIfNull(readers);
+        ArgumentNullException.ThrowIfNull(record);
 
         string? asked = context.Request.Query["cursor"];
         BulkCursor? from = null;
@@ -48,6 +53,8 @@ public static class ProgrammeFeedStream
 
         if (!readers.TryTake(out IDisposable? place))
         {
+            record.ReaderTurnedAway(readers.Limit);
+
             await TurnAwayAsync(context, readers);
 
             return;
@@ -55,6 +62,8 @@ public static class ProgrammeFeedStream
 
         using (place)
         {
+            record.ReaderSeated();
+
             ServiceResult<FeedPage> read;
 
             try
@@ -64,12 +73,16 @@ public static class ProgrammeFeedStream
                     BulkCursor.Rows(Rows(context)),
                     context.RequestAborted);
             }
-            catch (ReadTookTooLongException)
+            catch (ReadTookTooLongException tookTooLong)
             {
+                record.FeedStoppedShort(readers.StatementTimeout, tookTooLong);
+
                 await StopShortAsync(context, readers, from);
 
                 return;
             }
+
+            record.FeedRead();
 
             FeedPage page = read.Data!;
 

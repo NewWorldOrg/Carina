@@ -392,10 +392,7 @@ public sealed class LiveFanout(
         }
 
         internal void Close(LiveFragmentFault? why)
-            => frames.Writer.TryComplete(
-                why is { } broke
-                    ? new InvalidOperationException($"What was being sent live broke: {broke}.")
-                    : null);
+            => frames.Writer.TryComplete(why is { } broke ? new LiveSourceBrokeException(broke) : null);
 
         private void Took(LiveFrame frame)
         {

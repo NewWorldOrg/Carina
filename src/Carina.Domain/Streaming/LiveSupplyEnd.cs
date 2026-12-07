@@ -23,17 +23,20 @@ public enum LiveSupplyEnd
 
 public sealed record LiveSupplyEnding
 {
-    private LiveSupplyEnding(LiveSupplyEnd why, string note)
+    private LiveSupplyEnding(LiveSupplyEnd why, string note, Exception? cause)
     {
         Why = why;
         Note = note;
+        Cause = cause;
     }
 
     public LiveSupplyEnd Why { get; }
 
     public string Note { get; }
 
-    public static LiveSupplyEnding Of(LiveSupplyEnd why, string note)
+    public Exception? Cause { get; }
+
+    public static LiveSupplyEnding Of(LiveSupplyEnd why, string note, Exception? cause = null)
     {
         if (!Enum.IsDefined(why))
         {
@@ -43,6 +46,6 @@ public sealed record LiveSupplyEnding
                 "A supply ends for one of the reasons named here.");
         }
 
-        return new LiveSupplyEnding(why, TranscoderNote.Of(note));
+        return new LiveSupplyEnding(why, TranscoderNote.Of(note), cause);
     }
 }

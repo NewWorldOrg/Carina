@@ -118,7 +118,7 @@ public static class LiveHlsDelivery
         context.Response.Headers.CacheControl = NeverCached;
 
         LiveSessionKey inH264 = new(asked.Network, asked.Service, asked.Profile, asked.Sound);
-        (_, LiveJoin join) = await LiveSeating.JoinAsync(sessions, onAir, inH264, context.RequestAborted);
+        (LiveSessionKey joined, LiveJoin join) = await LiveSeating.JoinAsync(sessions, onAir, inH264, context.RequestAborted);
 
         if (join.Viewing is not { } seat)
         {
@@ -129,7 +129,7 @@ public static class LiveHlsDelivery
             return;
         }
 
-        if (keys.Issue(seat, watcher, inH264.Profile) is not { } issued)
+        if (keys.Issue(seat, watcher, joined) is not { } issued)
         {
             await seat.DisposeAsync();
             await RefuseAsync(context, StatusCodes.Status503ServiceUnavailable, AsManyAsAreHeld);

@@ -27,7 +27,7 @@ internal sealed class HeldDepartures : ILiveDepartureLedger
         LiveFeature.At,
         [.. Enum.GetValues<LiveDeparture>().Select(departure => new LiveDepartureCount(departure, 0L, null))]);
 
-    public void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried)
+    public void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried, Exception? failure = null)
     {
     }
 

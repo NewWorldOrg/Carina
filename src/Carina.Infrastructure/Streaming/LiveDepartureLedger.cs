@@ -34,7 +34,7 @@ public sealed class LiveDepartureLedger : ILiveDepartureLedger
         since = clock.GetUtcNow().UtcDateTime;
     }
 
-    public void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried)
+    public void Note(LiveSessionKey key, LiveDeparture departure, TimeSpan carried, Exception? failure = null)
     {
         ArgumentNullException.ThrowIfNull(key);
 
@@ -58,11 +58,25 @@ public sealed class LiveDepartureLedger : ILiveDepartureLedger
             longest[at] = longest[at] is { } most && most > carried ? most : carried;
         }
 
-        logger.LogInformation(
+        logger.Log(
+            LevelOf(departure, failure),
+            failure,
             "A live wire on {Key} ended as {Departure} after {CarriedSeconds} second(s).",
             key.ToString(),
             departure,
             Math.Round(carried.TotalSeconds, 1));
+    }
+
+    private static LogLevel LevelOf(LiveDeparture departure, Exception? failure)
+    {
+        if (failure is not null)
+        {
+            return LogLevel.Error;
+        }
+
+        return departure is LiveDeparture.SourceWentQuiet or LiveDeparture.SourceBroke
+            ? LogLevel.Warning
+            : LogLevel.Information;
     }
 
     public LiveDepartureTally Read()

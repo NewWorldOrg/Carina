@@ -22,21 +22,25 @@ public static class AppEventStream
     public static async Task Invoke(
         HttpContext context,
         AppEventHub hub,
+        EventStreamRecord record,
         TimeSpan? writePatience = null,
         TimeSpan? betweenKeepalives = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(hub);
+        ArgumentNullException.ThrowIfNull(record);
 
         if (!hub.TryListen(out AppEventListener? listener))
         {
-            await RefuseAsync(context, hub);
+            await RefuseAsync(context, hub, record);
 
             return;
         }
 
         using (listener)
         {
+            record.ListenerSeated();
+
             context.Response.StatusCode = StatusCodes.Status200OK;
             context.Response.ContentType = ContentType;
             context.Response.Headers.CacheControl = "no-cache";
@@ -117,12 +121,17 @@ public static class AppEventStream
         await context.Response.Body.FlushAsync(leash.Token);
     }
 
-    private static Task RefuseAsync(HttpContext context, AppEventHub hub)
+    private static Task RefuseAsync(HttpContext context, AppEventHub hub, EventStreamRecord record)
     {
         (int status, string? message) = hub.IsClosed
             ? (StatusCodes.Status503ServiceUnavailable, "The app is shutting down and sends no further signals.")
             : (StatusCodes.Status429TooManyRequests,
                 $"This app carries {hub.ListenerLimit} signal listeners at a time and they are all taken.");
+
+        if (status is StatusCodes.Status429TooManyRequests)
+        {
+            record.ListenerTurnedAway(hub.ListenerLimit);
+        }
 
         context.Response.StatusCode = status;
 

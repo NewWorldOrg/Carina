@@ -60,6 +60,8 @@ public sealed class PipedSupply : ILiveSupply
 
     public LiveRefusal? Refusing { get; set; }
 
+    public Exception? FailingToOpen { get; set; }
+
     public bool AsIfThereWereOneTuner { get; set; }
 
     public Dictionary<SessionId, long> DroppedOnTheWayIn { get; } = [];
@@ -106,6 +108,11 @@ public sealed class PipedSupply : ILiveSupply
             {
                 Interlocked.Decrement(ref underWay);
             }
+        }
+
+        if (FailingToOpen is { } failure)
+        {
+            throw failure;
         }
 
         if (Refusing is { } why)
@@ -205,6 +212,22 @@ public sealed class PipedTransportStream : ILiveTransportStream
     }
 
     public void NoMore() => Complete();
+
+    public void Break(Exception why)
+    {
+        ArgumentNullException.ThrowIfNull(why);
+
+        lock (gate)
+        {
+            if (completed)
+            {
+                return;
+            }
+
+            completed = true;
+            pipe.Writer.Complete(why);
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {

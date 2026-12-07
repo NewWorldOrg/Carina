@@ -1,8 +1,9 @@
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -16,6 +17,8 @@ public sealed class LiveStraySweepTests
     private readonly LiveDriverStandIn driver = new();
 
     private readonly LiveLeases leases = new();
+
+    private readonly WrittenLines written = new();
 
     [Fact]
     public async Task BrPs001ALiveSessionTheDriverHoldsThatNoViewerHereIsBehindIsLetGo()
@@ -109,6 +112,61 @@ public sealed class LiveStraySweepTests
         Assert.Equal([(left, LiveStraySweep.LetGoBecause)], driver.Stopped);
     }
 
+    [Fact]
+    public async Task ADriverThatDoesNotSayWhatItHoldsIsWrittenOnceUntilItAnswersAgain()
+    {
+        IOException cause = new("the socket was not there.");
+        LiveStraySweep sweep = Sweep();
+
+        driver.Unreachable = true;
+        driver.UnreachableBecause = cause;
+
+        await sweep.SweepAsync(CancellationToken.None);
+        await sweep.SweepAsync(CancellationToken.None);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver did not say which sessions it holds", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+
+        driver.Unreachable = false;
+
+        await sweep.SweepAsync(CancellationToken.None);
+        await sweep.SweepAsync(CancellationToken.None);
+
+        Assert.Equal(
+            LogLevel.Information,
+            Assert.Single(written.Starting("The driver says again which sessions it holds")).Level);
+    }
+
+    [Fact]
+    public async Task AStrayTheDriverCouldNotBeAskedToStopLeavesAWarningSayingTheNextSweepTriesAgain()
+    {
+        IOException cause = new("the socket was not there.");
+        SessionId stray = Held("live-left-behind");
+
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        await Sweep().SweepAsync(CancellationToken.None);
+
+        WrittenLine told = Assert.Single(written.Saying("could not be stopped"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(stray.Value, told.Value("SessionId"));
+        Assert.Same(cause, told.Thrown);
+    }
+
+    [Fact]
+    public async Task AStrayTheDriverStoppedLeavesNoLineSayingItCouldNotBe()
+    {
+        Held("live-left-behind");
+
+        await Sweep().SweepAsync(CancellationToken.None);
+
+        Assert.Empty(written.Saying("could not be stopped"));
+    }
+
     private SessionId Held(string id, SessionPurpose purpose = SessionPurpose.Live, bool concluded = false)
     {
         SessionId session = SessionId.Parse(id);
@@ -133,5 +191,5 @@ public sealed class LiveStraySweepTests
             leases,
             new LiveStraySettings(),
             clock ?? TimeProvider.System,
-            NullLogger<LiveStraySweep>.Instance);
+            written.For<LiveStraySweep>());
 }

@@ -22,6 +22,8 @@ internal sealed class HeldLiveSource : ILiveWireSource, ILiveViewing
 
     public void NoMore() => frames.Writer.TryComplete();
 
+    public void Break(Exception broke) => frames.Writer.TryComplete(broke);
+
     public ValueTask<ILiveViewing?> JoinAsync(CancellationToken cancellationToken)
         => ValueTask.FromResult<ILiveViewing?>(this);
 

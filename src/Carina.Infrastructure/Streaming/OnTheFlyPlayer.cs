@@ -3,6 +3,8 @@ using Carina.Domain.Machines;
 using Carina.Domain.Playback;
 using Carina.Domain.Streaming;
 
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Infrastructure.Streaming;
 
 public sealed class OnTheFlyPlayer(
@@ -13,7 +15,8 @@ public sealed class OnTheFlyPlayer(
     IStreamAttributeReader attributes,
     ILiveEncoderSelector selector,
     MachineSettings machine,
-    TimeProvider clock) : IOnTheFlyPlayer
+    TimeProvider clock,
+    ILogger<OnTheFlyPlayer> logger) : IOnTheFlyPlayer
 {
     public const int FirstChunk = 64 * 1024;
 
@@ -57,6 +60,7 @@ public sealed class OnTheFlyPlayer(
         try
         {
             OnTheFlyStart start = await StartedAsync(
+                file,
                 source,
                 new OnTheFlyAsking(service, from, profile, format, sound),
                 seat,
@@ -89,12 +93,27 @@ public sealed class OnTheFlyPlayer(
     }
 
     private async Task<OnTheFlyStart> StartedAsync(
+        PlaybackFile file,
         StreamSource source,
         OnTheFlyAsking asked,
         ITranscodeSeat seat,
         CancellationToken cancellationToken)
     {
         StreamAttributeReading read = await attributes.ReadAsync(source, cancellationToken);
+
+        if (!read.Measured)
+        {
+            logger.LogWarning(
+                "The attributes of {File} under output root {Root} could not all be read "
+                + "({Fault}, exit code {ExitCode}, assumed {FellBackOn}): {Note}; it is transcoded on assumed attributes",
+                file.Name.Value,
+                file.Root.Value,
+                read.Fault,
+                read.ExitCode,
+                string.Join(", ", read.FellBackOn),
+                read.Note);
+        }
+
         LiveEncoderChoice chosen = await selector.ChooseAsync(cancellationToken);
         LiveProfile opening = asked.Profile ?? LiveProfile.Unasked(chosen.Encoder);
 

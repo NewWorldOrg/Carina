@@ -3,6 +3,7 @@ using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.BroadcastTestSupport;
 using Carina.Domain.Auth;
+using Carina.Domain.Channels;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Auth;
 using Carina.Infrastructure.Streaming;
@@ -10,6 +11,7 @@ using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Api.Tests.Unit.App.Auth;
 
@@ -38,9 +40,11 @@ public sealed class LocalAccountServiceTests
         new HeldClock(new DateTimeOffset(2026, 8, 19, 9, 0, 0, TimeSpan.Zero)),
         PlaybackGrantPolicy.Default);
 
+    private static readonly LiveSessionKey Watched = new(new NetworkId(32736), new ServiceId(1024), LiveProfile.Hd30);
+
     private readonly CountingPasswordHasher hasher = new(new QuickPasswordHasher());
 
-    private readonly HlsKeys playlists = new(new HlsSettings(), TimeProvider.System);
+    private readonly HlsKeys playlists = new(new HlsSettings(), TimeProvider.System, NullLogger<HlsKeys>.Instance);
 
     private readonly RecordedStartup log = new();
 
@@ -353,7 +357,7 @@ public sealed class LocalAccountServiceTests
 
         AuthSession here = await StartedAsync("this device");
         ILiveViewing seat = (await new LiveFanout(new LiveFanoutSettings()).JoinAsync(Cancel))!;
-        IssuedHlsKey issued = playlists.Issue(seat, here.Subject, LiveProfile.Hd30)!;
+        IssuedHlsKey issued = playlists.Issue(seat, here.Subject, Watched)!;
 
         Assert.NotNull(playlists.Find(issued.Key));
 

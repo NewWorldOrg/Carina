@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using System.Threading.Channels;
 
 using Carina.BroadcastTestSupport;
 using Carina.Domain.Channels;
@@ -7,6 +8,7 @@ using Carina.Domain.Events;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.DataBroadcast;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.DataBroadcast;
 using Carina.TestSupport;
 
@@ -1719,7 +1721,7 @@ public sealed class LiveSessionManagerTests
     }
 
     [Fact]
-    public async Task ATranscoderThatExitsOnItsOwnLeavesOneWarningWithItsExitCodeAndTheErrorLinesItKept()
+    public async Task ATranscoderThatExitsOnItsOwnLeavesOneErrorWithItsExitCodeAndTheErrorLinesItKept()
     {
         await using ILiveViewing viewing = await Joined(EveryFrame);
 
@@ -1736,10 +1738,11 @@ public sealed class LiveSessionManagerTests
         Assert.Equal("the first line it kept | the last line it kept", told["KeptErrorLines"]);
         Assert.Equal(false, told["FirstPictureShown"]);
         Assert.Null(told["FragmentFault"]);
+        Assert.Equal(LogLevel.Error, Assert.Single(warnings.Saying("ended without being stopped")).Level);
     }
 
     [Fact]
-    public async Task ASupplyThatEndsLeavesOneWarningSayingWhyAndHowTheTranscoderExited()
+    public async Task ASupplyThatEndsLeavesOneLineOfTheSessionSayingWhyAndHowTheTranscoderExited()
     {
         await using ILiveViewing viewing = await Joined(EveryFrame);
 
@@ -1761,22 +1764,34 @@ public sealed class LiveSessionManagerTests
         Assert.Equal(LiveSupplyEnd.TunerFailed, told["SupplyEnding"]);
         Assert.Equal("the tuner stopped answering.", told["SupplyNote"]);
         Assert.Equal(true, told["FirstPictureShown"]);
+        Assert.Equal("live-32736-1024", told["SessionId"]);
+        Assert.Equal(LogLevel.Information, Assert.Single(warnings.Saying("ended without being stopped")).Level);
+
+        await Eventually.Happens(() => warnings.Saying("ended as TunerFailed").Count > 0, "the reception says how it ended");
+
+        WrittenLine received = Assert.Single(warnings.Saying("ended as TunerFailed"));
+
+        Assert.Equal(LogLevel.Error, received.Level);
+        Assert.StartsWith("Live reception of 32736:1024 ended as TunerFailed", received.Text, StringComparison.Ordinal);
+        Assert.Equal("live-32736-1024", received.Only("SessionId"));
+        Assert.Equal("the tuner stopped answering.", received.Value("SupplyNote"));
     }
 
     [Fact]
-    public async Task OutputThatIsNoFragmentLeavesOneWarningNamingWhatWasWrongWithIt()
+    public async Task OutputThatIsNoFragmentLeavesOneErrorNamingWhatWasWrongWithIt()
     {
         await using ILiveViewing viewing = await Joined(EveryFrame);
 
         await transcoders.Raised[0].WriteAsync(Fmp4.Fragment(1_000));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Drained(viewing));
+        await Assert.ThrowsAsync<LiveSourceBrokeException>(() => Drained(viewing));
         await Told();
 
         IReadOnlyDictionary<string, object?> told = Assert.Single(warnings.Endings);
 
         Assert.Equal(LiveFragmentFault.NotTheContainerItWasAskedFor, told["FragmentFault"]);
         Assert.Null(told["ExitCode"]);
+        Assert.Equal(LogLevel.Error, Assert.Single(warnings.Saying("ended without being stopped")).Level);
     }
 
     [Fact]
@@ -1791,6 +1806,7 @@ public sealed class LiveSessionManagerTests
 
         Assert.Equal(0, budget.Running);
         Assert.Empty(warnings.Endings);
+        Assert.Empty(warnings.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
     }
 
     [Fact]
@@ -2075,7 +2091,7 @@ public sealed class LiveSessionManagerTests
 
         await using ILiveViewing viewing = await Joined(EveryFrame);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => viewing.Frames.Completion.WaitAsync(Eventually.Patience));
+        await Assert.ThrowsAsync<LiveSourceBrokeException>(() => viewing.Frames.Completion.WaitAsync(Eventually.Patience));
 
         Assert.Equal(
             [LiveProbe.Brief, LiveProbe.Thorough, LiveProbe.Thorough],
@@ -2094,7 +2110,7 @@ public sealed class LiveSessionManagerTests
         transcoders.Raised[0].NoMore();
 
         Assert.Equal(LiveChannel.CaptionHeader, (await Next(viewing)).Channel);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => viewing.Frames.Completion.WaitAsync(Eventually.Patience));
+        await Assert.ThrowsAsync<LiveSourceBrokeException>(() => viewing.Frames.Completion.WaitAsync(Eventually.Patience));
         Assert.Equal(1, transcoders.Started);
     }
 
@@ -2716,6 +2732,392 @@ public sealed class LiveSessionManagerTests
         Assert.Single(supply.Opened);
     }
 
+    [Fact]
+    public async Task ASupplyThatRefusesForWantOfATunerLeavesOneLineOfTheReceptionAtInformation()
+    {
+        supply.Refusing = LiveRefusal.NoTunerFree;
+
+        await manager.JoinAsync(EveryFrame, CancellationToken.None);
+
+        WrittenLine told = Assert.Single(warnings.Saying("was refused as"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.StartsWith("Live reception of 32736:1024 was refused as NoTunerFree", told.Text, StringComparison.Ordinal);
+        Assert.Equal(LiveRefusal.NoTunerFree, told.Value("Refusal"));
+        Assert.Equal("held back for the test.", told.Value("Note"));
+        Assert.Null(told.Thrown);
+    }
+
+    [Fact]
+    public async Task ASupplyThatWillNotTuneLeavesItsRefusalAtWarning()
+    {
+        supply.Refusing = LiveRefusal.WouldNotTune;
+
+        await manager.JoinAsync(EveryFrame, CancellationToken.None);
+
+        WrittenLine told = Assert.Single(warnings.Saying("was refused as"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(LiveRefusal.WouldNotTune, told.Value("Refusal"));
+    }
+
+    [Fact]
+    public async Task ASupplyThatFailsWhileOpeningRefusesTheViewerAndLeavesOneErrorCarryingWhatWasThrown()
+    {
+        InvalidOperationException failure = new("the supply failed in a way nobody named.");
+
+        supply.FailingToOpen = failure;
+
+        LiveJoin refused = await manager.JoinAsync(EveryFrame, CancellationToken.None);
+
+        Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
+
+        WrittenLine told = Assert.Single(warnings.At(LogLevel.Error));
+
+        Assert.Equal("Live reception of 32736:1024 failed while it was being opened", told.Text);
+        Assert.Same(failure, told.Thrown);
+        Assert.Empty(warnings.Saying("was refused as"));
+    }
+
+    [Fact]
+    public async Task AReceptionThatOpensSaysWhichDriverSessionItIs()
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        WrittenLine told = Assert.Single(warnings.Saying("opened as driver session"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal("Live reception of 32736:1024 opened as driver session live-32736-1024", told.Text);
+    }
+
+    [Fact]
+    public async Task ATranscoderThatWillNotStartLeavesOneWarningOfTheSessionSayingWhy()
+    {
+        transcoders.Failing = TranscoderFault.ProgrammeMissing;
+
+        await manager.JoinAsync(EveryFrame, CancellationToken.None);
+
+        WrittenLine told = Assert.Single(warnings.Saying("was refused as"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.StartsWith("A live session on", told.Text, StringComparison.Ordinal);
+        Assert.Equal(EveryFrame.ToString(), told.Value("Key"));
+        Assert.Equal(LiveRefusal.TranscoderWouldNotStart, told.Value("Refusal"));
+        Assert.Equal("held back for the test.", told.Value("Note"));
+    }
+
+    [Fact]
+    public async Task ASessionRefusedBecauseEveryPlaceIsTakenLeavesItsRefusalAtInformation()
+    {
+        TranscodeBudget one = new(new TranscodeBudgetSettings { AtOnce = 1 });
+        LiveSessionManager crowded = Managing(one, new HeldTranscoders(one));
+
+        await using ILiveViewing first = Seated(await crowded.JoinAsync(EveryFrame, CancellationToken.None));
+
+        await crowded.JoinAsync(EveryField, CancellationToken.None);
+
+        WrittenLine told = Assert.Single(warnings.Saying("was refused as"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(EveryField.ToString(), told.Value("Key"));
+        Assert.Equal(LiveRefusal.TooManyAlready, told.Value("Refusal"));
+    }
+
+    [Fact]
+    public async Task ASessionThatFailsWhileItIsRaisedRefusesWhoeverWaitsAndLeavesOneErrorCarryingWhatWasThrown()
+    {
+        InvalidOperationException failure = new("the transcoder could not be started in a way nobody named.");
+
+        transcoders.FailingToStart = failure;
+
+        LiveJoin refused = await manager.JoinAsync(EveryFrame, CancellationToken.None);
+
+        Assert.Equal(LiveRefusal.TranscoderWouldNotStart, refused.Refusal);
+
+        WrittenLine told = Assert.Single(warnings.At(LogLevel.Error));
+
+        Assert.Equal($"A live session on {EveryFrame} failed while it was being raised", told.Text);
+        Assert.Same(failure, told.Thrown);
+        await Eventually.Happens(() => supply.Opened[0].Disposed, "the stream is let go when the session failed");
+        Assert.Empty(manager.Keys);
+    }
+
+    [Fact]
+    public async Task AViewerWhoWaitedLongerThanTheLongestRaiseLeavesOneWarningOfTheSessionSayingSo()
+    {
+        transcoders.HeldUntil = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<LiveJoin> first = manager.JoinAsync(EveryFrame, CancellationToken.None);
+        Task<LiveJoin> second = manager.JoinAsync(EveryFrame, CancellationToken.None);
+
+        await Eventually.Happens(() => supply.Opened.Count is 1, "the viewers secure the tuner");
+
+        clock.Turn(LongestRaise);
+
+        await first;
+        await second;
+
+        WrittenLine told = Assert.Single(warnings.Saying("was refused as"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(EveryFrame.ToString(), told.Value("Key"));
+        Assert.Equal(LiveRefusal.TranscoderWouldNotStart, told.Value("Refusal"));
+        Assert.Contains("the tuner was secured", told.Only("Note"), StringComparison.Ordinal);
+
+        transcoders.HeldUntil.SetResult();
+    }
+
+    [Fact]
+    public async Task ASessionClosedBeforeItEverShowedAPictureSaysHowFarItGotAndWhatTheTranscoderKept()
+    {
+        ILiveViewing viewing = await Joined(EveryFrame);
+
+        await viewing.DisposeAsync();
+        clock.Turn(Linger);
+
+        await Eventually.Happens(
+            () => warnings.Saying("without ever showing a picture").Count > 0,
+            "the session says it closed without a picture");
+
+        WrittenLine told = Assert.Single(warnings.Saying("without ever showing a picture"));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(EveryFrame.ToString(), told.Value("Key"));
+        Assert.Equal(LiveStartupSegment.TranscoderStarted, told.Value("Segment"));
+        Assert.Equal("live-32736-1024", told.Only("SessionId"));
+        Assert.Null(told.Thrown);
+        Assert.Empty(warnings.Endings);
+    }
+
+    [Fact]
+    public async Task ASessionClosedAfterItsViewersLeftSaysHowLongItRanAndWhichDriverSessionItHeld()
+    {
+        ILiveViewing viewing = await Joined(EveryFrame);
+
+        await transcoders.Raised[0].WriteAsync(Fmp4.Header);
+        await transcoders.Raised[0].WriteAsync(Fmp4.Fragment(1_000));
+        while ((await Next(viewing)).Channel is not LiveChannel.Picture)
+        {
+        }
+
+        await viewing.DisposeAsync();
+        clock.Turn(Linger);
+
+        await Eventually.Happens(
+            () => warnings.Saying("A live session on").Any(line => line.Text.Contains(" closed after ", StringComparison.Ordinal)),
+            "the session says it closed");
+
+        WrittenLine told = Assert.Single(
+            warnings.Saying("A live session on"),
+            line => line.Text.Contains(" closed after ", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.StartsWith($"A live session on {EveryFrame} closed after ", told.Text, StringComparison.Ordinal);
+        Assert.EndsWith(" second(s), driver session live-32736-1024", told.Text, StringComparison.Ordinal);
+        Assert.IsType<double>(told.Value("Seconds"));
+
+        await Eventually.Happens(
+            () => warnings.Saying("Live reception of").Any(line => line.Text.Contains(" closed after ", StringComparison.Ordinal)),
+            "the reception says it closed");
+
+        WrittenLine received = Assert.Single(
+            warnings.Saying("Live reception of"),
+            line => line.Text.Contains(" closed after ", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Information, received.Level);
+        Assert.Equal("live-32736-1024", received.Only("SessionId"));
+        Assert.Empty(warnings.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
+    }
+
+    [Fact]
+    public async Task TheFirstPictureIsToldWithTheDriverSessionAndTheEncoderThatMadeIt()
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        await transcoders.Raised[0].WriteAsync(Fmp4.Header);
+        await transcoders.Raised[0].WriteAsync(Fmp4.Fragment(1_000));
+        await Eventually.Happens(() => warnings.Startups.Count > 0, "the first picture is followed by the startup being told");
+
+        IReadOnlyDictionary<string, object?> told = Assert.Single(warnings.Startups);
+
+        Assert.Equal("live-32736-1024", told["SessionId"]?.ToString());
+        Assert.Equal(LiveEncoder.Software, told["Encoder"]);
+    }
+
+    [Theory]
+    [InlineData(LiveSupplyEnd.TakenForARecording, LogLevel.Information)]
+    [InlineData(LiveSupplyEnd.DriverDraining, LogLevel.Information)]
+    [InlineData(LiveSupplyEnd.StoppedByAnother, LogLevel.Information)]
+    [InlineData(LiveSupplyEnd.WindowClosed, LogLevel.Warning)]
+    [InlineData(LiveSupplyEnd.TunerFailed, LogLevel.Error)]
+    [InlineData(LiveSupplyEnd.DriverLost, LogLevel.Error)]
+    public async Task HowASupplyEndedOnItsOwnDecidesTheLevelOfTheLineTheReceptionLeaves(LiveSupplyEnd why, LogLevel level)
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        supply.Opened[0].Ending = LiveSupplyEnding.Of(why, "said by the supply of the test.");
+        supply.Opened[0].NoMore();
+
+        await Eventually.Happens(() => warnings.Saying($"ended as {why}").Count > 0, "the reception says how it ended");
+
+        WrittenLine told = Assert.Single(warnings.Saying($"ended as {why}"));
+
+        Assert.Equal(level, told.Level);
+        Assert.Equal(why, told.Value("SupplyEnding"));
+        Assert.Equal("said by the supply of the test.", told.Value("SupplyNote"));
+
+        transcoders.Raised[0].NoMore();
+        await Told();
+
+        Assert.Equal(LogLevel.Information, Assert.Single(warnings.Saying("ended without being stopped")).Level);
+    }
+
+    [Fact]
+    public async Task ASupplyThatStopsBeingReadWithoutSayingWhyLeavesOneErrorCarryingWhatBrokeTheReading()
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+        IOException broke = new("the socket to the driver was reset.");
+
+        supply.Opened[0].Break(broke);
+
+        await Eventually.Happens(() => warnings.Saying("stopped being read").Count > 0, "the reception says it stopped being read");
+
+        WrittenLine told = Assert.Single(warnings.Saying("stopped being read"));
+
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.Same(broke, told.Thrown);
+        Assert.Equal("live-32736-1024", told.Only("SessionId"));
+    }
+
+    [Fact]
+    public async Task AFeedThatFailsInAWayNobodyNamedLeavesTheSessionsEndingAtErrorCarryingWhatWasThrown()
+    {
+        await using ILiveViewing viewing = await Joined(EveryFrame);
+        InvalidOperationException failure = new("the fragments could not be told apart in a way nobody named.");
+
+        await transcoders.Raised[0].WriteAsync(Fmp4.Header);
+        await Next(viewing);
+        await Next(viewing);
+        transcoders.Raised[0].Break(failure);
+
+        await Told();
+
+        WrittenLine told = Assert.Single(warnings.Saying("ended without being stopped"));
+
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.Same(failure, told.Thrown);
+    }
+
+    [Fact]
+    public async Task ATranscoderThatWillNotStopCleanlyLeavesOneErrorOfTheSessionCarryingWhatWasThrown()
+    {
+        ILiveViewing viewing = await Joined(EveryFrame);
+        InvalidOperationException failure = new("the transcoder would not stop.");
+
+        transcoders.Raised[0].FailingToStop = failure;
+
+        await viewing.DisposeAsync();
+        clock.Turn(Linger);
+
+        await Eventually.Happens(() => warnings.At(LogLevel.Error).Count > 0, "the failed teardown is told");
+
+        WrittenLine told = Assert.Single(warnings.At(LogLevel.Error));
+
+        Assert.Equal($"A live session on {EveryFrame} failed while it was being taken down", told.Text);
+        Assert.Same(failure, told.Thrown);
+    }
+
+    [Fact]
+    public async Task CaptionsThatStoppedBeingDrawnLeaveOneWarningWhenTheSessionIsTakenDown()
+    {
+        await using LiveSessionManager drawing = new(
+            new LiveSessionSettings(linger: Linger),
+            new LiveFanoutSettings(),
+            new LiveTranscodeSettings { StopGrace = StopGrace },
+            supply,
+            new DrawingTranscoders(transcoders, CaptionFlowFault.AFrameTooBigToHold),
+            clock,
+            events,
+            warnings);
+
+        ILiveViewing viewing = Seated(await drawing.JoinAsync(EveryFrame, CancellationToken.None));
+
+        await viewing.DisposeAsync();
+        clock.Turn(Linger);
+
+        await Eventually.Happens(() => warnings.Saying("stopped being drawn").Count > 0, "the caption fault is told");
+
+        WrittenLine told = Assert.Single(warnings.Saying("stopped being drawn"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(EveryFrame.ToString(), told.Value("Key"));
+        Assert.Equal(CaptionFlowFault.AFrameTooBigToHold, told.Value("CaptionFault"));
+    }
+
+    [Fact]
+    public async Task CaptionsThatWereDrawnToTheEndLeaveNoLineAboutThem()
+    {
+        await using LiveSessionManager drawing = new(
+            new LiveSessionSettings(linger: Linger),
+            new LiveFanoutSettings(),
+            new LiveTranscodeSettings { StopGrace = StopGrace },
+            supply,
+            new DrawingTranscoders(transcoders, null),
+            clock,
+            events,
+            warnings);
+
+        ILiveViewing viewing = Seated(await drawing.JoinAsync(EveryFrame, CancellationToken.None));
+
+        await viewing.DisposeAsync();
+        clock.Turn(Linger);
+
+        await Eventually.Happens(() => warnings.Saying("without ever showing a picture").Count > 0, "the session is taken down");
+
+        Assert.Empty(warnings.Saying("stopped being drawn"));
+    }
+
+    [Fact]
+    public async Task AReaderHandedAChannelThatSaysNothingInTimeLeavesOneWarningAndOneLineWhenItLeaves()
+    {
+        LiveHandover handed = await manager.HandOverAsync(Watched, CancellationToken.None);
+        ILiveHandedOver carrying = handed.Handed!;
+
+        Task<bool> reaching = carrying.ReachedAsync(CancellationToken.None).AsTask();
+
+        clock.Turn(LongestRaise);
+
+        Assert.False(await reaching.WaitAsync(Eventually.Patience));
+
+        WrittenLine late = Assert.Single(warnings.Saying("reached the reader it was handed to"));
+
+        Assert.Equal(LogLevel.Warning, late.Level);
+        Assert.Equal(LongestRaise.TotalSeconds, late.Value("Seconds"));
+
+        await carrying.DisposeAsync();
+
+        WrittenLine left = Assert.Single(warnings.Saying("The reader handed the live reception of"));
+
+        Assert.Equal(LogLevel.Information, left.Level);
+        Assert.Equal(0L, left.Value("Dropped"));
+    }
+
+    [Fact]
+    public async Task AReaderWhoGoesAwayBeforeAnythingReachesItLeavesNoWarning()
+    {
+        LiveHandover handed = await manager.HandOverAsync(Watched, CancellationToken.None);
+
+        await using ILiveHandedOver carrying = handed.Handed!;
+        using CancellationTokenSource gone = new();
+
+        Task<bool> reaching = carrying.ReachedAsync(gone.Token).AsTask();
+
+        await gone.CancelAsync();
+
+        Assert.False(await reaching.WaitAsync(Eventually.Patience));
+        Assert.Empty(warnings.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
+    }
+
     private async Task<TaskCompletionSource> GivenUpOnWhileStillOpeningAsync()
     {
         TaskCompletionSource lettingGo = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2838,6 +3240,25 @@ public sealed class LiveSessionManagerTests
 
         private readonly List<IReadOnlyDictionary<string, object?>> probedAgain = [];
 
+        private readonly List<WrittenLine> lines = [];
+
+        public IReadOnlyList<WrittenLine> Lines
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. lines];
+                }
+            }
+        }
+
+        public IReadOnlyList<WrittenLine> Saying(string text)
+            => [.. Lines.Where(line => line.Text.Contains(text, StringComparison.Ordinal))];
+
+        public IReadOnlyList<WrittenLine> At(params LogLevel[] levels)
+            => [.. Lines.Where(line => levels.Contains(line.Level))];
+
         public IReadOnlyList<IReadOnlyDictionary<string, object?>> ProbedAgain
         {
             get
@@ -2906,6 +3327,18 @@ public sealed class LiveSessionManagerTests
             Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
+            ArgumentNullException.ThrowIfNull(formatter);
+
+            lock (gate)
+            {
+                lines.Add(new WrittenLine(
+                    nameof(LiveSessionManager),
+                    logLevel,
+                    formatter(state, exception),
+                    state as IReadOnlyList<KeyValuePair<string, object?>> ?? [],
+                    exception));
+            }
+
             if (logLevel is LogLevel.Information
                 && state is IReadOnlyList<KeyValuePair<string, object?>> said
                 && said.Any(pair => string.Equals(pair.Key, "FirstFragmentMs", StringComparison.Ordinal)))
@@ -2942,9 +3375,8 @@ public sealed class LiveSessionManagerTests
                 return;
             }
 
-            if (logLevel is LogLevel.Warning
-                && state is IReadOnlyList<KeyValuePair<string, object?>> ended
-                && ended.Any(pair => string.Equals(pair.Key, "KeptErrorLines", StringComparison.Ordinal)))
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> ended
+                && ended.Any(pair => string.Equals(pair.Key, "FirstPictureShown", StringComparison.Ordinal)))
             {
                 lock (gate)
                 {
@@ -2964,6 +3396,55 @@ public sealed class LiveSessionManagerTests
                 failures.Add(exception);
             }
         }
+    }
+
+    private sealed class DrawingTranscoders(ILiveTranscoderFactory inner, CaptionFlowFault? fault) : ILiveTranscoderFactory
+    {
+        public async Task<LiveTranscoderStart> StartAsync(
+            ServiceId service,
+            LiveProfile profile,
+            VideoCodec format,
+            SoundPlacement sound,
+            StreamAttributes attributes,
+            CaptionOutlet captions,
+            LiveProbe probe,
+            CancellationToken cancellationToken)
+        {
+            LiveTranscoderStart started = await inner.StartAsync(
+                service,
+                profile,
+                format,
+                sound,
+                attributes,
+                captions,
+                probe,
+                cancellationToken);
+
+            return started.Transcoder is { } running
+                ? LiveTranscoderStart.Started(new DrawnTranscoder(running, fault))
+                : started;
+        }
+    }
+
+    private sealed class DrawnTranscoder(ILiveTranscoder inner, CaptionFlowFault? fault) : ILiveTranscoder, ILiveCaptionDrawing
+    {
+        public LiveEncoderChoice Encoder => inner.Encoder;
+
+        public Stream Input => inner.Input;
+
+        public Stream Output => inner.Output;
+
+        public ChannelReader<LiveFrame> Captions => inner.Captions;
+
+        public Task<LiveStill> Still => inner.Still;
+
+        public Task<TranscoderExit> Completion => inner.Completion;
+
+        public Task Probed => inner.Probed;
+
+        public Task<CaptionFlowFault?> Drawing { get; } = Task.FromResult(fault);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
     private sealed class HookedEvents : IAppEventPublisher
