@@ -6,7 +6,9 @@ internal static class MigrationScratch
 {
     private const string ScratchDatabase = "carina_migration_test";
 
-    public static string ConnectionString()
+    public static string ConnectionString() => ConnectionString(ScratchDatabase);
+
+    public static string ConnectionString(string database)
     {
         string? configured = Environment.GetEnvironmentVariable(CarinaDbContextFactory.ConnectionStringVariable);
         if (string.IsNullOrWhiteSpace(configured))
@@ -15,6 +17,6 @@ internal static class MigrationScratch
                 $"DbIntegration tests need {CarinaDbContextFactory.ConnectionStringVariable} pointing at the compose db service.");
         }
 
-        return new NpgsqlConnectionStringBuilder(configured) { Database = ScratchDatabase }.ConnectionString;
+        return new NpgsqlConnectionStringBuilder(configured) { Database = database }.ConnectionString;
     }
 }

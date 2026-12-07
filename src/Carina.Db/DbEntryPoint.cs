@@ -44,15 +44,24 @@ public static class DbEntryPoint
             return UsageExitCode;
         }
 
+        return await MigrateAsync(error, output);
+    }
+
+    private static async Task<int> MigrateAsync(TextWriter error, TextWriter output)
+    {
+        MigrationProgress progress = new(output);
         CarinaDbContext context;
 
         try
         {
-            context = new CarinaDbContextFactory().CreateDbContext(args);
+            context = CarinaDbContextFactory.Create(
+                Environment.GetEnvironmentVariable(CarinaDbContextFactory.ConnectionStringVariable),
+                progress.Applying);
         }
         catch (InvalidOperationException unusable)
         {
             await error.WriteLineAsync(unusable.Message);
+
             return UnusableConfigurationExitCode;
         }
 
@@ -62,15 +71,18 @@ public static class DbEntryPoint
             {
                 await using MigrationLock lease = await MigrationLock.TakeAsync(context, error);
 
+                progress.Expect([.. await context.Database.GetPendingMigrationsAsync()]);
                 await context.Database.MigrateAsync();
             }
+
+            await output.WriteLineAsync(progress.Finished);
 
             return SuccessExitCode;
         }
         catch (Exception exception)
         {
-            await error.WriteLineAsync(
-                $"Carina.Db --migrate failed: {Describe(exception)}");
+            await error.WriteLineAsync($"Carina.Db --migrate failed{progress.WhereItStopped}: {Describe(exception)}");
+
             return MigrationFailedExitCode;
         }
     }
