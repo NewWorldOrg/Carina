@@ -93,6 +93,29 @@ public sealed class AuthSessionRepositoryTests(RepositoryDatabase database) : IA
         Assert.NotNull(await after.FindAsync(staying.Handle, Cancel));
     }
 
+    [Fact(DisplayName = "saving a session whose row was removed meanwhile, as a sign-out does, is refused as a write that found its row gone")]
+    public async Task SavingASessionWhoseRowWasRemovedMeanwhileIsRefusedAsAWriteThatFoundItsRowGone()
+    {
+        AuthSession started = Started(new Subject("carina"), "a device signing out as it asks");
+
+        await using (AsyncServiceScope writing = services.CreateAsyncScope())
+        {
+            await Sessions(writing).SaveAsync(started, Cancel);
+        }
+
+        await using AsyncServiceScope asking = services.CreateAsyncScope();
+        AuthSession read = (await Sessions(asking).FindAsync(started.Handle, Cancel))!;
+
+        await using (AsyncServiceScope signingOut = services.CreateAsyncScope())
+        {
+            await Sessions(signingOut).DeleteAsync(started.Handle, Cancel);
+        }
+
+        Assert.True(read.Touch(At + SessionPolicy.Default.BetweenLastUsedWrites + TimeSpan.FromMinutes(1), SessionPolicy.Default));
+
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => Sessions(asking).SaveAsync(read, Cancel));
+    }
+
     [Fact]
     public async Task ForgettingNothingIsAskedOfTheStoreAsNothing()
     {

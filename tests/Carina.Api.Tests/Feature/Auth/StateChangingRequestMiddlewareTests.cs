@@ -1,9 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Authentication;
+using Carina.Api.Common;
 using Carina.Api.Tests.Support;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -128,6 +131,78 @@ public sealed class StateChangingRequestMiddlewareTests(TestingWebApplicationFac
         using HttpResponseMessage response = await client.PostAsync(Restart, Json());
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact(DisplayName = "a state-changing request naming another origin is one warning with the origin it named and the one this is read as, once a minute for the same agent")]
+    public async Task ARequestNamingAnotherOriginIsOneWarningOnceAMinuteForTheSameAgent()
+    {
+        RecordedStartup log = new();
+        await using TestingWebApplicationFactory own = new();
+        using HttpClient client = own
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(log)))
+            .CreateAuthenticatedClient();
+        client.DefaultRequestHeaders.Remove(HeaderNames.Origin);
+        client.DefaultRequestHeaders.Add(HeaderNames.Origin, Elsewhere);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("a-made-up-agent/1.0");
+
+        using HttpResponseMessage first = await client.PostAsync(Restart, Json());
+        using HttpResponseMessage second = await client.PostAsync(Restart, Json());
+
+        Assert.Equal(
+            (HttpStatusCode.Forbidden, HttpStatusCode.Forbidden),
+            (first.StatusCode, second.StatusCode));
+
+        SaidLine said = Assert.Single(log.By<StateChangingRequestMiddleware>());
+
+        Assert.Equal((LogLevel.Warning, string.Empty), (said.Level, said.Thrown));
+        Assert.Equal(
+            ("POST", "/api/driver/restart", Elsewhere, Here(client)),
+            (said.Only("Method"), said.Only("Route"), said.Only("Origin"), said.Only("Here")));
+        Assert.Equal(
+            $"POST /api/driver/restart was refused because its Origin {Elsewhere} is not this one, which is read as {Here(client)}. "
+            + "The same refusal from the same agent is said once a minute.",
+            said.Text);
+    }
+
+    [Fact(DisplayName = "an origin that would break the line it is written in is written without what cannot be printed, and one that named none is written as unsaid")]
+    public async Task AnOriginThatWouldBreakTheLineIsWrittenWithoutWhatCannotBePrinted()
+    {
+        RecordedStartup log = new();
+        await using TestingWebApplicationFactory own = new();
+        WebApplicationFactory<global::Program> wired = own
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(log)));
+        using HttpClient forging = wired.CreateAuthenticatedClient();
+        forging.DefaultRequestHeaders.Remove(HeaderNames.Origin);
+        forging.DefaultRequestHeaders.TryAddWithoutValidation(HeaderNames.Origin, $"https://caf\u00e9.example/{new string('a', 200)}");
+        forging.DefaultRequestHeaders.UserAgent.ParseAdd("a-forging-agent/1.0");
+        using HttpClient silent = wired.CreateAuthenticatedClient();
+        silent.DefaultRequestHeaders.Remove(HeaderNames.Origin);
+        silent.DefaultRequestHeaders.UserAgent.ParseAdd("a-silent-agent/1.0");
+
+        using HttpResponseMessage forged = await forging.PostAsync(Restart, Json());
+        using HttpResponseMessage unnamed = await silent.PostAsync(Restart, Json());
+
+        IReadOnlyList<SaidLine> said = log.By<StateChangingRequestMiddleware>();
+
+        Assert.Equal(2, said.Count);
+        Assert.Equal(StateChangingRequestMiddleware.LongestOrigin, said[0].Only("Origin").Length);
+        Assert.All(said[0].Only("Origin"), letter => Assert.InRange(letter, ' ', '~'));
+        Assert.Equal(PrintableText.Unsaid, said[1].Only("Origin"));
+    }
+
+    [Fact(DisplayName = "a body that is not JSON is refused without a line, because the answer already says what to send")]
+    public async Task ABodyThatIsNotJsonIsRefusedWithoutALine()
+    {
+        RecordedStartup log = new();
+        await using TestingWebApplicationFactory own = new();
+        using HttpClient client = own
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(log)))
+            .CreateAuthenticatedClient();
+
+        using HttpResponseMessage response = await client.PostAsync(Restart, Form());
+
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        Assert.Empty(log.By<StateChangingRequestMiddleware>());
     }
 
     [Fact]

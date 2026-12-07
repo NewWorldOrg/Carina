@@ -2,10 +2,12 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Authentication;
+using Carina.Api.Common;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Auth;
 
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
@@ -233,6 +235,69 @@ public sealed class SessionAuthenticationHandlerTests
         Assert.Equal(Tablet, said.Only("Device"));
     }
 
+    [Fact(DisplayName = "a session signed out while its last use was being written is a cookie that names no session, not a request that failed")]
+    public async Task ASessionSignedOutWhileItsLastUseWasBeingWrittenIsACookieThatNamesNoSession()
+    {
+        SignedOutMeanwhile sessions = new();
+        await using AuthProbe probe = AuthProbe
+            .OverHttp(services =>
+            {
+                Heard(services);
+                services.AddSingleton<IAuthSessionRepository>(sessions);
+            })
+            .WithAnAccount();
+        SessionId cookie = SessionId.Issue();
+        sessions.Held = Resting(cookie);
+
+        using HttpClient client = probe.Relaying($"{SessionCookie.Name}={cookie.Value}");
+        using HttpResponseMessage response = await client.GetAsync(Me);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.StartsWith($"{SessionCookie.Name}=;", Discarded(response), StringComparison.Ordinal);
+        Assert.True(NeverStored(response));
+
+        SaidLine said = Assert.Single(Written());
+
+        Assert.Equal(nameof(SignInMoment.TheSessionCookieNamedNoSession), said.Only("Moment"));
+        Assert.Empty(log.By<UnhandledFailureMiddleware>());
+    }
+
+    [Fact(DisplayName = "a last use that cannot be written for any other reason is still a request that failed")]
+    public async Task ALastUseThatCannotBeWrittenForAnyOtherReasonIsStillARequestThatFailed()
+    {
+        SignedOutMeanwhile sessions = new() { Failure = new DbUpdateException("The made-up store could not be written.") };
+        await using AuthProbe probe = AuthProbe
+            .OverHttp(services =>
+            {
+                Heard(services);
+                services.AddSingleton<IAuthSessionRepository>(sessions);
+            })
+            .WithAnAccount();
+        SessionId cookie = SessionId.Issue();
+        sessions.Held = Resting(cookie);
+
+        using HttpClient client = probe.Relaying($"{SessionCookie.Name}={cookie.Value}");
+        using HttpResponseMessage response = await client.GetAsync(Me);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Single(log.By<UnhandledFailureMiddleware>(LogLevel.Error));
+    }
+
+    private static AuthSession Resting(SessionId cookie)
+    {
+        DateTime now = DateTime.UtcNow;
+
+        return AuthSession.Rehydrate(
+            SessionHandle.Of(cookie),
+            new Subject(FirstCredentials.Username),
+            FirstCredentials.Username,
+            AuthMethod.Local,
+            now - TimeSpan.FromHours(2),
+            now - SessionPolicy.Default.BetweenLastUsedWrites - TimeSpan.FromMinutes(1),
+            Tablet,
+            null);
+    }
+
     private static string Discarded(HttpResponseMessage response)
         => Assert.Single(response.Headers.GetValues("Set-Cookie"));
 
@@ -283,4 +348,31 @@ public sealed class SessionAuthenticationHandlerTests
     }
 
     private IReadOnlyList<SaidLine> Written() => log.By<SignInRecord>();
+
+    private sealed class SignedOutMeanwhile : IAuthSessionRepository
+    {
+        public AuthSession? Held { get; set; }
+
+        public Exception Failure { get; init; } = new DbUpdateConcurrencyException(
+            "The made-up row was gone by the time it was written.");
+
+        public Task<AuthSession?> FindAsync(SessionHandle handle, CancellationToken cancellationToken)
+            => Task.FromResult(Held is { } held && held.Handle.Equals(handle) ? held : null);
+
+        public Task<IReadOnlyList<AuthSession>> ListAsync(Subject subject, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<AuthSession>>([]);
+
+        public Task<IReadOnlyList<AuthSession>> ListAllAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<AuthSession>>([]);
+
+        public Task SaveAsync(AuthSession session, CancellationToken cancellationToken) => Task.FromException(Failure);
+
+        public Task SaveAllAsync(IReadOnlyList<AuthSession> sessions, CancellationToken cancellationToken)
+            => Task.FromException(Failure);
+
+        public Task DeleteAsync(SessionHandle handle, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<int> ForgetAsync(IReadOnlyList<AuthSession> sessions, CancellationToken cancellationToken)
+            => Task.FromResult(0);
+    }
 }

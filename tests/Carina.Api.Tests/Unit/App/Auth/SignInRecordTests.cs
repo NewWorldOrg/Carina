@@ -298,6 +298,31 @@ public sealed class SignInRecordTests
             StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "BR-AU-020: a sign-in that was refused or held off is a warning, whichever way in it came")]
+    [InlineData(SignInMoment.ALocalSignInWasRefused)]
+    [InlineData(SignInMoment.ALocalSignInWasHeldOff)]
+    [InlineData(SignInMoment.TheWayToTheProviderCouldNotBeOpened)]
+    [InlineData(SignInMoment.TheWayBackFromTheProviderWasRefused)]
+    public void BrAu020ASignInThatWasRefusedOrHeldOffIsAWarning(SignInMoment moment)
+    {
+        Record().Write(Asking("POST", "/api/auth/login", "api/auth/login", Tablet), moment);
+
+        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Lines).Level);
+    }
+
+    [Theory(DisplayName = "BR-AU-020: a sign-in that opened a session, a session that was used and a sign-out are information")]
+    [InlineData(SignInMoment.ALocalSignInOpenedASession)]
+    [InlineData(SignInMoment.TheWayToTheProviderWasOpened)]
+    [InlineData(SignInMoment.TheWayBackFromTheProviderOpenedASession)]
+    [InlineData(SignInMoment.TheSessionWasUsed)]
+    [InlineData(SignInMoment.SignedOut)]
+    public void BrAu020ASignInThatOpenedASessionIsInformation(SignInMoment moment)
+    {
+        Record().Write(Asking("POST", "/api/auth/login", "api/auth/login", Tablet), moment);
+
+        Assert.Equal(LogLevel.Information, Assert.Single(logger.Lines).Level);
+    }
+
     [Fact(DisplayName = "BR-AU-020: agents beyond what is remembered are not written, so the memory and the log both stay bounded")]
     public void BrAu020AgentsBeyondWhatIsRememberedAreNotWritten()
     {

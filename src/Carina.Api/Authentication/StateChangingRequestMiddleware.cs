@@ -1,12 +1,26 @@
+using Carina.Api.Common;
 using Carina.Api.Responder;
 
 using Microsoft.Net.Http.Headers;
 
 namespace Carina.Api.Authentication;
 
-public sealed class StateChangingRequestMiddleware(RequestDelegate next)
+public sealed class StateChangingRequestMiddleware(
+    RequestDelegate next,
+    ILogger<StateChangingRequestMiddleware> logger,
+    TimeProvider clock)
 {
     public const string RequiredContentType = "application/json";
+
+    public const int LongestOrigin = 120;
+
+    public const int LongestAgent = 200;
+
+    public const int MostAgentsRemembered = 256;
+
+    public static readonly TimeSpan Quiet = TimeSpan.FromMinutes(1);
+
+    private readonly OncePerQuiet refusals = new(clock, Quiet, MostAgentsRemembered);
 
     public Task InvokeAsync(HttpContext context)
     {
@@ -19,6 +33,8 @@ public sealed class StateChangingRequestMiddleware(RequestDelegate next)
 
         if (!RequestOrigin.NamesThisOne(context.Request))
         {
+            NoteAnOriginThatIsNotThisOne(context);
+
             return RefuseAsync(
                 context,
                 StatusCodes.Status403Forbidden,
@@ -34,6 +50,24 @@ public sealed class StateChangingRequestMiddleware(RequestDelegate next)
         }
 
         return next(context);
+    }
+
+    private void NoteAnOriginThatIsNotThisOne(HttpContext context)
+    {
+        HttpRequest request = context.Request;
+
+        if (!refusals.MaySay(PrintableText.Of(request.Headers.UserAgent.ToString(), LongestAgent)))
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            "{Method} {Route} was refused because its Origin {Origin} is not this one, which is read as {Here}. "
+            + "The same refusal from the same agent is said once a minute.",
+            request.Method,
+            RouteShape.Of(context),
+            PrintableText.Of(request.Headers.Origin.ToString(), LongestOrigin),
+            PrintableText.Of(RequestOrigin.Here(request), LongestOrigin));
     }
 
     private static bool ChangesState(HttpContext context)

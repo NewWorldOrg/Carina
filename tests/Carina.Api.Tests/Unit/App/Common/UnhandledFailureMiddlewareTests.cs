@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 
 using Carina.Api.Common;
+using Carina.Api.Tests.Support;
+using Carina.TestSupport;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -13,7 +16,11 @@ namespace Carina.Api.Tests.Unit.App.Common;
 [Trait("Category", "Unit")]
 public sealed class UnhandledFailureMiddlewareTests
 {
-    private readonly RecordingLogger logger = new();
+    private static readonly DateTimeOffset Noon = new(2031, 3, 4, 12, 0, 0, TimeSpan.Zero);
+
+    private readonly RecordedStartup heard = new();
+
+    private readonly WoundClock clock = new(Noon);
 
     [Fact]
     public async Task ARequestThatFailedIsAnsweredWithTheUsualEnvelope()
@@ -30,25 +37,105 @@ public sealed class UnhandledFailureMiddlewareTests
         Assert.False(answered.GetProperty("status").GetBoolean());
         Assert.Equal(UnhandledFailureMiddleware.Message, answered.GetProperty("message").GetString());
         Assert.Equal(JsonValueKind.Null, answered.GetProperty("data").ValueKind);
-        Assert.Contains(LogLevel.Error, logger.Levels);
+        Assert.Contains(LogLevel.Error, Levels());
     }
 
-    [Fact]
-    public async Task AFailureAfterTheAnswerBeganIsLeftToEndTheConnection()
+    [Fact(DisplayName = "a failure after the answer began is one error naming the method and the route with the exception, and the connection is closed rather than the exception handed on")]
+    public async Task AFailureAfterTheAnswerBeganIsWrittenDownAndTheConnectionIsClosed()
     {
-        DefaultHttpContext context = Context();
+        DefaultHttpContext context = Routed("GET", "/api/made-up/{id}/stream");
+        ClosableConnection connection = new();
+        context.Features.Set<IHttpRequestLifetimeFeature>(connection);
         var response = (StartableResponse)context.Features.Get<IHttpResponseFeature>()!;
+        InvalidOperationException failure = new("half an answer is already out");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Middleware(_ =>
-                {
-                    response.HasStarted = true;
+        await Middleware(_ =>
+            {
+                response.HasStarted = true;
 
-                    throw new InvalidOperationException("half an answer is already out");
-                })
-                .InvokeAsync(context));
+                throw failure;
+            })
+            .InvokeAsync(context);
 
+        SaidLine said = Assert.Single(Said());
+
+        Assert.Equal(
+            (LogLevel.Error, "GET /api/made-up/{id}/stream failed after its answer had begun; the connection was closed.", failure.ToString()),
+            (said.Level, said.Text, said.Thrown));
+        Assert.Equal(("GET", "/api/made-up/{id}/stream"), (said.Only("Method"), said.Only("Route")));
+        Assert.True(connection.Closed);
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+    }
+
+    [Theory(DisplayName = "an answer of 500 or above that the request gave for itself is one warning naming the method, the route and the status")]
+    [InlineData(StatusCodes.Status500InternalServerError)]
+    [InlineData(StatusCodes.Status502BadGateway)]
+    [InlineData(StatusCodes.Status503ServiceUnavailable)]
+    public async Task AnAnswerOfFiveHundredOrAboveIsOneWarning(int status)
+    {
+        DefaultHttpContext context = Routed("GET", "/api/made-up/{id}");
+
+        await Middleware(Answering(status)).InvokeAsync(context);
+
+        SaidLine said = Assert.Single(Said());
+
+        Assert.Equal(
+            (LogLevel.Warning, $"GET /api/made-up/{{id}} answered {status}. The same answer on this route is said once a minute.", string.Empty),
+            (said.Level, said.Text, said.Thrown));
+        Assert.Equal(
+            ("GET", "/api/made-up/{id}", status.ToString(CultureInfo.InvariantCulture)),
+            (said.Only("Method"), said.Only("Route"), said.Only("Status")));
+        Assert.Equal(status, context.Response.StatusCode);
+    }
+
+    [Theory(DisplayName = "an answer below 500 is not written down")]
+    [InlineData(StatusCodes.Status200OK)]
+    [InlineData(StatusCodes.Status404NotFound)]
+    [InlineData(StatusCodes.Status409Conflict)]
+    [InlineData(499)]
+    public async Task AnAnswerBelowFiveHundredIsNotWrittenDown(int status)
+    {
+        await Middleware(Answering(status)).InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Empty(Said());
+    }
+
+    [Fact(DisplayName = "the same failing answer on the same route is said once in the quiet span, and again after it")]
+    public async Task TheSameFailingAnswerOnTheSameRouteIsSaidOnceInTheQuietSpan()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(Answering(StatusCodes.Status503ServiceUnavailable));
+
+        for (int asked = 0; asked < 5; asked++)
+        {
+            await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        }
+
+        Assert.Single(Said());
+
+        clock.Wind(UnhandledFailureMiddleware.Quiet);
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal(2, Said().Count);
+    }
+
+    [Fact(DisplayName = "another route, another method or another status is not silenced by the first")]
+    public async Task AnotherRouteMethodOrStatusIsNotSilencedByTheFirst()
+    {
+        UnhandledFailureMiddleware unreachable = Middleware(Answering(StatusCodes.Status503ServiceUnavailable));
+
+        await unreachable.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        await unreachable.InvokeAsync(Routed("GET", "/api/made-up"));
+        await unreachable.InvokeAsync(Routed("POST", "/api/made-up/{id}"));
+
+        Assert.Equal(3, Said().Count);
+    }
+
+    [Fact(DisplayName = "a request that failed without an answer of its own is the error alone, not also a warning for the 500 written for it")]
+    public async Task ARequestThatFailedWithoutAnAnswerIsTheErrorAlone()
+    {
+        await Middleware(_ => throw new InvalidOperationException("no answer of its own")).InvokeAsync(Context());
+
+        Assert.Equal([LogLevel.Error], Levels());
     }
 
     [Fact]
@@ -67,7 +154,7 @@ public sealed class UnhandledFailureMiddlewareTests
                 })
                 .InvokeAsync(context));
 
-        Assert.DoesNotContain(LogLevel.Error, logger.Levels);
+        Assert.DoesNotContain(LogLevel.Error, Levels());
     }
 
     [Fact(DisplayName = "a failed request is written down by the shape of its route, so a ticket carried in its path never reaches the log")]
@@ -86,7 +173,7 @@ public sealed class UnhandledFailureMiddlewareTests
 
         await Middleware(_ => throw new InvalidOperationException("no answer of its own")).InvokeAsync(context);
 
-        string said = Assert.Single(logger.Lines);
+        string said = Assert.Single(Said()).Text;
 
         Assert.Contains("GET /api/videos/{id}/with-ticket/{ticket}/{*name}", said, StringComparison.Ordinal);
         Assert.DoesNotContain(ticket, said, StringComparison.Ordinal);
@@ -100,7 +187,29 @@ public sealed class UnhandledFailureMiddlewareTests
 
         await Middleware(_ => throw new InvalidOperationException("no answer of its own")).InvokeAsync(context);
 
-        Assert.DoesNotContain("/somewhere/nobody/routed", Assert.Single(logger.Lines), StringComparison.Ordinal);
+        Assert.DoesNotContain("/somewhere/nobody/routed", Assert.Single(Said()).Text, StringComparison.Ordinal);
+    }
+
+    private static RequestDelegate Answering(int status)
+        => context =>
+        {
+            context.Response.StatusCode = status;
+
+            return Task.CompletedTask;
+        };
+
+    private static DefaultHttpContext Routed(string method, string route)
+    {
+        DefaultHttpContext context = Context();
+        context.Request.Method = method;
+        context.SetEndpoint(new RouteEndpoint(
+            _ => Task.CompletedTask,
+            RoutePatternFactory.Parse(route),
+            0,
+            EndpointMetadataCollection.Empty,
+            route));
+
+        return context;
     }
 
     private static DefaultHttpContext Context()
@@ -121,7 +230,21 @@ public sealed class UnhandledFailureMiddlewareTests
         return (await JsonSerializer.DeserializeAsync<JsonElement>(context.Response.Body))!;
     }
 
-    private UnhandledFailureMiddleware Middleware(RequestDelegate next) => new(next, logger);
+    private IReadOnlyList<SaidLine> Said() => heard.By<UnhandledFailureMiddleware>();
+
+    private IReadOnlyList<LogLevel> Levels() => [.. Said().Select(line => line.Level)];
+
+    private UnhandledFailureMiddleware Middleware(RequestDelegate next)
+        => new(next, heard.For<UnhandledFailureMiddleware>(), clock);
+
+    private sealed class ClosableConnection : IHttpRequestLifetimeFeature
+    {
+        public bool Closed { get; private set; }
+
+        public CancellationToken RequestAborted { get; set; }
+
+        public void Abort() => Closed = true;
+    }
 
     private sealed class StartableResponse : IHttpResponseFeature
     {
@@ -141,32 +264,6 @@ public sealed class UnhandledFailureMiddlewareTests
 
         public void OnCompleted(Func<object, Task> callback, object state)
         {
-        }
-    }
-
-    private sealed class RecordingLogger : ILogger<UnhandledFailureMiddleware>
-    {
-        public List<LogLevel> Levels { get; } = [];
-
-        public List<string> Lines { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull
-            => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            ArgumentNullException.ThrowIfNull(formatter);
-
-            Levels.Add(logLevel);
-            Lines.Add(formatter(state, exception));
         }
     }
 }
