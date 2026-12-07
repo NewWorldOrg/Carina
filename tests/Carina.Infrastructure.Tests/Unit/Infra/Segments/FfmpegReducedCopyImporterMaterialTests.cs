@@ -13,9 +13,12 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Segments;
+using Carina.Infrastructure.Tests.Fixtures;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using static Carina.Infrastructure.Tests.Unit.Infra.Segments.LearningFollowHarness;
@@ -141,6 +144,29 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
         Assert.DoesNotContain(CaptionPresence.Shown, part.Captions[6..].ToArray());
         Assert.Equal(ExtractionVersion.CurrentFromReducedCopy, shown.Version);
         Assert.Equal(LearningExtractionState.Done, imported.Record.State);
+    }
+
+    [Fact(DisplayName = "captions beside a reduced copy that are not in the shape they are kept in, or that cannot be read, are left out with a warning that says which, the second carrying what was thrown")]
+    public async Task CaptionsThatCannotBeUsedAreLeftOutSayingWhy()
+    {
+        string source = await WriteAsync(
+            "miscaptioned",
+            new SyntheticBroadcast { Murmuring = true, WithCaptions = false, WithSuperimpose = false, Length = TimeSpan.FromSeconds(4) });
+        ReducedCopy copy = await CopyAsync(source, "miscaptioned-copy");
+        var heard = new HeardOf<FfmpegReducedCopyImporter>();
+        await File.WriteAllBytesAsync(copy.PathOf(ReducedCopy.CaptionsFile), [1, 2, 3, 4]);
+
+        Taken misshapen = await ImportAsync(copy with { Captions = copy.PathOf(ReducedCopy.CaptionsFile) }, heard);
+        Taken unread = await ImportAsync(copy with { Captions = copy.PathOf("no-such-captions") }, heard);
+
+        Assert.Equal((LearningExtractionState.Done, LearningExtractionState.Done), (misshapen.Record.State, unread.Record.State));
+        Assert.DoesNotContain(misshapen.Blocks.Concat(unread.Blocks), block => block.Kind is LearningDataKind.CaptionPresence);
+        IReadOnlyList<WrittenLine> lines = heard.Saying("so whether captions are shown is left out");
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], lines.Select(line => line.Level));
+        Assert.Equal((copy.Id.Wire, "are not in the shape captions are kept in"), (lines[0].Value("Recording"), lines[0].Value("Why")));
+        Assert.Null(lines[0].Thrown);
+        Assert.Equal("could not be read", lines[1].Value("Why"));
+        Assert.IsType<FileNotFoundException>(lines[1].Thrown);
     }
 
     [Fact(DisplayName = "a reduced copy whose tiles of the corners are not the shape of a copy fails, saying so, and keeps no outline")]
@@ -342,7 +368,7 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
         return Taken.Of(extractions.Row(recording.Id)!, data.Of(recording.Id));
     }
 
-    private static async Task<Taken> ImportAsync(ReducedCopy copy)
+    private static async Task<Taken> ImportAsync(ReducedCopy copy, HeardOf<FfmpegReducedCopyImporter>? heard = null)
     {
         (LearningRecords records, HeldLearningExtractions extractions, HeldLearningData data, ServiceProvider provider) = Held();
         await using ServiceProvider disposed = provider;
@@ -353,7 +379,7 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
             new MachineSettings(),
             records,
             TimeProvider.System,
-            NullLogger<FfmpegReducedCopyImporter>.Instance);
+            heard is null ? NullLogger<FfmpegReducedCopyImporter>.Instance : heard);
         using CancellationTokenSource late = new(Patience);
 
         await importer.ImportAsync(copy, late.Token);

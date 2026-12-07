@@ -51,9 +51,29 @@ public sealed class FfmpegReducedCopyImporter(
         }
         catch (Exception broken) when (broken is not OperationCanceledException)
         {
-            logger.LogError(broken, "Importing recording {Recording} from its reduced copy broke off.", copy.Id.Wire);
+            await BrokeAsync(copy, broken, cancellationToken);
+        }
+    }
 
-            await FailAsync(copy, new ExtractionFailureDetail(ExtractionFailure.Other, $"the import broke off: {broken.Message}"), cancellationToken);
+    private async Task BrokeAsync(ReducedCopy copy, Exception broken, CancellationToken cancellationToken)
+    {
+        bool written = false;
+
+        try
+        {
+            await ChangeAsync(
+                copy,
+                record => record.Fail(ExtractionFailure.Other, $"the import broke off: {broken.Message}", Now()),
+                cancellationToken);
+            written = true;
+        }
+        finally
+        {
+            logger.LogError(
+                broken,
+                "Importing recording {Recording} from its reduced copy broke off; its record {Record}.",
+                copy.Id.Wire,
+                written ? "is written as failed" : "could not be written as failed");
         }
     }
 
@@ -208,11 +228,15 @@ public sealed class FfmpegReducedCopyImporter(
             return;
         }
 
-        if (await ReadCaptionsAsync(kept, cancellationToken) is not { } captions)
+        KeptCaptions read = await ReadCaptionsAsync(kept, cancellationToken);
+
+        if (read.Record is not { } captions)
         {
             logger.LogWarning(
-                "The captions in the reduced copy of recording {Recording} could not be read, so whether captions are shown is left out.",
-                copy.Id.Wire);
+                read.Cause,
+                "The captions in the reduced copy of recording {Recording} {Why}, so whether captions are shown is left out.",
+                copy.Id.Wire,
+                read.Why);
 
             return;
         }
@@ -225,17 +249,20 @@ public sealed class FfmpegReducedCopyImporter(
             cancellationToken);
     }
 
-    private static async Task<CaptionRecord?> ReadCaptionsAsync(string kept, CancellationToken cancellationToken)
+    private static async Task<KeptCaptions> ReadCaptionsAsync(string kept, CancellationToken cancellationToken)
     {
         try
         {
             return new FileInfo(kept).Length > LargestCaptions
-                ? null
-                : CaptionRecordFormat.Read(await File.ReadAllBytesAsync(kept, cancellationToken));
+                ? new KeptCaptions(null, $"are larger than the {LargestCaptions} bytes that are read", null)
+                : new KeptCaptions(
+                    CaptionRecordFormat.Read(await File.ReadAllBytesAsync(kept, cancellationToken)),
+                    "are not in the shape captions are kept in",
+                    null);
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            return null;
+            return new KeptCaptions(null, "could not be read", unreadable);
         }
     }
 
@@ -319,6 +346,8 @@ public sealed class FfmpegReducedCopyImporter(
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 
     private sealed record Decoded(bool Whole, Exception? Refused, int ExitCode, string Complained);
+
+    private sealed record KeptCaptions(CaptionRecord? Record, string Why, Exception? Cause);
 
     private sealed class TakenOverException : Exception
     {

@@ -1,7 +1,11 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
+using Carina.Infrastructure.Tests.Fixtures;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 using static Carina.Infrastructure.Tests.Unit.Infra.Segments.CatalogMatchingHarness;
 
@@ -63,6 +67,54 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal(SpareTimeVerdict.Spare, third.Verdict);
         Assert.Null(third.Matched);
         Assert.Equal(2, harness.Catalog.Keeps);
+    }
+
+    [Fact(DisplayName = "a recording that cannot be matched is an error naming it with what was thrown, told once while the same recording goes on failing, and the look comes back having matched nothing")]
+    public async Task ARecordingThatCannotBeMatchedIsAnErrorNamingItOnce()
+    {
+        using CatalogMatchingHarness harness = new();
+        RecordingId behind = await harness.ReadAsync(Sound(1), 7, "架空のクイズ");
+        RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        var thrown = new InvalidOperationException("its sound could not be heard");
+        var heard = new HeardOf<CatalogMatchingJob>();
+        CatalogMatchingJob job = harness.Job(heard: heard);
+        harness.Worklist.WhileHearing = _ => throw thrown;
+
+        CatalogMatchingLook first = await job.LookAsync(CancellationToken.None);
+        CatalogMatchingLook second = await job.LookAsync(CancellationToken.None);
+
+        Assert.Equal((SpareTimeVerdict.Spare, null, false), (first.Verdict, first.Matched, first.Marked));
+        Assert.Null(second.Matched);
+        Assert.Equal([LogLevel.Error, LogLevel.Debug], heard.Saying("could not be matched").Select(line => line.Level));
+        WrittenLine line = heard.Lines[0];
+        Assert.Same(thrown, line.Thrown);
+        Assert.Equal(stuck.Wire, line.Value("Recording"));
+        Assert.True(harness.Records.Row(stuck)!.AwaitsMatching);
+        Assert.True(harness.Records.Row(behind)!.AwaitsMatching);
+    }
+
+    [Fact(DisplayName = "a recording followed to its end that cannot be matched is the same error and is not told on to be detected, and once it is matched nothing about it is remembered")]
+    public async Task AFollowedRecordingThatCannotBeMatchedIsTheSameError()
+    {
+        using CatalogMatchingHarness harness = new();
+        await harness.ReadAsync(Sound(1), 7, "架空のクイズ");
+        RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        var heard = new HeardOf<CatalogMatchingJob>();
+        CatalogMatchingJob job = harness.Job(heard: heard);
+        harness.Worklist.WhileHearing = _ => throw new InvalidOperationException("its sound could not be heard");
+
+        CatalogMatchingLook atOnce = await job.MatchFollowedAsync(stuck, CancellationToken.None);
+        bool toldOn = harness.MatchedAtOnce.TryTake(out _);
+        harness.Worklist.WhileHearing = null;
+        CatalogMatchingLook later = await job.LookAsync(CancellationToken.None);
+
+        Assert.Null(atOnce.Matched);
+        Assert.False(toldOn);
+        WrittenLine line = Assert.Single(heard.Saying("could not be matched"));
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Equal(stuck.Wire, line.Value("Recording"));
+        Assert.Equal(stuck, later.Matched?.Recording);
+        Assert.Equal(0, harness.Lately.Held);
     }
 
     [Fact(DisplayName = "the shared piece found once is not found again when the other recording is matched, and a later recording joins its entry")]

@@ -4,7 +4,9 @@ using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Segments;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -183,17 +185,20 @@ internal sealed class CatalogMatchingHarness : IDisposable
 
     public MatchedAtOnce MatchedAtOnce { get; } = new();
 
+    public TroublesToldLately Lately { get; } = new(new FixedClock(Now));
+
     public bool Recording { get; set; }
 
-    public CatalogMatchingJob Job(CatalogMatchingSettings? settings = null, DateTime? at = null)
+    public CatalogMatchingJob Job(CatalogMatchingSettings? settings = null, DateTime? at = null, HeardOf<CatalogMatchingJob>? heard = null)
         => new(
             provider.GetRequiredService<IServiceScopeFactory>(),
             Store,
             Followed,
             MatchedAtOnce,
             settings ?? CatalogMatchingSettings.Default,
+            Lately,
             new FixedClock(at ?? Now),
-            NullLogger<CatalogMatchingJob>.Instance);
+            heard is null ? NullLogger<CatalogMatchingJob>.Instance : heard);
 
     public static uint[] Sound(int seed)
     {

@@ -32,7 +32,7 @@ public sealed record ReducedCopy(string Directory, RecordingId Id, ProgrammeCopy
     public string PathOf(string file) => Path.Combine(Directory, file);
 }
 
-public sealed record ReducedCopyRead(ReducedCopy? Copy, string? Refusal);
+public sealed record ReducedCopyRead(ReducedCopy? Copy, string? Refusal, Exception? Cause = null);
 
 public static class ReducedCopyReader
 {
@@ -73,7 +73,7 @@ public static class ReducedCopyReader
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException or JsonException or FormatException
                                                or InvalidDataException or ArgumentException or InvalidOperationException)
         {
-            return new ReducedCopyRead(null, unreadable.Message);
+            return new ReducedCopyRead(null, unreadable.Message, unreadable);
         }
     }
 
