@@ -36,6 +36,10 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
     public bool Unreachable { get; set; }
 
+    public Exception? UnreachableBecause { get; set; }
+
+    public bool HealthUnreachable { get; set; }
+
     public DriverProblem? RefusingToStart { get; set; }
 
     public SessionState StateOnStart { get; set; } = SessionState.Active;
@@ -97,8 +101,8 @@ internal sealed class LiveDriverStandIn : IDriverClient
             HealthAsked++;
         }
 
-        return Task.FromResult(Unreachable
-            ? DriverCall<DriverHello>.Unreachable("The driver's socket could not be reached.")
+        return Task.FromResult(Unreachable || HealthUnreachable
+            ? DriverCall<DriverHello>.Unreachable("The driver's socket could not be reached.", UnreachableBecause)
             : DriverCall<DriverHello>.Reached(Hello));
     }
 
@@ -113,7 +117,7 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
         if (Unreachable)
         {
-            return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached."));
+            return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached.", UnreachableBecause));
         }
 
         if (RefusingToStart is { } refusal)
@@ -168,7 +172,7 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
         if (Unreachable || ExtensionUnreachable)
         {
-            return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached."));
+            return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached.", UnreachableBecause));
         }
 
         if (RefusingEveryExtension is { } refusal)
@@ -191,7 +195,7 @@ internal sealed class LiveDriverStandIn : IDriverClient
         }
 
         return Task.FromResult(RefusingEveryStop
-            ? DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached.")
+            ? DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached.", UnreachableBecause)
             : DriverCall<SessionSnapshot>.Reached(null));
     }
 
@@ -204,7 +208,7 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
         if (Unreachable)
         {
-            return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached."));
+            return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable("The driver's socket could not be reached.", UnreachableBecause));
         }
 
         return Task.FromResult(Recalled is { } recalled
@@ -221,7 +225,7 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
         return Task.FromResult(Tuners is { } seen
             ? DriverCall<IReadOnlyList<TunerSnapshot>>.Reached(seen)
-            : DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable("The driver's socket could not be reached."));
+            : DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable("The driver's socket could not be reached.", UnreachableBecause));
     }
 
     public Task<DriverCall<IReadOnlyList<DetectedDeviceDto>>> GetDetectedDevicesAsync(CancellationToken cancellationToken)
@@ -252,7 +256,7 @@ internal sealed class LiveDriverStandIn : IDriverClient
             ActiveAsked++;
 
             return Task.FromResult(Unreachable
-                ? DriverCall<IReadOnlyList<SessionSnapshot>>.Unreachable("The driver's socket could not be reached.")
+                ? DriverCall<IReadOnlyList<SessionSnapshot>>.Unreachable("The driver's socket could not be reached.", UnreachableBecause)
                 : DriverCall<IReadOnlyList<SessionSnapshot>>.Reached([.. Active]));
         }
     }

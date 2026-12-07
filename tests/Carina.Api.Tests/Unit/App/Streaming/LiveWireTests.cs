@@ -9,6 +9,7 @@ using Carina.TestSupport;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Api.Tests.Unit.App.Streaming;
@@ -35,11 +36,44 @@ public sealed class LiveWireTests
         var socket = new ScriptedWebSocket { ReceiveThrows = new NotSupportedException("nothing here knows this one") };
         LiveDepartureLedger ledger = Ledger();
 
-        await Assert.ThrowsAsync<NotSupportedException>(
-            () => LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires()));
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires());
 
         Assert.Equal(1L, Counted(ledger, LiveDeparture.SourceBroke).Times);
         Assert.Equal(1L, ledger.Read().Counted.Sum(counted => counted.Times));
+        Assert.True(socket.Aborted);
+    }
+
+    [Fact]
+    public async Task AWireWhoseCarryingThrewLeavesOneErrorCarryingWhatWasThrown()
+    {
+        var socket = new ScriptedWebSocket { ReceiveThrows = new NotSupportedException("nothing here knows this one") };
+        RecordedStartup said = new();
+        LiveDepartureLedger ledger = new(new HandTurnedClock(Opened), said.For<LiveDepartureLedger>());
+
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires());
+
+        SaidLine told = Assert.Single(said.Everything);
+
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.StartsWith("A live wire on ", told.Text, StringComparison.Ordinal);
+        Assert.Contains(nameof(NotSupportedException), told.Thrown, StringComparison.Ordinal);
+        Assert.Contains("nothing here knows this one", told.Thrown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AWireTheViewerLeftLeavesOneLineAtInformationCarryingNothingThrown()
+    {
+        var socket = new ScriptedWebSocket { ReceiveThrows = new ObjectDisposedException(nameof(WebSocket)) };
+        RecordedStartup said = new();
+        LiveDepartureLedger ledger = new(new HandTurnedClock(Opened), said.For<LiveDepartureLedger>());
+
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), Wires());
+
+        SaidLine told = Assert.Single(said.Everything);
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(nameof(LiveDeparture.ViewerLeft), told.Only("Departure"));
+        Assert.Empty(told.Thrown);
     }
 
     [Fact]
@@ -49,8 +83,7 @@ public sealed class LiveWireTests
         HandTurnedClock clock = new(Opened);
         LiveDepartureLedger ledger = new(clock, NullLogger<LiveDepartureLedger>.Instance);
 
-        await Assert.ThrowsAsync<NotSupportedException>(
-            () => LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, clock, new AlreadyChosen(LiveEncoder.Software), Wires()));
+        await LiveWire.Invoke(Asking(socket), new SeatingAt(new HeldLiveSource()), new HeldSoundOnAir(), ledger, Impatient(), Running, clock, new AlreadyChosen(LiveEncoder.Software), Wires());
 
         Assert.NotNull(Counted(ledger, LiveDeparture.SourceBroke).Longest);
     }

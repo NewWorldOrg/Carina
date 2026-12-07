@@ -1,6 +1,10 @@
 using Carina.Domain.Machines;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Streaming;
 
@@ -50,7 +54,7 @@ public sealed class LiveEncoderSelectionTests
     {
         var machine = new WhatIsAsked(WithACard);
 
-        LiveEncoderChoice chosen = await new LiveEncoderSelection(new LiveTranscodeSettings(), machine)
+        LiveEncoderChoice chosen = await new LiveEncoderSelection(new LiveTranscodeSettings(), machine, NullLogger<LiveEncoderSelection>.Instance)
             .ChooseAsync(CancellationToken.None);
 
         Assert.Equal(LiveEncoder.Software, chosen.Encoder);
@@ -63,7 +67,7 @@ public sealed class LiveEncoderSelectionTests
     {
         var machine = new WhatIsAsked(WithACard);
 
-        await new LiveEncoderSelection(new LiveTranscodeSettings { Prefer = LiveEncoder.Vaapi }, machine)
+        await new LiveEncoderSelection(new LiveTranscodeSettings { Prefer = LiveEncoder.Vaapi }, machine, NullLogger<LiveEncoderSelection>.Instance)
             .ChooseAsync(CancellationToken.None);
 
         Assert.Equal(1, machine.Times);
@@ -115,11 +119,70 @@ public sealed class LiveEncoderSelectionTests
             [Faculty.EncodeH264OnTheCard, Faculty.EncodeH265OnTheCard, Faculty.EncodeAv1OnTheCard],
             string.Empty));
 
-        IReadOnlyList<VideoCodec> offered = await new LiveEncoderSelection(new LiveTranscodeSettings(), machine)
+        IReadOnlyList<VideoCodec> offered = await new LiveEncoderSelection(new LiveTranscodeSettings(), machine, NullLogger<LiveEncoderSelection>.Instance)
             .FormatsAsync(CancellationToken.None);
 
         Assert.Equal([VideoCodec.H264], offered);
         Assert.Equal(0, machine.Times);
+    }
+
+    [Fact]
+    public async Task FallingBackToSoftwareLeavesOneWarningWhenItBeginsAndNotOnEveryChoiceAfterIt()
+    {
+        WrittenLines written = new();
+        WhatIsAsked machine = new(MachineCapabilities.Of(CardStanding.DriverUnusable, [], "the card was turned down"));
+        LiveEncoderSelection selection = new(
+            new LiveTranscodeSettings { Prefer = LiveEncoder.Vaapi },
+            machine,
+            written.For<LiveEncoderSelection>());
+
+        await selection.ChooseAsync(CancellationToken.None);
+        await selection.ChooseAsync(CancellationToken.None);
+        await selection.ChooseAsync(CancellationToken.None);
+
+        WrittenLine told = Assert.Single(written.Kept);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.StartsWith("The card cannot be encoded on (DriverUnusable)", told.Text, StringComparison.Ordinal);
+        Assert.Equal(CardStanding.DriverUnusable, told.Value("Card"));
+        Assert.Equal(LiveEncoder.Vaapi, told.Value("Encoder"));
+        Assert.Equal("the card was turned down", told.Value("Note"));
+        Assert.Null(told.Thrown);
+    }
+
+    [Fact]
+    public async Task ACardThatCanBeEncodedOnAgainLeavesOneLineAtInformation()
+    {
+        WrittenLines written = new();
+        WhatIsAsked machine = new(MachineCapabilities.Of(CardStanding.DriverUnusable, [], "the card was turned down"));
+        LiveEncoderSelection selection = new(
+            new LiveTranscodeSettings { Prefer = LiveEncoder.Vaapi },
+            machine,
+            written.For<LiveEncoderSelection>());
+
+        await selection.ChooseAsync(CancellationToken.None);
+        machine.Can = WithACard;
+        await selection.ChooseAsync(CancellationToken.None);
+        await selection.ChooseAsync(CancellationToken.None);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], written.Kept.Select(line => line.Level));
+        Assert.StartsWith("The card can be encoded on again", written.Kept[1].Text, StringComparison.Ordinal);
+        Assert.Equal(LiveEncoder.Vaapi, written.Kept[1].Value("Encoder"));
+    }
+
+    [Fact]
+    public async Task ACardThatWasUsableFromTheStartLeavesNoLine()
+    {
+        WrittenLines written = new();
+        LiveEncoderSelection selection = new(
+            new LiveTranscodeSettings { Prefer = LiveEncoder.Vaapi },
+            new WhatIsAsked(WithACard),
+            written.For<LiveEncoderSelection>());
+
+        await selection.ChooseAsync(CancellationToken.None);
+        await selection.ChooseAsync(CancellationToken.None);
+
+        Assert.Empty(written.Everything);
     }
 
     [Fact]
@@ -131,22 +194,30 @@ public sealed class LiveEncoderSelectionTests
         => MachineCapabilities.Of(CardStanding.Usable, [Faculty.EncodeH264OnTheCard], string.Empty);
 
     private static Task<IReadOnlyList<VideoCodec>> Offering(LiveEncoder prefer, MachineCapabilities can)
-        => new LiveEncoderSelection(new LiveTranscodeSettings { Prefer = prefer }, new WhatIsAsked(can))
+        => new LiveEncoderSelection(
+            new LiveTranscodeSettings { Prefer = prefer },
+            new WhatIsAsked(can),
+            NullLogger<LiveEncoderSelection>.Instance)
             .FormatsAsync(CancellationToken.None);
 
     private static Task<LiveEncoderChoice> Choosing(LiveEncoder prefer, MachineCapabilities can)
-        => new LiveEncoderSelection(new LiveTranscodeSettings { Prefer = prefer }, new WhatIsAsked(can))
+        => new LiveEncoderSelection(
+            new LiveTranscodeSettings { Prefer = prefer },
+            new WhatIsAsked(can),
+            NullLogger<LiveEncoderSelection>.Instance)
             .ChooseAsync(CancellationToken.None);
 
     private sealed class WhatIsAsked(MachineCapabilities can) : IMachineCapabilityReader
     {
         public int Times { get; private set; }
 
+        public MachineCapabilities Can { get; set; } = can;
+
         public Task<MachineCapabilities> ReadAsync(CancellationToken cancellationToken)
         {
             Times++;
 
-            return Task.FromResult(can);
+            return Task.FromResult(Can);
         }
     }
 }

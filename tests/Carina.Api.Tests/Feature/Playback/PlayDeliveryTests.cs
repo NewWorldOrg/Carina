@@ -16,6 +16,7 @@ using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 using SoundPlacement = Carina.Domain.Streaming.SoundPlacement;
 
@@ -217,6 +218,124 @@ public sealed class PlayDeliveryTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, picture.StatusCode);
         Assert.Equal(recording.FileName, Assert.Single(feature.Player.Opened).Name);
+    }
+
+    [Fact]
+    public async Task ARecordingRefusedBecauseEveryPlaceIsTakenLeavesOneLineAtInformation()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        feature.Player.Refuses = OnTheFlyRefusal.TooManyAlready;
+
+        using HttpResponseMessage picture = await feature.PictureAsync(recording, "?source=recording");
+
+        SaidLine told = Assert.Single(feature.Heard.By<PlaybackRecord>());
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, picture.StatusCode);
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(recording.Id.Wire, told.Only("Recording"));
+        Assert.Equal(nameof(OnTheFlyRefusal.TooManyAlready), told.Only("Refusal"));
+        Assert.Equal("the held player was told to refuse.", told.Only("Note"));
+    }
+
+    [Fact]
+    public async Task ARecordingTheTranscoderWouldNotStartOnLeavesOneWarningSayingWhy()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        feature.Player.Refuses = OnTheFlyRefusal.TranscoderWouldNotStart;
+
+        using HttpResponseMessage picture = await feature.PictureAsync(recording, "?source=recording");
+
+        SaidLine told = Assert.Single(feature.Heard.By<PlaybackRecord>());
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(recording.Id.Wire, told.Only("Recording"));
+        Assert.Equal(nameof(OnTheFlyRefusal.TranscoderWouldNotStart), told.Only("Refusal"));
+        Assert.Empty(told.Thrown);
+    }
+
+    [Fact]
+    public async Task ARecordingPlayedByTranscodingLeavesOneLineWhenItBeginsAndOneWhenItEnds()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+
+        using HttpResponseMessage picture = await feature.PictureAsync(recording, "?source=recording");
+
+        await SaidAsync(feature, lines => lines.Count is 2);
+
+        IReadOnlyList<SaidLine> told = feature.Heard.By<PlaybackRecord>();
+
+        Assert.Equal(HttpStatusCode.OK, picture.StatusCode);
+        Assert.All(told, line => Assert.Equal(LogLevel.Information, line.Level));
+        Assert.All(told, line => Assert.Equal(recording.Id.Wire, line.Only("Recording")));
+        Assert.Contains("is played by transcoding", told[0].Text, StringComparison.Ordinal);
+        Assert.Equal(nameof(OnTheFlyEnding.Whole), told[1].Only("Ending"));
+    }
+
+    [Fact]
+    public async Task ATranscoderThatStopsPartWayThroughARecordingLeavesOneWarningWithItsExitCode()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        feature.Player.Exit = TranscoderExit.Refused(3, "the input broke at the fourth packet");
+
+        using HttpResponseMessage picture = await feature.PictureAsync(recording, "?source=recording");
+
+        await SaidAsync(feature, lines => lines.Count is 2);
+
+        SaidLine told = Assert.Single(feature.Heard.By<PlaybackRecord>(LogLevel.Warning));
+
+        Assert.Equal(recording.Id.Wire, told.Only("Recording"));
+        Assert.Equal("3", told.Only("ExitCode"));
+        Assert.Equal("the input broke at the fourth packet", told.Only("KeptErrorLines"));
+    }
+
+    [Fact]
+    public async Task ARecordingWhoseSoundsCouldNotBeReadLeavesOneWarningSayingWhy()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        feature.Player.SoundsCannotBeRead = "the programme was still reading the stream";
+
+        using HttpResponseMessage answer = await feature.PictureAsync(recording, "?sound=secondary");
+
+        SaidLine told = Assert.Single(feature.Heard.By<PlaybackRecord>());
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.StatusCode);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(recording.Id.Wire, told.Only("Recording"));
+        Assert.Equal("the programme was still reading the stream", told.Only("Note"));
+    }
+
+    [Fact]
+    public async Task AnArtefactWhoseCodecCouldNotBeReadLeavesAWarningCarryingWhatWasThrownWhileReadingIt()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        feature.Encoded(recording);
+        feature.Codecs.Readings[feature.Jobs.Jobs.Single().ArtefactName!.Value] = ArtefactCodecReading.Unread(
+            "the file could not be opened",
+            new IOException("the shelf stopped answering"));
+
+        using HttpResponseMessage plan = await feature.PlanAsync(recording);
+
+        SaidLine told = Assert.Single(
+            feature.Heard.Everything,
+            line => line.Text.Contains("could not be read from its file", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Contains(nameof(IOException), told.Thrown, StringComparison.Ordinal);
+        Assert.Contains("the shelf stopped answering", told.Thrown, StringComparison.Ordinal);
+    }
+
+    private static async Task SaidAsync(PlayFeature feature, Func<IReadOnlyList<SaidLine>, bool> settled)
+    {
+        for (int tries = 0; tries < 200 && !settled(feature.Heard.By<PlaybackRecord>()); tries++)
+        {
+            await Task.Delay(25);
+        }
     }
 
     [Fact]

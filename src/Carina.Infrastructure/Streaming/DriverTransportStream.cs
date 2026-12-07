@@ -40,6 +40,10 @@ public sealed class DriverTransportStream : ILiveTransportStream
 
     private int wontHold;
 
+    private int outOfReach;
+
+    private Exception? broke;
+
     public DriverTransportStream(
         SessionId session,
         Stream inner,
@@ -93,6 +97,7 @@ public sealed class DriverTransportStream : ILiveTransportStream
         if (held.TryGetValue(out SessionSnapshot? snapshot))
         {
             Hold(snapshot.EndsAt ?? until);
+            TellItIsWithinReachAgain();
 
             return HeldUntil >= until;
         }
@@ -107,9 +112,33 @@ public sealed class DriverTransportStream : ILiveTransportStream
                 session.Value,
                 HeldUntil,
                 held.Problem?.Title ?? held.Failure);
+
+            return false;
+        }
+
+        if (Interlocked.Exchange(ref outOfReach, 1) is 0)
+        {
+            logger.LogWarning(
+                held.Cause,
+                "The driver could not be reached to hold the live session {SessionId} open past {HeldUntil} ({Failure}); "
+                + "it is asked again, and this is not written again until it answers.",
+                session.Value,
+                HeldUntil,
+                held.Failure);
         }
 
         return false;
+    }
+
+    private void TellItIsWithinReachAgain()
+    {
+        if (Interlocked.Exchange(ref outOfReach, 0) is 1)
+        {
+            logger.LogInformation(
+                "The driver answers again and holds the live session {SessionId} open until {HeldUntil}.",
+                session.Value,
+                HeldUntil);
+        }
     }
 
     private void Hold(DateTimeOffset until)
@@ -138,17 +167,34 @@ public sealed class DriverTransportStream : ILiveTransportStream
         }
         finally
         {
-            try
+            await LetGoOnTheDriverAsync();
+        }
+    }
+
+    private async Task LetGoOnTheDriverAsync()
+    {
+        DriverCall<SessionSnapshot>? stopped = null;
+
+        try
+        {
+            if (Volatile.Read(ref concluded) is 0)
             {
-                if (Volatile.Read(ref concluded) is 0)
-                {
-                    await driver.StopSessionAsync(session, LetGoBecause, CancellationToken.None);
-                }
+                stopped = await driver.StopSessionAsync(session, LetGoBecause, CancellationToken.None);
             }
-            finally
-            {
-                leases.LetGo(session);
-            }
+        }
+        finally
+        {
+            leases.LetGo(session);
+        }
+
+        if (stopped is { Outcome: DriverCallOutcome.Unreachable })
+        {
+            logger.LogWarning(
+                stopped.Cause,
+                "The driver could not be reached to stop the live session {SessionId} ({Failure}); "
+                + "the sweep for stray sessions lets it go.",
+                session.Value,
+                stopped.Failure);
         }
     }
 
@@ -168,6 +214,7 @@ public sealed class DriverTransportStream : ILiveTransportStream
         catch (Exception gone) when (gone is IOException or HttpRequestException or ObjectDisposedException)
         {
             read = 0;
+            Volatile.Write(ref broke, gone);
         }
 
         if (read > 0)
@@ -191,7 +238,10 @@ public sealed class DriverTransportStream : ILiveTransportStream
         {
             return await DrainingAsync(cancellationToken)
                 ? Draining
-                : LiveSupplyEnding.Of(LiveSupplyEnd.DriverLost, asked.Failure ?? "the driver could not be reached.");
+                : LiveSupplyEnding.Of(
+                    LiveSupplyEnd.DriverLost,
+                    asked.Failure ?? "the driver could not be reached.",
+                    asked.Cause ?? Volatile.Read(ref broke));
         }
 
         if (!asked.TryGetValue(out SessionSnapshot? snapshot))
@@ -200,7 +250,8 @@ public sealed class DriverTransportStream : ILiveTransportStream
 
             return LiveSupplyEnding.Of(
                 LiveSupplyEnd.DriverLost,
-                $"the driver no longer speaks of this session ({asked.Problem?.Title}).");
+                $"the driver no longer speaks of this session ({asked.Problem?.Title}).",
+                Volatile.Read(ref broke));
         }
 
         if (snapshot.Concluded)
@@ -241,7 +292,10 @@ public sealed class DriverTransportStream : ILiveTransportStream
 
         return snapshot.StopReason is SessionStopReason.Requested
             ? LiveSupplyEnding.Of(LiveSupplyEnd.StoppedByAnother, "something other than this viewing asked the driver to stop the session.")
-            : LiveSupplyEnding.Of(LiveSupplyEnd.DriverLost, "the stream ended while the driver still holds the session.");
+            : LiveSupplyEnding.Of(
+                LiveSupplyEnd.DriverLost,
+                "the stream ended while the driver still holds the session.",
+                Volatile.Read(ref broke));
     }
 
     private async Task<bool> DrainingAsync(CancellationToken cancellationToken)

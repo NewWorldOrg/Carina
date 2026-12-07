@@ -51,6 +51,18 @@ public sealed class ArtefactCodecReadingTests
     }
 
     [Fact]
+    public void AFileThatCouldNotBeReadKeepsWhatWasThrownWhileReadingIt()
+    {
+        IOException thrown = new("the file could not be opened");
+
+        ArtefactCodecReading reading = ArtefactCodecReading.Unread("the file could not be opened", thrown);
+
+        Assert.False(reading.Read);
+        Assert.Same(thrown, reading.Cause);
+        Assert.Null(ArtefactCodecReading.Unread("the programme exited 1").Cause);
+    }
+
+    [Fact]
     public void ACodecOutsideTheTwoOnOfferIsRefused()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => ArtefactCodecReading.Of((EncodeCodec)99));

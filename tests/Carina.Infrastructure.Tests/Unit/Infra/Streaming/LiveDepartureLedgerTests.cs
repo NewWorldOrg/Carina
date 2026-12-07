@@ -1,6 +1,7 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging;
@@ -29,6 +30,43 @@ public sealed class LiveDepartureLedgerTests
         Assert.All(tally.Counted, counted => Assert.Null(counted.Shortest));
         Assert.All(tally.Counted, counted => Assert.Null(counted.Longest));
         Assert.Equal(Opened.UtcDateTime, tally.Since);
+    }
+
+    [Theory]
+    [InlineData(LiveDeparture.ViewerLeft, LogLevel.Information)]
+    [InlineData(LiveDeparture.ViewerStoppedReading, LogLevel.Information)]
+    [InlineData(LiveDeparture.ServerStopping, LogLevel.Information)]
+    [InlineData(LiveDeparture.SourceEnded, LogLevel.Information)]
+    [InlineData(LiveDeparture.SourceWentQuiet, LogLevel.Warning)]
+    [InlineData(LiveDeparture.SourceBroke, LogLevel.Warning)]
+    public void HowAWireEndedDecidesTheLevelOfItsLine(LiveDeparture departure, LogLevel level)
+    {
+        WrittenLines written = new();
+        LiveDepartureLedger ledger = new(new HandTurnedClock(Opened), written.For<LiveDepartureLedger>());
+
+        ledger.Note(Watched, departure, TimeSpan.FromSeconds(4));
+
+        WrittenLine told = Assert.Single(written.Everything);
+
+        Assert.Equal(level, told.Level);
+        Assert.Equal($"A live wire on {Watched} ended as {departure} after 4 second(s).", told.Text);
+        Assert.Null(told.Thrown);
+    }
+
+    [Fact]
+    public void AWireThatEndedBecauseCarryingItFailedLeavesAnErrorCarryingWhatWasThrownAndIsStillCounted()
+    {
+        WrittenLines written = new();
+        LiveDepartureLedger ledger = new(new HandTurnedClock(Opened), written.For<LiveDepartureLedger>());
+        NotSupportedException failure = new("nothing here knows this one.");
+
+        ledger.Note(Watched, LiveDeparture.SourceBroke, TimeSpan.FromSeconds(4), failure);
+
+        WrittenLine told = Assert.Single(written.Everything);
+
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.Same(failure, told.Thrown);
+        Assert.Equal(1L, Counted(ledger, LiveDeparture.SourceBroke).Times);
     }
 
     [Fact]

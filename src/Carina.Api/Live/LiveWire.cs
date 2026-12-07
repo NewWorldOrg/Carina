@@ -104,6 +104,7 @@ public static class LiveWire
 
             long opened = clock.GetTimestamp();
             LiveDeparture departure = LiveDeparture.SourceBroke;
+            Exception? failure = null;
 
             try
             {
@@ -114,9 +115,13 @@ public static class LiveWire
                     viewing.Ending,
                     clock).CarryAsync(viewing.Frames, running.ApplicationStopping, held.Token);
             }
+            catch (Exception failed) when (failed is not OperationCanceledException)
+            {
+                failure = failed;
+            }
             finally
             {
-                departures.Note(key, departure, clock.GetElapsedTime(opened));
+                departures.Note(key, departure, clock.GetElapsedTime(opened), failure);
             }
         }
     }

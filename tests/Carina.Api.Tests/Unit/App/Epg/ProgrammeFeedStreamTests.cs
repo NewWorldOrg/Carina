@@ -1,10 +1,12 @@
 using Carina.Api.Events;
 using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Base;
 using Carina.Domain.Programmes;
 using Carina.TestSupport;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
 namespace Carina.Api.Tests.Unit.App.Epg;
@@ -18,6 +20,8 @@ public sealed class ProgrammeFeedStreamTests
         StatementTimeout = TimeSpan.FromSeconds(20),
     };
 
+    private readonly RecordedStartup said = new();
+
     [Fact]
     public async Task AFeedAskedForWhileEveryPlaceIsTakenIsToldToComeBackLater()
     {
@@ -26,7 +30,7 @@ public sealed class ProgrammeFeedStreamTests
 
         Assert.True(readers.TryTake(out IDisposable? held));
 
-        await ProgrammeFeedStream.Invoke(context, Feed(new UnboundedReads()), readers);
+        await ProgrammeFeedStream.Invoke(context, Feed(new UnboundedReads()), readers, Record());
 
         Assert.Equal(StatusCodes.Status429TooManyRequests, context.Response.StatusCode);
         Assert.Equal("1", context.Response.Headers[HeaderNames.RetryAfter].ToString());
@@ -43,7 +47,7 @@ public sealed class ProgrammeFeedStreamTests
     {
         var readers = new ProgrammeFeedReaders(OneAtATime);
 
-        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), readers);
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), readers, Record());
 
         Assert.Equal(1, readers.Free);
     }
@@ -56,7 +60,8 @@ public sealed class ProgrammeFeedStreamTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => ProgrammeFeedStream.Invoke(
             Asking(),
             Feed(new ReadsThatBreakOff(new OperationCanceledException())),
-            readers));
+            readers,
+            Record()));
 
         Assert.Equal(1, readers.Free);
     }
@@ -70,7 +75,8 @@ public sealed class ProgrammeFeedStreamTests
         await ProgrammeFeedStream.Invoke(
             context,
             Feed(new ReadsThatBreakOff(new ReadTookTooLongException(TimeSpan.FromSeconds(20)))),
-            readers);
+            readers,
+            Record());
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
         Assert.Equal("20", context.Response.Headers[HeaderNames.RetryAfter].ToString());
@@ -87,7 +93,8 @@ public sealed class ProgrammeFeedStreamTests
         await ProgrammeFeedStream.Invoke(
             context,
             Feed(new ReadsThatBreakOff(new ReadTookTooLongException(TimeSpan.FromSeconds(20)))),
-            new ProgrammeFeedReaders(OneAtATime));
+            new ProgrammeFeedReaders(OneAtATime),
+            Record());
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
         Assert.False(context.Response.Headers.ContainsKey(ProgrammeFeedStream.CursorHeader));
@@ -99,10 +106,66 @@ public sealed class ProgrammeFeedStreamTests
     {
         var counted = new UnboundedReads();
 
-        await ProgrammeFeedStream.Invoke(Asking(), Feed(counted), new ProgrammeFeedReaders(OneAtATime));
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(counted), new ProgrammeFeedReaders(OneAtATime), Record());
 
         Assert.Equal(TimeSpan.FromSeconds(20), counted.Patience);
     }
+
+    [Fact]
+    public async Task ReadersTurnedAwayLeaveOneWarningAndOneLineWhenAReaderIsSeatedAgain()
+    {
+        var readers = new ProgrammeFeedReaders(OneAtATime);
+        EventStreamRecord record = Record();
+
+        Assert.True(readers.TryTake(out IDisposable? held));
+
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), readers, record);
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), readers, record);
+
+        SaidLine told = Assert.Single(said.Everything);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal("1", told.Only("Limit"));
+
+        held.Dispose();
+
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), readers, record);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], said.Everything.Select(line => line.Level));
+        Assert.Equal("2", said.Everything[1].Only("TurnedAway"));
+    }
+
+    [Fact]
+    public async Task StatementsThatRanOutOfTimeLeaveOneWarningCarryingWhatWasThrownAndOneLineWhenAReadIsAnsweredAgain()
+    {
+        var readers = new ProgrammeFeedReaders(OneAtATime);
+        EventStreamRecord record = Record();
+        ProgrammeFeedService breaking = Feed(new ReadsThatBreakOff(new ReadTookTooLongException(TimeSpan.FromSeconds(20))));
+
+        await ProgrammeFeedStream.Invoke(Asking(), breaking, readers, record);
+        await ProgrammeFeedStream.Invoke(Asking(), breaking, readers, record);
+
+        SaidLine told = Assert.Single(said.Everything);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal("20", told.Only("StatementTimeoutSeconds"));
+        Assert.Contains(nameof(ReadTookTooLongException), told.Thrown, StringComparison.Ordinal);
+
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), readers, record);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], said.Everything.Select(line => line.Level));
+        Assert.Equal("2", said.Everything[1].Only("StoppedShort"));
+    }
+
+    [Fact]
+    public async Task AFeedReadInTimeFromTheStartLeavesNoLine()
+    {
+        await ProgrammeFeedStream.Invoke(Asking(), Feed(new UnboundedReads()), new ProgrammeFeedReaders(OneAtATime), Record());
+
+        Assert.Empty(said.Everything);
+    }
+
+    private EventStreamRecord Record() => new(said.For<EventStreamRecord>());
 
     private static ProgrammeFeedService Feed(IBoundedRead reads)
         => new(new HeldProgrammes(), new HeldEpochs(), reads, OneAtATime, TimeProvider.System);

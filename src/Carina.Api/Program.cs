@@ -79,13 +79,13 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
-app.MapGet(AppEventStream.Path, (HttpContext context, AppEventHub hub) =>
-    AppEventStream.Invoke(context, hub)).ExcludeFromDescription().WithEffect(EndpointEffect.Reading);
+app.MapGet(AppEventStream.Path, (HttpContext context, AppEventHub hub, EventStreamRecord record) =>
+    AppEventStream.Invoke(context, hub, record)).ExcludeFromDescription().WithEffect(EndpointEffect.Reading);
 
 app.MapGet(
         ProgrammeFeedStream.Path,
-        (HttpContext context, ProgrammeFeedService feed, ProgrammeFeedReaders readers) =>
-            ProgrammeFeedStream.Invoke(context, feed, readers))
+        (HttpContext context, ProgrammeFeedService feed, ProgrammeFeedReaders readers, EventStreamRecord record) =>
+            ProgrammeFeedStream.Invoke(context, feed, readers, record))
     .ExcludeFromDescription()
     .WithEffect(EndpointEffect.Reading);
 

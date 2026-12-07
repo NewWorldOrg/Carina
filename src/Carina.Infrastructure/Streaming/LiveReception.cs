@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Carina.Domain.Channels;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.DataBroadcast;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.Logging;
 
@@ -46,6 +47,8 @@ internal sealed class LiveReception
     private bool captionsMissing;
 
     private bool fed;
+
+    private long openedAt;
 
     private DataBroadcastSession? dataBroadcast;
 
@@ -213,8 +216,16 @@ internal sealed class LiveReception
         {
             if (opening is null)
             {
-                opening = RaiseAsync(replacing);
-                Life = LivedAsync(opening);
+                Task<LiveSupplyStart> raising = RaiseAsync(replacing);
+
+                opening = raising;
+                Life = BackgroundWork.Start(
+                    logger,
+                    stopping.Token,
+                    () => LivedAsync(raising),
+                    "Live reception of {Network}:{Service} failed",
+                    network.Value,
+                    service.Value);
             }
 
             return opening;
@@ -287,6 +298,13 @@ internal sealed class LiveReception
         {
             LetGoOfTheDataBroadcast(seat);
         }
+
+        BackgroundWork.Start(
+            logger,
+            seat.LetGoOf,
+            () => seat.Pumping,
+            "Writing what is received into the data broadcast of service {Service} failed",
+            service.Value);
     }
 
     private void DataBroadcastStopped(DataBroadcastSession gone)
@@ -356,11 +374,27 @@ internal sealed class LiveReception
 
     private async Task<LiveSupplyStart> RaiseAsync(SessionId? replacing)
     {
-        LiveSupplyStart opened = await supply.OpenAsync(network, service, replacing, stopping.Token);
+        LiveSupplyStart opened;
+        bool failed = false;
+
+        try
+        {
+            opened = await supply.OpenAsync(network, service, replacing, stopping.Token);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException || !stopping.IsCancellationRequested)
+        {
+            failed = true;
+            opened = LiveSupplyStart.Refused(
+                LiveRefusal.DriverUnavailable,
+                "the supply failed while the reception was being opened.",
+                LiveRefusalDetail.Unsaid,
+                failure);
+        }
 
         if (opened.Stream is not { } bytes)
         {
             Close();
+            TellItWasRefused(opened, failed);
 
             return opened;
         }
@@ -368,27 +402,61 @@ internal sealed class LiveReception
         lock (gate)
         {
             stream = bytes;
+            openedAt = clock.GetTimestamp();
         }
 
-        Task holding = HoldOpenAsync(bytes);
+        Task held = HoldOpenAsync(bytes);
+        Task holding = BackgroundWork.Start(
+            logger,
+            stopping.Token,
+            () => held,
+            "Holding the driver session {SessionId} open for the live reception of {Network}:{Service} failed",
+            bytes.Supply.Value,
+            network.Value,
+            service.Value);
 
         Holding = holding;
         carrying = CarryAsync(bytes, holding);
 
+        logger.LogInformation(
+            "Live reception of {Network}:{Service} opened as driver session {SessionId}",
+            network.Value,
+            service.Value,
+            bytes.Supply.Value);
+
         return opened;
+    }
+
+    private void TellItWasRefused(LiveSupplyStart refused, bool failed)
+    {
+        if (failed)
+        {
+            logger.LogError(
+                refused.Cause,
+                "Live reception of {Network}:{Service} failed while it was being opened",
+                network.Value,
+                service.Value);
+
+            return;
+        }
+
+        LogLevel level = refused.Refusal is LiveRefusal.NoSuchChannel or LiveRefusal.NoTunerFree
+            ? LogLevel.Information
+            : LogLevel.Warning;
+
+        logger.Log(
+            level,
+            refused.Cause,
+            "Live reception of {Network}:{Service} was refused as {Refusal}: {Note}",
+            network.Value,
+            service.Value,
+            refused.Refusal,
+            refused.Note);
     }
 
     private async Task LivedAsync(Task<LiveSupplyStart> answered)
     {
-        try
-        {
-            await answered;
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
+        await answered;
         await carrying;
     }
 
@@ -426,6 +494,10 @@ internal sealed class LiveReception
     private async Task CarryAsync(ILiveTransportStream from, Task holding)
     {
         byte[] mouthful = ArrayPool<byte>.Shared.Rent(LiveFeed.Mouthful);
+        LiveSupplyEnding? ended = null;
+        LiveSupplyEnding? said = null;
+        Exception? broke = null;
+        bool asked = false;
 
         try
         {
@@ -436,23 +508,87 @@ internal sealed class LiveReception
                 Feed(mouthful.AsSpan(0, read).ToArray());
             }
 
-            EndEverySeat(from.Ending ?? LiveSupplyEnding.Of(
+            asked = stopping.IsCancellationRequested;
+            said = from.Ending;
+            ended = said ?? LiveSupplyEnding.Of(
                 LiveSupplyEnd.DriverLost,
-                "the transport stream ended and the supply did not say why."));
+                "the transport stream ended and the supply did not say why.");
         }
-        catch (Exception gone)
-            when (gone is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+        catch (Exception gone) when (gone is IOException or ObjectDisposedException or OperationCanceledException)
         {
-            EndEverySeat(from.Ending);
+            asked = stopping.IsCancellationRequested;
+            said = from.Ending;
+            ended = said;
+            broke = gone is OperationCanceledException ? null : gone;
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(mouthful);
-            Close();
-            await Task.WhenAny(holding);
-            await from.DisposeAsync();
+            try
+            {
+                EndEverySeat(ended);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(mouthful);
+                Close();
+                await Task.WhenAny(holding);
+                await from.DisposeAsync();
+            }
         }
+
+        TellHowItEnded(from.Supply, said, asked, broke);
     }
+
+    private void TellHowItEnded(SessionId session, LiveSupplyEnding? said, bool asked, Exception? broke)
+    {
+        double seconds = Math.Round(clock.GetElapsedTime(openedAt).TotalSeconds, 1);
+
+        if (said is { Why: not LiveSupplyEnd.LetGo } unasked)
+        {
+            logger.Log(
+                LevelOf(unasked.Why),
+                unasked.Cause ?? broke,
+                "Live reception of {Network}:{Service} ended as {SupplyEnding} after {Seconds} second(s), "
+                + "driver session {SessionId}: {SupplyNote}",
+                network.Value,
+                service.Value,
+                unasked.Why,
+                seconds,
+                session.Value,
+                unasked.Note);
+
+            return;
+        }
+
+        if (asked || said is not null)
+        {
+            logger.LogInformation(
+                "Live reception of {Network}:{Service} closed after {Seconds} second(s), driver session {SessionId}",
+                network.Value,
+                service.Value,
+                seconds,
+                session.Value);
+
+            return;
+        }
+
+        logger.LogError(
+            broke,
+            "Live reception of {Network}:{Service} stopped being read after {Seconds} second(s) and the supply did not say why, "
+            + "driver session {SessionId}",
+            network.Value,
+            service.Value,
+            seconds,
+            session.Value);
+    }
+
+    private static LogLevel LevelOf(LiveSupplyEnd why)
+        => why switch
+        {
+            LiveSupplyEnd.TakenForARecording or LiveSupplyEnd.DriverDraining or LiveSupplyEnd.StoppedByAnother => LogLevel.Information,
+            LiveSupplyEnd.TunerFailed or LiveSupplyEnd.DriverLost => LogLevel.Error,
+            _ => LogLevel.Warning,
+        };
 
     private void Feed(ReadOnlyMemory<byte> mouthful)
     {
@@ -557,6 +693,8 @@ internal sealed class LiveSeat
 
     internal Task Pumping { get; }
 
+    internal CancellationToken LetGoOf => letGo.Token;
+
     internal TimeSpan Patience => patience;
 
     internal long MostHeld => mostHeld;
@@ -613,17 +751,24 @@ internal sealed class LiveSeat
 
     private async Task PumpAsync()
     {
+        bool wroteAllThatWasOffered = false;
+
         try
         {
             await WriteWhatIsOfferedAsync();
+
+            wroteAllThatWasOffered = true;
         }
-        catch (Exception gone)
-            when (gone is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+        catch (Exception gone) when (gone is IOException or ObjectDisposedException or OperationCanceledException)
         {
-            Interlocked.Exchange(ref refused, 1);
         }
         finally
         {
+            if (!wroteAllThatWasOffered)
+            {
+                Interlocked.Exchange(ref refused, 1);
+            }
+
             Interlocked.Exchange(ref emptied, 1);
 
             if (Volatile.Read(ref noMore) is not 0)

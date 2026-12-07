@@ -37,7 +37,7 @@ public static class RangedFile
             $"{ByteRange.Unit} {asked.From}-{asked.Last}/{size}");
     }
 
-    public static async Task HandOverAsync(
+    public static async Task<HandedOver> HandOverAsync(
         Stream reading,
         Stream writing,
         long count,
@@ -47,6 +47,7 @@ public static class RangedFile
         ArgumentNullException.ThrowIfNull(writing);
 
         byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
+        bool writingNow = false;
 
         try
         {
@@ -55,20 +56,51 @@ public static class RangedFile
             while (left > 0)
             {
                 int wanted = (int)Math.Min(left, buffer.Length);
+
+                writingNow = false;
+
                 int read = await reading.ReadAsync(buffer.AsMemory(0, wanted), stopping);
 
                 if (read is 0)
                 {
-                    return;
+                    return new HandedOver(HandOverEnding.Short, null);
                 }
+
+                writingNow = true;
 
                 await writing.WriteAsync(buffer.AsMemory(0, read), stopping);
                 left -= read;
             }
+
+            return new HandedOver(HandOverEnding.Whole, null);
+        }
+        catch (IOException) when (writingNow)
+        {
+            return new HandedOver(HandOverEnding.ReaderWentAway, null);
+        }
+        catch (IOException unread)
+        {
+            return new HandedOver(HandOverEnding.ReadingFailed, unread);
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    public enum HandOverEnding
+    {
+        Whole = 1,
+
+        Short = 2,
+
+        ReaderWentAway = 3,
+
+        ReadingFailed = 4,
+    }
+
+    public readonly record struct HandedOver(HandOverEnding Ending, IOException? Unread)
+    {
+        public bool CutShort => Ending is HandOverEnding.ReaderWentAway or HandOverEnding.ReadingFailed;
     }
 }

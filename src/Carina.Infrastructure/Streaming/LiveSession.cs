@@ -3,6 +3,7 @@ using System.Threading.Channels;
 
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.DataBroadcast;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.Logging;
 
@@ -66,6 +67,12 @@ internal sealed class LiveSession
 
     private bool closed;
 
+    private bool turnedAway;
+
+    private bool waitedTooLong;
+
+    private LiveJoin? restartRefused;
+
     internal LiveSession(
         LiveSessionKey key,
         LiveFanoutSettings fanouts,
@@ -122,7 +129,17 @@ internal sealed class LiveSession
         }
     }
 
-    internal void Start() => Life = LiveAsync();
+    internal void Start()
+    {
+        Task living = LiveAsync();
+
+        Life = BackgroundWork.Start(
+            logger,
+            stopping.Token,
+            () => living,
+            "A live session on {Key} failed while it was being taken down",
+            Key.ToString());
+    }
 
     internal bool Expect()
     {
@@ -181,9 +198,23 @@ internal sealed class LiveSession
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
+            LiveJoin gaveUp = GaveUp($"nothing was ready to watch within {settings.LongestRaise}.");
+            bool first;
+
+            lock (gate)
+            {
+                first = !waitedTooLong;
+                waitedTooLong = true;
+            }
+
             Close();
 
-            return GaveUp($"nothing was ready to watch within {settings.LongestRaise}.");
+            if (first)
+            {
+                TellItWasRefused(gaveUp);
+            }
+
+            return gaveUp;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -258,19 +289,24 @@ internal sealed class LiveSession
         TimeSpan? inputProbed;
         TimeSpan? stillShown;
         bool again;
+        LiveEncoder? encoder;
 
         lock (gate)
         {
             inputProbed = probed;
             stillShown = stillSent;
             again = probedAgain;
+            encoder = transcoder?.Encoder.Encoder;
         }
 
         logger.LogInformation(
-            "A live session on {Key} showed its first picture. Milliseconds into the session: tuner secured {TunerSecuredMs}, "
+            "A live session on {Key} showed its first picture, driver session {SessionId}, encoder {Encoder}. "
+            + "Milliseconds into the session: tuner secured {TunerSecuredMs}, "
             + "channel locked {ChannelLockedMs}, transcoder started {TranscoderStartedMs}, input probed {InputProbedMs}, "
             + "still sent {StillSentMs}, first header {FirstHeaderMs}, first fragment {FirstFragmentMs}; probed again {ProbedAgain}.",
             Key.ToString(),
+            reception.Supply?.Value,
+            encoder,
             Milliseconds(reached?.At(LiveStartupSegment.TunerSecured)),
             Milliseconds(reached?.At(LiveStartupSegment.ChannelLocked)),
             Milliseconds(reached?.At(LiveStartupSegment.TranscoderStarted)),
@@ -380,8 +416,7 @@ internal sealed class LiveSession
         {
             if (await RaiseAsync(stopping.Token) is { } refusal)
             {
-                Close();
-                raised.SetResult(refusal);
+                TurnAway(refusal);
 
                 return;
             }
@@ -396,10 +431,7 @@ internal sealed class LiveSession
         }
         catch (Exception failure)
         {
-            if (!raised.TrySetException(failure))
-            {
-                unasked = new UnaskedEnding(null, ending.Current, failure);
-            }
+            unasked = Failed(failure);
         }
         finally
         {
@@ -407,6 +439,49 @@ internal sealed class LiveSession
             await TearDownAsync(unasked);
         }
     }
+
+    private void TurnAway(LiveJoin refusal)
+    {
+        bool secured = startup.Current?.Reached(LiveStartupSegment.TunerSecured) is true;
+
+        lock (gate)
+        {
+            turnedAway = true;
+        }
+
+        Close();
+        raised.SetResult(refusal);
+
+        if (secured)
+        {
+            TellItWasRefused(refusal);
+        }
+    }
+
+    private UnaskedEnding? Failed(Exception failure)
+    {
+        if (!raised.TrySetResult(GaveUp("the session failed while it was being raised.")))
+        {
+            return new UnaskedEnding(null, ending.Current, failure, null);
+        }
+
+        lock (gate)
+        {
+            turnedAway = true;
+        }
+
+        logger.LogError(failure, "A live session on {Key} failed while it was being raised", Key.ToString());
+
+        return null;
+    }
+
+    private void TellItWasRefused(LiveJoin refusal)
+        => logger.Log(
+            refusal.Refusal is LiveRefusal.TooManyAlready ? LogLevel.Information : LogLevel.Warning,
+            "A live session on {Key} was refused as {Refusal}: {Note}",
+            Key.ToString(),
+            refusal.Refusal,
+            refusal.Note);
 
     private async Task<LiveJoin?> RaiseAsync(CancellationToken cancellationToken)
     {
@@ -502,8 +577,13 @@ internal sealed class LiveSession
         TellOfTheRetry(again, looked);
         await LetGoOfTranscoderAsync();
 
-        if (await StartTranscodingAsync(again.Captions, cancellationToken) is not null)
+        if (await StartTranscodingAsync(again.Captions, cancellationToken) is { } refused)
         {
+            lock (gate)
+            {
+                restartRefused = refused;
+            }
+
             return null;
         }
 
@@ -577,8 +657,8 @@ internal sealed class LiveSession
         }
 
         Task ended = reception.Drop(given).ContinueWith(
-            LogFailure,
-            logger,
+            static (writing, state) => ((LiveSession)state!).TellIfTheWritingFailed(writing),
+            this,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -594,11 +674,14 @@ internal sealed class LiveSession
         }
     }
 
-    private static void LogFailure(Task writing, object? state)
+    private void TellIfTheWritingFailed(Task writing)
     {
         if (writing.Exception is { } failure)
         {
-            ((ILogger)state!).LogWarning(failure.GetBaseException(), "Writing into a live transcoder being taken down failed.");
+            logger.LogWarning(
+                failure.GetBaseException(),
+                "Writing into the transcoder of the live session on {Key} failed while it was being taken down",
+                Key.ToString());
         }
     }
 
@@ -623,7 +706,7 @@ internal sealed class LiveSession
     {
         if (await OutputOrRestartAsync(cancellationToken) is not { } output)
         {
-            return Unasked(null, cancellationToken);
+            return Unasked(Task.FromResult<LiveFragmentFault?>(null), cancellationToken);
         }
 
         ILiveTranscoder running;
@@ -655,13 +738,27 @@ internal sealed class LiveSession
 
         await Task.WhenAny(carried, stopped.Task);
 
-        return carried.IsCompleted
-            ? Unasked(carried.IsCompletedSuccessfully ? carried.Result : null, cancellationToken)
-            : null;
+        return carried.IsCompleted ? Unasked(carried, cancellationToken) : null;
     }
 
-    private UnaskedEnding? Unasked(LiveFragmentFault? fault, CancellationToken cancellationToken)
-        => cancellationToken.IsCancellationRequested ? null : new UnaskedEnding(fault, ending.Current, null);
+    private UnaskedEnding? Unasked(Task<LiveFragmentFault?> carried, CancellationToken cancellationToken)
+    {
+        LiveJoin? restart;
+
+        lock (gate)
+        {
+            restart = restartRefused;
+        }
+
+        if (carried.IsFaulted)
+        {
+            return new UnaskedEnding(null, ending.Current, carried.Exception.GetBaseException(), restart);
+        }
+
+        return cancellationToken.IsCancellationRequested
+            ? null
+            : new UnaskedEnding(carried.IsCompletedSuccessfully ? carried.Result : null, ending.Current, null, restart);
+    }
 
     private async Task TearDownAsync(UnaskedEnding? unasked)
     {
@@ -691,40 +788,121 @@ internal sealed class LiveSession
 
         try
         {
-            await StopTranscodingAsync(running, carried, captioned);
+            await StopTranscodingAsync(running, carried, captioned, unasked?.Failure);
         }
         finally
         {
-            TellHowItEnded(unasked, running);
             fanout.End();
+            TellIfTheCaptionsStopped(running);
+            TellHowItEnded(unasked, running);
+        }
+    }
+
+    private void TellIfTheCaptionsStopped(ILiveTranscoder? running)
+    {
+        if (running is ILiveCaptionDrawing { Drawing: { IsCompletedSuccessfully: true, Result: { } fault } })
+        {
+            logger.LogWarning(
+                "The captions of the live session on {Key} stopped being drawn: {CaptionFault}",
+                Key.ToString(),
+                fault);
         }
     }
 
     private void TellHowItEnded(UnaskedEnding? unasked, ILiveTranscoder? running)
     {
-        if (unasked is null)
+        TranscoderExit? exit = running is { Completion.IsCompletedSuccessfully: true } ? running.Completion.Result : null;
+        bool refused;
+
+        lock (gate)
+        {
+            refused = turnedAway;
+        }
+
+        if (unasked is not null)
+        {
+            TellItEndedWithoutBeingStopped(unasked, exit);
+
+            return;
+        }
+
+        if (refused)
         {
             return;
         }
 
-        TranscoderExit? exit = running is { Completion.IsCompletedSuccessfully: true } ? running.Completion.Result : null;
+        if (startup.Current?.Reached(LiveStartupSegment.FirstPicture) is true)
+        {
+            logger.LogInformation(
+                "A live session on {Key} closed after {Seconds} second(s), driver session {SessionId}",
+                Key.ToString(),
+                Seconds(startup.Elapsed),
+                reception.Supply?.Value);
 
-        logger.LogWarning(
+            return;
+        }
+
+        logger.LogInformation(
+            "A live session on {Key} was closed after {Seconds} second(s) without ever showing a picture, "
+            + "having reached {Segment}, driver session {SessionId}. Error lines the transcoder kept: {KeptErrorLines}",
+            Key.ToString(),
+            Seconds(startup.Elapsed),
+            Furthest(),
+            reception.Supply?.Value,
+            KeptErrorLines.OnOneLine(exit?.Note));
+    }
+
+    private void TellItEndedWithoutBeingStopped(UnaskedEnding unasked, TranscoderExit? exit)
+        => logger.Log(
+            LevelOf(unasked, exit),
             unasked.Failure,
-            "A live session on {Key} ended without being stopped. Transcoder exit code {ExitCode}, supply ending {SupplyEnding} "
-            + "({SupplyNote}), fragment fault {FragmentFault}, first picture shown {FirstPictureShown}. "
+            "A live session on {Key} ended without being stopped after {Seconds} second(s), driver session {SessionId}. "
+            + "Transcoder exit code {ExitCode}, supply ending {SupplyEnding} ({SupplyNote}), fragment fault {FragmentFault}, "
+            + "restart refused as {RestartRefusal} ({RestartNote}), first picture shown {FirstPictureShown}. "
             + "Error lines the transcoder kept: {KeptErrorLines}",
             Key.ToString(),
+            Seconds(startup.Elapsed),
+            reception.Supply?.Value,
             exit?.ExitCode,
             unasked.Supply?.Why,
             unasked.Supply?.Note,
             unasked.Fault,
+            unasked.Restart?.Refusal,
+            unasked.Restart?.Note,
             startup.Current?.Reached(LiveStartupSegment.FirstPicture) is true,
-            OnOneLine(exit?.Note ?? string.Empty));
+            KeptErrorLines.OnOneLine(exit?.Note));
+
+    private static LogLevel LevelOf(UnaskedEnding unasked, TranscoderExit? exit)
+    {
+        if (unasked.Failure is not null)
+        {
+            return LogLevel.Error;
+        }
+
+        if (unasked.Supply is { Why: not LiveSupplyEnd.LetGo } supplied)
+        {
+            return supplied.Why is LiveSupplyEnd.TranscoderFellBehind ? LogLevel.Warning : LogLevel.Information;
+        }
+
+        if (unasked.Restart is not null)
+        {
+            return LogLevel.Warning;
+        }
+
+        return unasked.Fault is not null || exit?.ExitCode is not (null or 0) ? LogLevel.Error : LogLevel.Warning;
     }
 
-    private static string OnOneLine(string kept)
-        => string.Join(" | ", kept.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    private static double Seconds(TimeSpan elapsed) => Math.Round(elapsed.TotalSeconds, 1);
+
+    private LiveStartupSegment? Furthest()
+    {
+        LiveStartup? reached = startup.Current;
+
+        return LiveStartupSegments.InOrder
+            .Where(segment => reached?.Reached(segment) is true)
+            .Select(segment => (LiveStartupSegment?)segment)
+            .LastOrDefault();
+    }
 
     private void LetGoOfTheReading()
     {
@@ -752,7 +930,11 @@ internal sealed class LiveSession
         shown?.StopShowing(fanout);
     }
 
-    private async Task StopTranscodingAsync(ILiveTranscoder? running, Task<LiveFragmentFault?>? carried, Task? captioned)
+    private async Task StopTranscodingAsync(
+        ILiveTranscoder? running,
+        Task<LiveFragmentFault?>? carried,
+        Task? captioned,
+        Exception? alreadyTold)
     {
         if (running is null)
         {
@@ -762,18 +944,28 @@ internal sealed class LiveSession
         Stream output = running.Output;
         Task disposing = running.DisposeAsync().AsTask();
 
-        if (carried is not null)
+        try
         {
-            await QuietlyAsync(carried);
+            await QuietlyAsync(Untold(carried, alreadyTold));
+            await QuietlyAsync(captioned ?? Task.CompletedTask);
+        }
+        finally
+        {
+            await DrainAsync(output, transcoding.StopGrace, clock);
+            await disposing;
+        }
+    }
+
+    private static Task Untold(Task? carried, Exception? alreadyTold)
+    {
+        if (carried is null)
+        {
+            return Task.CompletedTask;
         }
 
-        if (captioned is not null)
-        {
-            await QuietlyAsync(captioned);
-        }
+        bool told = carried.IsFaulted && ReferenceEquals(carried.Exception!.GetBaseException(), alreadyTold);
 
-        await DrainAsync(output, transcoding.StopGrace, clock);
-        await disposing;
+        return told ? Task.CompletedTask : carried;
     }
 
     private static async Task DrainAsync(Stream from, TimeSpan grace, TimeProvider clock)
@@ -810,7 +1002,7 @@ internal sealed class LiveSession
         }
     }
 
-    private sealed record UnaskedEnding(LiveFragmentFault? Fault, LiveSupplyEnding? Supply, Exception? Failure);
+    private sealed record UnaskedEnding(LiveFragmentFault? Fault, LiveSupplyEnding? Supply, Exception? Failure, LiveJoin? Restart);
 
     private sealed record Retry(CaptionOutlet Captions, bool LooksFurther)
     {

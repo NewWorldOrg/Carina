@@ -67,7 +67,7 @@ public sealed class LiveFeedTests
         Assert.Equal(LiveFragmentFault.StoppedPartWayThrough, fault);
         Assert.Equal(LiveFragmentFault.StoppedPartWayThrough, fanout.Fault);
         Assert.Equal(3, Taken(viewing).Count);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => viewing.Frames.Completion);
+        await Assert.ThrowsAsync<LiveSourceBrokeException>(() => viewing.Frames.Completion);
     }
 
     [Fact]

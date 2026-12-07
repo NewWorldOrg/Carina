@@ -105,7 +105,18 @@ public static class VideoDelivery
         Describe(context, file, asked);
         reading.Seek(asked.From, SeekOrigin.Begin);
 
-        await RangedFile.HandOverAsync(reading, context.Response.Body, asked.Count, context.RequestAborted);
+        RangedFile.HandedOver handed =
+            await RangedFile.HandOverAsync(reading, context.Response.Body, asked.Count, context.RequestAborted);
+
+        if (handed.CutShort)
+        {
+            context.Abort();
+        }
+
+        if (handed.Unread is { } unread)
+        {
+            context.RequestServices.GetRequiredService<PlaybackRecord>().ReadingFailedPartWay(file, unread);
+        }
     }
 
     private static void Describe(HttpContext context, PlaybackFile file, ByteRange asked)

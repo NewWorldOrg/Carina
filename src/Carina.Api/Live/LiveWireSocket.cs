@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Threading.Channels;
 
 using Carina.Domain.Streaming;
+using Carina.Infrastructure.Streaming;
 
 namespace Carina.Api.Live;
 
@@ -35,7 +36,14 @@ public sealed class LiveWireSocket(
 
         Task<LiveDeparture> firstDone = await Task.WhenAny(listening, carrying);
 
-        LiveDeparture departure = stopping.IsCancellationRequested
+        if (firstDone.IsFaulted)
+        {
+            await leash.CancelAsync();
+            await SwallowAsync(firstDone == carrying ? listening : carrying);
+            socket.Abort();
+        }
+
+        LiveDeparture departure = stopping.IsCancellationRequested && !firstDone.IsFaulted
             ? LiveDeparture.ServerStopping
             : await firstDone;
 
@@ -89,14 +97,11 @@ public sealed class LiveWireSocket(
         }
     }
 
-    private static bool TheWireIsGone(Exception gone)
-        => gone is OperationCanceledException
-            or WebSocketException
-            or IOException
-            or ObjectDisposedException
-            or InvalidOperationException;
+    private bool TheWireIsGone(Exception gone)
+        => gone is OperationCanceledException or WebSocketException or IOException or ObjectDisposedException
+           || (gone is InvalidOperationException && socket.State is not WebSocketState.Open);
 
-    private static async Task SwallowAsync(Task running)
+    private async Task SwallowAsync(Task running)
     {
         try
         {
@@ -111,21 +116,29 @@ public sealed class LiveWireSocket(
     {
         byte[] heard = new byte[LiveFrame.HeaderLength + settings.LargestFrameFromAViewer + 1];
 
+        while (true)
+        {
+            if (await HeardAsync(heard, cancellationToken) is not { } said)
+            {
+                return LiveDeparture.ViewerLeft;
+            }
+
+            if (Understood(said, heard) is { } departure)
+            {
+                return departure;
+            }
+        }
+    }
+
+    private async Task<WebSocketReceiveResult?> HeardAsync(byte[] heard, CancellationToken cancellationToken)
+    {
         try
         {
-            while (true)
-            {
-                WebSocketReceiveResult said = await socket.ReceiveAsync(new ArraySegment<byte>(heard), cancellationToken);
-
-                if (Understood(said, heard) is { } departure)
-                {
-                    return departure;
-                }
-            }
+            return await socket.ReceiveAsync(new ArraySegment<byte>(heard), cancellationToken);
         }
         catch (Exception gone) when (TheWireIsGone(gone))
         {
-            return LiveDeparture.ViewerLeft;
+            return null;
         }
     }
 
@@ -181,7 +194,7 @@ public sealed class LiveWireSocket(
         {
             return LiveDeparture.ViewerStoppedReading;
         }
-        catch (Exception)
+        catch (LiveSourceBrokeException)
         {
             await SayWhyItEndedIfItCanAsync(LiveDeparture.SourceBroke, cancellationToken);
 

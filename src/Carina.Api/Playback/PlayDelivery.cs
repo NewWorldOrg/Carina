@@ -204,7 +204,7 @@ public static class PlayDelivery
 
             if (offering.Unread is { } unread && sound.Track is not SoundTrack.Main)
             {
-                await RefuseUnreadAsync(context, unread);
+                await RefuseUnreadAsync(context, recordingId, unread);
 
                 return;
             }
@@ -244,7 +244,7 @@ public static class PlayDelivery
 
         if (chosen.Unreadable is { } unreadable)
         {
-            await RefuseUnreadAsync(context, unreadable);
+            await RefuseUnreadAsync(context, recordingId, unreadable);
 
             return;
         }
@@ -256,7 +256,13 @@ public static class PlayDelivery
             return;
         }
 
-        await TranscodedAsync(context, handover, service, from, new PictureAsked(profile.Named, format.Format), placement, player);
+        await TranscodedAsync(
+            context,
+            new Played(recordingId, handover, service),
+            from,
+            new PictureAsked(profile.Named, format.Format),
+            placement,
+            player);
     }
 
     internal static async Task<SoundChoice> WhereTheSoundIsAsync(
@@ -391,11 +397,15 @@ public static class PlayDelivery
             : new SoundsOffered(TheMainSoundAlone, carried);
     }
 
-    private static Task RefuseUnreadAsync(HttpContext context, CarriedSounds unread)
-        => RefuseAsync(
+    private static Task RefuseUnreadAsync(HttpContext context, RecordingId recording, CarriedSounds unread)
+    {
+        context.RequestServices.GetRequiredService<PlaybackRecord>().SoundsUnread(recording, unread);
+
+        return RefuseAsync(
             context,
             StatusCodes.Status503ServiceUnavailable,
             $"{TheSoundsCouldNotBeRead}: {unread.Note}");
+    }
 
     private static async Task StraightAsync(HttpContext context, PlaybackFile file, PlaybackService playback)
     {
@@ -425,13 +435,23 @@ public static class PlayDelivery
         RangedFile.Describe(context, PlaybackMediaType.Of(file.Name), asked, file.Bytes);
         reading.Seek(asked.From, SeekOrigin.Begin);
 
-        await RangedFile.HandOverAsync(reading, context.Response.Body, asked.Count, context.RequestAborted);
+        RangedFile.HandedOver handed =
+            await RangedFile.HandOverAsync(reading, context.Response.Body, asked.Count, context.RequestAborted);
+
+        if (handed.CutShort)
+        {
+            context.Abort();
+        }
+
+        if (handed.Unread is { } unread)
+        {
+            context.RequestServices.GetRequiredService<PlaybackRecord>().ReadingFailedPartWay(file, unread);
+        }
     }
 
     private static async Task TranscodedAsync(
         HttpContext context,
-        PlaybackFile handover,
-        ServiceId service,
+        Played played,
         TimeSpan from,
         PictureAsked picture,
         SoundPlacement sound,
@@ -439,9 +459,10 @@ public static class PlayDelivery
     {
         context.Response.Headers.AcceptRanges = NoSeeking;
 
+        PlaybackRecord record = context.RequestServices.GetRequiredService<PlaybackRecord>();
         OnTheFlyStart start = await player.StartAsync(
-            handover,
-            service,
+            played.Handover,
+            played.Service,
             from,
             picture.Profile,
             picture.Format,
@@ -450,6 +471,7 @@ public static class PlayDelivery
 
         if (start.Viewing is not { } viewing)
         {
+            record.TurnedAway(played.Recording, start.Refusal!.Value, start.Note);
             PlaybackHeaders.SayWhyNot(context.Response, start.Refusal!.Value);
 
             await RefuseAsync(context, Of(start.Refusal!.Value), Said(start.Refusal!.Value));
@@ -457,24 +479,38 @@ public static class PlayDelivery
             return;
         }
 
+        PlaybackRecord.Playing playing;
+        bool viewerLeft;
+
         await using (viewing)
         {
+            playing = record.Began(played.Recording, viewing.Standing);
+
             PlaybackHeaders.Say(context.Response, viewing.Standing);
 
             context.Response.StatusCode = StatusCodes.Status200OK;
             context.Response.ContentType = PlaybackMediaType.Mp4;
 
-            try
-            {
-                await viewing.Output.CopyToAsync(
-                    context.Response.Body,
-                    RangedFile.ChunkSize,
-                    context.RequestAborted);
-            }
-            catch (Exception gone) when (gone is OperationCanceledException or IOException)
-            {
-                return;
-            }
+            viewerLeft = !await CopiedToTheEndAsync(context, viewing);
+        }
+
+        record.Ended(playing, viewing.Completion, viewerLeft);
+    }
+
+    private static async Task<bool> CopiedToTheEndAsync(HttpContext context, IOnTheFlyViewing viewing)
+    {
+        try
+        {
+            await viewing.Output.CopyToAsync(
+                context.Response.Body,
+                RangedFile.ChunkSize,
+                context.RequestAborted);
+
+            return true;
+        }
+        catch (Exception gone) when (gone is OperationCanceledException or IOException)
+        {
+            return false;
         }
     }
 
@@ -509,6 +545,8 @@ public static class PlayDelivery
         OnTheFlyRefusal.NothingCameOut => "The transcoder ended without producing a picture of this recording.",
         _ => "The transcoder produced nothing in the time it is given to start.",
     };
+
+    private readonly record struct Played(RecordingId Recording, PlaybackFile Handover, ServiceId Service);
 
     internal readonly record struct AskedPosition(bool Understood, TimeSpan? Named)
     {

@@ -6,7 +6,7 @@ using Carina.Domain.Streaming;
 
 namespace Carina.Infrastructure.Streaming;
 
-public sealed class LiveTranscoder : ILiveTranscoder
+public sealed class LiveTranscoder : ILiveTranscoder, ILiveCaptionDrawing
 {
     public const int LinesKept = 40;
 

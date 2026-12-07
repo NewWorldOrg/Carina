@@ -1,5 +1,8 @@
 using Carina.Domain.Auth;
 using Carina.Domain.Streaming;
+using Carina.Infrastructure.Hosting;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Streaming;
 
@@ -8,6 +11,8 @@ internal abstract class HlsRendition : IHlsRendition
     private readonly TimeProvider clock;
 
     private readonly Action<HlsRendition> lapsed;
+
+    private readonly long began;
 
     private readonly CancellationTokenSource stopping = new();
 
@@ -27,8 +32,11 @@ internal abstract class HlsRendition : IHlsRendition
         HlsSegmenter segmenter,
         HlsSettings settings,
         TimeProvider clock,
+        ILogger logger,
         Action<HlsRendition> lapsed)
     {
+        Logger = logger;
+        began = clock.GetTimestamp();
         Digest = holding.Digest;
         Watcher = holding.Watcher;
         Profile = profile;
@@ -94,6 +102,14 @@ internal abstract class HlsRendition : IHlsRendition
 
     protected Lock Gate { get; } = new();
 
+    protected ILogger Logger { get; }
+
+    protected double SecondsHeld => Math.Round(clock.GetElapsedTime(began).TotalSeconds, 1);
+
+    protected abstract string WhenItFails { get; }
+
+    protected abstract object Watched { get; }
+
     protected HlsSegmenter Segmenter { get; }
 
     protected HlsSettings Settings { get; }
@@ -118,8 +134,14 @@ internal abstract class HlsRendition : IHlsRendition
         {
             await ready.Task.WaitAsync(leash.Token);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
         catch (OperationCanceledException)
         {
+            TellNothingCameInTime(Settings.LongestWait.TotalSeconds);
+
             return false;
         }
 
@@ -129,7 +151,12 @@ internal abstract class HlsRendition : IHlsRendition
         }
     }
 
-    internal void Start() => Life = ReadAsync();
+    internal void Start()
+    {
+        Task reading = ReadAsync();
+
+        Life = BackgroundWork.Start(Logger, stopping.Token, () => reading, WhenItFails, Watched);
+    }
 
     internal bool HasLapsed(DateTimeOffset now) => now - AskedAt >= Settings.Idle;
 
@@ -158,6 +185,8 @@ internal abstract class HlsRendition : IHlsRendition
     }
 
     protected abstract Task ReadAsync();
+
+    protected abstract void TellNothingCameInTime(double seconds);
 
     protected void SayTheEndCame() => ready.TrySetResult();
 

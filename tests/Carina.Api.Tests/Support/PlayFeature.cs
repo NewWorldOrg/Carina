@@ -66,6 +66,7 @@ internal sealed class PlayFeature : IAsyncDisposable
                 services.AddSingleton<ISegmentSettingsRepository>(SegmentSettings);
                 services.AddSingleton<ISegmentModelVersionRepository>(Versions);
                 services.AddSingleton<IRecordingDetectionRepository>(Detections);
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         WebApplicationFactory<Program> serving = configured.WithTestScheme();
@@ -84,6 +85,8 @@ internal sealed class PlayFeature : IAsyncDisposable
     public HttpClient Stranger { get; }
 
     public HeldRecordings Recordings { get; } = new();
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldEncodeJobs Jobs { get; } = new();
 

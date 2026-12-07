@@ -110,6 +110,8 @@ public static class RecordingHlsDelivery
 
         if (chosen.Unreadable is { } unreadable)
         {
+            context.RequestServices.GetRequiredService<PlaybackRecord>().SoundsUnread(recording, unreadable);
+
             await RefuseAsync(context, StatusCodes.Status503ServiceUnavailable, $"{PlayDelivery.TheSoundsCouldNotBeRead}: {unreadable.Note}");
 
             return;
@@ -126,12 +128,18 @@ public static class RecordingHlsDelivery
 
         OnTheFlyStart start = await StartAsync(context, player, offer, from, profile.Named, placement);
 
+        PlaybackRecord record = context.RequestServices.GetRequiredService<PlaybackRecord>();
+
         if (start.Viewing is not { } transcode)
         {
+            record.TurnedAway(recording, start.Refusal!.Value, start.Note);
+
             await RefuseAsync(context, PlayDelivery.Of(start.Refusal!.Value), PlayDelivery.Said(start.Refusal!.Value));
 
             return;
         }
+
+        record.Began(recording, transcode.Standing);
 
         await OpenAsync(context, transcode, watcher, recording, keys);
     }

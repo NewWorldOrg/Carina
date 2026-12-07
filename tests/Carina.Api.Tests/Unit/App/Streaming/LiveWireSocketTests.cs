@@ -114,10 +114,41 @@ public sealed class LiveWireSocketTests
         var socket = new ScriptedWebSocket();
         Channel<LiveFrame> frames = Channel.CreateUnbounded<LiveFrame>();
 
-        frames.Writer.Complete(new InvalidOperationException("the transcoder stopped"));
+        frames.Writer.Complete(new LiveSourceBrokeException(LiveFragmentFault.StoppedPartWayThrough));
 
         Assert.Equal(LiveDeparture.SourceBroke, await Carry(socket, frames));
         Assert.Equal(WebSocketCloseStatus.InternalServerError, socket.Closed);
+    }
+
+    [Fact]
+    public async Task ASourceThatFailsInAWayNobodyNamedIsNotTakenForTheSourceBreaking()
+    {
+        var socket = new ScriptedWebSocket();
+        Channel<LiveFrame> frames = Channel.CreateUnbounded<LiveFrame>();
+        InvalidOperationException thrown = new("nothing here knows this one");
+
+        frames.Writer.Complete(thrown);
+
+        InvalidOperationException reached = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Carry(socket, frames));
+
+        Assert.Same(thrown, reached);
+        Assert.True(socket.Aborted);
+        Assert.Null(socket.Closed);
+    }
+
+    [Fact]
+    public async Task ListeningThatFailsWhileTheSocketIsStillOpenIsNotTakenForTheViewerLeaving()
+    {
+        InvalidOperationException thrown = new("nothing here knows this one");
+        var socket = new ScriptedWebSocket { ReceiveThrows = thrown };
+        Channel<LiveFrame> frames = Channel.CreateUnbounded<LiveFrame>();
+
+        InvalidOperationException reached = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Carry(socket, frames));
+
+        Assert.Same(thrown, reached);
+        Assert.True(socket.Aborted);
     }
 
     [Fact]
@@ -403,7 +434,7 @@ public sealed class LiveWireSocketTests
         Channel<LiveFrame> frames = Channel.CreateUnbounded<LiveFrame>();
         HeldEnding ending = new(LiveSupplyEnding.Of(LiveSupplyEnd.DriverLost, "the driver went away."));
 
-        frames.Writer.Complete(new InvalidOperationException("What was being sent live broke."));
+        frames.Writer.Complete(new LiveSourceBrokeException(LiveFragmentFault.StoppedPartWayThrough));
 
         LiveDeparture departure = await Carry(socket, frames, ending);
 

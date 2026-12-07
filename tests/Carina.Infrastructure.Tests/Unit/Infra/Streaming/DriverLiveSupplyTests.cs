@@ -3,9 +3,11 @@ using Carina.Domain.Driver;
 using Carina.Domain.DriverStatus;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -24,6 +26,8 @@ public sealed class DriverLiveSupplyTests
     private readonly LiveDriverStandIn driver = new();
 
     private readonly LiveLeases leases = new();
+
+    private readonly WrittenLines written = new();
 
     private DriverObservation observed = DriverObservation.NotConnected;
 
@@ -555,6 +559,179 @@ public sealed class DriverLiveSupplyTests
         Assert.Equal(5, sessions.Viewers(key));
     }
 
+    [Fact]
+    public async Task ADriverThatCannotBeReachedHandsOnWhatBrokeTheCallWithItsRefusal()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.Unreachable = true;
+        driver.UnreachableBecause = cause;
+
+        LiveSupplyStart refused = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        Assert.Equal(LiveRefusal.DriverUnavailable, refused.Refusal);
+        Assert.Same(cause, refused.Cause);
+    }
+
+    [Fact]
+    public async Task ADriverThatCannotSayWhetherItReplacesASessionLeavesOneWarningCarryingWhatBrokeTheCall()
+    {
+        IOException cause = new("the socket was not there.");
+        SessionId left = SessionId.Parse("live-left");
+
+        driver.HealthUnreachable = true;
+        driver.UnreachableBecause = cause;
+
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, left, CancellationToken.None);
+
+        Assert.True(opened.Flowing, opened.Note);
+        Assert.Null(Assert.Single(driver.Started).ReplacesSessionId);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be asked whether it replaces the live session live-left", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+    }
+
+    [Fact]
+    public async Task ADriverThatCannotSayWhatHoldsItsTunersLeavesOneWarningCarryingWhatBrokeTheCall()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.RefusingToStart = new DriverProblem(SessionRefusalTitles.NoDeviceFree, ["every tuner is taken."]);
+        driver.Tuners = null;
+        driver.UnreachableBecause = cause;
+
+        await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be asked what holds its tuners", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+    }
+
+    [Fact]
+    public async Task AStopThatNeverReachedTheDriverWhenAStreamIsLetGoLeavesOneWarningNamingTheSession()
+    {
+        IOException cause = new("the socket was not there.");
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        await opened.Stream!.DisposeAsync();
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be reached to stop the live session", told.Text, StringComparison.Ordinal);
+        Assert.Equal(driver.Held!.Value.Value, told.Value("SessionId"));
+        Assert.Same(cause, told.Thrown);
+        Assert.Empty(leases.Held);
+    }
+
+    [Fact]
+    public async Task AStopThatNeverReachedTheDriverAfterAStreamItWouldNotOpenLeavesOneWarningNamingTheSession()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.RefusingToOpen = new DriverProblem("tooManySubscribers", ["every seat is taken."]);
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be reached to stop the live session", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+        Assert.Empty(leases.Held);
+    }
+
+    [Fact]
+    public async Task ADriverOutOfReachWhenAskedToHoldASessionOpenIsWrittenOnceUntilItAnswersAgain()
+    {
+        IOException cause = new("the socket was not there.");
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        driver.ExtensionUnreachable = true;
+        driver.UnreachableBecause = cause;
+
+        await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(4), CancellationToken.None);
+        await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(4), CancellationToken.None);
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver could not be reached to hold the live session", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+
+        driver.ExtensionUnreachable = false;
+
+        await opened.Stream!.HoldOpenUntilAsync(DateTimeOffset.UnixEpoch.AddHours(4), CancellationToken.None);
+
+        WrittenLine again = Assert.Single(written.Starting("The driver answers again and holds the live session"));
+
+        Assert.Equal(LogLevel.Information, again.Level);
+        Assert.Single(written.At(LogLevel.Warning));
+    }
+
+    [Fact]
+    public async Task ADriverThatCannotSayWhatItsSessionsLostIsWrittenOnceUntilItAnswersAgain()
+    {
+        IOException cause = new("the socket was not there.");
+        DriverLiveSupply supply = Supply();
+
+        driver.Unreachable = true;
+        driver.UnreachableBecause = cause;
+
+        Assert.Empty(await supply.DroppedOnTheWayInAsync(CancellationToken.None));
+        Assert.Empty(await supply.DroppedOnTheWayInAsync(CancellationToken.None));
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
+
+        Assert.StartsWith("The driver did not say what its live sessions lost on the way in", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+
+        driver.Unreachable = false;
+
+        await supply.DroppedOnTheWayInAsync(CancellationToken.None);
+        await supply.DroppedOnTheWayInAsync(CancellationToken.None);
+
+        Assert.Equal(
+            LogLevel.Information,
+            Assert.Single(written.Starting("The driver says again what its live sessions lost")).Level);
+    }
+
+    [Fact]
+    public async Task AStreamWhoseReadingBrokeAndThatTheDriverNoLongerSpeaksOfKeepsWhatBrokeItWithItsEnding()
+    {
+        IOException broke = new("the connection was reset.");
+
+        driver.Recalled = _ => DriverCall<SessionSnapshot>.Refused(DriverProblem.ForStatus(404));
+
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        await driver.Writer.CompleteAsync(broke);
+
+        Assert.Equal(0, await opened.Stream!.Bytes.ReadAsync(new byte[16]));
+        Assert.Equal(LiveSupplyEnd.DriverLost, opened.Stream.Ending!.Why);
+        Assert.Same(broke, opened.Stream.Ending.Cause);
+    }
+
+    [Fact]
+    public async Task AStreamThatEndsWithTheDriverGoneKeepsWhatBrokeTheCallWithItsEnding()
+    {
+        IOException cause = new("the socket was not there.");
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        driver.Unreachable = true;
+        driver.UnreachableBecause = cause;
+
+        LiveSupplyEnding ended = await EndedAsync(opened);
+
+        Assert.Equal(LiveSupplyEnd.DriverLost, ended.Why);
+        Assert.Same(cause, ended.Cause);
+    }
+
     private static TunerSnapshot Busy(TunerKind kind, SessionPurpose purpose)
         => new($"adapter-{kind}-{purpose}", kind, TunerState.Busy)
         {
@@ -765,7 +942,7 @@ public sealed class DriverLiveSupplyTests
                     resolution ?? TuningResolution.Tunable(new CandidateChannelId(Guid.NewGuid()), Channel27, impaired: false)))
                 .BuildServiceProvider()
                 .GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<DriverLiveSupply>.Instance);
+            written.For<DriverLiveSupply>());
 
     private sealed class DeferredStatus(Func<DriverObservation> observed) : IDriverStatusReader
     {
