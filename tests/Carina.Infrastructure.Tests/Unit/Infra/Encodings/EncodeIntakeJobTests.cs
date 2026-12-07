@@ -6,6 +6,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Logs;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -154,6 +155,7 @@ public sealed class EncodeIntakeJobTests
             services.AddScoped<IAppEventPublisher>(_ => Events);
             services.AddScoped<TimeProvider>(_ => Clock);
             services.AddLogging();
+            services.AddSingleton<TroublesAlreadyTold>();
             services.AddScoped<EncodeIntakeRound>();
 
             return new EncodeIntakeJob(

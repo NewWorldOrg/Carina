@@ -1058,6 +1058,34 @@ public sealed class EncodeJobRunnerTests
         Assert.DoesNotContain(Directory.EnumerateFiles(harness.WorkDirectory), file => !file.EndsWith(EncodeFileName.ArtefactExtension, StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "a text track whose check cannot read what the artefact carries fails saying how the probe ended and what it complained of")]
+    public async Task ATextTrackWhoseCheckCannotBeReadSaysHowTheProbeEnded()
+    {
+        using var harness = new EncodeHarness();
+        string withTheTrack = harness.Room.Under("with-the-track.mp4");
+        File.WriteAllBytes(withTheTrack, Mp4WithASubtitleTrack());
+        harness.Standing($"""
+            case "$destination" in
+              *{EncodeFileName.CaptionedExtension}) cp "{withTheTrack}" "$destination" ;;
+              *) {WritesTheWorkFileAndReportsProgress} ;;
+            esac
+            """);
+        harness.Programmes = harness.Programmes with
+        {
+            Prober = StandInProgramme.Written(harness.Room.Under("prober-that-refuses.sh"), "printf 'moov atom not found\\n' >&2; exit 4"),
+        };
+        Recording recording = await CaptionedAsync(harness);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
+
+        Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
+        WrittenLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+        Assert.Equal(LogLevel.Warning, track.Level);
+        Assert.Contains("what the artefact carries could not be read: the probe ended with 4", track.Only("Note"), StringComparison.Ordinal);
+        Assert.Contains("moov atom not found", track.Only("Note"), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "a text track whose file cannot be written leaves the job to complete without it, and the warning carries what the disk refused")]
     public async Task ATextTrackWhoseFileCannotBeWrittenIsAWarningThatCarriesWhatWasThrown()
     {

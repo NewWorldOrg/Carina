@@ -485,6 +485,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<UnwrittenDeliveries>();
         services.TryAddSingleton<EncodeQueueTurn>();
         services.TryAddSingleton<OutputRootDeclarations>();
+        services.TryAddSingleton<TroublesToldLately>();
         services.TryAddSingleton<IRenameProbe, DirectoryRenameProbe>();
         services.TryAddSingleton<ISourceLengthReader>(provider => new FfprobeSourceLength(
             provider.GetRequiredService<MachineSettings>(),

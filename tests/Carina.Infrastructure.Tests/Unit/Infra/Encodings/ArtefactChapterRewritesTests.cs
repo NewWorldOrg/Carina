@@ -1,8 +1,11 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
@@ -168,6 +171,74 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         Assert.Equal((0, 1), (round.AsCarried, round.Failed.Count));
         Assert.Contains("START=299500\nEND=359500\ntitle=OP", File.ReadAllText(handed), StringComparison.Ordinal);
         Assert.Equal(APod, harness.Encodes.Chapters.Chapters.Select(chapter => chapter.Segment));
+    }
+
+    [Fact(DisplayName = "an artefact that is not where the ledger says is warned about once, and while it stays missing the looks after that say so only at debug, until a day has gone by")]
+    public async Task AnArtefactThatStaysMissingIsWarnedAboutOnce()
+    {
+        EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
+        harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
+        File.Delete(harness.Encodes.ArtefactPathOf(job));
+
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+
+        WrittenLine[] missing = [.. harness.Log.Saying("is not where the ledger says")];
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], missing.Select(line => line.Level));
+        Assert.All(missing, line => Assert.Equal(job.Id.Wire, line.Value("Job")));
+
+        ((HandTurnedClock)harness.Encodes.Clock).Turn(TroublesToldLately.ToldAgainAfter);
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+
+        Assert.Equal(LogLevel.Warning, harness.Log.Saying("is not where the ledger says")[^1].Level);
+        Assert.Equal(1, harness.Lately.Held);
+    }
+
+    [Fact(DisplayName = "room that holds less than the artefact is told once as information, room that could not be measured is told once as a warning that says so, and going from one to the other is told again")]
+    public async Task RoomThatCouldNotBeMeasuredIsToldApartFromRoomThatIsTooSmall()
+    {
+        EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
+        harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
+        harness.Room.Free = TheArtefact.Length - 1;
+
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        harness.Room.Free = null;
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        harness.Room.Free = TheArtefact.Length - 1;
+        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+
+        WrittenLine[] told = [.. harness.Log.Lines.Where(line => line.Text.Contains("not written again yet", StringComparison.Ordinal))];
+        Assert.Equal(
+            [LogLevel.Information, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug, LogLevel.Information],
+            told.Select(line => line.Level));
+        Assert.Contains("does not hold the artefact's", told[0].Text, StringComparison.Ordinal);
+        Assert.Equal((long)TheArtefact.Length, told[0].Value("Bytes"));
+        Assert.Contains("could not be measured", told[2].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("does not hold", told[2].Text, StringComparison.Ordinal);
+        Assert.All(told, line => Assert.Equal(job.Id.Wire, line.Value("Job")));
+    }
+
+    [Fact(DisplayName = "a copy whose check could not read what the artefact carries fails saying how the probe ended and what it complained of")]
+    public async Task ACopyWhoseCheckCouldNotBeReadSaysHowTheProbeEnded()
+    {
+        EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
+        harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
+        harness.Encodes.Standing("printf 'a copy' > \"$destination\"");
+        harness.Encodes.Programmes = harness.Encodes.Programmes with
+        {
+            Prober = StandInProgramme.Written(harness.Encodes.Room.Under("prober-that-refuses.sh"), "printf 'moov atom not found\\n' >&2; exit 4"),
+        };
+
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+
+        Assert.Equal([job.Id], round.Failed);
+        WrittenLine failed = Assert.Single(harness.Log.Saying("could not be written again"));
+        Assert.Equal(LogLevel.Warning, failed.Level);
+        Assert.Contains("what the artefact carries could not be read: the probe ended with 4", failed.Only("Note"), StringComparison.Ordinal);
+        Assert.Contains("moov atom not found", failed.Only("Note"), StringComparison.Ordinal);
     }
 
     private static Task<bool> Spare(CancellationToken cancellationToken) => Task.FromResult(true);

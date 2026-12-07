@@ -3,10 +3,13 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Segments;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
@@ -82,6 +85,33 @@ public sealed class ChapterRewriteJobTests : IDisposable
         ((HandTurnedClock)harness.Encodes.Clock).Turn(ChapterRewrite.OncePer);
 
         Assert.Equal(1, (await job.LookAsync(Cancel)).Round!.Read);
+    }
+
+    [Fact(DisplayName = "a look that only passed artefacts over sums itself up at debug, and one that failed an artefact sums itself up as information")]
+    public async Task ALookThatChangedNothingSumsItselfUpAtDebug()
+    {
+        EncodeJob missing = harness.Stood(Recorded, [], [1, 2, 3]);
+        harness.Awaiting(missing, SegmentDetectionState.Marked, null, Span(0, 300, SegmentKind.Programme), Span(300, 360, SegmentKind.Break), Span(360, Recorded.TotalSeconds, SegmentKind.Programme));
+        File.Delete(harness.Encodes.ArtefactPathOf(missing));
+        var heard = new HeardOf<ChapterRewriteJob>();
+        ChapterRewriteJob job = new(provider.GetRequiredService<IServiceScopeFactory>(), ChapterRewriteSettings.Default, harness.Encodes.Clock, heard);
+
+        await job.LookAsync(Cancel);
+        await job.LookAsync(Cancel);
+
+        WrittenLine[] passedOver = [.. heard.Saying("A look at the chapters of standing artefacts read")];
+        Assert.Equal([LogLevel.Debug, LogLevel.Debug], passedOver.Select(line => line.Level));
+        Assert.All(passedOver, line => Assert.Equal(1, line.Value("PassedOver")));
+
+        EncodeJob failing = harness.Stood(Recorded, [], [1, 2, 3]);
+        harness.Awaiting(failing, SegmentDetectionState.Marked, null, Span(0, 300, SegmentKind.Programme), Span(300, 360, SegmentKind.Break), Span(360, Recorded.TotalSeconds, SegmentKind.Programme));
+        harness.Encodes.Standing("exit 1");
+
+        await job.LookAsync(Cancel);
+
+        WrittenLine summed = heard.Saying("A look at the chapters of standing artefacts read")[^1];
+        Assert.Equal(LogLevel.Information, summed.Level);
+        Assert.Equal(1, summed.Value("Failed"));
     }
 
     [Fact(DisplayName = "BR-CD-010: a round gives way once the machine is needed")]

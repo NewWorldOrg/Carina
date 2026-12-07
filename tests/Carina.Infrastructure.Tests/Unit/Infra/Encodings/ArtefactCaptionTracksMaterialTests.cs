@@ -137,6 +137,7 @@ public sealed class ArtefactCaptionTracksMaterialTests
             harness.Placer,
             harness.Cleaner,
             new ArtefactRewriteDomainService(new ArtefactOpenings(TimeProvider.System), TimeProvider.System),
+            new TroublesToldLately(TimeProvider.System),
             NullLogger<ArtefactCaptionTracks>.Instance);
 
     private static IEnumerable<string> Leftovers(EncodeHarness harness)

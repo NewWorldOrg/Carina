@@ -4,10 +4,13 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -80,6 +83,51 @@ public sealed class OutputRootDeclarationsTests
         string warning = Assert.Single(log.Warnings);
         Assert.Contains("primary", warning, StringComparison.Ordinal);
         Assert.Contains("left out", warning, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a held root named like one the driver declares is warned about the first time the set is read, and only at debug each time after that while nothing changes")]
+    public async Task AHeldRootNamedLikeOneTheDriverDeclaresIsWarnedAboutOnce()
+    {
+        using var shelf = new TempTree();
+        var log = new HeardOf<OutputRootDeclarations>();
+        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(), "primary", log);
+
+        await declarations.ReadAsync(Cancel);
+        await declarations.ReadAsync(Cancel);
+        await declarations.ReadAsync(Cancel);
+
+        WrittenLine[] shadowed = [.. log.Saying("has the name of a root the driver declares")];
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], shadowed.Select(line => line.Level));
+        Assert.All(shadowed, line => Assert.Equal("primary", line.Value("Root")));
+    }
+
+    [Fact(DisplayName = "once the driver stops declaring the name a held root shares, that is said once, and a set that never clashed says nothing")]
+    public async Task ARootThatIsNoLongerShadowedIsSaidOnce()
+    {
+        using var shelf = new TempTree();
+        var log = new HeardOf<OutputRootDeclarations>();
+        var driver = new ScriptedDriverClient { StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Reached([Primary]) };
+        var clock = new HandTurnedClock(new DateTimeOffset(2026, 9, 5, 4, 0, 0, TimeSpan.Zero));
+        var declarations = new OutputRootDeclarations(
+            new StorageMonitor(driver, clock, StorageMonitorSettings.Default),
+            new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), shelf.Root)] },
+            new DirectoryRenameProbe(),
+            log);
+        var quiet = new HeardOf<OutputRootDeclarations>();
+        OutputRootDeclarations neverClashed = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(), "encodes", quiet);
+
+        await declarations.ReadAsync(Cancel);
+        driver.StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Reached([]);
+        clock.Turn(StorageMonitorSettings.Default.RestBetweenReads);
+        await declarations.ReadAsync(Cancel);
+        clock.Turn(StorageMonitorSettings.Default.RestBetweenReads);
+        await declarations.ReadAsync(Cancel);
+        await neverClashed.ReadAsync(Cancel);
+        await neverClashed.ReadAsync(Cancel);
+
+        WrittenLine over = Assert.Single(log.Saying("any more"));
+        Assert.Equal(LogLevel.Information, over.Level);
+        Assert.DoesNotContain(quiet.Lines, line => line.Level >= LogLevel.Information);
     }
 
     [Fact(DisplayName = "a driver that cannot be reached leaves the set unanswered rather than answered with half of it")]
