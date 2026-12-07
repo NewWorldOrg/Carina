@@ -4,17 +4,14 @@ namespace Carina.Api.Common;
 
 public sealed class UnhandledFailureMiddleware(
     RequestDelegate next,
-    ILogger<UnhandledFailureMiddleware> logger,
-    TimeProvider clock)
+    ILogger<UnhandledFailureMiddleware> logger)
 {
     public const string Message =
         "The request failed before it could answer for itself. The app log names the failure.";
 
-    public const int MostAnswersRemembered = 256;
+    public const int MostRoutesRemembered = 256;
 
-    public static readonly TimeSpan Quiet = TimeSpan.FromMinutes(1);
-
-    private readonly OncePerQuiet answersThatFailed = new(clock, Quiet, MostAnswersRemembered);
+    private readonly FailingRoutes failing = new(MostRoutesRemembered);
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -56,30 +53,53 @@ public sealed class UnhandledFailureMiddleware(
             return;
         }
 
-        NoteAnAnswerThatSaysItFailed(context);
+        NoteWhetherTheAnswerSaysItFailed(context);
     }
 
-    private void NoteAnAnswerThatSaysItFailed(HttpContext context)
+    private void NoteWhetherTheAnswerSaysItFailed(HttpContext context)
     {
         int status = context.Response.StatusCode;
+        string method = context.Request.Method;
 
         if (status < StatusCodes.Status500InternalServerError)
         {
+            NoteThatItAnswersAgain(method, context);
+
             return;
         }
 
-        string method = context.Request.Method;
         string route = RouteShape.Of(context);
 
-        if (!answersThatFailed.MaySay($"{method} {route} {status}"))
+        if (!failing.FailsAnew(method, route, status))
         {
             return;
         }
 
         logger.LogWarning(
-            "{Method} {Route} answered {Status}. The same answer on this route is said once a minute.",
+            "{Method} {Route} answered {Status}; it is not written down again until this route answers below 500.",
             method,
             route,
             status);
+    }
+
+    private void NoteThatItAnswersAgain(string method, HttpContext context)
+    {
+        if (!failing.Any)
+        {
+            return;
+        }
+
+        string route = RouteShape.Of(context);
+
+        if (failing.AnswersAgain(method, route) is not { } failed)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "{Method} {Route} answers again after {Failed} answer(s) of 500 or above.",
+            method,
+            route,
+            failed);
     }
 }
