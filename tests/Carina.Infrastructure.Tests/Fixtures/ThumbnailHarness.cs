@@ -162,11 +162,25 @@ internal sealed class ThrowingRenderer : IThumbnailRenderer
         => throw new InvalidOperationException("the renderer fell over");
 }
 
+internal sealed record HeardLine(
+    LogLevel Level,
+    string Text,
+    Exception? Thrown,
+    IReadOnlyList<KeyValuePair<string, object?>> Values)
+{
+    public string Only(string name)
+        => Assert.Single(Values, value => value.Key == name).Value?.ToString() ?? string.Empty;
+}
+
 internal sealed class HeardOf<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> said = new();
 
+    private readonly ConcurrentQueue<HeardLine> lines = new();
+
     public IReadOnlyCollection<string> Said => said;
+
+    public IReadOnlyList<HeardLine> Lines => [.. lines];
 
     public IEnumerable<string> Warnings => said.Where(line => line.StartsWith("Warning ", StringComparison.Ordinal));
 
@@ -185,6 +199,13 @@ internal sealed class HeardOf<T> : ILogger<T>
     {
         ArgumentNullException.ThrowIfNull(formatter);
 
-        said.Enqueue($"{logLevel} {formatter(state, exception)}");
+        string text = formatter(state, exception);
+
+        said.Enqueue($"{logLevel} {text}");
+        lines.Enqueue(new HeardLine(
+            logLevel,
+            text,
+            exception,
+            state as IReadOnlyList<KeyValuePair<string, object?>> ?? []));
     }
 }
