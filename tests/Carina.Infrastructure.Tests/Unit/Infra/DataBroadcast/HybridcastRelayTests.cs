@@ -177,7 +177,8 @@ public sealed class HybridcastRelayTests
         Assert.Equal(Channel, line.Values["Channel"]);
         Assert.Equal(Host, line.Values["Host"]);
         Assert.Equal("/p/a.js", line.Values["Path"]);
-        Assert.Equal(1, line.Values["Result"]);
+        Assert.Equal(RelayResult.Answered, line.Values["Result"]);
+        Assert.Contains("ended Answered with status 200", line.Said, StringComparison.Ordinal);
         Assert.Equal(200, line.Values["Status"]);
         Assert.DoesNotContain("secret", line.Said, StringComparison.Ordinal);
     }
@@ -229,6 +230,45 @@ public sealed class HybridcastRelayTests
         Assert.Equal("over", player.CloseStatusDescription);
         KeptLine line = Assert.Single(rig.Log.Lines);
         Assert.Equal("/live", line.Values["Path"]);
+    }
+
+    [Theory(DisplayName = "a WebSocket one way of which breaks is written down as disconnected by name, whichever way the other one ends once both sides are closed")]
+    [InlineData("socket")]
+    [InlineData("disposed")]
+    [InlineData("stream")]
+    public async Task AWebSocketOneWayOfWhichBreaksIsWrittenDownAsDisconnected(string otherWayEndsWith)
+    {
+        await using SocketRig rig = new(SayOneThingAsync);
+        RelayedSocket opened = await rig.Relay.OpenSocketAsync(Channel, new Uri($"ws://{Host}/live"), Boundary, [], CancellationToken.None);
+        await using IHybridcastSocket socket = opened.Socket!;
+        using ViewerWhoseSendingBreaks viewer = new(otherWayEndsWith switch
+        {
+            "socket" => new WebSocketException(WebSocketError.InvalidState),
+            "disposed" => new ObjectDisposedException(nameof(WebSocket)),
+            _ => new IOException("the stream went away"),
+        });
+
+        await socket.CarryAsync(viewer, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        KeptLine line = Assert.Single(rig.Log.Lines);
+        Assert.Equal((LogLevel.Information, RelayResult.Disconnected), (line.Level, line.Values["Result"]));
+        Assert.Contains("ended Disconnected", line.Said, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a WebSocket the other way of which ends with something nobody expects throws it to whoever carries the socket")]
+    public async Task AWebSocketTheOtherWayOfWhichEndsUnexpectedlyThrows()
+    {
+        await using SocketRig rig = new(SayOneThingAsync);
+        RelayedSocket opened = await rig.Relay.OpenSocketAsync(Channel, new Uri($"ws://{Host}/live"), Boundary, [], CancellationToken.None);
+        await using IHybridcastSocket socket = opened.Socket!;
+        InvalidOperationException unexpected = new("a mistake in the relay");
+        using ViewerWhoseSendingBreaks viewer = new(unexpected);
+
+        Exception thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => socket.CarryAsync(viewer, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Same(unexpected, thrown);
+        Assert.Empty(rig.Log.Lines);
     }
 
     [Theory(DisplayName = "BR-BA-004: a WebSocket outside the boundary, on another port or not a WebSocket at all is refused before connecting")]
@@ -372,7 +412,8 @@ public sealed class HybridcastRelayTests
         Assert.Equal("POST", line.Values["Method"]);
         Assert.Equal(Host, line.Values["Host"]);
         Assert.Equal("/p/vote", line.Values["Path"]);
-        Assert.Equal(1, line.Values["Result"]);
+        Assert.Equal(RelayResult.Answered, line.Values["Result"]);
+        Assert.Contains("ended Answered with status 200", line.Said, StringComparison.Ordinal);
         Assert.Equal(200, line.Values["Status"]);
         Assert.Equal(16L, line.Values["Sent"]);
         Assert.Equal(15L, line.Values["Received"]);
@@ -552,6 +593,65 @@ public sealed class HybridcastRelayTests
         WebSocketReceiveResult received = await socket.ReceiveAsync(buffer, CancellationToken.None);
 
         return Encoding.UTF8.GetString(buffer, 0, received.Count);
+    }
+
+    private static async Task SayOneThingAsync(WebSocket server)
+    {
+        await server.SendAsync("x"u8.ToArray(), WebSocketMessageType.Text, true, CancellationToken.None);
+
+        try
+        {
+            await server.ReceiveAsync(new byte[16], CancellationToken.None);
+        }
+        catch (WebSocketException)
+        {
+        }
+    }
+
+    private sealed class ViewerWhoseSendingBreaks(Exception breaksWith) : WebSocket
+    {
+        private readonly TaskCompletionSource sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource aborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override WebSocketCloseStatus? CloseStatus => null;
+
+        public override string? CloseStatusDescription => null;
+
+        public override WebSocketState State => aborted.Task.IsCompleted ? WebSocketState.Aborted : WebSocketState.Open;
+
+        public override string? SubProtocol => null;
+
+        public override void Abort() => aborted.TrySetResult();
+
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+
+        public override void Dispose()
+        {
+        }
+
+        public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+        {
+            await sending.Task;
+
+            throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
+        }
+
+        public override async Task SendAsync(
+            ArraySegment<byte> buffer,
+            WebSocketMessageType messageType,
+            bool endOfMessage,
+            CancellationToken cancellationToken)
+        {
+            sending.TrySetResult();
+            await aborted.Task;
+
+            throw breaksWith;
+        }
     }
 
     private sealed class RelayRig : IAsyncDisposable

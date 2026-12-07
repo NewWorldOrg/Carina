@@ -446,7 +446,8 @@ public sealed class BroadcasterRelayTests
         Assert.Equal("POST", line.Values["Method"]);
         Assert.Equal(Host, line.Values["Host"]);
         Assert.Equal("/v3/dtv/create", line.Values["Path"]);
-        Assert.Equal(1, line.Values["Result"]);
+        Assert.Equal(RelayResult.Answered, line.Values["Result"]);
+        Assert.Contains("ended Answered with status 200", line.Said, StringComparison.Ordinal);
         Assert.Equal(200, line.Values["Status"]);
         Assert.Equal(26, line.Values["Sent"]);
         Assert.Equal(14, line.Values["Received"]);
@@ -465,7 +466,8 @@ public sealed class BroadcasterRelayTests
         await rig.Relay.TransmitAsync(Channel, "http://10.0.0.1/inside?secret=1", string.Empty, "EUC-JP", CancellationToken.None);
 
         KeptLine line = Assert.Single(rig.Log.Lines);
-        Assert.Equal(-1, line.Values["Result"]);
+        Assert.Equal(RelayResult.RefusedOrTooLarge, line.Values["Result"]);
+        Assert.Contains("ended RefusedOrTooLarge", line.Said, StringComparison.Ordinal);
         Assert.Null(line.Values["Status"]);
         Assert.Equal("/inside", line.Values["Path"]);
         Assert.DoesNotContain("secret", line.Said, StringComparison.Ordinal);

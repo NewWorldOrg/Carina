@@ -131,7 +131,7 @@ public sealed class BroadcasterRelay : IBroadcasterRelay, IDisposable
             method.Method,
             asked?.IdnHost ?? string.Empty,
             asked?.AbsolutePath ?? string.Empty,
-            (int)exchange.Result,
+            exchange.Result,
             exchange.Status,
             sent,
             exchange.Body?.Length ?? 0,

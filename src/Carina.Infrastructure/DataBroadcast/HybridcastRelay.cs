@@ -263,7 +263,7 @@ public sealed class HybridcastRelay : IHybridcastRelay, IDisposable
             method,
             address?.IdnHost ?? string.Empty,
             address?.AbsolutePath ?? string.Empty,
-            (int)result,
+            result,
             status,
             sent,
             received,
@@ -320,13 +320,27 @@ public sealed class HybridcastRelay : IHybridcastRelay, IDisposable
 
                 return RelayResult.Answered;
             }
-            catch (Exception failure) when (failure is WebSocketException or OperationCanceledException or TimeoutException or IOException)
+            catch (Exception failure) when (IsAnEnding(failure))
             {
                 viewer.Abort();
                 upstream.Abort();
-                await Task.WhenAll(pumps.Select(pump => pump.ContinueWith(_ => { }, TaskScheduler.Default)));
+                await Task.WhenAll(pumps.Select(EndedAsync));
 
                 return RelayResult.Disconnected;
+            }
+        }
+
+        private static bool IsAnEnding(Exception failure)
+            => failure is WebSocketException or OperationCanceledException or TimeoutException or IOException;
+
+        private static async Task EndedAsync(Task<long> pump)
+        {
+            try
+            {
+                await pump;
+            }
+            catch (Exception failure) when (IsAnEnding(failure) || failure is ObjectDisposedException)
+            {
             }
         }
 
