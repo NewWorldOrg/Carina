@@ -1,3 +1,5 @@
+using System.Data.Common;
+
 using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
@@ -5,6 +7,9 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Collection;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -64,7 +69,9 @@ public sealed class RecordingRound(
     RecordingRefusalReporter reporter,
     RecordingRetries retries,
     RecordingSettings settings,
-    TimeProvider clock)
+    TimeProvider clock,
+    TroublesAlreadyTold told,
+    ILogger<RecordingRound> logger)
 {
     public const string WindowClosed = "the window this recording was promised has closed";
 
@@ -73,6 +80,12 @@ public sealed class RecordingRound(
     private const string ClaimHeldElsewhere = "another recorder holds the claim on this reservation";
 
     private const string NothingSaidWhy = "the driver said nothing about why";
+
+    private const string TunerNotNamed = "one the driver did not name";
+
+    private const string AStartThatFailed = "a start that failed";
+
+    private const string AStopNotTaken = "a stop the driver did not take";
 
     private enum SessionStanding
     {
@@ -91,6 +104,9 @@ public sealed class RecordingRound(
             now,
             settings.StartingAhead,
             cancellationToken);
+
+        told.KeepOnly(AStartThatFailed, due.Select(tick => tick.Id.Value).ToHashSet());
+        told.KeepOnly(AStopNotTaken, running.Select(recording => recording.Id.Value).ToHashSet());
 
         IReadOnlyList<RecordingFollowed> followed = await follower.FollowAsync(
             running,
@@ -132,6 +148,8 @@ public sealed class RecordingRound(
 
             if (answer.Outcome is not DriverCallOutcome.Reached)
             {
+                StopNotTaken(recording, answer);
+
                 continue;
             }
 
@@ -141,10 +159,31 @@ public sealed class RecordingRound(
 
             running.Remove(recording);
             stopped.Add(recording.Id);
+            told.Cleared(AStopNotTaken, recording.Id.Value);
+
+            logger.LogInformation(
+                "Recording {Recording} was asked to stop because its window closed.",
+                recording.Id.Wire);
         }
 
         return stopped;
     }
+
+    private void StopNotTaken(Recording recording, DriverCall<SessionSnapshot> answer)
+    {
+        string reason = Why(answer);
+
+        logger.Log(
+            told.IsNews(AStopNotTaken, recording.Id.Value, $"{answer.Outcome}: {reason}") ? LogLevel.Warning : LogLevel.Debug,
+            "Recording {Recording} is past its window and the driver did not take the request to stop it "
+            + "({Outcome}: {Reason}); the next tick asks again.",
+            recording.Id.Wire,
+            answer.Outcome,
+            reason);
+    }
+
+    private static string Why(DriverCall<SessionSnapshot> answer)
+        => answer.Problem?.Title ?? answer.Failure ?? NothingSaidWhy;
 
     private async Task<Starting> StartAsync(
         IReadOnlyList<RecordingTick> reservationsDue,
@@ -339,14 +378,38 @@ public sealed class RecordingRound(
 
             running.Add(recording);
             starting.Started.Add(id);
+            told.Cleared(AStartThatFailed, due.Id.Value);
 
             if (standing is SessionStanding.Unknowable)
             {
                 starting.Unconfirmed.Add(id);
+
+                logger.LogWarning(
+                    "Recording {Recording} was written down for reservation {Reservation} though the driver could "
+                    + "not be asked whether its session stands ({Reason}); the watch reads what the driver holds "
+                    + "and settles it.",
+                    id.Wire,
+                    due.Id.Value,
+                    Why(answer));
+
+                return;
             }
+
+            logger.LogInformation(
+                "Recording {Recording} started for reservation {Reservation} on tuner {Tuner}, to run until "
+                + "{EndsAt:O}.",
+                id.Wire,
+                due.Id.Value,
+                recording.TunerDeviceId?.Value ?? TunerNotNamed,
+                recording.ExpectedWindowEnd);
         }
         catch (Exception failure)
         {
+            if (failure is not OperationCanceledException)
+            {
+                StartFailed(due.Id, failure);
+            }
+
             bool abandoned = await AbandonAsync(due.Id, issued, now);
 
             if (!abandoned)
@@ -406,6 +469,16 @@ public sealed class RecordingRound(
             : (SessionStanding.Unknowable, null);
     }
 
+    private void StartFailed(ReservationId reservation, Exception failure)
+        => logger.Log(
+            told.IsNews(AStartThatFailed, reservation.Value, failure.GetType().FullName ?? string.Empty)
+                ? LogLevel.Error
+                : LogLevel.Debug,
+            failure,
+            "Starting reservation {Reservation} failed; what was begun for it is undone and the next tick tries "
+            + "again.",
+            reservation.Value);
+
     private async Task<bool> AbandonAsync(ReservationId reservation, SessionId? issued, DateTime claimedAt)
     {
         try
@@ -419,6 +492,15 @@ public sealed class RecordingRound(
 
                 if (stopped.Outcome is not DriverCallOutcome.Reached)
                 {
+                    logger.LogWarning(
+                        "Session {Session} begun for reservation {Reservation} could not be stopped after its start "
+                        + "failed ({Outcome}: {Reason}); the claim on the reservation is kept so that nothing starts "
+                        + "beside a session that may still stand.",
+                        sessionId.Value,
+                        reservation.Value,
+                        stopped.Outcome,
+                        Why(stopped));
+
                     return false;
                 }
             }
@@ -427,8 +509,15 @@ public sealed class RecordingRound(
 
             return true;
         }
-        catch (Exception)
+        catch (Exception failure) when (failure is DbException or DbUpdateException)
         {
+            logger.LogError(
+                failure,
+                "Reservation {Reservation} could not be put back after its start failed; its claim or session "
+                + "{Session} may still stand.",
+                reservation.Value,
+                issued?.Value);
+
             return false;
         }
     }
@@ -439,7 +528,7 @@ public sealed class RecordingRound(
         CandidateChannelId? tunedWith,
         IReadOnlyList<Recording> running)
     {
-        string title = answer.Problem?.Title ?? NothingSaidWhy;
+        string title = Why(answer);
 
         RecordingRefusalKind kind = answer.Outcome is DriverCallOutcome.Unreachable
             ? RecordingRefusalKind.DriverUnreachable

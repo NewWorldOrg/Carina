@@ -19,12 +19,14 @@ internal sealed class RefusalLedger
 
     public HeldCandidates Candidates { get; } = new();
 
+    public WrittenLines? Log { get; init; }
+
     public RecordingRefusalReporter Reporter
         => new(
             Reservations,
             new ReservationOutcomeDomainService(Outcomes, new NoRecordings()),
             Tuning,
-            NullLogger<RecordingRefusalReporter>.Instance);
+            Log?.For<RecordingRefusalReporter>() ?? NullLogger<RecordingRefusalReporter>.Instance);
 
     public RecordingRetries Retries(
         IAnnouncedProgrammes programmes,
@@ -39,7 +41,7 @@ internal sealed class RefusalLedger
             disks,
             settings,
             policy ?? RetryPolicy.Default,
-            NullLogger<RecordingRetries>.Instance);
+            Log?.For<RecordingRetries>() ?? NullLogger<RecordingRetries>.Instance);
 
     public RefusalLedger Knowing(params RecordingTick[] due)
     {

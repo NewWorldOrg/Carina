@@ -5,15 +5,19 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
 using static Carina.Infrastructure.Tests.Fixtures.Recordings.RecordingTickFixture;
 
+using EventId = Carina.Domain.Programmes.EventId;
 using HeldRecordings = Carina.Infrastructure.Tests.Fixtures.Recordings.HeldRecordings;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
@@ -603,17 +607,216 @@ public sealed class RecordingRoundTests
             RefusingToAdd = new InvalidOperationException("the ledger would not take it"),
             RefusingToAddOnce = true,
         };
-        var driver = new RecordingDriver
-        {
-            ThrowingOnStop = new InvalidOperationException("the stop went nowhere either"),
-        };
+        var failure = new DbUpdateException("the ledger was not there either", (Exception?)null);
+        reservations.RefusingToRelease = failure;
+        var driver = new RecordingDriver();
+        WrittenLines log = new();
 
-        RecordingRun run = await Round(reservations, recordings, driver).RunAsync(CancellationToken.None);
+        RecordingRun run = await Round(reservations, recordings, driver, log: log).RunAsync(CancellationToken.None);
 
         Assert.Empty(reservations.Released);
         Assert.Single(run.Unconfirmed);
         Assert.Single(run.Started);
         Assert.Equal(second.Id, Assert.Single(recordings.Rows).ReservationId);
+
+        WrittenLine told = Assert.Single(log.Starting("Reservation " + first.Id.Value + " could not be put back"));
+
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.Same(failure, told.Thrown);
+        Assert.Equal(first.Id.Value, told.Value("Reservation"));
+        Assert.Equal(Assert.Single(driver.Stopped).Value, told.Value("Session"));
+    }
+
+    [Fact]
+    public async Task AnUndoThatThrowsSomethingTheLedgerDoesNotThrowReachesWhoeverRanTheRound()
+    {
+        var recordings = new HeldRecordings
+        {
+            RefusingToAdd = new InvalidOperationException("the ledger would not take it"),
+        };
+        var broken = new InvalidOperationException("the stop came apart");
+        var driver = new RecordingDriver { ThrowingOnStop = broken };
+
+        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Round(Holding(Due(1)), recordings, driver).RunAsync(CancellationToken.None));
+
+        Assert.Same(broken, thrown);
+    }
+
+    [Fact]
+    public async Task ARecordingThatStartsIsWrittenDownWithItsReservationItsTunerAndItsEnd()
+    {
+        RecordingTick due = Due(1);
+        var recordings = new HeldRecordings();
+        WrittenLines log = new();
+
+        await Round(Holding(due), recordings, new RecordingDriver(), log: log).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+        WrittenLine told = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Null(told.Thrown);
+        Assert.StartsWith("Recording " + written.Id.Wire + " started for reservation", told.Text, StringComparison.Ordinal);
+        Assert.Equal(written.Id.Wire, told.Value("Recording"));
+        Assert.Equal(due.Id.Value, told.Value("Reservation"));
+        Assert.Equal("adapter0", told.Value("Tuner"));
+        Assert.Equal(written.ExpectedWindowEnd, told.Value("EndsAt"));
+    }
+
+    [Fact]
+    public async Task ARecordingStoppedBecauseItsWindowClosedIsWrittenDown()
+    {
+        var recordings = new HeldRecordings();
+        Recording over = InFlight(Airs.AddMinutes(-30), Airs);
+        recordings.Rows.Add(over);
+        WrittenLines log = new();
+
+        await Round(Holding(), recordings, new RecordingDriver(), log: log).RunAsync(CancellationToken.None);
+
+        WrittenLine told = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal("Recording " + over.Id.Wire + " was asked to stop because its window closed.", told.Text);
+        Assert.Equal(over.Id.Wire, told.Value("Recording"));
+    }
+
+    [Fact]
+    public async Task AStopTheDriverDidNotTakeIsAWarningOnceAndThenQuietUntilItLands()
+    {
+        var recordings = new HeldRecordings();
+        Recording over = InFlight(Airs.AddMinutes(-30), Airs);
+        recordings.Rows.Add(over);
+        var driver = new RecordingDriver
+        {
+            RefusesToStop = DriverCall<SessionSnapshot>.Unreachable("the socket was not there"),
+        };
+        WrittenLines log = new();
+        TroublesAlreadyTold told = new();
+
+        await Round(Holding(), recordings, driver, log: log, told: told).RunAsync(CancellationToken.None);
+        await Round(Holding(), recordings, driver, log: log, told: told).RunAsync(CancellationToken.None);
+
+        WrittenLine warned = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, warned.Level);
+        Assert.Equal(over.Id.Wire, warned.Value("Recording"));
+        Assert.Equal(DriverCallOutcome.Unreachable, warned.Value("Outcome"));
+        Assert.Equal("the socket was not there", warned.Value("Reason"));
+        Assert.Single(log.At(LogLevel.Debug));
+
+        driver.RefusesToStop = null;
+
+        await Round(Holding(), recordings, driver, log: log, told: told).RunAsync(CancellationToken.None);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], log.Kept.Select(line => line.Level));
+    }
+
+    [Fact]
+    public async Task AStartThatThrowsIsAnErrorCarryingTheExceptionOnceAndQuietWhileItFailsTheSameWay()
+    {
+        RecordingTick due = Due(1);
+        var failure = new InvalidOperationException("the ledger would not take it");
+        var recordings = new HeldRecordings { RefusingToAdd = failure };
+        WrittenLines log = new();
+        TroublesAlreadyTold told = new();
+
+        await Round(Holding(due), recordings, new RecordingDriver(), log: log, told: told)
+            .RunAsync(CancellationToken.None);
+        await Round(Holding(due), recordings, new RecordingDriver(), log: log, told: told)
+            .RunAsync(CancellationToken.None);
+
+        WrittenLine failed = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Same(failure, failed.Thrown);
+        Assert.Equal(due.Id.Value, failed.Value("Reservation"));
+
+        WrittenLine again = Assert.Single(log.At(LogLevel.Debug));
+
+        Assert.Same(failure, again.Thrown);
+        Assert.Equal(due.Id.Value, again.Value("Reservation"));
+    }
+
+    [Fact]
+    public async Task AStartThatThrowsAheadOfItsTimeIsWrittenDownTooThoughNothingIsRefusedYet()
+    {
+        RecordingTick due = Due(1);
+        var failure = new InvalidOperationException("the ledger would not take it");
+        var recordings = new HeldRecordings { RefusingToAdd = failure };
+        WrittenLines log = new();
+
+        RecordingRun run = await Round(Holding(due), recordings, new RecordingDriver(), at: Airs.AddSeconds(-5), log: log)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Empty(run.Refused);
+
+        WrittenLine failed = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Same(failure, failed.Thrown);
+        Assert.Equal(due.Id.Value, failed.Value("Reservation"));
+    }
+
+    [Fact]
+    public async Task ASessionThatCouldNotBeStoppedAfterAFailedStartIsAWarningNamingItAndItsReservation()
+    {
+        RecordingTick due = Due(1);
+        var recordings = new HeldRecordings
+        {
+            RefusingToAdd = new InvalidOperationException("the ledger would not take it"),
+        };
+        var driver = new RecordingDriver
+        {
+            RefusesToStop = DriverCall<SessionSnapshot>.Unreachable("the socket went away too"),
+        };
+        WrittenLines log = new();
+
+        await Round(Holding(due), recordings, driver, log: log).RunAsync(CancellationToken.None);
+
+        WrittenLine warned = Assert.Single(log.At(LogLevel.Warning));
+
+        Assert.Null(warned.Thrown);
+        Assert.Equal(due.Id.Value, warned.Value("Reservation"));
+        Assert.Equal(Assert.Single(driver.Stopped).Value, warned.Value("Session"));
+        Assert.Equal(DriverCallOutcome.Unreachable, warned.Value("Outcome"));
+        Assert.Equal("the socket went away too", warned.Value("Reason"));
+        Assert.Single(log.At(LogLevel.Error));
+    }
+
+    [Fact]
+    public async Task ARecordingWrittenDownWithoutTheDriverConfirmingItIsAWarningThatSaysWhy()
+    {
+        RecordingTick due = Due(1);
+        var recordings = new HeldRecordings();
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the answer never came"),
+            AnswersWhenAsked = DriverCall<SessionSnapshot>.Unreachable("still nothing"),
+        };
+        WrittenLines log = new();
+
+        await Round(Holding(due), recordings, driver, log: log).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+        WrittenLine warned = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, warned.Level);
+        Assert.Equal(written.Id.Wire, warned.Value("Recording"));
+        Assert.Equal(due.Id.Value, warned.Value("Reservation"));
+        Assert.Equal("the answer never came", warned.Value("Reason"));
+    }
+
+    [Fact]
+    public async Task ATickThatWasCancelledWritesNoFailureOfAStart()
+    {
+        var driver = new RecordingDriver { ThrowingOnStart = new OperationCanceledException() };
+        WrittenLines log = new();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Round(Holding(Due(1)), new HeldRecordings(), driver, log: log).RunAsync(CancellationToken.None));
+
+        Assert.Empty(log.At(LogLevel.Error));
     }
 
     [Fact]
@@ -1002,12 +1205,14 @@ public sealed class RecordingRoundTests
         TuningResolution? resolution = null,
         DateTime? at = null,
         RefusalLedger? ledger = null,
-        IAnnouncedProgrammes? programmes = null)
+        IAnnouncedProgrammes? programmes = null,
+        WrittenLines? log = null,
+        TroublesAlreadyTold? told = null)
     {
         var clock = new HeldMoment(at ?? Airs);
         IAnnouncedProgrammes held = programmes ?? new HeldProgrammes();
         var disks = new DiskPrecheckService(new StorageMonitor(driver, clock, StorageMonitorSettings.Default));
-        RefusalLedger kept = ledger ?? new RefusalLedger();
+        RefusalLedger kept = ledger ?? new RefusalLedger { Log = log };
 
         return new RecordingRound(
             reservations,
@@ -1022,11 +1227,13 @@ public sealed class RecordingRoundTests
                 driver,
                 new EndsAlreadyAsked(),
                 Settings,
-                NullLogger<ProgramExtensionFollower>.Instance),
+                log?.For<ProgramExtensionFollower>() ?? NullLogger<ProgramExtensionFollower>.Instance),
             kept.Reporter,
             kept.Retries(held, disks, Settings),
             Settings,
-            clock);
+            clock,
+            told ?? new TroublesAlreadyTold(),
+            log?.For<RecordingRound>() ?? NullLogger<RecordingRound>.Instance);
     }
 
     [Fact(DisplayName = "a start that did not lock is started again once the pause has passed, while the programme is on")]
@@ -1333,7 +1540,9 @@ public sealed class RecordingRoundTests
                 Ledger.Reporter,
                 Ledger.Retries(Programmes, disks, Settings, Policy),
                 Settings,
-                clock).RunAsync(CancellationToken.None);
+                clock,
+                new TroublesAlreadyTold(),
+                NullLogger<RecordingRound>.Instance).RunAsync(CancellationToken.None);
         }
     }
 }

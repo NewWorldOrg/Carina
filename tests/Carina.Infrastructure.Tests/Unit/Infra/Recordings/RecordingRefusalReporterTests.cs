@@ -3,9 +3,11 @@ using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -168,6 +170,23 @@ public sealed class RecordingRefusalReporterTests
     }
 
     [Fact]
+    public async Task ARefusalForAReservationThatIsGoneIsAWarningNamingTheReservation()
+    {
+        RecordingTick due = Due(1);
+        WrittenLines log = new();
+        var ledger = new RefusalLedger { Log = log };
+
+        await RunAsync(due, ledger, SessionRefusalTitles.NoLock);
+
+        WrittenLine told = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Contains("which is gone", told.Text, StringComparison.Ordinal);
+        Assert.Equal(due.Id.Value, told.Value("Reservation"));
+        Assert.Equal(RecordingFault.TuneFailed, told.Value("Fault"));
+    }
+
+    [Fact]
     public async Task ARefusalIsHandedToTheLedgerAsAList()
         => await Assert.ThrowsAsync<ArgumentNullException>(
             () => new RefusalLedger().Reporter.ReportAsync(null!, Airs, CancellationToken.None));
@@ -215,6 +234,8 @@ public sealed class RecordingRefusalReporterTests
             ledger.Reporter,
             ledger.Retries(programmes, disks, Settings),
             Settings,
-            clock);
+            clock,
+            new TroublesAlreadyTold(),
+            NullLogger<RecordingRound>.Instance);
     }
 }

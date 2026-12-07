@@ -23,6 +23,7 @@ public static class RecordingServices
         services.AddScoped<IBusynessReader, BusynessReader>();
         services.AddScoped<ProgramExtensionFollower>();
         services.TryAddSingleton<EndsAlreadyAsked>();
+        services.TryAddSingleton<TroublesAlreadyTold>();
         services.AddScoped<RecordingRefusalReporter>();
         services.TryAddSingleton<RetryPolicy>(provider =>
             provider.GetRequiredService<IOptions<RecordingRetryOptions>>().Value.Read());

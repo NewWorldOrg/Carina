@@ -116,17 +116,22 @@ public sealed class ProgramExtensionFollower(
 
         if (!answer.TryGetValue(out SessionSnapshot? session))
         {
+            bool news = answer.Outcome is not DriverCallOutcome.Unreachable
+                || asked.FirstLeftUnanswered(recording.Id, move.EndsAt);
+
             if (answer.Outcome is not DriverCallOutcome.Unreachable)
             {
                 asked.Answered(recording.Id, move.EndsAt);
             }
 
-            logger.LogWarning(
+            logger.Log(
+                news ? LogLevel.Warning : LogLevel.Debug,
                 "Recording {Recording} runs past {Held:O} and the driver would not hold its tuner that long "
-                + "({Outcome}); the window it was promised stands and is what stops it.",
+                + "({Outcome}: {Reason}); the window it was promised stands and is what stops it.",
                 recording.Id.Wire,
                 recording.ExpectedWindowEnd,
-                answer.Outcome);
+                answer.Outcome,
+                answer.Problem?.Title ?? answer.Failure);
 
             return null;
         }

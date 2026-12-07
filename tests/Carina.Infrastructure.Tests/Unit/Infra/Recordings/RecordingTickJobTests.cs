@@ -2,6 +2,7 @@ using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
 
@@ -94,7 +95,7 @@ public sealed class RecordingTickJobTests
         await Ticked(Once(Due(1)), spoke, until: (said, _) => said.Lines.Count >= 1);
         await Ticked(Holding(), idle, until: (_, ledger) => ledger.Listings >= 2);
 
-        Assert.Contains(spoke.Lines, line => line.StartsWith("Information:", StringComparison.Ordinal));
+        Assert.Contains(spoke.Lines, line => line.StartsWith("Debug:", StringComparison.Ordinal));
         Assert.Empty(idle.Lines);
 
         Assert.Equal(1, spoke.Counted("Started"));
@@ -116,9 +117,124 @@ public sealed class RecordingTickJobTests
         await Ticked(reservations, said, driver, (spoken, _) => spoken.Lines.Count >= 3);
 
         Assert.Equal(2, said.Lines.Count(line => line.StartsWith("Warning:", StringComparison.Ordinal)));
-        Assert.Single(said.Lines, line => line.StartsWith("Information:", StringComparison.Ordinal));
+        Assert.Single(said.Lines, line => line.StartsWith("Debug:", StringComparison.Ordinal));
         Assert.Equal(2, said.Counted("Refused"));
         Assert.Equal(0, said.Counted("Started"));
+    }
+
+    [Fact]
+    public async Task AReservationThatDidNotStartIsNamedWithWhatRefusedIt()
+    {
+        WrittenLines log = new();
+        RecordingTick due = Due(1);
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Refused(new DriverProblem("noDeviceFree", [])),
+        };
+
+        await Ticked(Once(due), log, driver, written => written.At(LogLevel.Warning).Count >= 1);
+
+        WrittenLine warned = Assert.Single(log.At(LogLevel.Warning));
+
+        Assert.Null(warned.Thrown);
+        Assert.Equal(due.Id.Value, warned.Value("Reservation"));
+        Assert.Equal(RecordingRefusalKind.TunerContended, warned.Value("Kind"));
+        Assert.Equal("noDeviceFree", warned.Value("Note"));
+    }
+
+    [Fact]
+    public async Task AReservationRefusedTheSameWayTickAfterTickIsAWarningOnceAndQuietAfterThat()
+    {
+        WrittenLines log = new();
+        RecordingTick due = Due(1);
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the socket was not there"),
+        };
+
+        await Ticked(
+            Holding(due),
+            log,
+            driver,
+            written => written.Saying("was due and did not start").Count >= 3);
+
+        IReadOnlyList<WrittenLine> told = log.Saying("was due and did not start");
+
+        Assert.Equal(LogLevel.Warning, told[0].Level);
+        Assert.Equal("the socket was not there", told[0].Value("Note"));
+        Assert.All(told.Skip(1), line => Assert.Equal(LogLevel.Debug, line.Level));
+        Assert.All(told, line => Assert.Equal(due.Id.Value, line.Value("Reservation")));
+        Assert.DoesNotContain(log.Kept, line => line.Level is LogLevel.Information);
+    }
+
+    [Fact]
+    public async Task AReservationRefusedADifferentWayIsAWarningAgain()
+    {
+        WrittenLines log = new();
+        RecordingTick due = Due(1);
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the socket was not there"),
+        };
+
+        await Ticked(
+            Holding(due),
+            log,
+            driver,
+            written =>
+            {
+                if (written.At(LogLevel.Warning).Count >= 1)
+                {
+                    driver.RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer");
+                }
+
+                return written.At(LogLevel.Warning).Count >= 2;
+            });
+
+        Assert.Equal(
+            ["the socket was not there", "the driver did not answer"],
+            log.At(LogLevel.Warning).Take(2).Select(line => line.Only("Note")));
+    }
+
+    [Fact]
+    public async Task AStartThatThrewIsLeftToTheLineTheRoundWroteForIt()
+    {
+        WrittenLines log = new();
+        var recordings = new HeldRecordings
+        {
+            RefusingToAdd = new InvalidOperationException("the ledger would not take it"),
+        };
+
+        await Ticked(
+            Holding(Due(1)),
+            log,
+            new RecordingDriver(),
+            written => written.Saying("did not start").Count >= 2,
+            recordings);
+
+        Assert.Empty(log.Saying("was due and did not start"));
+        Assert.Empty(log.Kept);
+    }
+
+    private static async Task Ticked(
+        PlannedReservations reservations,
+        WrittenLines log,
+        RecordingDriver driver,
+        Func<WrittenLines, bool> until,
+        HeldRecordings? recordings = null)
+    {
+        using RecordingTickJob job = Job(
+            reservations,
+            recordings ?? new HeldRecordings(),
+            driver,
+            new HurriedTicks(),
+            log: log);
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Eventually.Happens(() => until(log), "the loop never got as far as the tick this test is about");
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
     }
 
     private static async Task Ticked(
@@ -305,7 +421,8 @@ public sealed class RecordingTickJobTests
         WhatWasSaid? said = null,
         CountedNotices? notices = null,
         SilentEvents? events = null,
-        HeldProgrammes? guide = null)
+        HeldProgrammes? guide = null,
+        WrittenLines? log = null)
     {
         RecordingSettings held = settings ?? RecordingSettings.Default;
         var services = new ServiceCollection();
@@ -333,7 +450,9 @@ public sealed class RecordingTickJobTests
                 ledger.Reporter,
                 ledger.Retries(programmes, disks, held),
                 held,
-                new HeldMoment(Airs));
+                new HeldMoment(Airs),
+                new TroublesAlreadyTold(),
+                NullLogger<RecordingRound>.Instance);
         });
 
         return new RecordingTickJob(
@@ -342,7 +461,7 @@ public sealed class RecordingTickJobTests
             notices ?? new CountedNotices(),
             events ?? new SilentEvents(),
             clock,
-            said is null ? NullLogger<RecordingTickJob>.Instance : said.Logger());
+            log?.For<RecordingTickJob>() ?? (said is null ? NullLogger<RecordingTickJob>.Instance : said.Logger()));
     }
 
     private sealed class WhatWasSaid

@@ -92,6 +92,8 @@ internal sealed class PlannedReservations : IReservationRecordingContract
 
     public List<CancellationToken> ReleaseTokens { get; } = [];
 
+    public Exception? RefusingToRelease { get; set; }
+
     public PlannedReservations Holding(params RecordingTick[] ticks)
     {
         due.AddRange(ticks);
@@ -134,6 +136,11 @@ internal sealed class PlannedReservations : IReservationRecordingContract
     public Task<bool> ReleaseAsync(ReservationId id, DateTime claimedAt, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (RefusingToRelease is { } refusal)
+        {
+            return Task.FromException<bool>(refusal);
+        }
 
         Released.Add(id);
         ReleaseTokens.Add(cancellationToken);
