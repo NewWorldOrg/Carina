@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Api.Tests.Feature.DataBroadcast;
 
@@ -140,7 +141,7 @@ internal sealed class DataBroadcastFeature : IAsyncDisposable
 
         if (onTheShelf)
         {
-            await new DataBroadcastShelf(Settings).KeepAsync(recording.Id, record ?? Record(), CancellationToken.None);
+            await new DataBroadcastShelf(Settings, NullLogger<DataBroadcastShelf>.Instance).KeepAsync(recording.Id, record ?? Record(), CancellationToken.None);
         }
 
         return recording;

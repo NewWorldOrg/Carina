@@ -6,9 +6,11 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Captions;
@@ -39,6 +41,8 @@ public sealed class CaptionJobTests : IDisposable
     private readonly HeldArtefactCaptioning captioning = new();
 
     private readonly RecordingReadTurn turn = new();
+
+    private readonly WrittenLines lines = new();
 
     private DateTime? reservationStartsAt;
 
@@ -179,6 +183,135 @@ public sealed class CaptionJobTests : IDisposable
 
         Assert.Equal([(subject.Id, CaptionState.Failed, (int?)null)], worklist.Written);
         Assert.Equal(1, pass.Failed);
+    }
+
+    [Fact(DisplayName = "a first taking that throws is one error that carries what was thrown and names the recording, after the failure is written down")]
+    public async Task AFirstTakingThatThrowsIsOneErrorThatCarriesWhatWasThrown()
+    {
+        CaptionSubject subject = Recorded();
+        InvalidOperationException thrown = new("the transcriber fell over");
+        transcriber.Answer = _ => throw thrown;
+
+        await Job().RunAsync(Cancel);
+
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Error));
+        Assert.Same(thrown, told.Thrown);
+        Assert.Equal(subject.Id.Wire, told.Only("Recording"));
+        Assert.StartsWith("Taking the captions of recording", told.Text, StringComparison.Ordinal);
+        Assert.Equal([(subject.Id, CaptionState.Failed, (int?)null)], worklist.Written);
+    }
+
+    [Fact(DisplayName = "a retake that throws is a warning that carries what was thrown, and one that only drew nothing carries none")]
+    public async Task ARetakeThatThrowsIsAWarningThatCarriesWhatWasThrown()
+    {
+        CaptionSubject nothing = Retakable();
+        CaptionSubject throwing = Retakable();
+        IOException thrown = new("the disk went away");
+        transcriber.Answer = source => source.Contains(throwing.FileName.Value, StringComparison.Ordinal)
+            ? throw thrown
+            : CaptionTranscription.NothingShown();
+
+        await Job().RunAsync(Cancel);
+
+        IReadOnlyList<WrittenLine> told = lines.Saying("could not be taken again for their text");
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], told.Select(line => line.Level));
+        WrittenLine threw = Assert.Single(told, line => line.Only("Recording") == throwing.Id.Wire);
+        Assert.Same(thrown, threw.Thrown);
+        Assert.Equal(("it threw IOException", 1, CaptionSettings.TriesAtMost), (threw.Only("Why"), (int)threw.Value("Failed")!, (int)threw.Value("Most")!));
+        Assert.Null(Assert.Single(told, line => line.Only("Recording") == nothing.Id.Wire).Thrown);
+        Assert.Empty(lines.At(LogLevel.Error));
+    }
+
+    [Fact(DisplayName = "a root that holds nothing is a warning once however many recordings wait under it and however many passes go by, and one line says when it holds files again")]
+    public async Task ARootThatHoldsNothingIsSaidOnceAndOnceMoreWhenItHoldsFilesAgain()
+    {
+        CaptionSubject first = Subject();
+        CaptionSubject second = Subject();
+        worklist.Awaiting.Add(first);
+        worklist.Awaiting.Add(second);
+        CaptionJob job = Job();
+
+        await job.RunAsync(Cancel);
+        await job.RunAsync(Cancel);
+
+        WrittenLine lost = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Null(lost.Thrown);
+        Assert.Equal((Bulk.Value, first.Id.Wire), (lost.Only("Root"), lost.Only("Recording")));
+        Assert.Contains("holds nothing at all", lost.Text, StringComparison.Ordinal);
+        Assert.Equal(3, lines.At(LogLevel.Debug).Count(line => line.Text.Contains("holds nothing at all", StringComparison.Ordinal)));
+        Assert.Empty(lines.Saying("holds files again"));
+
+        File.WriteAllBytes(Path.Combine(recordings, first.FileName.Value), new byte[16]);
+        await job.RunAsync(Cancel);
+        await job.RunAsync(Cancel);
+
+        WrittenLine back = Assert.Single(lines.Saying("holds files again"));
+        Assert.Equal((LogLevel.Information, Bulk.Value), (back.Level, back.Only("Root")));
+        Assert.Single(lines.At(LogLevel.Warning));
+    }
+
+    [Fact(DisplayName = "a root that comes back without ever having been said to be lost says nothing about coming back")]
+    public async Task ARootNeverSaidToBeLostSaysNothingAboutComingBack()
+    {
+        Recorded();
+
+        await Job().RunAsync(Cancel);
+
+        Assert.Empty(lines.Saying("holds files again"));
+    }
+
+    [Fact(DisplayName = "a root that cannot be read is a warning that says so and carries what went wrong, not one that says its mount has gone")]
+    public async Task ARootThatCannotBeReadSaysSoWithWhatWentWrong()
+    {
+        CaptionSubject subject = Subject();
+        worklist.Awaiting.Add(subject);
+
+        await Job(mountedAt: Path.Combine(recordings, "not-there")).RunAsync(Cancel);
+
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.IsType<DirectoryNotFoundException>(told.Thrown);
+        Assert.Equal((Bulk.Value, subject.Id.Wire), (told.Only("Root"), told.Only("Recording")));
+        Assert.Contains("could not be read", told.Text, StringComparison.Ordinal);
+        Assert.Empty(worklist.Written);
+    }
+
+    [Fact(DisplayName = "what a pass read is said at Information when it changes or settles something, and only at Debug while the same numbers repeat")]
+    public async Task WhatAPassReadIsSaidWhenItChanges()
+    {
+        worklist.Awaiting.Add(Subject());
+        CaptionJob job = Job();
+
+        await job.RunAsync(Cancel);
+        await job.RunAsync(Cancel);
+        await job.RunAsync(Cancel);
+
+        Assert.Equal(
+            [LogLevel.Information, LogLevel.Debug, LogLevel.Debug],
+            lines.Starting("A caption pass read").Select(line => line.Level));
+
+        Recorded();
+        await job.RunAsync(Cancel);
+
+        WrittenLine settled = lines.Starting("A caption pass read")[^1];
+        Assert.Equal((LogLevel.Information, 2, 2), (settled.Level, (int)settled.Value("Read")!, (int)settled.Value("Absent")!));
+    }
+
+    [Fact(DisplayName = "a pass that gave way to somebody watching says so only at Debug")]
+    public async Task APassThatGaveWaySaysSoOnlyAtDebug()
+    {
+        Recorded();
+        Recorded();
+        transcriber.Answer = _ =>
+        {
+            watching.Anyone = true;
+
+            return CaptionTranscription.NothingShown();
+        };
+
+        await Job().RunAsync(Cancel);
+
+        WrittenLine gaveWay = Assert.Single(lines.Starting("The caption pass stopped"));
+        Assert.Equal((LogLevel.Debug, 1), (gaveWay.Level, (int)gaveWay.Value("Left")!));
     }
 
     [Fact]
@@ -487,7 +620,7 @@ public sealed class CaptionJobTests : IDisposable
 
     private CaptionSettings Settings() => new() { WrittenTo = shelved };
 
-    private CaptionJob Job(CaptionSettings? settings = null)
+    private CaptionJob Job(CaptionSettings? settings = null, string? mountedAt = null)
     {
         CaptionSettings chosen = settings ?? Settings();
 
@@ -496,11 +629,11 @@ public sealed class CaptionJobTests : IDisposable
             transcriber,
             new CaptionShelf(chosen),
             chosen,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, recordings)] },
+            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] },
             turn,
             events,
             TimeProvider.System,
-            NullLogger<CaptionJob>.Instance);
+            lines.For<CaptionJob>());
     }
 
     private IServiceScopeFactory Scopes()

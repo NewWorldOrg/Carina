@@ -9,6 +9,8 @@ public enum DataBroadcastFault
     ClockUnread = 3,
 }
 
+public sealed record DroppedCarousel(int Tag, CarouselDropReason Reason);
+
 public sealed record DataBroadcastTaking
 {
     private DataBroadcastTaking(DataBroadcastRecord? record, DataBroadcastFault? fault, string note)
@@ -25,6 +27,8 @@ public sealed record DataBroadcastTaking
     public string Note { get; }
 
     public int Modules => Record?.Modules ?? 0;
+
+    public IReadOnlyList<DroppedCarousel> Dropped { get; init; } = [];
 
     public static DataBroadcastTaking Taken(DataBroadcastRecord record)
     {

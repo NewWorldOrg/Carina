@@ -40,7 +40,7 @@ public sealed class TransportStreamDataBroadcastTaker(
 
         if (gathered.Record is not { Modules: > 0 } record)
         {
-            return DataBroadcastTaking.Missing();
+            return DataBroadcastTaking.Missing() with { Dropped = gathered.Dropped };
         }
 
         RecordingClockStartReading reading = await starts.ReadAsync(source, cancellationToken);
@@ -53,7 +53,10 @@ public sealed class TransportStreamDataBroadcastTaker(
         long startsAt = Ticks(begins);
 
         return DataBroadcastTaking.Taken(
-            record.Shifted(Turns(startsAt - gathered.FirstHeard), startsAt).Within(DataBroadcastRecord.MostBytes));
+            record.Shifted(Turns(startsAt - gathered.FirstHeard), startsAt).Within(DataBroadcastRecord.MostBytes)) with
+        {
+            Dropped = gathered.Dropped,
+        };
     }
 
     public static long Turns(long apart)
@@ -68,6 +71,7 @@ public sealed class TransportStreamDataBroadcastTaker(
         CarouselReader reader = new(service);
         CarouselState state = new();
         DataBroadcastRecordBuilder builder = new();
+        HashSet<DroppedCarousel> dropped = [];
         byte[] mouthful = new byte[Mouthful];
 
         await using FileStream reading = File.OpenRead(source);
@@ -77,25 +81,34 @@ public sealed class TransportStreamDataBroadcastTaker(
         {
             foreach (CarouselSignalRead signal in reader.Read(mouthful.AsSpan(0, read)))
             {
-                Take(builder, state.Apply(signal.Signal, signal.At), signal.At);
+                Take(builder, dropped, state.Apply(signal.Signal, signal.At), signal.At);
             }
         }
 
         return reader.FirstHeard is { } from
-            ? new Gathered(builder.Build(from, Math.Max(from, reader.Now ?? from)), from)
-            : new Gathered(null, 0);
+            ? new Gathered(builder.Build(from, Math.Max(from, reader.Now ?? from)), from, [.. dropped])
+            : new Gathered(null, 0, [.. dropped]);
     }
 
-    private static void Take(DataBroadcastRecordBuilder builder, IReadOnlyList<CarouselDelta> deltas, long at)
+    private static void Take(
+        DataBroadcastRecordBuilder builder,
+        HashSet<DroppedCarousel> dropped,
+        IReadOnlyList<CarouselDelta> deltas,
+        long at)
     {
         foreach (CarouselDelta delta in deltas)
         {
             builder.Take(delta, at);
+
+            if (delta is CarouselDelta.CarouselDropped gone)
+            {
+                dropped.Add(new DroppedCarousel(gone.Tag, gone.Reason));
+            }
         }
     }
 
     private static long Ticks(TimeSpan at)
         => (long)Math.Round((decimal)at.Ticks * StreamClock.Hertz / TimeSpan.TicksPerSecond, MidpointRounding.AwayFromZero);
 
-    private sealed record Gathered(DataBroadcastRecord? Record, long FirstHeard);
+    private sealed record Gathered(DataBroadcastRecord? Record, long FirstHeard, IReadOnlyList<DroppedCarousel> Dropped);
 }

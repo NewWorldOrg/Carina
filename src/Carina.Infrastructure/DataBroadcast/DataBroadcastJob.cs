@@ -3,6 +3,7 @@ using Carina.Domain.DataBroadcast;
 using Carina.Domain.Events;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
+using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -24,6 +25,10 @@ public sealed class DataBroadcastJob(
     TimeProvider clock,
     ILogger<DataBroadcastJob> logger) : BackgroundService
 {
+    private readonly LostOutputRoots lostRoots = new();
+
+    private DataBroadcastPass? lastTold;
+
     private int running;
 
     public async Task<DataBroadcastPass> RunAsync(CancellationToken cancellationToken)
@@ -188,13 +193,19 @@ public sealed class DataBroadcastJob(
         }
         catch (Exception failure)
         {
-            logger.LogWarning(
+            DataBroadcastState? settled = await SettledAsync(
+                worklist.FailedAsync(subject.Id, cancellationToken),
+                subject.Id,
+                DataBroadcastState.Failed,
+                false);
+
+            logger.LogError(
                 failure,
                 "Taking the data broadcast of recording {Recording} threw, which leaves the recording itself untouched "
                 + "and counts as a failure.",
                 subject.Id.Wire);
 
-            return await SettledAsync(worklist.FailedAsync(subject.Id, cancellationToken), subject.Id, DataBroadcastState.Failed, false);
+            return settled;
         }
     }
 
@@ -216,11 +227,21 @@ public sealed class DataBroadcastJob(
 
         string source = Path.Combine(root, subject.FileName.Value);
 
+        if (!File.Exists(source) && LostOutputRoots.Look(root) is { HoldsAnything: false } look)
+        {
+            return LostMount(subject, look.Unreadable);
+        }
+
+        if (lostRoots.CameBack(subject.Root))
+        {
+            logger.LogInformation(
+                "Output root {Root} holds files again; the recordings that waited under it are read from now on.",
+                subject.Root.Value);
+        }
+
         if (!File.Exists(source))
         {
-            return HoldsAnything(root)
-                ? await WithoutItsFileAsync(worklist, subject.Id, cancellationToken)
-                : LostMount(subject);
+            return await WithoutItsFileAsync(worklist, subject.Id, cancellationToken);
         }
 
         DataBroadcastTaking taking = await taker.TakeAsync(source, subject.Service, cancellationToken);
@@ -236,16 +257,36 @@ public sealed class DataBroadcastJob(
             return await SettledAsync(worklist.FailedAsync(subject.Id, cancellationToken), subject.Id, DataBroadcastState.Failed, false);
         }
 
-        if (taking.Record is not { } record)
-        {
-            shelf.Forget(subject.Id);
+        DataBroadcastState? settled = await KeptAsync(worklist, subject.Id, taking.Record, cancellationToken);
 
-            return await SettledAsync(worklist.TakenAsync(subject.Id, 0, cancellationToken), subject.Id, DataBroadcastState.Missing, false);
+        foreach (DroppedCarousel dropped in taking.Dropped)
+        {
+            logger.LogWarning(
+                "The data broadcast of recording {Recording} was taken without carousel {Tag}: {Reason}.",
+                subject.Id.Wire,
+                dropped.Tag,
+                dropped.Reason);
         }
 
-        await shelf.KeepAsync(subject.Id, record, cancellationToken);
+        return settled;
+    }
 
-        return await SettledAsync(worklist.TakenAsync(subject.Id, record.Modules, cancellationToken), subject.Id, DataBroadcastState.Made, true);
+    private async Task<DataBroadcastState?> KeptAsync(
+        IDataBroadcastWorklist worklist,
+        RecordingId id,
+        DataBroadcastRecord? record,
+        CancellationToken cancellationToken)
+    {
+        if (record is null)
+        {
+            shelf.Forget(id);
+
+            return await SettledAsync(worklist.TakenAsync(id, 0, cancellationToken), id, DataBroadcastState.Missing, false);
+        }
+
+        await shelf.KeepAsync(id, record, cancellationToken);
+
+        return await SettledAsync(worklist.TakenAsync(id, record.Modules, cancellationToken), id, DataBroadcastState.Made, true);
     }
 
     private async Task<DataBroadcastState?> WithoutItsFileAsync(
@@ -284,11 +325,26 @@ public sealed class DataBroadcastJob(
         return null;
     }
 
-    private DataBroadcastState? LostMount(DataBroadcastSubject subject)
+    private DataBroadcastState? LostMount(DataBroadcastSubject subject, Exception? unreadable)
     {
-        logger.LogWarning(
-            "Output root {Root} holds nothing at all, which is what it looks like when its mount has gone, "
-            + "so recording {Recording} keeps its place in the queue.",
+        LogLevel level = lostRoots.IsNews(subject.Root) ? LogLevel.Warning : LogLevel.Debug;
+
+        if (unreadable is null)
+        {
+            logger.Log(
+                level,
+                "Output root {Root} holds nothing at all, which is what it looks like when its mount has gone, "
+                + "so recording {Recording} keeps its place in the queue.",
+                subject.Root.Value,
+                subject.Id.Wire);
+
+            return null;
+        }
+
+        logger.Log(
+            level,
+            unreadable,
+            "Output root {Root} could not be read, so recording {Recording} keeps its place in the queue.",
             subject.Root.Value,
             subject.Id.Wire);
 
@@ -302,7 +358,8 @@ public sealed class DataBroadcastJob(
             return;
         }
 
-        logger.LogInformation(
+        logger.Log(
+            pass.Settled > 0 || pass.Requeued > 0 || !SaysTheSameAs(lastTold, pass) ? LogLevel.Information : LogLevel.Debug,
             "A data broadcast pass read {Read} recording(s): {Made} made, {Missing} without a data broadcast, "
             + "{Failed} failed, {OutOfReach} left unread under a root out of reach, {Requeued} put back to be taken again.",
             pass.Read,
@@ -311,27 +368,25 @@ public sealed class DataBroadcastJob(
             pass.Failed,
             pass.OutOfReach,
             pass.Requeued);
+        lastTold = pass;
 
         if (pass.Yielded)
         {
-            logger.LogInformation(
+            logger.LogDebug(
                 "The data broadcast pass stopped with {Left} recording(s) left, because something is being recorded, "
                 + "watched or about to be recorded.",
                 pass.LeftForNextTime);
         }
     }
 
-    private static bool HoldsAnything(string root)
-    {
-        try
-        {
-            return Directory.EnumerateFileSystemEntries(root).Any();
-        }
-        catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    private static bool SaysTheSameAs(DataBroadcastPass? before, DataBroadcastPass pass)
+        => before is not null
+           && before.Read == pass.Read
+           && before.Made == pass.Made
+           && before.Missing == pass.Missing
+           && before.Failed == pass.Failed
+           && before.OutOfReach == pass.OutOfReach
+           && before.Requeued == pass.Requeued;
 
     private string? Mounted(OutputRoot root)
         => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;

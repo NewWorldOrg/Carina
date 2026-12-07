@@ -55,7 +55,7 @@ public sealed class TransportStreamDataBroadcastTakerMaterialTests : IDisposable
         TimeSpan begins = FfprobeFileStart.Of(await FfprobeFileStart.AskAsync(Machine, recorded, TimeProvider.System, Cancel))!.Value;
 
         DataBroadcastRecord record = (await Taker().TakeAsync(recorded, Service, Cancel)).Record!;
-        DataBroadcastShelf shelf = new(new CaptionSettings { WrittenTo = Path.Combine(room, "captions") });
+        DataBroadcastShelf shelf = new(new CaptionSettings { WrittenTo = Path.Combine(room, "captions") }, NullLogger<DataBroadcastShelf>.Instance);
         RecordingId id = RecordingId.New();
         await shelf.KeepAsync(id, record, Cancel);
 

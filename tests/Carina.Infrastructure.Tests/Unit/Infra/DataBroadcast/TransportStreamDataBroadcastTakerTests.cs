@@ -1,5 +1,6 @@
 using System.Text;
 
+using Carina.Broadcast.DsmCc;
 using Carina.BroadcastTestSupport;
 using Carina.Domain.Captions;
 using Carina.Domain.Channels;
@@ -159,6 +160,27 @@ public sealed class TransportStreamDataBroadcastTakerTests : IDisposable
         DataBroadcastTaking taking = await Taker().TakeAsync(await WrittenAsync(listed), Service, Cancel);
 
         Assert.Equal((null, null), (taking.Record, taking.Fault));
+    }
+
+    [Fact(DisplayName = "a carousel the reading gave up on is told with the taking, once however often it is listed")]
+    public async Task ACarouselTheReadingGaveUpOnIsToldWithTheTaking()
+    {
+        byte[] largest = new byte[CarouselLimits.Broadcast.LargestModule];
+        CarouselModule[] tooMuch = [.. Enumerable.Range(0, 5).Select(module => new CarouselModule(module, 1, largest))];
+        byte[] listedTwice = new CarouselBroadcast()
+            .Associated()
+            .Mapped()
+            .At(Second)
+            .Listed(1, tooMuch)
+            .At(2 * Second)
+            .Listed(2, tooMuch)
+            .At(3 * Second)
+            .Bytes;
+
+        DataBroadcastTaking taking = await Taker().TakeAsync(await WrittenAsync(listedTwice), Service, Cancel);
+
+        Assert.Null(taking.Record);
+        Assert.Equal([new DroppedCarousel(CarouselBroadcast.EntryTag, CarouselDropReason.TotalTooLarge)], taking.Dropped);
     }
 
     [Fact(DisplayName = "BR-BS-001: a file with no clock at all, or none of the stream, has no record")]

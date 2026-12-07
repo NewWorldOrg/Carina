@@ -99,7 +99,7 @@ public static class DataBroadcastRecordFormat
 
     private static bool TagsEvents(ReadOnlySpan<byte> head) => BinaryPrimitives.ReadUInt16BigEndian(head[VersionAt..]) >= FormatVersion;
 
-    public static DataBroadcastRecord? Read(ReadOnlyMemory<byte> bytes)
+    public static DataBroadcastRecord? Read(ReadOnlyMemory<byte> bytes, Action<ArgumentException>? refused = null)
     {
         ReadOnlySpan<byte> head = bytes.Span;
 
@@ -112,13 +112,19 @@ public static class DataBroadcastRecordFormat
         {
             return Body(bytes, head);
         }
-        catch (ArgumentException)
+        catch (ArgumentException unreadable)
         {
+            refused?.Invoke(unreadable);
+
             return null;
         }
     }
 
-    public static async Task<ModuleVersion?> FindAsync(Stream reading, ModuleVersionKey key, CancellationToken cancellationToken)
+    public static async Task<ModuleVersion?> FindAsync(
+        Stream reading,
+        ModuleVersionKey key,
+        CancellationToken cancellationToken,
+        Action<ArgumentException>? refused = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
 
@@ -145,7 +151,7 @@ public static class DataBroadcastRecordFormat
 
             if (tag == key.Tag && downloadId == key.DownloadId)
             {
-                return await FindInCarouselAsync(reading, tag, versions, key, cancellationToken);
+                return await FindInCarouselAsync(reading, tag, versions, key, refused, cancellationToken);
             }
 
             if (!await PassedAsync(reading, versions, cancellationToken))
@@ -157,7 +163,10 @@ public static class DataBroadcastRecordFormat
         return null;
     }
 
-    public static async Task<DataBroadcastOutline?> OutlineAsync(Stream reading, CancellationToken cancellationToken)
+    public static async Task<DataBroadcastOutline?> OutlineAsync(
+        Stream reading,
+        CancellationToken cancellationToken,
+        Action<ArgumentException>? refused = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
 
@@ -172,8 +181,10 @@ public static class DataBroadcastRecordFormat
         {
             return await OutlinedAsync(reading, head, cancellationToken);
         }
-        catch (ArgumentException)
+        catch (ArgumentException unreadable)
         {
+            refused?.Invoke(unreadable);
+
             return null;
         }
     }
@@ -260,6 +271,7 @@ public static class DataBroadcastRecordFormat
         int tag,
         int versions,
         ModuleVersionKey key,
+        Action<ArgumentException>? refused,
         CancellationToken cancellationToken)
     {
         byte[] versionHead = new byte[ModuleVersion.HeaderBytes];
@@ -293,14 +305,14 @@ public static class DataBroadcastRecordFormat
             versionHead.CopyTo(whole, 0);
 
             return await FilledAsync(reading, whole.AsMemory(ModuleVersion.HeaderBytes), cancellationToken)
-                ? Found(tag, whole)
+                ? Found(tag, whole, refused)
                 : null;
         }
 
         return null;
     }
 
-    private static ModuleVersion? Found(int tag, byte[] whole)
+    private static ModuleVersion? Found(int tag, byte[] whole, Action<ArgumentException>? refused)
     {
         ReadOnlyMemory<byte> at = whole;
 
@@ -308,8 +320,10 @@ public static class DataBroadcastRecordFormat
         {
             return Version(tag, ref at);
         }
-        catch (ArgumentException)
+        catch (ArgumentException unreadable)
         {
+            refused?.Invoke(unreadable);
+
             return null;
         }
     }

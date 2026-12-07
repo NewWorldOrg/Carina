@@ -18,8 +18,7 @@ public enum DataBroadcastFailure
 public sealed class DataBroadcastService(
     IRecordingDirectory recordings,
     IDataBroadcastRecords records,
-    SourcePlacement placement,
-    ILogger<DataBroadcastService> logger)
+    SourcePlacement placement)
 {
     public async Task<ServiceResult<DataBroadcastTimeline, DataBroadcastFailure>> TimelineAsync(
         RecordingId id,
@@ -39,10 +38,6 @@ public sealed class DataBroadcastService(
 
         if (await records.OutlineAsync(id, cancellationToken) is not { } record)
         {
-            logger.LogWarning(
-                "The data broadcast kept for recording {Recording} begins as a record of one and cannot be read as one.",
-                id.Wire);
-
             return Refused(id, DataBroadcastStanding.None);
         }
 
