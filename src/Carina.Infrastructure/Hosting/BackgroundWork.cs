@@ -6,7 +6,7 @@ public static class BackgroundWork
 {
     public static Task Start(
         ILogger logger,
-        CancellationToken stopping,
+        CancellationToken stopsTheWork,
         Func<Task> work,
         string failed,
         params object?[] about)
@@ -14,13 +14,42 @@ public static class BackgroundWork
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(work);
         ArgumentNullException.ThrowIfNull(failed);
+        ArgumentNullException.ThrowIfNull(about);
 
-        return Task.Run(() => RunAsync(logger, stopping, work, failed, about), CancellationToken.None);
+        int holes = HolesIn(failed);
+
+        if (holes != about.Length)
+        {
+            throw new ArgumentException(
+                $"The line has {holes} hole(s) and {about.Length} value(s) were handed in: {failed}",
+                nameof(about));
+        }
+
+        return Task.Run(() => RunAsync(logger, stopsTheWork, work, failed, about), CancellationToken.None);
+    }
+
+    private static int HolesIn(string line)
+    {
+        int holes = 0;
+
+        for (int at = 0; at < line.Length; at++)
+        {
+            if (line[at] is not '{')
+            {
+                continue;
+            }
+
+            bool writtenTwice = at + 1 < line.Length && line[at + 1] is '{';
+            holes += writtenTwice ? 0 : 1;
+            at += writtenTwice ? 1 : 0;
+        }
+
+        return holes;
     }
 
     private static async Task RunAsync(
         ILogger logger,
-        CancellationToken stopping,
+        CancellationToken stopsTheWork,
         Func<Task> work,
         string failed,
         object?[] about)
@@ -29,7 +58,7 @@ public static class BackgroundWork
         {
             await work();
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        catch (OperationCanceledException) when (stopsTheWork.IsCancellationRequested)
         {
         }
         catch (Exception failure)
