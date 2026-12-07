@@ -2,11 +2,14 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.Notifications;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -144,6 +147,35 @@ public sealed class ReplacePushSubscriptionActionTests
         Assert.Equal(HttpStatusCode.BadRequest, elsewhere);
         Assert.Equal(HttpStatusCode.BadRequest, keyless);
         Assert.Equal(HashOf(NotificationFeature.PushEndpoint), Assert.Single(feature.HeldDestinations.Destinations).EndpointHash);
+    }
+
+
+    [Fact(DisplayName = "a browser given another subscription is written down once as information by id and by no part of either subscription, and a replacement that is refused says nothing")]
+    public async Task ABrowserGivenAnotherSubscriptionIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(publicOrigin: NotificationFeature.Screens, heard: heard);
+        using PushReceiver before = new();
+        using PushReceiver after = new();
+        Guid id = await feature.SubscribedAsync(before);
+
+        (HttpStatusCode unknown, _) = await feature.PutAsync(
+            NotificationFeature.SubscriptionOf(Guid.NewGuid()),
+            NotificationFeature.Subscription(after, NotificationFeature.OtherPushEndpoint));
+        (HttpStatusCode replaced, _) = await feature.PutAsync(
+            NotificationFeature.SubscriptionOf(id),
+            NotificationFeature.Subscription(after, NotificationFeature.OtherPushEndpoint));
+
+        Assert.Equal(HttpStatusCode.NotFound, unknown);
+        Assert.Equal(HttpStatusCode.OK, replaced);
+        SaidLine said = Assert.Single(heard.By<NotificationPushService>(), line => line.Text.Contains("another subscription", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Equal(id.ToString(), said.Only("Destination"));
+        Assert.DoesNotContain("made-up", said.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mozilla", said.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(after.KeyAsWritten, said.Text, StringComparison.Ordinal);
+        Assert.Equal(2, heard.By<NotificationPushService>().Count);
     }
 
     private static string HashOf(string endpoint) => Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(endpoint)));

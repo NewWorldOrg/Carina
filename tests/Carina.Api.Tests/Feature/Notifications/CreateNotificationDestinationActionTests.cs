@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.Notifications;
@@ -249,6 +250,34 @@ public sealed class CreateNotificationDestinationActionTests
             Assert.DoesNotContain(heard.Everything, line => Carries(line, letters));
             Assert.DoesNotContain(answered, answer => answer.Contains(letters, StringComparison.Ordinal));
         });
+    }
+
+
+    [Fact(DisplayName = "registering a destination is written down once as information that names it by id and kind and by no part of its address, and a registration that is refused says nothing")]
+    public async Task RegisteringADestinationIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+
+        (HttpStatusCode refused, _) = await feature.PostAsync(
+            NotificationFeature.Destinations,
+            new { name = "居間", url = "http://hooks.slack.com/services/T0000/B0000/made-up-token-wxyz" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Empty(heard.By<NotificationDestinationService>());
+
+        Guid id = await feature.RegisteredAsync(url: NotificationFeature.DiscordUrl);
+
+        SaidLine said = Assert.Single(heard.By<NotificationDestinationService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.StartsWith("Notification destination", said.Text, StringComparison.Ordinal);
+        Assert.Contains("was registered", said.Text, StringComparison.Ordinal);
+        Assert.Equal(id.ToString(), said.Only("Destination"));
+        Assert.Equal(nameof(WebhookTarget.Discord), said.Only("Target"));
+        Assert.DoesNotContain("discord.com", said.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("made-up", said.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("居間", said.Text, StringComparison.Ordinal);
     }
 
     private static bool Carries(SaidLine line, string letters)

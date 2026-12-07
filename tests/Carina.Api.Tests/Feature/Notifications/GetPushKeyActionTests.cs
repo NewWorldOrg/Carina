@@ -3,12 +3,15 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Notifications;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Carina.Api.Tests.Feature.Notifications;
@@ -77,5 +80,54 @@ public sealed class GetPushKeyActionTests
         {
             kept.Delete(recursive: true);
         }
+    }
+
+
+    [Fact(DisplayName = "D-11: where the key this server signs with cannot be read, serving it and a trial of a browser each say so as a warning that carries why, and a trial names the browser by id")]
+    public async Task WhereTheServerKeyCannotBeReadTheRefusalsSayWhy()
+    {
+        DirectoryInfo kept = Directory.CreateTempSubdirectory("carina-push-key-");
+        await File.WriteAllTextAsync(Path.Combine(kept.FullName, PushServerKey.FileName), "not a key");
+
+        try
+        {
+            RecordedStartup heard = new();
+            await using NotificationFeature feature = new(
+                NotificationFeature.Screens,
+                heard: heard,
+                also: services => services.AddSingleton(
+                    new PushServerKey(Options.Create(new SealingKeyOptions { Directory = kept.FullName }))));
+            using PushReceiver browser = new();
+            Guid id = await feature.SubscribedAsync(browser);
+
+            await feature.GetAsync(NotificationFeature.PushKey);
+            await feature.PostAsync(NotificationFeature.TrialOf(id));
+
+            SaidLine served = Assert.Single(heard.By<NotificationPushService>(LogLevel.Warning));
+            SaidLine tried = Assert.Single(heard.By<NotificationDestinationService>(LogLevel.Warning));
+            Assert.Contains("server key cannot be read", served.Text, StringComparison.Ordinal);
+            Assert.NotEmpty(served.Thrown);
+            Assert.Contains("server key cannot be read", tried.Text, StringComparison.Ordinal);
+            Assert.NotEmpty(tried.Thrown);
+            Assert.Equal(id.ToString(), tried.Only("Destination"));
+            Assert.DoesNotContain("made-up", served.Text + tried.Text + served.Thrown + tried.Thrown, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("not a key", served.Thrown + tried.Thrown, StringComparison.Ordinal);
+        }
+        finally
+        {
+            kept.Delete(recursive: true);
+        }
+    }
+
+    [Fact(DisplayName = "D-11: a key that can be read is served without a line")]
+    public async Task AKeyThatCanBeReadIsServedWithoutALine()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(NotificationFeature.Screens, heard: heard);
+
+        (HttpStatusCode served, _) = await feature.GetAsync(NotificationFeature.PushKey);
+
+        Assert.Equal(HttpStatusCode.OK, served);
+        Assert.Empty(heard.By<NotificationPushService>());
     }
 }

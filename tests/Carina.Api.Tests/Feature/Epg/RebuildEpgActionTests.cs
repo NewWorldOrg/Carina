@@ -1,6 +1,12 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Epg;
 
@@ -85,5 +91,27 @@ public sealed class RebuildEpgActionTests
         Assert.Equal(HttpStatusCode.OK, rebuilt);
         Assert.Equal(1, feature.Programmes.Wiped);
         Assert.Empty(feature.Programmes.Programmes);
+    }
+
+
+    [Fact(DisplayName = "a rebuild is written down once as information with how many programmes were discarded and the generation collection starts over as, and a rebuild that is refused says nothing")]
+    public async Task ARebuildIsWrittenDown()
+    {
+        await using EpgFeature feature = await CollectedGuide.CollectedOnceAsync();
+        int held = feature.Programmes.Programmes.Count;
+
+        await feature.PostAsync("/api/epg/rebuild", new { confirm = "yes" });
+
+        Assert.Empty(feature.Heard.By<EpgRebuildService>());
+
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/epg/rebuild", new { confirm = "discard-everything" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.NotEqual(0, held);
+        SaidLine said = Assert.Single(feature.Heard.By<EpgRebuildService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Equal(held.ToString(CultureInfo.InvariantCulture), said.Only("Discarded"));
+        Assert.Equal(body.GetProperty("data").GetProperty("generation").GetInt32().ToString(CultureInfo.InvariantCulture), said.Only("Generation"));
     }
 }

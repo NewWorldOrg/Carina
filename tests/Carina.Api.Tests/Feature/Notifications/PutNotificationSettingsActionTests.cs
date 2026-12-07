@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -75,5 +79,23 @@ public sealed class PutNotificationSettingsActionTests
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Null(feature.HeldSettings.Settings);
+    }
+
+
+    [Fact(DisplayName = "a change of the lead is written down once as information with the minutes it now is, and a change that is refused says nothing")]
+    public async Task AChangeOfTheLeadIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+
+        (HttpStatusCode refused, _) = await feature.PutAsync(NotificationFeature.Settings, new { notifyLeadMinutes = 2 });
+        (HttpStatusCode changed, _) = await feature.PutAsync(NotificationFeature.Settings, new { notifyLeadMinutes = 10 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(HttpStatusCode.OK, changed);
+        SaidLine said = Assert.Single(heard.By<NotificationSettingsService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Equal("10", said.Only("Minutes"));
     }
 }

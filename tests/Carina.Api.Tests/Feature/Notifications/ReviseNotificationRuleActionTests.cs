@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -97,6 +101,33 @@ public sealed class ReviseNotificationRuleActionTests
         Assert.True(usual.Enabled);
         Assert.Equal([livingRoom], usual.Destinations.Select(destination => destination.Value));
         Assert.Equal(NotificationFeature.Noon, usual.ChangedAt);
+    }
+
+
+    [Fact(DisplayName = "revising a set of rules is written down once as information with what it tells of now, and a revision that is refused says nothing")]
+    public async Task RevisingASetOfRulesIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        await feature.RegisteredAsync();
+        NotificationRule usual = Assert.Single(feature.HeldRules.Rules);
+        string rule = NotificationFeature.RuleOf(usual.Id.Value);
+
+        (HttpStatusCode refused, _) = await feature.PatchAsync(rule, new { name = " " });
+        (HttpStatusCode unknown, _) = await feature.PatchAsync(NotificationFeature.RuleOf(Guid.NewGuid()), new { name = "別の名前" });
+        (HttpStatusCode revised, _) = await feature.PatchAsync(rule, new { events = new[] { "encodeFailed" }, enabled = false });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(HttpStatusCode.NotFound, unknown);
+        Assert.Equal(HttpStatusCode.OK, revised);
+        SaidLine said = Assert.Single(heard.By<NotificationRuleService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Contains("was revised", said.Text, StringComparison.Ordinal);
+        Assert.Equal(usual.Id.Value.ToString(), said.Only("Rule"));
+        Assert.Equal("1", said.Only("Kinds"));
+        Assert.Equal("1", said.Only("Destinations"));
+        Assert.Equal("False", said.Only("Enabled"));
     }
 
     private static string[] Words(JsonElement list) => [.. list.EnumerateArray().Select(word => word.GetString() ?? string.Empty)];

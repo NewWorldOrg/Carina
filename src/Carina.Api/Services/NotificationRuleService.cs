@@ -14,7 +14,8 @@ public sealed class NotificationRuleService(
     INotificationRuleRepository rules,
     NotificationRuleDomainService defining,
     IAtomicWrite writes,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<NotificationRuleService> logger)
 {
     private const string BadName = "A set of rules is named in one to sixty-four characters, none of them a control character.";
 
@@ -74,9 +75,19 @@ public sealed class NotificationRuleService(
             },
             cancellationToken);
 
-        return kept
-            ? ServiceResult<NotificationRule, NotificationFailure>.Success(rule)
-            : Failure<NotificationRule>(TooMany, NotificationFailure.TooManyRules);
+        if (!kept)
+        {
+            return Failure<NotificationRule>(TooMany, NotificationFailure.TooManyRules);
+        }
+
+        logger.LogInformation(
+            "Notification rule {Rule} was defined: {Kinds} kind(s) of notice go to {Destinations} destination(s), enabled: {Enabled}.",
+            rule.Id.Value,
+            rule.Events.Count,
+            rule.Destinations.Count,
+            rule.Enabled);
+
+        return ServiceResult<NotificationRule, NotificationFailure>.Success(rule);
     }
 
     public async Task<ServiceResult<NotificationRule, NotificationFailure>> ReviseAsync(
@@ -116,6 +127,13 @@ public sealed class NotificationRuleService(
         Change(held, named, change, events, sentTo, Now());
         await rules.SaveAsync(held, cancellationToken);
 
+        logger.LogInformation(
+            "Notification rule {Rule} was revised: {Kinds} kind(s) of notice go to {Destinations} destination(s), enabled: {Enabled}.",
+            held.Id.Value,
+            held.Events.Count,
+            held.Destinations.Count,
+            held.Enabled);
+
         return ServiceResult<NotificationRule, NotificationFailure>.Success(held);
     }
 
@@ -131,6 +149,8 @@ public sealed class NotificationRuleService(
         }
 
         await rules.RemoveAsync(held, cancellationToken);
+
+        logger.LogInformation("Notification rule {Rule} was removed.", id.Value);
 
         return ServiceResult<NotificationRemoved, NotificationFailure>.Success(new NotificationRemoved(id.Value));
     }

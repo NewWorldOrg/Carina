@@ -2,10 +2,13 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.Notifications;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Carina.Api.Tests.Feature.Notifications;
@@ -193,6 +196,34 @@ public sealed class ReviseNotificationDestinationActionTests
         Assert.Equal(WebhookTarget.Push, held.Target);
         Assert.Same(before, held.SealedUrl);
         Assert.Equal(HashOf(NotificationFeature.PushEndpoint), held.EndpointHash);
+    }
+
+
+    [Fact(DisplayName = "revising a destination is written down as information that says whether its address was rewritten and whether it is enabled, by id and kind and by no part of either address, and a revision that is refused says nothing")]
+    public async Task RevisingADestinationIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid id = await feature.RegisteredAsync();
+
+        await feature.PatchAsync(NotificationFeature.OneOf(id), new { enabled = false });
+        await feature.PatchAsync(NotificationFeature.OneOf(id), new { url = NotificationFeature.DiscordUrl, enabled = true });
+        (HttpStatusCode refused, _) = await feature.PatchAsync(NotificationFeature.OneOf(id), new { name = " " });
+        (HttpStatusCode unknown, _) = await feature.PatchAsync(NotificationFeature.OneOf(Guid.NewGuid()), new { enabled = false });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(HttpStatusCode.NotFound, unknown);
+        IReadOnlyList<SaidLine> revised = [.. heard.By<NotificationDestinationService>().Where(line => line.Text.Contains("was revised", StringComparison.Ordinal))];
+        Assert.Equal(2, revised.Count);
+        Assert.All(revised, line => Assert.Equal(LogLevel.Information, line.Level));
+        Assert.All(revised, line => Assert.Empty(line.Thrown));
+        Assert.All(revised, line => Assert.Equal(id.ToString(), line.Only("Destination")));
+        Assert.Equal([nameof(WebhookTarget.Slack), nameof(WebhookTarget.Discord)], revised.Select(line => line.Only("Target")));
+        Assert.Equal(["False", "True"], revised.Select(line => line.Only("AddressRewritten")));
+        Assert.Equal(["False", "True"], revised.Select(line => line.Only("Enabled")));
+        Assert.All(revised, line => Assert.DoesNotContain("made-up", line.Text, StringComparison.OrdinalIgnoreCase));
+        Assert.All(revised, line => Assert.DoesNotContain(".com", line.Text, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(3, heard.By<NotificationDestinationService>().Count);
     }
 
     private static string HashOf(string endpoint) => Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(endpoint)));

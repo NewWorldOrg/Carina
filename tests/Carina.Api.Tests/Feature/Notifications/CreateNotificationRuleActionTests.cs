@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -178,6 +182,31 @@ public sealed class CreateNotificationRuleActionTests
         Assert.Equal(HttpStatusCode.OK, changed);
         Assert.Equal([livingRoom], Ids(after.GetProperty("data").GetProperty("destinations")));
         Assert.Equal([livingRoom], Assert.Single(feature.HeldRules.Rules).Destinations.Select(destination => destination.Value));
+    }
+
+
+    [Fact(DisplayName = "defining a set of rules is written down once as information with how many kinds of notice go to how many destinations, and a set that is refused says nothing")]
+    public async Task DefiningASetOfRulesIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid[] destinations = [await feature.RegisteredAsync()];
+
+        (HttpStatusCode refused, _) = await feature.PostAsync(NotificationFeature.Rules, new { name = " ", events = Array.Empty<string>(), destinations });
+        (HttpStatusCode defined, JsonElement body) = await feature.PostAsync(
+            NotificationFeature.Rules,
+            new { name = "失敗だけ", events = new[] { "recordingFailed", "encodeFailed" }, destinations, enabled = false });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(HttpStatusCode.Created, defined);
+        SaidLine said = Assert.Single(heard.By<NotificationRuleService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Contains("was defined", said.Text, StringComparison.Ordinal);
+        Assert.Equal(body.GetProperty("data").GetProperty("id").GetGuid().ToString(), said.Only("Rule"));
+        Assert.Equal("2", said.Only("Kinds"));
+        Assert.Equal("1", said.Only("Destinations"));
+        Assert.Equal("False", said.Only("Enabled"));
     }
 
     private static Guid[] Ids(JsonElement list) => [.. list.EnumerateArray().Select(id => id.GetGuid())];

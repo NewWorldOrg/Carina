@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -43,5 +47,26 @@ public sealed class RemoveNotificationRuleActionTests
         Assert.Equal(HttpStatusCode.NotFound, again);
         Assert.Empty(feature.HeldRules.Rules);
         Assert.Single(feature.HeldDestinations.Destinations);
+    }
+
+
+    [Fact(DisplayName = "removing a set of rules is written down once as information by id, and removing one that is not held says nothing")]
+    public async Task RemovingASetOfRulesIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        await feature.RegisteredAsync();
+        NotificationRule usual = Assert.Single(feature.HeldRules.Rules);
+
+        (HttpStatusCode unknown, _) = await feature.DeleteAsync(NotificationFeature.RuleOf(Guid.NewGuid()));
+        (HttpStatusCode removed, _) = await feature.DeleteAsync(NotificationFeature.RuleOf(usual.Id.Value));
+
+        Assert.Equal(HttpStatusCode.NotFound, unknown);
+        Assert.Equal(HttpStatusCode.OK, removed);
+        SaidLine said = Assert.Single(heard.By<NotificationRuleService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Contains("was removed", said.Text, StringComparison.Ordinal);
+        Assert.Equal(usual.Id.Value.ToString(), said.Only("Rule"));
     }
 }

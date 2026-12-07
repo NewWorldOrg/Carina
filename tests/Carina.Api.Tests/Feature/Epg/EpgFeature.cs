@@ -48,6 +48,7 @@ internal sealed class EpgFeature : IAsyncDisposable
                 services.AddSingleton(reads ?? new UnboundedReads());
                 services.RemoveAll<IHostedService>();
                 services.AddSingleton<IBroadcastStreamDirectory>(Streams);
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
 
                 if (driver is not null)
                 {
@@ -81,6 +82,8 @@ internal sealed class EpgFeature : IAsyncDisposable
     public HeldStreamVisits Visits { get; } = new();
 
     public HeldProgrammes Programmes { get; } = new();
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldArchive Archived { get; }
 
