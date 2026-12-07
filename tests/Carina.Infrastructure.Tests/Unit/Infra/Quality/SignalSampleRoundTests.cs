@@ -2,10 +2,12 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Quality;
 using Carina.Infrastructure.Quality;
+using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Quality;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -107,6 +109,49 @@ public sealed class SignalSampleRoundTests
         Assert.Equal(1, taking.Unnamed);
         Assert.Empty(samples.Samples);
         Assert.Empty(measurements.Measurements);
+    }
+
+    [Fact]
+    public async Task SessionsNoCandidateNamesAreWrittenOnceWhileTheirNumberStandsAndAgainWhenEveryOneIsNamed()
+    {
+        var log = new WrittenLines();
+        var told = new TroublesAlreadyTold();
+        SamplingDriverStandIn driver = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+
+        await Round(new HeldQualitySignalSamples(), driver, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), driver, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(1, line.Value("Unnamed"));
+        Assert.Equal(1, Assert.Single(log.At(LogLevel.Debug)).Value("Unnamed"));
+
+        await Round(new HeldQualitySignalSamples(), driver, log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), driver, log: log, told: told).TakeAsync(Cancel);
+
+        Assert.Equal(2, log.Kept.Count);
+        Assert.Equal(LogLevel.Information, log.Kept[^1].Level);
+    }
+
+    [Fact]
+    public async Task ADriverThatCannotBeReachedSaysNothingAboutSessionsNoCandidateNames()
+    {
+        var log = new WrittenLines();
+        var told = new TroublesAlreadyTold();
+        SamplingDriverStandIn driver = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+
+        await Round(new HeldQualitySignalSamples(), driver, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
+
+        var silent = new SamplingDriverStandIn
+        {
+            Tuners = DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable("the socket is not there"),
+        };
+
+        await Round(new HeldQualitySignalSamples(), silent, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), driver, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
+
+        Assert.Single(log.Kept);
     }
 
     [Fact(DisplayName = "what a session that is not a recording counted is kept under that session")]
@@ -317,7 +362,9 @@ public sealed class SignalSampleRoundTests
         SamplingDriverStandIn driver,
         HeldStreams? streams = null,
         HeldQualitySessionMeasurements? measurements = null,
-        DateTime? at = null)
+        DateTime? at = null,
+        WrittenLines? log = null,
+        TroublesAlreadyTold? told = null)
         => new(
             driver,
             new QualitySessionMeasuringDomainService(
@@ -332,7 +379,8 @@ public sealed class SignalSampleRoundTests
                 measurements ?? new HeldQualitySessionMeasurements()),
             samples,
             new HandTurnedClock(at ?? Noon),
-            NullLogger<SignalSampleRound>.Instance);
+            told ?? new TroublesAlreadyTold(),
+            (log ?? new WrittenLines()).For<SignalSampleRound>());
 
     private static SamplingDriverStandIn Held(
         SignalQualityDto? quality,

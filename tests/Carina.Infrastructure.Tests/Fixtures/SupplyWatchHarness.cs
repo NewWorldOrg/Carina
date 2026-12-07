@@ -2,9 +2,8 @@ using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
 using Carina.Domain.Quality;
 using Carina.Infrastructure.Quality;
+using Carina.Infrastructure.Recordings;
 using Carina.TestSupport;
-
-using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
@@ -46,6 +45,10 @@ internal sealed class SupplyWatchHarness
 
     public SilentEvents Events { get; } = new();
 
+    public WrittenLines Log { get; } = new();
+
+    public TroublesAlreadyTold Told { get; } = new();
+
     public SupplyWatchRound Round() => Round(Signals);
 
     public SupplyWatchRound RoundOverTheSamples()
@@ -63,7 +66,8 @@ internal sealed class SupplyWatchHarness
             Board,
             Events,
             Clock,
-            NullLogger<SupplyWatchRound>.Instance);
+            Told,
+            Log.For<SupplyWatchRound>());
 
     public void HoldingATuner(DateTimeOffset openedAt)
         => Driver.Tuners = DriverCall<IReadOnlyList<TunerSnapshot>>.Reached(
