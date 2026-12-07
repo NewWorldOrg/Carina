@@ -7,6 +7,7 @@ using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -113,6 +114,41 @@ public sealed class DriverLogReadingJobTests
         Assert.Single(heard.Said, said => said.StartsWith("Warning ", StringComparison.Ordinal));
         Assert.Equal(["line 1"], lines.Held.Select(line => line.Message));
         Assert.Equal([0L, 0L, 0L], driver.LogAsks.Select(ask => ask.After));
+    }
+
+    [Fact(DisplayName = "FR-002: the round that keeps the driver's lines again after rounds that could not says so once")]
+    public async Task TheRoundThatKeepsTheLinesAgainSaysSoOnce()
+    {
+        driver.LogsAnswer = (after, _) => Answer(after + 1);
+        using DriverLogReadingJob job = Job(lines);
+
+        await job.ReadOnceAsync(Cancel);
+        lines.Refusing = true;
+        await job.ReadOnceAsync(Cancel);
+        await job.ReadOnceAsync(Cancel);
+        lines.Refusing = false;
+        await job.ReadOnceAsync(Cancel);
+        await job.ReadOnceAsync(Cancel);
+
+        Assert.Equal(
+            [Microsoft.Extensions.Logging.LogLevel.Warning, Microsoft.Extensions.Logging.LogLevel.Information],
+            heard.Lines.Select(line => line.Level));
+        Assert.IsType<InvalidOperationException>(heard.Lines[0].Thrown);
+        Assert.Equal(
+            ("The driver's log lines are kept again.", (Exception?)null),
+            (heard.Lines[1].Text, heard.Lines[1].Thrown));
+    }
+
+    [Fact(DisplayName = "FR-002: rounds that keep the driver's lines one after another say nothing")]
+    public async Task RoundsThatKeepTheLinesOneAfterAnotherSayNothing()
+    {
+        driver.LogsAnswer = (after, _) => Answer(after + 1);
+        using DriverLogReadingJob job = Job(lines);
+
+        await job.ReadOnceAsync(Cancel);
+        await job.ReadOnceAsync(Cancel);
+
+        Assert.Empty(heard.Lines);
     }
 
     private DriverLogReadingJob Job(ILogLineRepository repository)

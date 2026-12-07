@@ -3,8 +3,11 @@ using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+
+using Npgsql;
 
 using LineLevel = Carina.Domain.Logs.LogLevel;
 
@@ -149,6 +152,135 @@ public sealed class LogLineWriterJobTests
         Assert.Contains(dropped, machine.Lines.Writes[0]);
     }
 
+    [Theory(DisplayName = "FR-001: a batch the database refuses for what one line holds is written line by line, the refused line is let go and counted, and the lines behind it are written")]
+    [InlineData("22021")]
+    [InlineData("22P05")]
+    [InlineData("23514")]
+    public async Task ABatchRefusedForWhatOneLineHoldsDoesNotHoldBackTheLinesBehindIt(string sqlState)
+    {
+        Loop machine = new();
+        LogLine[] lines = machine.Said(5);
+        Exception refusal = RefusedByTheServer(sqlState);
+        machine.Lines.Refusal = writing => writing.Contains(lines[2]) ? refusal : null;
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await machine.Written(5, "the lines beside the refused one and the count of the lines let go were never written");
+        await machine.WaitingAgain("the writer never came back from writing");
+        await job.StopAsync(Cancel);
+
+        Assert.Equal([lines[0], lines[1], lines[3], lines[4]], machine.Lines.Held.Take(4));
+        Assert.Equal(5, machine.Lines.Held.Count);
+        Assert.Equal(0, machine.Buffer.Count);
+
+        HeardLine heard = Assert.Single(machine.Heard.Lines);
+        Assert.Equal(
+            (Microsoft.Extensions.Logging.LogLevel.Warning, "1 log line(s) were refused by the database and let go.", refusal),
+            (heard.Level, heard.Text, heard.Thrown));
+        Assert.Equal("1", heard.Only("Dropped"));
+
+        LogLine noted = machine.Lines.Held[^1];
+        Assert.Equal(
+            (LogSource.Api, LineLevel.Warning, typeof(LogLineWriterJob).FullName, $"1 {LogLineWriterJob.RefusedLines}", (string?)null),
+            (noted.Source, noted.Level, noted.Category, noted.Message, noted.Exception));
+    }
+
+    [Fact(DisplayName = "FR-001: lines the database refuses for what they hold are not written again and again, and are not taken for the database being away")]
+    public async Task LinesRefusedForWhatTheyHoldAreNotWrittenAgainAndAgain()
+    {
+        Loop machine = new();
+        LogLine[] lines = machine.Said(2);
+        machine.Lines.Refusal = writing => writing.Any(lines.Contains) ? RefusedByTheServer("22021") : null;
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await machine.Written(1, "the count of the lines let go was never written");
+        await machine.WaitingAgain("the writer never came back from the refusal");
+        machine.Clock.Turn(Second);
+        await machine.WaitingAgain("the writer never came back from a second with nothing held");
+        await job.StopAsync(Cancel);
+
+        Assert.Equal(4, machine.Lines.Attempts);
+        Assert.Equal([$"2 {LogLineWriterJob.RefusedLines}"], machine.Lines.Held.Select(line => line.Message));
+        Assert.Equal(["Warning 2 log line(s) were refused by the database and let go."], machine.Heard.Said);
+    }
+
+    [Fact(DisplayName = "FR-001: when the database goes away while the lines are written one by one, the lines not yet written are held in their order and none is let go")]
+    public async Task WhenTheDatabaseGoesAwayPartWayThroughTheRestIsHeld()
+    {
+        Loop machine = new();
+        LogLine[] lines = machine.Said(5);
+        bool away = false;
+        machine.Lines.Refusal = writing =>
+        {
+            if (away)
+            {
+                return new InvalidOperationException("The made-up store went away.");
+            }
+
+            if (writing.Count > 1)
+            {
+                return RefusedByTheServer("22021");
+            }
+
+            away = writing[0] == lines[1];
+
+            return null;
+        };
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await machine.Written(2, "the first lines were never written");
+        await machine.WaitingAgain("the writer never came back from the outage");
+
+        Assert.Equal(lines[..2], machine.Lines.Held);
+        Assert.Equal(3, machine.Buffer.Count);
+        Assert.Equal(
+            ["Warning Log lines could not be written to the database; up to 10000 are held until it can be written again."],
+            machine.Heard.Said);
+
+        machine.Lines.Refusal = null;
+        machine.Clock.Turn(Second);
+        await machine.Written(3, "the lines held were never written");
+        await job.StopAsync(Cancel);
+
+        Assert.Equal(lines, machine.Lines.Held);
+    }
+
+    [Theory(DisplayName = "FR-001: a database that answers that it cannot serve now is the database being away, and every line is held")]
+    [InlineData("57P03")]
+    [InlineData("53300")]
+    [InlineData("42P01")]
+    [InlineData("08006")]
+    public async Task ADatabaseThatCannotServeNowIsTheDatabaseBeingAway(string sqlState)
+    {
+        Loop machine = new();
+        LogLine[] lines = machine.Said(3);
+        machine.Lines.Refusal = _ => RefusedByTheServer(sqlState);
+
+        using LogLineWriterJob job = machine.Job();
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await machine.Attempted(1, "the writer never tried");
+        await machine.WaitingAgain("the writer never came back from the refusal");
+
+        Assert.Equal((1, 3), (machine.Lines.Attempts, machine.Buffer.Count));
+
+        machine.Lines.Refusal = null;
+        machine.Clock.Turn(Second);
+        await machine.Written(1, "the lines held were never written");
+        await job.StopAsync(Cancel);
+
+        Assert.Equal(lines, machine.Lines.Held);
+    }
+
     [Fact(DisplayName = "FR-001: a line said while the lines are being written, such as the SQL of the write, is not kept")]
     public async Task ALineSaidWhileTheLinesAreBeingWrittenIsNotKept()
     {
@@ -200,6 +332,11 @@ public sealed class LogLineWriterJobTests
 
         Assert.Equal(lines, Assert.Single(machine.Lines.Writes));
     }
+
+    private static DbUpdateException RefusedByTheServer(string sqlState)
+        => new(
+            "The made-up store refused what it was handed.",
+            new PostgresException("a made-up refusal", "ERROR", "ERROR", sqlState));
 
     private sealed class Loop
     {

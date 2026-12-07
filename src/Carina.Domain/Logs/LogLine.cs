@@ -4,6 +4,10 @@ namespace Carina.Domain.Logs;
 
 public sealed class LogLine
 {
+    private const char NotStorable = '\0';
+
+    private const char Replaced = '\ufffd';
+
     private LogLine()
     {
     }
@@ -58,5 +62,21 @@ public sealed class LogLine
         string message,
         string? exception,
         IReadOnlyList<LogSubject> subjects)
-        => Rehydrate(0, writtenAt, source, level, category, message, exception, subjects);
+    {
+        ArgumentNullException.ThrowIfNull(category);
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(subjects);
+
+        return Rehydrate(
+            0,
+            writtenAt,
+            source,
+            level,
+            Storable(category),
+            Storable(message),
+            exception is null ? null : Storable(exception),
+            [.. subjects.Select(subject => new LogSubject(subject.Kind, Storable(subject.Id)))]);
+    }
+
+    private static string Storable(string said) => said.Replace(NotStorable, Replaced);
 }

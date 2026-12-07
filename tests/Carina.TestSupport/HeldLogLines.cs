@@ -14,6 +14,8 @@ public sealed class HeldLogLines : ILogLineRepository
 
     public bool Refusing { get; set; }
 
+    public Func<IReadOnlyList<LogLine>, Exception?>? Refusal { get; set; }
+
     public int Attempts { get; private set; }
 
     public IReadOnlyList<LogLine> Held
@@ -68,6 +70,11 @@ public sealed class HeldLogLines : ILogLineRepository
             if (Refusing)
             {
                 throw new InvalidOperationException("The made-up store refuses to be written.");
+            }
+
+            if (Refusal?.Invoke(lines) is { } refusal)
+            {
+                throw refusal;
             }
 
             writes.Add([.. lines]);
