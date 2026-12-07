@@ -48,7 +48,8 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
         AuthMethod? method = null,
         string? device = null,
         string? reason = null,
-        EndedSessions? ended = null)
+        EndedSessions? ended = null,
+        Exception? thrown = null)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -69,6 +70,7 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
 
         logger.Log(
             LevelOf(moment),
+            thrown,
             Line,
             moment,
             Plain(request.Method, LongestWord),

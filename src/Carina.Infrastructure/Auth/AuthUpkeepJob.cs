@@ -13,6 +13,8 @@ public sealed class AuthUpkeepJob(
     TimeProvider clock,
     ILogger<AuthUpkeepJob> logger) : BackgroundService
 {
+    private bool saidTheProviderIsOutOfReach;
+
     public static TimeSpan BetweenRounds { get; } = TimeSpan.FromMinutes(5);
 
     public async Task ProbeOnceAsync(
@@ -28,15 +30,24 @@ public sealed class AuthUpkeepJob(
         if (held?.IsConfigured is not true)
         {
             reachability.Record(OidcReach.NotConfigured);
+            saidTheProviderIsOutOfReach = false;
 
             return;
         }
 
-        if (await directory.ProbeAsync(held, cancellationToken) is null)
+        OidcAnswer<OidcEndpoints> probed = await directory.ProbeAsync(held, cancellationToken);
+
+        if (probed.Fault is { } fault)
         {
-            logger.LogWarning(
-                "The identity provider's discovery document could not be read, so signing in through it is "
-                + "degraded until it answers again. The local account still signs in.");
+            SayTheProviderIsOutOfReach(fault);
+
+            return;
+        }
+
+        if (saidTheProviderIsOutOfReach)
+        {
+            saidTheProviderIsOutOfReach = false;
+            logger.LogInformation("The identity provider answers again.");
         }
     }
 
@@ -103,6 +114,21 @@ public sealed class AuthUpkeepJob(
         {
             return false;
         }
+    }
+
+    private void SayTheProviderIsOutOfReach(OidcFault fault)
+    {
+        if (saidTheProviderIsOutOfReach)
+        {
+            return;
+        }
+
+        saidTheProviderIsOutOfReach = true;
+        logger.LogWarning(
+            fault.Thrown,
+            "The identity provider's discovery document could not be read ({Cause}), so signing in through it is "
+            + "degraded until it answers again. The local account still signs in.",
+            fault.Said);
     }
 
     private async Task ProbedAsync(IServiceProvider serving, CancellationToken stoppingToken)

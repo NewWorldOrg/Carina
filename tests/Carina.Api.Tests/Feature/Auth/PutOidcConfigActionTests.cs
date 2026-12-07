@@ -6,6 +6,9 @@ using Carina.Api.Tests.Support;
 using Carina.Domain.Auth;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Api.Tests.Feature.Auth;
 
 [Trait("Category", "Feature")]
@@ -204,6 +207,76 @@ public sealed class PutOidcConfigActionTests
         Assert.False(cleared.GetProperty("configured").GetBoolean());
         Assert.False(cleared.GetProperty("secretHeld").GetBoolean());
         Assert.Equal(OnTheWire(OidcReach.NotConfigured), cleared.GetProperty("reach").GetString());
+    }
+
+    [Fact]
+    public async Task ASaveIsWrittenDownWithTheDiscoveryUrlAndWhetherTheSecretWasReplacedOrKeptAndNeverTheSecret()
+    {
+        RecordedStartup log = new();
+        await using OidcProbe probe = OidcProbe.OverHttp(services => services.AddSingleton<ILoggerProvider>(log));
+
+        await SaveAsync(probe, new
+        {
+            discoveryUrl = MockIdentityProvider.DiscoveryUrl,
+            clientId = "carina",
+            clientSecret = OidcProbe.Secret,
+        });
+        await SaveAsync(probe, new
+        {
+            discoveryUrl = MockIdentityProvider.DiscoveryUrl,
+            clientId = "carina-renamed",
+        });
+
+        IReadOnlyList<SaidLine> said = log.By<OidcConfigService>();
+
+        Assert.Equal(
+            [
+                (LogLevel.Information, $"The identity provider settings were saved: discovery URL {MockIdentityProvider.DiscoveryUrl}, client secret replaced.", string.Empty),
+                (LogLevel.Information, $"The identity provider settings were saved: discovery URL {MockIdentityProvider.DiscoveryUrl}, client secret kept.", string.Empty),
+            ],
+            said.Select(line => (line.Level, line.Text, line.Thrown)));
+        Assert.Equal(
+            [(MockIdentityProvider.DiscoveryUrl, "replaced"), (MockIdentityProvider.DiscoveryUrl, "kept")],
+            said.Select(line => (line.Only("DiscoveryUrl"), line.Only("Secret"))));
+        Assert.DoesNotContain(
+            log.Everything,
+            line => line.Text.Contains(OidcProbe.Secret, StringComparison.Ordinal)
+                    || line.Values.Any(held => held.Value?.ToString()?.Contains(OidcProbe.Secret, StringComparison.Ordinal) is true));
+    }
+
+    [Fact]
+    public async Task ClearingTheFormIsWrittenDownAsCleared()
+    {
+        RecordedStartup log = new();
+        await using OidcProbe probe = OidcProbe
+            .OverHttp(services => services.AddSingleton<ILoggerProvider>(log))
+            .Configured();
+
+        await SaveAsync(probe, new { discoveryUrl = string.Empty, clientId = string.Empty });
+
+        SaidLine said = Assert.Single(log.By<OidcConfigService>());
+
+        Assert.Equal(
+            (LogLevel.Information, "The identity provider settings were cleared.", string.Empty),
+            (said.Level, said.Text, said.Thrown));
+    }
+
+    [Fact]
+    public async Task ASaveThatWasRefusedIsNotWrittenDownAsSaved()
+    {
+        RecordedStartup log = new();
+        await using OidcProbe probe = OidcProbe.OverHttp(services => services.AddSingleton<ILoggerProvider>(log));
+        probe.Idp.Reachable = false;
+
+        using HttpResponseMessage saved = await probe.SaveConfigAsync(new
+        {
+            discoveryUrl = MockIdentityProvider.DiscoveryUrl,
+            clientId = "carina",
+            clientSecret = OidcProbe.Secret,
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+        Assert.Empty(log.By<OidcConfigService>());
     }
 
     private static async Task<string?> RefusalAsync(HttpResponseMessage refused)

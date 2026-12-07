@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
 
         services.AddHostedService<ProcessRecord>();
         services.AddSingleton<SignInRecord>();
+        services.AddScoped<StoredPasswordHashRemake>();
         services.AddScoped<LocalAccountService>();
         services.AddScoped<AuthSessionService>();
         services.AddScoped<OidcLoginService>();

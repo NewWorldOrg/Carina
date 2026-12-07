@@ -5,7 +5,21 @@ namespace Carina.Api.Services;
 
 public sealed record OidcStartAttempt(string? BrowserMark, string? ReturnTo, string ArrivedAt);
 
-public sealed record OidcStart(Uri Authorize, string BrowserMark, TimeSpan MarkLifetime);
+public sealed record OidcStart(
+    Uri? Authorize,
+    string? BrowserMark,
+    TimeSpan MarkLifetime,
+    OidcRefusal Refusal,
+    OidcFault? Fault)
+{
+    public string Reason => OidcReason.Of(Refusal, Fault);
+
+    public static OidcStart Opened(Uri authorize, string browserMark, TimeSpan markLifetime)
+        => new(authorize, browserMark, markLifetime, OidcRefusal.None, null);
+
+    public static OidcStart Refused(OidcRefusal refusal, OidcFault? fault)
+        => new(null, null, TimeSpan.Zero, refusal, fault);
+}
 
 public sealed record OidcArrivalAttempt(
     string? State,
@@ -18,14 +32,23 @@ public sealed record OidcArrival(
     SessionId? Cookie,
     AuthSession? Session,
     OidcRefusal Refusal,
+    OidcFault? Fault,
     string ReturnPath,
     TimeSpan SessionLifetime)
 {
-    public static OidcArrival Opened(SessionId cookie, AuthSession session, string returnPath, TimeSpan lifetime)
-        => new(cookie, session, OidcRefusal.None, returnPath, lifetime);
+    public string Reason => OidcReason.Of(Refusal, Fault);
 
-    public static OidcArrival Refused(OidcRefusal refusal, string returnPath, TimeSpan lifetime)
-        => new(null, null, refusal, returnPath, lifetime);
+    public static OidcArrival Opened(SessionId cookie, AuthSession session, string returnPath, TimeSpan lifetime)
+        => new(cookie, session, OidcRefusal.None, null, returnPath, lifetime);
+
+    public static OidcArrival Refused(OidcRefusal refusal, OidcFault? fault, string returnPath, TimeSpan lifetime)
+        => new(null, null, refusal, fault, returnPath, lifetime);
+}
+
+public static class OidcReason
+{
+    public static string Of(OidcRefusal refusal, OidcFault? fault)
+        => fault is null ? refusal.ToString() : $"{refusal}: {fault.Said}";
 }
 
 public sealed record OidcConfigChange(

@@ -36,7 +36,8 @@ public sealed class CompleteOidcLoginAction(OidcLoginService logins) : Controlle
             SignInHappening.Leave(
                 HttpContext,
                 SignInMoment.TheWayBackFromTheProviderWasRefused,
-                reason: arrival.Refusal.ToString());
+                reason: arrival.Reason,
+                thrown: arrival.Fault?.Thrown);
 
             return Redirect(LoginRedirect.AfterAFailedSignIn(arrival.ReturnPath));
         }

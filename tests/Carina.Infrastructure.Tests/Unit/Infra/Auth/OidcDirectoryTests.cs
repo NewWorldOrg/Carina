@@ -1,8 +1,9 @@
 using Carina.Domain.Auth;
 using Carina.Infrastructure.Auth;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Auth;
 
@@ -16,8 +17,8 @@ public sealed class OidcDirectoryTests
     {
         await using var harness = new Harness();
 
-        Assert.NotNull(await harness.Directory.ForAsync(Configured(), default));
-        Assert.NotNull(await harness.Directory.ForAsync(Configured(), default));
+        Assert.NotNull((await harness.Directory.ForAsync(Configured(), default)).Value);
+        Assert.NotNull((await harness.Directory.ForAsync(Configured(), default)).Value);
 
         Assert.Single(harness.Idp.Visits);
         Assert.Equal(OidcReach.Reachable, harness.Reachability.State);
@@ -28,9 +29,9 @@ public sealed class OidcDirectoryTests
     {
         await using var harness = new Harness();
 
-        Assert.NotNull(await harness.Directory.ForAsync(Configured(), default));
+        Assert.NotNull((await harness.Directory.ForAsync(Configured(), default)).Value);
         harness.Clock.Wind(OidcLoginPolicy.Default.DirectoryLifetime);
-        Assert.NotNull(await harness.Directory.ForAsync(Configured(), default));
+        Assert.NotNull((await harness.Directory.ForAsync(Configured(), default)).Value);
 
         Assert.Equal(2, harness.Idp.Visits.Count);
     }
@@ -41,7 +42,11 @@ public sealed class OidcDirectoryTests
         await using var harness = new Harness();
         harness.Idp.Reachable = false;
 
-        Assert.Null(await harness.Directory.ForAsync(Configured(), default));
+        OidcAnswer<OidcEndpoints> asked = await harness.Directory.ForAsync(Configured(), default);
+
+        Assert.Null(asked.Value);
+        Assert.Equal("discovery document could not be reached", asked.Fault!.Said);
+        Assert.IsType<HttpRequestException>(asked.Fault.Thrown);
         Assert.Equal(OidcReach.OutOfReach, harness.Reachability.State);
     }
 
@@ -51,7 +56,10 @@ public sealed class OidcDirectoryTests
         await using var harness = new Harness();
         harness.Reachability.Record(OidcReach.OutOfReach);
 
-        Assert.Null(await harness.Directory.ForAsync(OidcSettings.Unconfigured(At), default));
+        OidcAnswer<OidcEndpoints> asked = await harness.Directory.ForAsync(OidcSettings.Unconfigured(At), default);
+
+        Assert.Null(asked.Value);
+        Assert.Equal(("no identity provider is configured", null), (asked.Fault!.Said, asked.Fault.Thrown));
         Assert.Equal(OidcReach.NotConfigured, harness.Reachability.State);
         Assert.Empty(harness.Idp.Visits);
     }
@@ -77,6 +85,97 @@ public sealed class OidcDirectoryTests
         await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
 
         Assert.Equal(OidcReach.OutOfReach, harness.Reachability.State);
+    }
+
+    [Fact]
+    public async Task AProviderThatStopsAnsweringIsSaidOnceWithWhyHoweverManyRoundsFindItSo()
+    {
+        await using var harness = new Harness();
+        var settings = new HeldOidcSettings { Settings = Configured() };
+        harness.Idp.Reachable = false;
+
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+
+        HeardLine said = Assert.Single(harness.Heard.Lines);
+        Assert.Equal(
+            (
+                LogLevel.Warning,
+                "The identity provider's discovery document could not be read (discovery document could not be reached), "
+                + "so signing in through it is degraded until it answers again. The local account still signs in."),
+            (said.Level, said.Text));
+        Assert.IsType<HttpRequestException>(said.Thrown);
+        Assert.Equal("discovery document could not be reached", said.Only("Cause"));
+    }
+
+    [Fact]
+    public async Task AProviderThatAnswersAgainIsSaidOnce()
+    {
+        await using var harness = new Harness();
+        var settings = new HeldOidcSettings { Settings = Configured() };
+
+        harness.Idp.Reachable = false;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        harness.Idp.Reachable = true;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+
+        Assert.Equal(
+            [
+                (LogLevel.Warning, true),
+                (LogLevel.Information, false),
+            ],
+            harness.Heard.Lines.Select(line => (line.Level, line.Thrown is not null)));
+        Assert.Equal("The identity provider answers again.", harness.Heard.Lines[1].Text);
+    }
+
+    [Fact]
+    public async Task AProviderThatStopsAnsweringASecondTimeIsSaidAgain()
+    {
+        await using var harness = new Harness();
+        var settings = new HeldOidcSettings { Settings = Configured() };
+
+        harness.Idp.Reachable = false;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        harness.Idp.Reachable = true;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        harness.Idp.Reachable = false;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+
+        Assert.Equal(
+            [LogLevel.Warning, LogLevel.Information, LogLevel.Warning],
+            harness.Heard.Lines.Select(line => line.Level));
+    }
+
+    [Fact]
+    public async Task AProviderThatAnswersEveryRoundIsNotSaid()
+    {
+        await using var harness = new Harness();
+        var settings = new HeldOidcSettings { Settings = Configured() };
+
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+
+        Assert.Empty(harness.Heard.Lines);
+    }
+
+    [Fact]
+    public async Task AProviderTakenOutOfTheSettingsWhileOutOfReachIsNotSaidToAnswerAgain()
+    {
+        await using var harness = new Harness();
+        var settings = new HeldOidcSettings { Settings = Configured() };
+
+        harness.Idp.Reachable = false;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        settings.Settings = null;
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+        settings.Settings = Configured();
+        await harness.Probe.ProbeOnceAsync(settings, harness.Directory, default);
+
+        Assert.Equal(
+            [LogLevel.Warning, LogLevel.Warning],
+            harness.Heard.Lines.Select(line => line.Level));
     }
 
     [Fact]
@@ -119,8 +218,10 @@ public sealed class OidcDirectoryTests
                 Reachability,
                 SessionPolicy.Default,
                 Clock,
-                NullLogger<AuthUpkeepJob>.Instance);
+                Heard);
         }
+
+        public HeardOf<AuthUpkeepJob> Heard { get; } = new();
 
         public MockIdentityProvider Idp { get; } = new();
 

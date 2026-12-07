@@ -8,32 +8,32 @@ public sealed class OidcGateway(HttpClient client) : IOidcGateway
 {
     public const string GrantType = "authorization_code";
 
-    public async Task<OidcEndpoints?> ReachAsync(string discoveryUrl, CancellationToken cancellationToken)
+    public const int LongestWordOfTheProvider = 40;
+
+    private const string DiscoveryDocument = "discovery document";
+
+    private const string TokenEndpoint = "token endpoint";
+
+    private const string SigningKeys = "signing keys";
+
+    public async Task<OidcAnswer<OidcEndpoints>> ReachAsync(string discoveryUrl, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(discoveryUrl);
 
-        using JsonDocument? document = await FetchAsync(new Uri(discoveryUrl), cancellationToken);
+        OidcAnswer<JsonDocument> fetched = await FetchAsync(new Uri(discoveryUrl), DiscoveryDocument, cancellationToken);
 
-        if (document is null || document.RootElement.ValueKind is not JsonValueKind.Object)
+        if (fetched.Value is not { } document)
         {
-            return null;
+            return OidcAnswer<OidcEndpoints>.Failed(fetched.Fault!);
         }
 
-        try
+        using (document)
         {
-            return OidcEndpoints.Of(
-                Text(document.RootElement, "issuer") ?? string.Empty,
-                Text(document.RootElement, "authorization_endpoint") ?? string.Empty,
-                Text(document.RootElement, "token_endpoint") ?? string.Empty,
-                Text(document.RootElement, "jwks_uri") ?? string.Empty);
-        }
-        catch (ArgumentException)
-        {
-            return null;
+            return EndpointsIn(document.RootElement);
         }
     }
 
-    public async Task<string?> ExchangeAsync(
+    public async Task<OidcAnswer<string>> ExchangeAsync(
         OidcEndpoints endpoints,
         OidcCodeExchange exchange,
         CancellationToken cancellationToken)
@@ -57,7 +57,7 @@ public sealed class OidcGateway(HttpClient client) : IOidcGateway
 
             if (!response.IsSuccessStatusCode)
             {
-                return null;
+                return OidcAnswer<string>.Failed(await RefusalOfAsync(response, cancellationToken));
             }
 
             using JsonDocument document = await JsonDocument.ParseAsync(
@@ -65,24 +65,25 @@ public sealed class OidcGateway(HttpClient client) : IOidcGateway
                 cancellationToken: cancellationToken);
 
             return document.RootElement.ValueKind is JsonValueKind.Object
-                ? Text(document.RootElement, "id_token")
-                : null;
+                   && Text(document.RootElement, "id_token") is { } idToken
+                ? OidcAnswer<string>.Of(idToken)
+                : OidcAnswer<string>.Failed($"{TokenEndpoint} answered without an id token");
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException unreachable)
         {
-            return null;
+            return OidcAnswer<string>.Failed(OutOfReach(TokenEndpoint), unreachable);
         }
-        catch (JsonException)
+        catch (JsonException unreadable)
         {
-            return null;
+            return OidcAnswer<string>.Failed(NotJson(TokenEndpoint), unreadable);
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (TaskCanceledException late) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return OidcAnswer<string>.Failed(Late(TokenEndpoint), late);
         }
     }
 
-    public async Task<OidcClaims?> ReadAsync(
+    public async Task<OidcAnswer<OidcClaims>> ReadAsync(
         OidcEndpoints endpoints,
         string idToken,
         CancellationToken cancellationToken)
@@ -91,20 +92,104 @@ public sealed class OidcGateway(HttpClient client) : IOidcGateway
 
         if (SignedToken.Read(idToken) is not { } token)
         {
-            return null;
+            return OidcAnswer<OidcClaims>.Failed("the id token could not be read as a signed token");
         }
 
-        using JsonDocument? jwks = await FetchAsync(endpoints.Jwks, cancellationToken);
+        OidcAnswer<JsonDocument> fetched = await FetchAsync(endpoints.Jwks, SigningKeys, cancellationToken);
 
-        if (jwks is null || !SigningKeys.Verifies(SigningKeys.Read(jwks.RootElement), token))
+        if (fetched.Value is not { } jwks)
         {
-            return null;
+            return OidcAnswer<OidcClaims>.Failed(fetched.Fault!);
         }
 
-        return OidcClaimsReader.Read(token.Payload);
+        using (jwks)
+        {
+            return ClaimsOf(token, jwks.RootElement);
+        }
     }
 
-    private async Task<JsonDocument?> FetchAsync(Uri address, CancellationToken cancellationToken)
+    private static OidcAnswer<OidcEndpoints> EndpointsIn(JsonElement document)
+    {
+        if (document.ValueKind is not JsonValueKind.Object)
+        {
+            return OidcAnswer<OidcEndpoints>.Failed($"{DiscoveryDocument} was not a JSON object");
+        }
+
+        try
+        {
+            return OidcAnswer<OidcEndpoints>.Of(OidcEndpoints.Of(
+                Text(document, "issuer") ?? string.Empty,
+                Text(document, "authorization_endpoint") ?? string.Empty,
+                Text(document, "token_endpoint") ?? string.Empty,
+                Text(document, "jwks_uri") ?? string.Empty));
+        }
+        catch (ArgumentException unusable)
+        {
+            return OidcAnswer<OidcEndpoints>.Failed($"{DiscoveryDocument} names an endpoint that cannot be used", unusable);
+        }
+    }
+
+    private static OidcAnswer<OidcClaims> ClaimsOf(SignedToken token, JsonElement jwks)
+    {
+        if (!Auth.SigningKeys.Verifies(Auth.SigningKeys.Read(jwks), token))
+        {
+            return OidcAnswer<OidcClaims>.Failed("the id token is not signed by a key the provider publishes");
+        }
+
+        return OidcClaimsReader.Read(token.Payload) is { } claims
+            ? OidcAnswer<OidcClaims>.Of(claims)
+            : OidcAnswer<OidcClaims>.Failed("the id token does not carry the claims a sign-in is judged by");
+    }
+
+    private static async Task<string> RefusalOfAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        string answered = Answered(TokenEndpoint, response);
+
+        try
+        {
+            using JsonDocument document = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken),
+                cancellationToken: cancellationToken);
+
+            return document.RootElement.ValueKind is JsonValueKind.Object
+                   && Text(document.RootElement, "error") is { Length: > 0 } error
+                ? $"{answered} {Word(error)}"
+                : answered;
+        }
+        catch (JsonException)
+        {
+            return answered;
+        }
+    }
+
+    private static string Word(string said)
+    {
+        ReadOnlySpan<char> cut = said.Length > LongestWordOfTheProvider ? said.AsSpan(0, LongestWordOfTheProvider) : said;
+
+        return string.Create(cut.Length, cut, static (word, from) =>
+        {
+            for (int at = 0; at < from.Length; at++)
+            {
+                word[at] = char.IsAsciiLetterOrDigit(from[at]) || from[at] is '_' or '-' or '.' ? from[at] : '?';
+            }
+        });
+    }
+
+    private static string Answered(string what, HttpResponseMessage response)
+        => $"{what} answered {(int)response.StatusCode}";
+
+    private static string OutOfReach(string what) => $"{what} could not be reached";
+
+    private static string NotJson(string what) => $"{what} was not JSON";
+
+    private static string Late(string what) => $"{what} did not answer in time";
+
+    private static string? Text(JsonElement element, string name)
+        => element.TryGetProperty(name, out JsonElement found) && found.ValueKind is JsonValueKind.String
+            ? found.GetString()
+            : null;
+
+    private async Task<OidcAnswer<JsonDocument>> FetchAsync(Uri address, string what, CancellationToken cancellationToken)
     {
         try
         {
@@ -112,29 +197,24 @@ public sealed class OidcGateway(HttpClient client) : IOidcGateway
 
             if (!response.IsSuccessStatusCode)
             {
-                return null;
+                return OidcAnswer<JsonDocument>.Failed(Answered(what, response));
             }
 
-            return await JsonDocument.ParseAsync(
+            return OidcAnswer<JsonDocument>.Of(await JsonDocument.ParseAsync(
                 await response.Content.ReadAsStreamAsync(cancellationToken),
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken));
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException unreachable)
         {
-            return null;
+            return OidcAnswer<JsonDocument>.Failed(OutOfReach(what), unreachable);
         }
-        catch (JsonException)
+        catch (JsonException unreadable)
         {
-            return null;
+            return OidcAnswer<JsonDocument>.Failed(NotJson(what), unreadable);
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (TaskCanceledException late) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return OidcAnswer<JsonDocument>.Failed(Late(what), late);
         }
     }
-
-    private static string? Text(JsonElement element, string name)
-        => element.TryGetProperty(name, out JsonElement found) && found.ValueKind is JsonValueKind.String
-            ? found.GetString()
-            : null;
 }

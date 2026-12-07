@@ -1,11 +1,15 @@
 using Carina.Api.Common;
 using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.BroadcastTestSupport;
 using Carina.Domain.Auth;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Auth;
 using Carina.Infrastructure.Streaming;
 using Carina.TestSupport;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Unit.App.Auth;
 
@@ -37,6 +41,8 @@ public sealed class LocalAccountServiceTests
     private readonly CountingPasswordHasher hasher = new(new QuickPasswordHasher());
 
     private readonly HlsKeys playlists = new(new HlsSettings(), TimeProvider.System);
+
+    private readonly RecordedStartup log = new();
 
     private LocalAccountService? held;
 
@@ -220,12 +226,10 @@ public sealed class LocalAccountServiceTests
     }
 
     [Fact]
-    public async Task ASignInSucceedsEvenWhenTheRemadeHashCannotBeWrittenBack()
+    public async Task ASignInSucceedsEvenWhenTheRemadeHashCannotBeWrittenBackAndTheFailureIsSaidOnce()
     {
-        var refusing = new RefusingLocalAccount(LocalAccount.Bootstrap(
-            FirstCredentials.Username,
-            hasher.Hash(Password, WeakerThanTheCurrentPolicy),
-            Now() - LongBeforeThisSignIn));
+        DbUpdateException refusal = new("the account row cannot be written just now");
+        var refusing = new RefusingLocalAccount(AccountUnderAWeakerHash(), refusal);
 
         ServiceResult<LoginOutcome> asked = await Service(refusing).LogInAsync(
             new LoginAttempt(FirstCredentials.Username, Password, "a device", Caller),
@@ -234,6 +238,30 @@ public sealed class LocalAccountServiceTests
         Assert.NotNull(asked.Data!.Session);
         Assert.Single(sessions.Sessions);
         Assert.Equal(1, refusing.Saves);
+
+        SaidLine said = Assert.Single(log.Everything);
+        Assert.Equal(
+            (
+                typeof(StoredPasswordHashRemake).FullName,
+                LogLevel.Warning,
+                "The stored password hash could not be remade to the current policy; it is tried again at the next sign-in.",
+                refusal.ToString()),
+            (said.Category, said.Level, said.Text, said.Thrown));
+    }
+
+    [Fact]
+    public async Task AFailureInRemakingTheHashThatIsNotTheRowRefusingToBeWrittenIsNotCaughtHere()
+    {
+        InvalidOperationException mistake = new("a made-up mistake in the program");
+        var refusing = new RefusingLocalAccount(AccountUnderAWeakerHash(), mistake);
+
+        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Service(refusing).LogInAsync(
+                new LoginAttempt(FirstCredentials.Username, Password, "a device", Caller),
+                Cancel));
+
+        Assert.Same(mistake, thrown);
+        Assert.Empty(log.Everything);
     }
 
     [Fact]
@@ -347,12 +375,21 @@ public sealed class LocalAccountServiceTests
         new PasswordChangeDomainService(repository, sessions, checking, clock),
         grants,
         playlists,
-        checking,
+        new StoredPasswordHashRemake(
+            repository,
+            checking,
+            PasswordHashPolicy.Default,
+            log.For<StoredPasswordHashRemake>()),
         PasswordHashPolicy.Default,
         SessionPolicy.Default,
         clock);
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
+
+    private LocalAccount AccountUnderAWeakerHash() => LocalAccount.Bootstrap(
+        FirstCredentials.Username,
+        hasher.Hash(Password, WeakerThanTheCurrentPolicy),
+        Now() - LongBeforeThisSignIn);
 
     private void Seed() => accounts.Account = LocalAccount.Bootstrap(
         FirstCredentials.Username,
@@ -390,7 +427,7 @@ public sealed class LocalAccountServiceTests
             new PasswordChange(here.Subject, here.Handle, current, replacement),
             Cancel);
 
-    private sealed class RefusingLocalAccount(LocalAccount held) : ILocalAccountRepository
+    private sealed class RefusingLocalAccount(LocalAccount held, Exception refusal) : ILocalAccountRepository
     {
         public int Saves { get; private set; }
 
@@ -401,7 +438,7 @@ public sealed class LocalAccountServiceTests
         {
             Saves++;
 
-            throw new InvalidOperationException("the account row cannot be written just now");
+            throw refusal;
         }
     }
 
