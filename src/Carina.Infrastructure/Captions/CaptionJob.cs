@@ -27,6 +27,10 @@ public sealed class CaptionJob(
 {
     private readonly ConcurrentDictionary<RecordingId, int> retakesFailed = new();
 
+    private readonly LostOutputRoots lostRoots = new();
+
+    private CaptionPass? lastTold;
+
     private int running;
 
     public async Task<CaptionPass> RunAsync(CancellationToken cancellationToken)
@@ -236,7 +240,8 @@ public sealed class CaptionJob(
             return;
         }
 
-        logger.LogInformation(
+        logger.Log(
+            pass.Settled > 0 || pass.Requeued > 0 || !SaysTheSameAs(lastTold, pass) ? LogLevel.Information : LogLevel.Debug,
             "A caption pass read {Read} recording(s): {Kept} kept, {Absent} without captions, {Failed} failed, "
             + "{OutOfReach} left unread under a root out of reach, {Requeued} put back to be taken again, "
             + "{Retaken} of those read taken again for their text.",
@@ -247,14 +252,25 @@ public sealed class CaptionJob(
             pass.OutOfReach,
             pass.Requeued,
             pass.Retaken);
+        lastTold = pass;
 
         if (pass.Yielded)
         {
-            logger.LogInformation(
+            logger.LogDebug(
                 "The caption pass stopped with {Left} recording(s) left, because something is being recorded or watched.",
                 pass.LeftForNextTime);
         }
     }
+
+    private static bool SaysTheSameAs(CaptionPass? before, CaptionPass pass)
+        => before is not null
+           && before.Read == pass.Read
+           && before.Kept == pass.Kept
+           && before.Absent == pass.Absent
+           && before.Failed == pass.Failed
+           && before.OutOfReach == pass.OutOfReach
+           && before.Requeued == pass.Requeued
+           && before.Retaken == pass.Retaken;
 
     private async Task<CaptionState?> TakeAsync(
         ICaptionWorklist worklist,
@@ -274,17 +290,22 @@ public sealed class CaptionJob(
         }
         catch (Exception failure) when (retaking)
         {
-            return LeftAsItWas(subject.Id, $"it threw {failure.GetType().Name}: {failure.Message}");
+            return LeftAsItWas(subject.Id, $"it threw {failure.GetType().Name}", failure);
         }
         catch (Exception failure)
         {
-            logger.LogWarning(
-                failure,
-                "Taking the captions of recording {Recording} threw, which leaves the recording itself untouched "
-                + "and counts as a failure.",
-                subject.Id.Wire);
-
-            return await FailedAsync(worklist, subject.Id, cancellationToken);
+            try
+            {
+                return await FailedAsync(worklist, subject.Id, cancellationToken);
+            }
+            finally
+            {
+                logger.LogError(
+                    failure,
+                    "Taking the captions of recording {Recording} threw, which leaves the recording itself untouched "
+                    + "and counts as a failure.",
+                    subject.Id.Wire);
+            }
         }
     }
 
@@ -341,11 +362,12 @@ public sealed class CaptionJob(
         return await SettledAsync(worklist, subject.Id, CaptionState.Ready, record.Pictures, cancellationToken);
     }
 
-    private CaptionState? LeftAsItWas(RecordingId id, string why)
+    private CaptionState? LeftAsItWas(RecordingId id, string why, Exception? thrown = null)
     {
         int failed = retakesFailed.AddOrUpdate(id, 1, (_, before) => before + 1);
 
         logger.LogWarning(
+            thrown,
             "The captions of recording {Recording} could not be taken again for their text ({Why}); the record kept "
             + "before stays and the recording stays ready. That is {Failed} of the {Most} times it is tried while this process runs.",
             id.Wire,
@@ -374,11 +396,21 @@ public sealed class CaptionJob(
 
         string source = Path.Combine(root, subject.FileName.Value);
 
+        if (!File.Exists(source) && LostOutputRoots.Look(root) is { HoldsAnything: false } look)
+        {
+            return LostMount(subject, look.Unreadable);
+        }
+
+        if (lostRoots.CameBack(subject.Root))
+        {
+            logger.LogInformation(
+                "Output root {Root} holds files again; the recordings that waited under it are read from now on.",
+                subject.Root.Value);
+        }
+
         if (!File.Exists(source))
         {
-            return HoldsAnything(root)
-                ? await AbsentAsync(worklist, subject.Id, cancellationToken)
-                : LostMount(subject);
+            return await AbsentAsync(worklist, subject.Id, cancellationToken);
         }
 
         CaptionTranscription transcription = await transcriber.TranscribeAsync(source, subject.Service, cancellationToken);
@@ -414,27 +446,30 @@ public sealed class CaptionJob(
         return await SettledAsync(worklist, id, CaptionState.Absent, null, cancellationToken);
     }
 
-    private CaptionState? LostMount(CaptionSubject subject)
+    private CaptionState? LostMount(CaptionSubject subject, Exception? unreadable)
     {
-        logger.LogWarning(
-            "Output root {Root} holds nothing at all, which is what it looks like when its mount has gone, "
-            + "so recording {Recording} keeps its place in the queue.",
+        LogLevel level = lostRoots.IsNews(subject.Root, unreadable) ? LogLevel.Warning : LogLevel.Debug;
+
+        if (unreadable is null)
+        {
+            logger.Log(
+                level,
+                "Output root {Root} holds nothing at all, which is what it looks like when its mount has gone, "
+                + "so recording {Recording} keeps its place in the queue.",
+                subject.Root.Value,
+                subject.Id.Wire);
+
+            return null;
+        }
+
+        logger.Log(
+            level,
+            unreadable,
+            "Output root {Root} could not be read, so recording {Recording} keeps its place in the queue.",
             subject.Root.Value,
             subject.Id.Wire);
 
         return null;
-    }
-
-    private static bool HoldsAnything(string root)
-    {
-        try
-        {
-            return Directory.EnumerateFileSystemEntries(root).Any();
-        }
-        catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 
     private string? Mounted(OutputRoot root)

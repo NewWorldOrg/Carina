@@ -18,7 +18,8 @@ public sealed class NotificationPushService(
     PushMessages messages,
     NoticeDispatch dispatch,
     NoticeLinkBase links,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<NotificationPushService> logger)
 {
     private const string BadName = "A destination is named in one to sixty-four characters, none of them a control character.";
 
@@ -37,9 +38,16 @@ public sealed class NotificationPushService(
     private const string HeldByAnother = "Another destination already holds that subscription.";
 
     public ServiceResult<PushKeyHeld, NotificationFailure> Key()
-        => messages.PublishedKey() is { } published
-            ? ServiceResult<PushKeyHeld, NotificationFailure>.Success(new PushKeyHeld(published))
-            : Failure<PushKeyHeld>(NoKey, NotificationFailure.Unreadable);
+    {
+        if (messages.PublishedKey(out Exception? unusable) is { } published)
+        {
+            return ServiceResult<PushKeyHeld, NotificationFailure>.Success(new PushKeyHeld(published));
+        }
+
+        logger.LogWarning(unusable, "The Web Push server key cannot be read, so no browser is given the key to subscribe with.");
+
+        return Failure<PushKeyHeld>(NoKey, NotificationFailure.Unreadable);
+    }
 
     public async Task<ServiceResult<PushEnrolled, NotificationFailure>> SubscribeAsync(
         string? name,
@@ -79,9 +87,16 @@ public sealed class NotificationPushService(
             },
             cancellationToken);
 
-        if (!enrolment.Added)
+        if (enrolment.Added)
+        {
+            logger.LogInformation("Browser {Destination} was registered as a notification destination.", enrolment.Destination.Id.Value);
+        }
+        else
         {
             dispatch.Forget(enrolment.Destination.Id);
+            logger.LogInformation(
+                "Browser {Destination} subscribed again; the destination it already was holds the subscription it sent.",
+                enrolment.Destination.Id.Value);
         }
 
         return ServiceResult<PushEnrolled, NotificationFailure>.Success(
@@ -134,6 +149,8 @@ public sealed class NotificationPushService(
         }
 
         dispatch.Forget(id);
+
+        logger.LogInformation("Browser {Destination} was given another subscription.", id.Value);
 
         return ServiceResult<ListedNotificationDestination, NotificationFailure>.Success(
             new ListedNotificationDestination(replacement.Destination, true));

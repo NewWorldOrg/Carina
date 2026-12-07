@@ -263,7 +263,7 @@ public sealed class HybridcastRelay : IHybridcastRelay, IDisposable
             method,
             address?.IdnHost ?? string.Empty,
             address?.AbsolutePath ?? string.Empty,
-            (int)result,
+            result,
             status,
             sent,
             received,
@@ -320,13 +320,60 @@ public sealed class HybridcastRelay : IHybridcastRelay, IDisposable
 
                 return RelayResult.Answered;
             }
-            catch (Exception failure) when (failure is WebSocketException or OperationCanceledException or TimeoutException or IOException)
+            catch (Exception failure) when (IsAnEnding(failure))
             {
                 viewer.Abort();
                 upstream.Abort();
-                await Task.WhenAll(pumps.Select(pump => pump.ContinueWith(_ => { }, TaskScheduler.Default)));
+                await Task.WhenAll(pumps.Select(EndedAsync));
 
                 return RelayResult.Disconnected;
+            }
+            catch (Exception failure)
+            {
+                viewer.Abort();
+                upstream.Abort();
+
+                Exception?[] ended = await Task.WhenAll(pumps.Select(UnexpectedAsync));
+                Exception[] others = [.. ended.OfType<Exception>().Where(other => !ReferenceEquals(other, failure))];
+
+                if (others.Length is 0)
+                {
+                    throw;
+                }
+
+                throw new AggregateException([failure, .. others]);
+            }
+        }
+
+        private static bool IsAnEnding(Exception failure)
+            => failure is WebSocketException or OperationCanceledException or TimeoutException or IOException;
+
+        private static async Task EndedAsync(Task<long> pump)
+        {
+            try
+            {
+                await pump;
+            }
+            catch (Exception failure) when (IsAnEnding(failure) || failure is ObjectDisposedException)
+            {
+            }
+        }
+
+        private static async Task<Exception?> UnexpectedAsync(Task<long> pump)
+        {
+            try
+            {
+                await pump;
+
+                return null;
+            }
+            catch (Exception failure) when (IsAnEnding(failure) || failure is ObjectDisposedException)
+            {
+                return null;
+            }
+            catch (Exception failure)
+            {
+                return failure;
             }
         }
 

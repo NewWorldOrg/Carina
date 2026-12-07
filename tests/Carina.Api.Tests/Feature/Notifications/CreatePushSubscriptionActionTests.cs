@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.Notifications;
@@ -356,6 +357,40 @@ public sealed class CreatePushSubscriptionActionTests
             Assert.DoesNotContain(heard.Everything, line => Carries(line, written));
             Assert.DoesNotContain(answered, answer => answer.Contains(written, StringComparison.Ordinal));
         });
+    }
+
+
+    [Fact(DisplayName = "a browser that subscribes is written down once as information by id, a browser that subscribes again is told apart, and neither line carries any part of the subscription")]
+    public async Task ABrowserThatSubscribesIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(publicOrigin: NotificationFeature.Screens, heard: heard);
+        using PushReceiver browser = new();
+
+        (HttpStatusCode refused, _) = await feature.PostAsync(
+            NotificationFeature.PushSubscriptions,
+            new { name = "書斎のブラウザ", endpoint = NotificationFeature.PushEndpoint });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Empty(heard.By<NotificationPushService>());
+
+        Guid id = await feature.SubscribedAsync(browser);
+        (HttpStatusCode again, _) = await feature.PostAsync(
+            NotificationFeature.PushSubscriptions,
+            Asked("書斎のブラウザ", NotificationFeature.PushEndpoint, browser.KeyAsWritten, browser.SecretAsWritten));
+
+        Assert.Equal(HttpStatusCode.OK, again);
+        IReadOnlyList<SaidLine> said = heard.By<NotificationPushService>();
+        Assert.Equal(2, said.Count);
+        Assert.All(said, line => Assert.Equal(LogLevel.Information, line.Level));
+        Assert.All(said, line => Assert.Empty(line.Thrown));
+        Assert.All(said, line => Assert.Equal(id.ToString(), line.Only("Destination")));
+        Assert.Contains("was registered", said[0].Text, StringComparison.Ordinal);
+        Assert.Contains("subscribed again", said[1].Text, StringComparison.Ordinal);
+        Assert.All(said, line => Assert.DoesNotContain("made-up", line.Text, StringComparison.OrdinalIgnoreCase));
+        Assert.All(said, line => Assert.DoesNotContain("googleapis", line.Text, StringComparison.OrdinalIgnoreCase));
+        Assert.All(said, line => Assert.DoesNotContain(browser.KeyAsWritten, line.Text, StringComparison.Ordinal));
+        Assert.All(said, line => Assert.DoesNotContain(browser.SecretAsWritten, line.Text, StringComparison.Ordinal));
     }
 
     private static bool Carries(SaidLine line, string letters)

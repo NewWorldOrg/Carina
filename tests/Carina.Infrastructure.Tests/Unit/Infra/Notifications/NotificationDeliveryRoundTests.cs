@@ -7,10 +7,14 @@ using Carina.Domain.Notifications;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Notifications;
 using Carina.Infrastructure.Tests.Fixtures.DataBroadcast;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.Infrastructure.Tests.Notifications;
 using Carina.TestSupport;
 
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Notifications;
 
@@ -803,6 +807,209 @@ public sealed class NotificationDeliveryRoundTests : IDisposable
         Assert.Equal(NoticeFailure.Unreadable, browser.LastFailure);
         Assert.Equal(NotificationDeliveryState.Sent, toTheWebhook.State);
         Assert.DoesNotContain(PushPath, bench.Paths);
+    }
+
+    [Fact(DisplayName = "a notice given up as too old is a warning that names the row it came from, the destination by id and kind, how often it was tried and the delivery")]
+    public async Task ANoticeGivenUpAsTooOldIsAWarning()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(503, "busy"));
+        NotificationDestination destination = bench.Destination(WebhookRig.Slack);
+        Guid source = Guid.NewGuid();
+        NotificationDelivery delivery = bench.Waiting(destination, DeliveryBench.Began.AddMinutes(-59), source: source);
+
+        await bench.PassAsync();
+        bench.Clock.Turn(TimeSpan.FromSeconds(30));
+        await bench.PassAsync();
+        bench.Clock.Turn(TimeSpan.FromMinutes(2));
+        await bench.PassAsync();
+
+        HeardLine given = Assert.Single(bench.Said.Lines, line => line.Text.Contains("was given up after", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, given.Level);
+        Assert.Null(given.Thrown);
+        Assert.Equal(
+            (nameof(NoticeKind.RecordingCompleted), source.ToString(), nameof(WebhookTarget.Slack), destination.Id.Value.ToString()),
+            (given.Only("Kind"), given.Only("Source"), given.Only("Target"), given.Only("Destination")));
+        Assert.Equal(("2", nameof(NoticeFailure.TooOld), delivery.Id.Value.ToString()), (given.Only("Attempts"), given.Only("Reason"), given.Only("Delivery")));
+    }
+
+    [Fact(DisplayName = "what is given up because its destination is off, or because its address does not open, is said of each notice only at Debug")]
+    public async Task WhatIsGivenUpForADestinationOffOrUnopenedIsSaidOnlyAtDebug()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(200, "ok"));
+        NotificationDestination off = bench.Destination(WebhookRig.Slack);
+        bench.Waiting(off);
+        off.Disable(bench.Now);
+        bench.Waiting(bench.SealedWithKeysNowLost(WebhookRig.Discord));
+
+        await bench.PassAsync();
+
+        IReadOnlyList<HeardLine> given = [.. bench.Said.Lines.Where(line => line.Text.Contains("was given up after", StringComparison.Ordinal))];
+        Assert.Equal([LogLevel.Debug, LogLevel.Debug], given.Select(line => line.Level));
+        Assert.Equal(
+            [nameof(NoticeFailure.DestinationDisabled), nameof(NoticeFailure.Unreadable)],
+            given.Select(line => line.Only("Reason")).Order());
+    }
+
+    [Fact(DisplayName = "a giving up that could not be written says nothing of the notice being given up, and says it once it is written")]
+    public async Task AGivingUpThatCouldNotBeWrittenIsSaidOnceItIsWritten()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(200, "ok"));
+        bench.Waiting(bench.Destination(WebhookRig.Slack), DeliveryBench.Began.AddHours(-2));
+        bench.Deliveries.FailingSaves = 1;
+
+        await bench.PassAsync();
+
+        Assert.DoesNotContain(bench.Said.Lines, line => line.Text.Contains("was given up after", StringComparison.Ordinal));
+
+        await bench.PassAsync();
+
+        Assert.Single(bench.Said.Lines, line => line.Text.Contains("was given up after", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "BR-NA-003: a delivery that could not be written is an error that carries what was thrown, and neither says any part of the address")]
+    public async Task ADeliveryThatCouldNotBeWrittenCarriesWhatWasThrown()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(200, "ok"));
+        NotificationDelivery delivery = bench.Waiting(bench.Destination(WebhookRig.Slack));
+        bench.Deliveries.FailingSaves = 1;
+
+        await bench.PassAsync();
+
+        HeardLine told = Assert.Single(bench.Said.Lines);
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.IsType<InvalidOperationException>(told.Thrown);
+        Assert.Equal(
+            (delivery.Id.Value.ToString(), nameof(InvalidOperationException)),
+            (told.Only("Delivery"), told.Only("Failure")));
+        Assert.DoesNotContain("made-up", told.Thrown.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hooks.slack.com", told.Thrown.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact(DisplayName = "what came of a send that could not be written for the destination is an error that carries what was thrown")]
+    public async Task WhatCameOfASendThatCouldNotBeWrittenCarriesWhatWasThrown()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(200, "ok"));
+        NotificationDestination destination = bench.Destination(WebhookRig.Slack);
+        NotificationDelivery delivery = bench.Waiting(destination);
+        bench.Destinations.FailingResults = 1;
+
+        NotificationDeliveries moved = await bench.PassAsync();
+
+        Assert.Equal(new NotificationDeliveries(1, 0, 0), moved);
+        Assert.Equal(NotificationDeliveryState.Sent, delivery.State);
+        HeardLine told = Assert.Single(bench.Said.Lines);
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.IsType<InvalidOperationException>(told.Thrown);
+        Assert.Equal(destination.Id.Value.ToString(), told.Only("Destination"));
+        Assert.StartsWith("What came of the last send to destination", told.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a notice a webhook turns down says the status it answered, which attempt it was, the row it came from, the kind of destination and the delivery")]
+    public async Task ANoticeTurnedDownSaysTheStatusAndTheAttempt()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(503, "busy"));
+        NotificationDestination destination = bench.Destination(WebhookRig.Discord);
+        Guid source = Guid.NewGuid();
+        NotificationDelivery delivery = bench.Waiting(destination, source: source);
+
+        await bench.PassAsync();
+        bench.Clock.Turn(TimeSpan.FromSeconds(30));
+        await bench.PassAsync();
+
+        IReadOnlyList<HeardLine> told = [.. bench.Said.Lines.Where(line => line.Text.Contains("did not reach", StringComparison.Ordinal))];
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], told.Select(line => line.Level));
+        Assert.All(told, line => Assert.Null(line.Thrown));
+        Assert.Equal(["1", "2"], told.Select(line => line.Only("Attempt")));
+        Assert.All(
+            told,
+            line => Assert.Equal(
+                (source.ToString(), nameof(WebhookTarget.Discord), destination.Id.Value.ToString(), delivery.Id.Value.ToString(), "503"),
+                (line.Only("Source"), line.Only("Target"), line.Only("Destination"), line.Only("Delivery"), line.Only("Status"))));
+        Assert.Equal(nameof(NoticeFailure.ServerFailed), told[0].Only("Failure"));
+        Assert.Contains("status 503", told[0].Text, StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "BR-NA-003: a notice that could not be sent at all says what stood in the way, by kind and by the names of what was thrown, and never by the address")]
+    [InlineData("refused", NoticeObstacle.CouldNotConnect)]
+    [InlineData("unresolved", NoticeObstacle.NameNotResolved)]
+    [InlineData("inwards", NoticeObstacle.NotAPublicAddress)]
+    public async Task ANoticeThatCouldNotBeSentSaysWhatStoodInTheWay(string failing, NoticeObstacle obstacle)
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(200, "ok"));
+        bench.Rig.Network.Refuses = failing is "refused";
+
+        if (failing is "unresolved")
+        {
+            bench.Rig.Network.Names.Clear();
+        }
+
+        if (failing is "inwards")
+        {
+            bench.Rig.Network.Names[WebhookRig.SlackHost] = [System.Net.IPAddress.Parse("10.0.0.5")];
+        }
+
+        bench.Waiting(bench.Destination(WebhookRig.Slack));
+
+        await bench.PassAsync();
+
+        HeardLine told = Assert.Single(bench.Said.Lines);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Null(told.Thrown);
+        Assert.Equal((nameof(NoticeFailure.Unreachable), obstacle.ToString(), string.Empty), (told.Only("Failure"), told.Only("Obstacle"), told.Only("Status")));
+        Assert.Contains(nameof(System.Net.Sockets.SocketException), told.Only("Thrown"), StringComparison.Ordinal);
+        Assert.DoesNotContain("hooks.slack.com", told.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("/services/", told.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("made-up", told.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("10.0.0.5", told.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a server key that cannot be read is one error that carries why and blames no address, said once while it lasts, and one line says when it can be read again")]
+    public async Task AServerKeyThatCannotBeReadIsSaidOnceAndOnceMoreWhenItCanBeReadAgain()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Of(201, []));
+        bench.Push.Directory.Create();
+        string key = Path.Combine(bench.Push.Directory.FullName, PushServerKey.FileName);
+        File.WriteAllText(key, "not a key");
+        NotificationDestination browser = bench.Browser(WebhookRig.Browser(receiver));
+        bench.Waiting(browser);
+
+        await bench.PassAsync();
+        bench.Waiting(browser);
+        await bench.PassAsync();
+
+        HeardLine unread = Assert.Single(bench.Said.Lines, line => line.Level is LogLevel.Error);
+        Assert.Equal("The Web Push server key cannot be read; nothing is sent to any browser until it can.", unread.Text);
+        Assert.IsType<InvalidOperationException>(unread.Thrown);
+        Assert.DoesNotContain("not a key", unread.Thrown.ToString(), StringComparison.Ordinal);
+        Assert.Single(bench.Said.Lines, line => line.Level is LogLevel.Debug && line.Text == unread.Text);
+        Assert.DoesNotContain(bench.Said.Lines, line => line.Text.Contains("does not open with the keys held", StringComparison.Ordinal));
+        Assert.Equal(
+            [browser.Id.Value.ToString(), browser.Id.Value.ToString()],
+            bench.Said.Lines
+                .Where(line => line.Level is LogLevel.Warning && line.Text.Contains("is a browser and is not sent to", StringComparison.Ordinal))
+                .Select(line => line.Only("Destination")));
+        Assert.DoesNotContain(bench.Said.Lines, line => line.Text.Contains("can be read again", StringComparison.Ordinal));
+
+        File.Delete(key);
+        bench.Waiting(browser);
+        await bench.PassAsync();
+        bench.Waiting(browser);
+        await bench.PassAsync();
+
+        HeardLine again = Assert.Single(bench.Said.Lines, line => line.Text.Contains("can be read again", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, again.Level);
+        Assert.Equal(2, bench.Paths.Count);
+    }
+
+    [Fact(DisplayName = "a server key that could always be read says nothing about being read again")]
+    public async Task AServerKeyThatCouldAlwaysBeReadSaysNothing()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Of(201, []));
+        bench.Waiting(bench.Browser(WebhookRig.Browser(receiver)));
+
+        await bench.PassAsync();
+
+        Assert.Empty(bench.Said.Lines);
     }
 
     [Fact(DisplayName = "BR-NC-002: a browser and a webhook are each sent what waits for them, and one that fails does not hold the other up")]

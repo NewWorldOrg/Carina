@@ -109,6 +109,8 @@ public sealed class ScanService(
                     ScanFailure.ProposalGone);
         }
 
+        bool written = false;
+
         try
         {
             ScanApplication applied = await applier.ApplyAsync(
@@ -117,16 +119,24 @@ public sealed class ScanService(
                 cancellationToken);
 
             runner.ProposalApplied(id, hold);
+            written = true;
+            logger.LogInformation(
+                "The difference of scan {ScanRunId} was applied: {ServicesAdded} service(s) added, {ServicesRemoved} removed, "
+                + "{ChannelsAdded} channel(s) added, {ChannelsRemoved} removed.",
+                id.Value,
+                applied.ServicesAdded,
+                applied.ServicesRemoved,
+                applied.ChannelsAdded,
+                applied.ChannelsRemoved);
 
             return ServiceResult<ScanApplication, ScanFailure>.Success(applied);
         }
-        catch (Exception error)
+        finally
         {
-            logger.LogError(error, "Applying the difference of scan {ScanRunId} failed.", id.Value);
-
-            runner.GiveBackProposal(id, hold);
-
-            throw;
+            if (!written)
+            {
+                runner.GiveBackProposal(id, hold);
+            }
         }
     }
 

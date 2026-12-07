@@ -10,6 +10,7 @@ using Carina.Infrastructure.DataBroadcast;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Api.Tests.Feature.DataBroadcast;
 
@@ -56,7 +57,7 @@ public sealed class DataBroadcastDeliveryTests
     {
         await using DataBroadcastFeature feature = new();
         Recording recording = await feature.MadeAsync();
-        string kept = new DataBroadcastShelf(feature.Settings).PathOf(recording.Id)!;
+        string kept = new DataBroadcastShelf(feature.Settings, NullLogger<DataBroadcastShelf>.Instance).PathOf(recording.Id)!;
         byte[] whole = await File.ReadAllBytesAsync(kept);
         IReadOnlyList<EventMessage> events = DataBroadcastFeature.Record().Events;
         int eventsAt = whole.Length - DataBroadcastRecord.EventCountBytes - (int)events.Sum(message => message.Bytes);
@@ -174,7 +175,7 @@ public sealed class DataBroadcastDeliveryTests
 
         recording.DataBroadcastAgain();
         recording.DataBroadcastTaken(3, RecordingFeature.Noon.AddHours(5));
-        await new DataBroadcastShelf(feature.Settings).KeepAsync(recording.Id, DataBroadcastFeature.Record(), CancellationToken.None);
+        await new DataBroadcastShelf(feature.Settings, NullLogger<DataBroadcastShelf>.Instance).KeepAsync(recording.Id, DataBroadcastFeature.Record(), CancellationToken.None);
 
         using HttpResponseMessage after = await feature.ModuleAsync(recording, "64/7/0/1", ifNoneMatch: held.Tag);
 
@@ -267,7 +268,7 @@ public sealed class DataBroadcastDeliveryTests
         await using DataBroadcastFeature feature = new();
         Recording recording = feature.Ended();
         recording.DataBroadcastTaken(0, RecordingFeature.Noon.AddHours(1));
-        await new DataBroadcastShelf(feature.Settings).KeepAsync(recording.Id, DataBroadcastFeature.Record(), CancellationToken.None);
+        await new DataBroadcastShelf(feature.Settings, NullLogger<DataBroadcastShelf>.Instance).KeepAsync(recording.Id, DataBroadcastFeature.Record(), CancellationToken.None);
 
         using HttpResponseMessage catalog = await feature.CatalogAsync(recording);
         using HttpResponseMessage module = await feature.ModuleAsync(recording, "64/7/0/1");
@@ -281,7 +282,7 @@ public sealed class DataBroadcastDeliveryTests
     {
         await using DataBroadcastFeature feature = new();
         Recording recording = await feature.MadeAsync();
-        string kept = new DataBroadcastShelf(feature.Settings).PathOf(recording.Id)!;
+        string kept = new DataBroadcastShelf(feature.Settings, NullLogger<DataBroadcastShelf>.Instance).PathOf(recording.Id)!;
         byte[] whole = await File.ReadAllBytesAsync(kept);
         await File.WriteAllBytesAsync(kept, whole[..^3]);
 
@@ -295,7 +296,7 @@ public sealed class DataBroadcastDeliveryTests
     {
         await using DataBroadcastFeature feature = new();
         Recording recording = await feature.MadeAsync();
-        string kept = new DataBroadcastShelf(feature.Settings).PathOf(recording.Id)!;
+        string kept = new DataBroadcastShelf(feature.Settings, NullLogger<DataBroadcastShelf>.Instance).PathOf(recording.Id)!;
         byte[] whole = await File.ReadAllBytesAsync(kept);
         int kind = DataBroadcastRecordFormat.HeaderLength + RecordedCarousel.HeaderBytes + ModuleVersion.HeaderBytes + sizeof(ushort) + "startup.bml".Length;
         Assert.Equal(1, whole[kind]);

@@ -1,4 +1,5 @@
 using Carina.Domain.Notifications;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Notifications;
 using Carina.Infrastructure.Tests.Fixtures.DataBroadcast;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
@@ -94,6 +95,8 @@ internal sealed class HeldDestinationsOfNotices : INotificationDestinationReposi
 
     public int SavedWhole { get; private set; }
 
+    public int FailingResults { get; set; }
+
     public Task<NotificationDestination?> FindAsync(NotificationDestinationId id, CancellationToken cancellationToken)
         => Task.FromResult(Destinations.SingleOrDefault(destination => destination.Id.Equals(id)));
 
@@ -119,6 +122,13 @@ internal sealed class HeldDestinationsOfNotices : INotificationDestinationReposi
 
     public Task KeepResultAsync(NotificationDestination destination, CancellationToken cancellationToken)
     {
+        if (FailingResults > 0)
+        {
+            FailingResults--;
+
+            throw new InvalidOperationException("The ledger could not be written.");
+        }
+
         ResultsKept.Add(destination.Id);
 
         return Task.CompletedTask;
@@ -176,6 +186,8 @@ internal sealed class DeliveryBench : IAsyncDisposable
     public NotificationDeliveryRound Round { get; }
 
     public UnwrittenDeliveries Unwritten { get; private set; } = new();
+
+    public TroublesAlreadyTold Told { get; } = new();
 
     public DateTime Now => Clock.GetUtcNow().UtcDateTime;
 
@@ -252,6 +264,7 @@ internal sealed class DeliveryBench : IAsyncDisposable
             Dispatch,
             Unwritten,
             Settings,
+            Told,
             Clock,
             Said);
     }

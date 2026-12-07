@@ -68,7 +68,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Rejected), answer);
+        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Rejected) with { Status = status }, answer);
         Assert.Single(rig.Server.Heard);
         Assert.Single(rig.Network.Connected);
     }
@@ -84,7 +84,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.Rejected, true, null), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.Rejected, true, null) { Status = status }, answer);
     }
 
     [Theory(DisplayName = "BR-NS-001: any other 4xx is a rejection that leaves the address standing")]
@@ -98,7 +98,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.Rejected, false, null), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.Rejected, false, null) { Status = status }, answer);
     }
 
     [Theory(DisplayName = "BR-NC-001: a 429 carries how long the other end asked to wait, Retry-After before X-RateLimit-Reset-After, never more than 10 minutes")]
@@ -115,7 +115,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Discord, Payload, CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, TimeSpan.FromSeconds(seconds)), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, TimeSpan.FromSeconds(seconds)) { Status = 429 }, answer);
     }
 
     [Theory(DisplayName = "BR-NC-001: a 429 that names no wait, or one that cannot be read, carries none")]
@@ -129,7 +129,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Discord, Payload, CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, null), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, null) { Status = 429 }, answer);
     }
 
     [Theory(DisplayName = "BR-NC-001: a 429 that names a time to come back at carries the wait until then, never more than 10 minutes")]
@@ -144,7 +144,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, TimeSpan.FromSeconds(seconds)), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, TimeSpan.FromSeconds(seconds)) { Status = 429 }, answer);
     }
 
     [Theory(DisplayName = "BR-NC-001: a 429 that names a time already past carries no wait")]
@@ -158,7 +158,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, null), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, null) { Status = 429 }, answer);
     }
 
     [Theory(DisplayName = "BR-NS-001: a 5xx is a failure of the other end")]
@@ -171,7 +171,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.ServerFailed), answer);
+        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.ServerFailed) with { Status = status }, answer);
     }
 
     [Fact(DisplayName = "BR-NS-001: a webhook that does not answer within the deadline is timed out")]
@@ -212,7 +212,10 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Unreachable), answer);
+        Assert.Equal(
+            (NoticeFailure.Unreachable, false, null, null, NoticeObstacle.CouldNotConnect),
+            (answer.Failure, answer.AddressGone, answer.Asked, answer.Status, answer.Obstacle));
+        Assert.Contains("SocketException ConnectionRefused", answer.Thrown, StringComparison.Ordinal);
         Assert.Empty(rig.Server.Heard);
     }
 
@@ -224,7 +227,10 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Unreachable), answer);
+        Assert.Equal(
+            (NoticeFailure.Unreachable, false, null, null, NoticeObstacle.NameNotResolved),
+            (answer.Failure, answer.AddressGone, answer.Asked, answer.Status, answer.Obstacle));
+        Assert.Contains("SocketException HostNotFound", answer.Thrown, StringComparison.Ordinal);
         Assert.Empty(rig.Network.Connected);
     }
 
@@ -248,9 +254,53 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Unreachable), answer);
+        Assert.Equal(
+            (NoticeFailure.Unreachable, false, null, null, NoticeObstacle.NotAPublicAddress),
+            (answer.Failure, answer.AddressGone, answer.Asked, answer.Status, answer.Obstacle));
         Assert.Empty(rig.Network.Connected);
         Assert.Empty(rig.Server.Heard);
+    }
+
+    [Fact(DisplayName = "a name that resolves to no address at all is told apart as a name that did not resolve")]
+    public async Task ANameThatResolvesToNoAddressIsANameThatDidNotResolve()
+    {
+        await using WebhookRig rig = new(_ => CannedAnswer.Text(200, "ok"));
+        rig.Network.Names[WebhookRig.SlackHost] = [];
+
+        NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
+
+        Assert.Equal((NoticeFailure.Unreachable, NoticeObstacle.NameNotResolved), (answer.Failure, answer.Obstacle));
+        Assert.Empty(rig.Network.Connected);
+    }
+
+    [Theory(DisplayName = "BR-NA-003: what an answer says was thrown is built of the names of types and of kinds of failure, and carries no part of the address")]
+    [InlineData("refused")]
+    [InlineData("unresolved")]
+    [InlineData("inwards")]
+    [InlineData("untrusted")]
+    public async Task WhatAnAnswerSaysWasThrownCarriesNoPartOfTheAddress(string failing)
+    {
+        await using WebhookRig rig = new(_ => CannedAnswer.Text(200, "ok"));
+        rig.Network.Refuses = failing is "refused";
+        rig.Network.Trusted = failing is "untrusted" ? null : rig.Network.Trusted;
+
+        if (failing is "unresolved")
+        {
+            rig.Network.Names.Clear();
+        }
+
+        if (failing is "inwards")
+        {
+            rig.Network.Names[WebhookRig.SlackHost] = [IPAddress.Parse("10.0.0.5")];
+        }
+
+        NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
+
+        Assert.False(answer.IsTaken);
+        Assert.Matches("^[A-Za-z]+( [A-Za-z]+)?( < [A-Za-z]+( [A-Za-z]+)?)*$", answer.Thrown);
+        Assert.DoesNotContain("slack", answer.Thrown, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("made-up", answer.Thrown, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("10.0.0.5", answer.Thrown, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "BR-NS-001: a webhook whose certificate is not trusted fails on TLS and hears nothing")]
@@ -261,7 +311,10 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Slack, Payload, CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.TlsFailed), answer);
+        Assert.Equal(
+            (NoticeFailure.TlsFailed, false, null, null, null),
+            (answer.Failure, answer.AddressGone, answer.Asked, answer.Status, answer.Obstacle));
+        Assert.Contains(nameof(System.Security.Authentication.AuthenticationException), answer.Thrown, StringComparison.Ordinal);
         Assert.Empty(rig.Server.Heard);
     }
 
@@ -387,7 +440,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Browser(receiver), Message(PushHandling.Usual), CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.Rejected, true, null), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.Rejected, true, null) { Status = status }, answer);
     }
 
     [Theory(DisplayName = "D-11: a 401, a 403, any other 4xx and a redirect are a rejection that leaves the subscription as it is, and a redirect is not followed")]
@@ -403,7 +456,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Browser(receiver), Message(PushHandling.Usual), CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Rejected), answer);
+        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Rejected) with { Status = status }, answer);
         Assert.Single(rig.Server.Heard);
     }
 
@@ -414,7 +467,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Browser(receiver), Message(PushHandling.Usual), CancellationToken.None);
 
-        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, TimeSpan.FromSeconds(45)), answer);
+        Assert.Equal(new NoticeAnswer(NoticeFailure.RateLimited, false, TimeSpan.FromSeconds(45)) { Status = 429 }, answer);
     }
 
     [Theory(DisplayName = "BR-NS-001: a 5xx from a push service is a failure of its server")]
@@ -426,7 +479,7 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Browser(receiver), Message(PushHandling.Usual), CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.ServerFailed), answer);
+        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.ServerFailed) with { Status = status }, answer);
     }
 
     [Theory(DisplayName = "D-8: a push service whose name resolves to an address that is not public is not connected to")]
@@ -444,7 +497,9 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Browser(receiver), Message(PushHandling.Usual), CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.Unreachable), answer);
+        Assert.Equal(
+            (NoticeFailure.Unreachable, false, null, null, NoticeObstacle.NotAPublicAddress),
+            (answer.Failure, answer.AddressGone, answer.Asked, answer.Status, answer.Obstacle));
         Assert.Empty(rig.Network.Connected);
         Assert.Empty(rig.Server.Heard);
     }
@@ -457,7 +512,10 @@ public sealed class NoticeLineTests : IDisposable
 
         NoticeAnswer answer = await rig.Line.SendAsync(WebhookRig.Browser(receiver), Message(PushHandling.Usual), CancellationToken.None);
 
-        Assert.Equal(NoticeAnswer.Failed(NoticeFailure.TlsFailed), answer);
+        Assert.Equal(
+            (NoticeFailure.TlsFailed, false, null, null, null),
+            (answer.Failure, answer.AddressGone, answer.Asked, answer.Status, answer.Obstacle));
+        Assert.Contains(nameof(System.Security.Authentication.AuthenticationException), answer.Thrown, StringComparison.Ordinal);
         Assert.Empty(rig.Server.Heard);
     }
 

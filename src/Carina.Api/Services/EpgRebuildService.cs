@@ -10,7 +10,8 @@ public sealed class EpgRebuildService(
     IProgrammeRepository programmes,
     ICollectionEpochRepository epochs,
     IAtomicWrite writes,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<EpgRebuildService> logger)
 {
     public async Task<ServiceResult<EpgRebuilt>> RebuildAsync(CancellationToken cancellationToken)
     {
@@ -28,6 +29,11 @@ public sealed class EpgRebuildService(
                 return new EpgRebuilt(discarded, epoch.Generation);
             },
             cancellationToken);
+
+        logger.LogInformation(
+            "The guide was rebuilt: {Discarded} programme(s) were discarded and collection starts over as generation {Generation}.",
+            rebuilt.Discarded,
+            rebuilt.Generation);
 
         return ServiceResult<EpgRebuilt>.Success(rebuilt);
     }

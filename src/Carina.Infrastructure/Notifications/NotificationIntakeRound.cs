@@ -13,12 +13,17 @@ public sealed class NotificationIntakeRound(
     INotificationDestinationRepository destinations,
     NotificationIntakeSettings settings,
     NoticeLinkBase links,
+    LooksThatFailed failed,
     ILogger<NotificationIntakeRound> logger)
 {
+    private const string Looks = "notice-intake";
+
     public async Task<NotificationIntake> TakeAsync(CancellationToken cancellationToken)
     {
         NoticeHappenings found = await intake.FreshAsync(settings.LooksBack, cancellationToken);
         DateTime now = found.At;
+
+        TellOfWhatIsNoLongerFound(found.Fresh);
 
         if (found.Fresh.Count is 0)
         {
@@ -41,6 +46,22 @@ public sealed class NotificationIntakeRound(
         return new NotificationIntake(found.Seen, taken, queued);
     }
 
+    private void TellOfWhatIsNoLongerFound(IReadOnlyList<NoticeHappening> fresh)
+    {
+        HashSet<(string Kind, Guid Source)> still = [.. fresh.Select(happening => (happening.Kind.ToString(), happening.SourceId))];
+
+        foreach (FailedLook gone in failed.KeepOnly(Looks, still))
+        {
+            logger.LogWarning(
+                gone.Last,
+                "A {Kind} notice from row {Source} was never taken: it failed {Failures} look(s), the last of them with what "
+                + "is attached, and is no longer among what a look finds.",
+                gone.Kind,
+                gone.Source,
+                gone.Failures);
+        }
+    }
+
     private async Task<int?> TakeAsync(
         NoticeHappening happening,
         IReadOnlyList<NotificationRule> ruleSets,
@@ -48,6 +69,8 @@ public sealed class NotificationIntakeRound(
         DateTime now,
         CancellationToken cancellationToken)
     {
+        int? queued;
+
         try
         {
             Notice notice = Notice.Take(
@@ -63,7 +86,7 @@ public sealed class NotificationIntakeRound(
                     .Select(destination => NotificationDelivery.Queue(NotificationDeliveryId.New(), notice.Id, destination, now)),
             ];
 
-            return await notices.AddAsync(notice, deliveries, cancellationToken) ? deliveries.Count : null;
+            queued = await notices.AddAsync(notice, deliveries, cancellationToken) ? deliveries.Count : null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -71,13 +94,29 @@ public sealed class NotificationIntakeRound(
         }
         catch (Exception failure)
         {
-            logger.LogError(
+            FailedLookCount count = failed.Failed(Looks, happening.Kind.ToString(), happening.SourceId, failure);
+
+            logger.Log(
+                count.IsNews ? LogLevel.Error : LogLevel.Debug,
                 failure,
-                "A {Kind} notice from row {Source} could not be taken; the others of this look are unaffected.",
+                "A {Kind} notice from row {Source} could not be taken; the others of this look are unaffected. "
+                + "That is failed look {Failures} of it, and it is looked at again.",
                 happening.Kind,
-                happening.SourceId);
+                happening.SourceId,
+                count.Failures);
 
             return null;
         }
+
+        if (failed.Recovered(Looks, happening.Kind.ToString(), happening.SourceId) is { } before)
+        {
+            logger.LogInformation(
+                "A {Kind} notice from row {Source} could be taken again, after {Failures} failed look(s).",
+                happening.Kind,
+                happening.SourceId,
+                before);
+        }
+
+        return queued;
     }
 }

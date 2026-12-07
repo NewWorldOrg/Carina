@@ -1,6 +1,7 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Events;
 using Carina.Domain.Programmes;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 
@@ -8,7 +9,33 @@ using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Collection;
 
-public sealed record RoundResult(int Visited, int Gathered, int CameBackShort, int TurnedAway = 0);
+public sealed record RoundResult(int Visited, int Gathered, int CameBackShort, int TurnedAway = 0)
+{
+    public int Interrupted { get; init; }
+
+    public long UnreadablePackets { get; init; }
+
+    public int RejectedSections { get; init; }
+
+    public int RejectedTables { get; init; }
+
+    public RoundResult With(RoundResult other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        return new RoundResult(
+            Visited + other.Visited,
+            Gathered + other.Gathered,
+            CameBackShort + other.CameBackShort,
+            TurnedAway + other.TurnedAway)
+        {
+            Interrupted = Interrupted + other.Interrupted,
+            UnreadablePackets = UnreadablePackets + other.UnreadablePackets,
+            RejectedSections = RejectedSections + other.RejectedSections,
+            RejectedTables = RejectedTables + other.RejectedTables,
+        };
+    }
+}
 
 public sealed class CollectionRound(
     IStreamVisitRepository visits,
@@ -19,8 +46,11 @@ public sealed class CollectionRound(
     IAppEventPublisher events,
     CollectionSettings settings,
     TimeProvider clock,
+    TroublesAlreadyTold told,
     ILogger<CollectionRound> logger)
 {
+    public const string VisitTrouble = "guide-visit";
+
     public async Task<RoundResult> WalkAsync(
         IReadOnlyList<BroadcastStream> streams,
         CancellationToken interruption,
@@ -49,16 +79,20 @@ public sealed class CollectionRound(
         var turnedAway = new List<TurnedAway>();
         var walked = new RoundResult(0, 0, 0);
 
+        if (!hurried)
+        {
+            told.KeepOnly(
+                VisitTrouble,
+                streams.Select(stream => StreamSubject.Of(stream.NetworkId, stream.TransportStreamId)).ToHashSet());
+        }
+
         for (int attempt = 1; waiting.Count > 0; attempt++)
         {
-            Pass pass = await PassAsync(waiting, turnedAway, hurried, walking.Token, abort);
+            Pass pass = await PassAsync(waiting, turnedAway, hurried, interruption, walking.Token, abort);
 
-            walked = new RoundResult(
-                walked.Visited + pass.Visited,
-                walked.Gathered + pass.Gathered,
-                walked.CameBackShort + pass.CameBackShort);
+            walked = walked.With(pass.Counted);
 
-            if (pass.TheDriverWentAway
+            if (pass.TheWalkIsOver
                 || turnedAway.Count == 0
                 || attempt >= settings.WhenTunersAreFull.FailureCeiling
                 || !await WaitedForATunerAsync(attempt, walking.Token, abort))
@@ -88,25 +122,24 @@ public sealed class CollectionRound(
         IReadOnlyList<BroadcastStream> waiting,
         List<TurnedAway> turnedAway,
         bool hurried,
+        CancellationToken interruption,
         CancellationToken walking,
         CancellationToken abort)
     {
-        int visited = 0;
-        int gathered = 0;
-        int cameBackShort = 0;
+        var counted = new RoundResult(0, 0, 0);
 
         foreach (BroadcastStream stream in waiting)
         {
             abort.ThrowIfCancellationRequested();
 
             long began = clock.GetTimestamp();
-            VisitResult? visit = await VisitAsync(stream, hurried, began, walking, abort);
+            VisitResult? visit = await VisitAsync(stream, hurried, began, interruption, walking, abort);
 
             turnedAway.RemoveAll(refused => ReferenceEquals(refused.Stream, stream));
 
             if (visit is null)
             {
-                return new Pass(visited, gathered, cameBackShort, TheDriverWentAway: true);
+                return new Pass(counted, TheWalkIsOver: true);
             }
 
             if (visit.WorthWaitingOut)
@@ -116,18 +149,91 @@ public sealed class CollectionRound(
                 continue;
             }
 
-            visited++;
-            gathered += visit.Outcome is VisitOutcome.Complete or VisitOutcome.BasicOnly ? 1 : 0;
-            cameBackShort += CameBackShort(visit.Outcome) ? 1 : 0;
+            counted = counted.With(Counted(visit));
 
-            await SettleAsync(stream, visit, clock.GetElapsedTime(began), abort);
+            try
+            {
+                await SettleAsync(stream, visit, clock.GetElapsedTime(began), abort);
+            }
+            finally
+            {
+                Tell(stream, visit);
+            }
+
+            if (visit.Ending is VisitEnding.WritingRanOutOfTime)
+            {
+                return new Pass(counted, TheWalkIsOver: true);
+            }
         }
 
-        return new Pass(visited, gathered, cameBackShort, TheDriverWentAway: false);
+        return new Pass(counted, TheWalkIsOver: false);
     }
+
+    private static RoundResult Counted(VisitResult visit)
+        => new(1, Gathers(visit.Outcome) ? 1 : 0, CameBackShort(visit.Outcome) ? 1 : 0)
+        {
+            Interrupted = visit.Outcome is VisitOutcome.Interrupted ? 1 : 0,
+            UnreadablePackets = visit.UnreadablePackets,
+            RejectedSections = visit.RejectedSections,
+            RejectedTables = visit.RejectedTables,
+        };
+
+    private static bool Gathers(VisitOutcome outcome)
+        => outcome is VisitOutcome.Complete or VisitOutcome.BasicOnly;
 
     private static bool CameBackShort(VisitOutcome outcome)
         => outcome is VisitOutcome.Incomplete or VisitOutcome.NoLock or VisitOutcome.NoBytes;
+
+    private void Tell(BroadcastStream stream, VisitResult visit)
+    {
+        Guid subject = StreamSubject.Of(stream.NetworkId, stream.TransportStreamId);
+
+        if (Gathers(visit.Outcome))
+        {
+            if (told.Cleared(VisitTrouble, subject))
+            {
+                logger.LogInformation(
+                    "Visiting {NetworkId}-{TransportStreamId} gives a guide again.",
+                    stream.NetworkId.Value,
+                    stream.TransportStreamId.Value);
+            }
+
+            return;
+        }
+
+        if (visit.Thrown is { } thrown)
+        {
+            logger.Log(
+                told.IsNews(VisitTrouble, subject, $"threw {thrown.GetType().FullName}") ? LogLevel.Error : LogLevel.Debug,
+                thrown,
+                "Visiting {NetworkId}-{TransportStreamId} failed; the walk carries on and the stream is tried again on a later sweep.",
+                stream.NetworkId.Value,
+                stream.TransportStreamId.Value);
+
+            return;
+        }
+
+        bool endsTheWalk = visit.Ending is VisitEnding.WritingRanOutOfTime;
+        string reason = visit.Detail ?? "the visit gave no reason";
+        string detail = endsTheWalk
+            ? $"{reason}, so the rest of this walk is given up and the next sweep starts over"
+            : reason;
+        bool news = told.IsNews(VisitTrouble, subject, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause));
+
+        logger.Log(
+            news || endsTheWalk ? LogLevel.Warning : LogLevel.Debug,
+            visit.Cause,
+            "Visiting {NetworkId}-{TransportStreamId} ended as {Outcome}: {Detail}. {UnreadablePackets} packet(s) could not "
+            + "be read, and {RejectedSections} section(s) and {RejectedTables} table(s) were thrown away. It is tried again "
+            + "on a later sweep.",
+            stream.NetworkId.Value,
+            stream.TransportStreamId.Value,
+            visit.Outcome,
+            detail,
+            visit.UnreadablePackets,
+            visit.RejectedSections,
+            visit.RejectedTables);
+    }
 
     private async Task SettleAsync(BroadcastStream stream, VisitResult visit, TimeSpan took, CancellationToken abort)
     {
@@ -158,7 +264,7 @@ public sealed class CollectionRound(
         }
         catch (OperationCanceledException) when (!abort.IsCancellationRequested)
         {
-            logger.LogInformation("The driver went away while the walk waited for a tuner.");
+            logger.LogWarning("The driver went away while the walk waited for a tuner; the rest of this walk is given up.");
 
             return false;
         }
@@ -216,6 +322,7 @@ public sealed class CollectionRound(
         BroadcastStream stream,
         bool hurried,
         long began,
+        CancellationToken interruption,
         CancellationToken walking,
         CancellationToken abort)
     {
@@ -223,29 +330,27 @@ public sealed class CollectionRound(
         {
             return await visitor.VisitAsync(stream.Tuning, hurried, walking);
         }
-        catch (OperationCanceledException) when (!abort.IsCancellationRequested)
+        catch (OperationCanceledException) when (interruption.IsCancellationRequested && !abort.IsCancellationRequested)
         {
-            logger.LogInformation(
-                "The driver went away mid-walk; {NetworkId}-{TransportStreamId} is recorded as interrupted.",
-                stream.NetworkId.Value,
-                stream.TransportStreamId.Value);
             await RecordAsync(
                 stream,
                 new VisitResult(VisitOutcome.Interrupted, new ProgrammesWritten(0, 0, 0), null),
                 clock.GetElapsedTime(began),
                 abort);
-
-            return null;
-        }
-        catch (Exception failure) when (failure is not OperationCanceledException)
-        {
             logger.LogWarning(
-                failure,
-                "Visiting {NetworkId}-{TransportStreamId} failed; the walk carries on.",
+                "The driver went away mid-walk; {NetworkId}-{TransportStreamId} is recorded as interrupted and the "
+                + "rest of this walk is given up.",
                 stream.NetworkId.Value,
                 stream.TransportStreamId.Value);
 
-            return new VisitResult(VisitOutcome.Interrupted, new ProgrammesWritten(0, 0, 0), failure.Message);
+            return null;
+        }
+        catch (Exception failure) when (!abort.IsCancellationRequested || failure is not OperationCanceledException)
+        {
+            return new VisitResult(VisitOutcome.Interrupted, new ProgrammesWritten(0, 0, 0), null)
+            {
+                Thrown = failure,
+            };
         }
     }
 
@@ -328,7 +433,7 @@ public sealed class CollectionRound(
 
     private sealed record TurnedAway(BroadcastStream Stream, VisitResult Visit, TimeSpan Took);
 
-    private sealed record Pass(int Visited, int Gathered, int CameBackShort, bool TheDriverWentAway);
+    private sealed record Pass(RoundResult Counted, bool TheWalkIsOver);
 
     private async Task<IReadOnlyList<StreamCoverage>> CoverageAsync(
         IReadOnlyList<BroadcastStream> streams,

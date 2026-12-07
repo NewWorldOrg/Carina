@@ -1,4 +1,6 @@
 using Carina.Domain.Channels;
+using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 
@@ -12,8 +14,11 @@ public sealed class LogoRound(
     LogoWriter writer,
     LogoSweepSettings settings,
     TimeProvider clock,
+    TroublesAlreadyTold told,
     ILogger<LogoRound> logger)
 {
+    public const string VisitTrouble = "logo-visit";
+
     public async Task<LogoRoundResult> WalkAsync(
         IReadOnlyList<BroadcastStream> due,
         CancellationToken interruption,
@@ -73,7 +78,10 @@ public sealed class LogoRound(
         }
         catch (OperationCanceledException) when (!abort.IsCancellationRequested)
         {
-            return LogoVisitResult.NothingCameOfIt(LogoVisitOutcome.Interrupted);
+            return LogoVisitResult.NothingCameOfIt(
+                LogoVisitOutcome.Interrupted,
+                VisitEnding.CalledOff,
+                "the visit was called off before it ended");
         }
     }
 
@@ -88,6 +96,28 @@ public sealed class LogoRound(
             clock.GetUtcNow().UtcDateTime,
             abort);
 
+        Guid subject = StreamSubject.Of(transport.NetworkId, transport.TransportStreamId);
+
+        if (visit.Outcome is LogoVisitOutcome.NoLock or LogoVisitOutcome.Interrupted)
+        {
+            bool news = told.IsNews(VisitTrouble, subject, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause));
+
+            logger.Log(
+                news ? LogLevel.Warning : LogLevel.Debug,
+                visit.Cause,
+                "A logo sweep of {NetworkId}-{TransportStreamId} ended as {Outcome}: {Reason}. It kept {Pictures} picture(s) "
+                + "and is tried again after {Retry}.",
+                transport.NetworkId.Value,
+                transport.TransportStreamId.Value,
+                visit.Outcome,
+                visit.Reason ?? "the visit gave no reason",
+                written.Pictures,
+                visit.Outcome is LogoVisitOutcome.Interrupted ? settings.BetweenSweeps : settings.BeforeRetrying);
+
+            return;
+        }
+
+        told.Cleared(VisitTrouble, subject);
         logger.LogInformation(
             "A logo sweep of {NetworkId}-{TransportStreamId} ended as {Outcome} with {Pictures} picture(s)"
             + " for {Stations} station(s), and {NoPicture} station(s) that broadcast none.",

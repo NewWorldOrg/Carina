@@ -230,10 +230,12 @@ public sealed class HeldProgrammes : IProgrammeRepository
 
     public Task<int> ForgetEverythingAsync(CancellationToken cancellationToken)
     {
+        int forgotten = Programmes.Count;
+
         Wiped++;
         Programmes.Clear();
 
-        return Task.FromResult(0);
+        return Task.FromResult(forgotten);
     }
 
     public IReadOnlyList<Programme> Standing() => ProgrammeSupersession.Standing(Programmes);

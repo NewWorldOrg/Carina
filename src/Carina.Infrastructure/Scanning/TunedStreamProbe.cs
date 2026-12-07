@@ -5,11 +5,13 @@ using Carina.Domain.Driver;
 using Carina.Domain.Scans;
 using Carina.Infrastructure.Collection;
 
+using Microsoft.Extensions.Logging;
+
 using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Scanning;
 
-public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings, TimeProvider clock)
+public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings, TimeProvider clock, ILogger logger)
 {
     private static readonly IReadOnlyList<string> BusyRefusals =
         ["noDeviceFree", "deviceBusy", "deviceUnavailable"];
@@ -36,7 +38,7 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
         switch (start.Outcome)
         {
             case DriverCallOutcome.Unreachable:
-                return StreamProbe.DriverUnreachable(start.Failure!);
+                return StreamProbe.DriverUnreachable(start.Failure!, start.Cause);
 
             case DriverCallOutcome.Refused:
                 return Refused(start.Problem!);
@@ -90,7 +92,7 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
 
         if (opened.Outcome is DriverCallOutcome.Unreachable)
         {
-            return StreamProbe.DriverUnreachable(opened.Failure!);
+            return StreamProbe.DriverUnreachable(opened.Failure!, opened.Cause);
         }
 
         if (!opened.TryGetValue(out Stream? stream))
@@ -219,6 +221,14 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
 
         if (!tuners.TryGetValue(out IReadOnlyList<TunerSnapshot>? snapshots))
         {
+            logger.LogWarning(
+                tuners.Cause,
+                "The signal of scan session {SessionId} could not be measured ({Outcome}: {Problem}); the attempt is "
+                + "written down without it.",
+                sessionId.Value,
+                tuners.Outcome,
+                tuners.Problem?.Title ?? tuners.Failure);
+
             return (null, false);
         }
 

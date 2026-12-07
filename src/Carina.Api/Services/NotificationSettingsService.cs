@@ -8,7 +8,8 @@ public sealed record NotificationSettingsRead(int NotifyLeadMinutes, bool Public
 public sealed class NotificationSettingsService(
     INotificationSettingsRepository settings,
     NoticeLinkBase links,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<NotificationSettingsService> logger)
 {
     private static readonly string BadLead
         = $"A notice of a programme is sent {string.Join(", ", NotificationSettings.LeadMinutesOffered)} minutes before it begins.";
@@ -27,6 +28,8 @@ public sealed class NotificationSettingsService(
         }
 
         await settings.SaveAsync(NotificationSettings.Set(minutes, clock.GetUtcNow().UtcDateTime), cancellationToken);
+
+        logger.LogInformation("Notices of programmes are sent {Minutes} minute(s) before they begin from now on.", minutes);
 
         return ServiceResult<NotificationSettingsRead, NotificationFailure>.Success(Read(minutes));
     }

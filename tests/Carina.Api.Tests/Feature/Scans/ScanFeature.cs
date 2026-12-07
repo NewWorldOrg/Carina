@@ -31,6 +31,7 @@ internal sealed class ScanFeature : IAsyncDisposable
                 services.AddSingleton<ICandidateChannelRepository>(
                     new RefusingCandidates(Candidates, () => WhenACandidateArrives()));
                 services.AddSingleton<ISatelliteTransportStreamRepository>(SatelliteStreams);
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
         Client = configured.CreateAuthenticatedClient();
     }
@@ -42,6 +43,8 @@ internal sealed class ScanFeature : IAsyncDisposable
     public ScriptedScanOrchestrator Orchestrator { get; }
 
     public HeldScanRuns Runs { get; } = new();
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldServices Services { get; } = new();
 

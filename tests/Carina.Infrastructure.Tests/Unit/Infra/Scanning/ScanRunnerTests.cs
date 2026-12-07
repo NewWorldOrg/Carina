@@ -1,10 +1,11 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Scans;
 using Carina.Infrastructure.Scanning;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -14,6 +15,7 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Scanning;
 public sealed class ScanRunnerTests : IAsyncLifetime
 {
     private readonly HeldScanRuns runs = new();
+    private readonly WrittenLines lines = new();
     private readonly ServiceProvider provider;
 
     public ScanRunnerTests()
@@ -26,7 +28,7 @@ public sealed class ScanRunnerTests : IAsyncLifetime
             .BuildServiceProvider();
         Runner = new ScanRunner(
             provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<ScanRunner>.Instance);
+            lines.For<ScanRunner>());
     }
 
     private ScriptedScanOrchestrator Orchestrator { get; }
@@ -264,6 +266,38 @@ public sealed class ScanRunnerTests : IAsyncLifetime
 
         Assert.Equal(ScanRunState.Failed, runs.Runs[0].State);
         Assert.False(string.IsNullOrWhiteSpace(runs.Runs[0].Reason));
+    }
+
+    [Fact(DisplayName = "a walk that throws is one error with the exception and the scan's id")]
+    public async Task AWalkThatThrowsIsOneErrorWithTheExceptionAndTheScansId()
+    {
+        Orchestrator.ThrowsAfterAnnouncing = "the database went away mid-walk";
+
+        ScanLaunch launch = await Runner.LaunchAsync(ScanScope.Everything, CancellationToken.None);
+
+        await Eventually.Happens(
+            () => !Runner.IsWalking(launch.Started!),
+            "the runner lets go of the scan that threw");
+
+        WrittenLine failed = Assert.Single(lines.Kept);
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Equal(launch.Started!.Value, failed.Value("ScanRunId"));
+        Assert.Equal("the database went away mid-walk", Assert.IsType<InvalidOperationException>(failed.Thrown).Message);
+    }
+
+    [Fact(DisplayName = "a scan left running by an earlier process is settled with a warning that names it")]
+    public async Task AScanLeftRunningByAnEarlierProcessIsSettledWithAWarningThatNamesIt()
+    {
+        var orphan = ScanRun.Start(ScanRunId.New(), "instance-a", ScriptedScanOrchestrator.At);
+        await runs.StartAsync(orphan, CancellationToken.None);
+
+        await Runner.StartAsync(CancellationToken.None);
+
+        WrittenLine settled = Assert.Single(lines.Kept);
+
+        Assert.Equal(LogLevel.Warning, settled.Level);
+        Assert.Equal(orphan.Id.Value, settled.Value("ScanRunId"));
     }
 
     [Fact]

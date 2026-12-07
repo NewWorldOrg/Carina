@@ -35,6 +35,8 @@ public sealed record StreamProbe
 
     public HarvestedDescription? Description { get; init; }
 
+    public Exception? Cause { get; init; }
+
     public bool Failed => Outcome is not ScanAttemptOutcome.Succeeded;
 
     public static StreamProbe Attempted(ScanAttemptOutcome outcome, string? detail = null)
@@ -43,8 +45,8 @@ public sealed record StreamProbe
     public static StreamProbe TunersBusy(string detail)
         => new(ProbeVerdict.TunersBusy, ScanAttemptOutcome.NoLock, Clipped(detail));
 
-    public static StreamProbe DriverUnreachable(string detail)
-        => new(ProbeVerdict.DriverUnreachable, ScanAttemptOutcome.NoLock, Clipped(detail));
+    public static StreamProbe DriverUnreachable(string detail, Exception? cause = null)
+        => new(ProbeVerdict.DriverUnreachable, ScanAttemptOutcome.NoLock, Clipped(detail)) { Cause = cause };
 
     private static string? Clipped(string? detail)
         => detail is not null && detail.Length > ScanRunAttempt.DetailMaxLength

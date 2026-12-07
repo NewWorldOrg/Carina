@@ -4,19 +4,27 @@ namespace Carina.Infrastructure.Notifications;
 
 public sealed class PushMessages(PushServerKey key, NoticeLinkBase links, TimeProvider clock)
 {
-    public string? PublishedKey()
+    public string? PublishedKey() => PublishedKey(out _);
+
+    public string? PublishedKey(out Exception? unusable)
     {
         try
         {
+            unusable = null;
+
             return key.PublicKey();
         }
-        catch (Exception unusable) when (unusable is InvalidOperationException or IOException or UnauthorizedAccessException)
+        catch (Exception caught) when (caught is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
+            unusable = caught;
+
             return null;
         }
     }
 
     public bool CanSign() => PublishedKey() is not null;
+
+    public bool CanSign(out Exception? unusable) => PublishedKey(out unusable) is not null;
 
     public PushMessage Telling(PushSubscription subscription, Notice notice, PushHandling handling)
     {

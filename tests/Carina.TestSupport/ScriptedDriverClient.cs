@@ -50,6 +50,10 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public string? UnreachableFrom { get; set; }
 
+    public Exception? UnreachableCause { get; set; }
+
+    public string? TunersFailure { get; set; }
+
     public string? GreetingFailure { get; set; }
 
     public List<TuningParameters> Started { get; } = [];
@@ -98,7 +102,7 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public Task<DriverCall<DriverHello>> GetHealthAsync(CancellationToken cancellationToken)
         => Task.FromResult(GreetingFailure is { } failure
-            ? DriverCall<DriverHello>.Unreachable(failure)
+            ? DriverCall<DriverHello>.Unreachable(failure, UnreachableCause)
             : DriverCall<DriverHello>.Reached(
                 new DriverHello(DriverProtocol.Version, InstanceId, Capabilities)));
 
@@ -109,6 +113,11 @@ public sealed class ScriptedDriverClient : IDriverClient
         lock (gate)
         {
             TunerReads++;
+
+            if (TunersFailure is { } failure)
+            {
+                return Task.FromResult(DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable(failure, UnreachableCause));
+            }
 
             TunerSnapshot[] snapshots = live
                 .Select(entry => new TunerSnapshot(DeviceId, TunerKind.Terrestrial, TunerState.Busy)
@@ -149,7 +158,7 @@ public sealed class ScriptedDriverClient : IDriverClient
 
             if (UnreachableFrom is { } failure && Started.Count > 1)
             {
-                return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable(failure));
+                return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable(failure, UnreachableCause));
             }
 
             if (BusyRefusalsRemaining > 0)

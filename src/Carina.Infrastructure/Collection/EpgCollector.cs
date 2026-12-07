@@ -121,14 +121,20 @@ public sealed class EpgCollector(
             .GetRequiredService<CollectionRound>()
             .WalkAsync(streams, interruption.Token, stoppingToken);
 
-        logger.LogInformation(
-            "A sweep visited {Visited} of {Offered} stream(s); {Gathered} gave a guide, {Short} came back short "
-            + "and {TurnedAway} found every tuner busy.",
+        logger.Log(
+            walked.Visited > 0 || walked.TurnedAway > 0 ? LogLevel.Information : LogLevel.Debug,
+            "A sweep visited {Visited} of {Offered} stream(s); {Gathered} gave a guide, {Short} came back short, "
+            + "{Interrupted} broke off or were refused and {TurnedAway} found every tuner busy. {UnreadablePackets} packet(s) "
+            + "could not be read, and {RejectedSections} section(s) and {RejectedTables} table(s) were thrown away.",
             walked.Visited,
             streams.Count,
             walked.Gathered,
             walked.CameBackShort,
-            walked.TurnedAway);
+            walked.Interrupted,
+            walked.TurnedAway,
+            walked.UnreadablePackets,
+            walked.RejectedSections,
+            walked.RejectedTables);
 
         await scope.ServiceProvider
             .GetRequiredService<ArchiveTransfer>()

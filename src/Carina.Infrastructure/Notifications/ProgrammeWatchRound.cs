@@ -16,13 +16,20 @@ public sealed class ProgrammeWatchRound(
     INotificationDestinationRepository destinations,
     IAtomicWrite writes,
     NoticeLinkBase links,
+    LooksThatFailed failed,
     TimeProvider clock,
     ILogger<ProgrammeWatchRound> logger)
 {
+    private const string Looks = "programme-watch";
+
+    private const string Watched = "programme";
+
     public async Task<NotificationIntake> TakeAsync(CancellationToken cancellationToken)
     {
         DateTime now = clock.GetUtcNow().UtcDateTime;
         IReadOnlyList<ProgrammeWatch> followed = await watches.ListFollowedAsync(now, cancellationToken);
+
+        TellOfWhatIsNoLongerFollowed(followed);
 
         if (followed.Count is 0)
         {
@@ -46,6 +53,21 @@ public sealed class ProgrammeWatchRound(
         return new NotificationIntake(followed.Count, taken, queued);
     }
 
+    private void TellOfWhatIsNoLongerFollowed(IReadOnlyList<ProgrammeWatch> followed)
+    {
+        HashSet<(string Kind, Guid Source)> still = [.. followed.Select(watch => (Watched, watch.Id.Value))];
+
+        foreach (FailedLook gone in failed.KeepOnly(Looks, still))
+        {
+            logger.LogWarning(
+                gone.Last,
+                "The programme asked to be told of in row {Watch} is no longer followed, after {Failures} failed look(s), the "
+                + "last of them with what is attached; what it would have told of may not have been told.",
+                gone.Source,
+                gone.Failures);
+        }
+    }
+
     private static IReadOnlySet<NoticeKind> ToldOf(ProgrammeWatchId watch, IReadOnlySet<NoticeKey> told)
         => told.Where(key => key.SourceId == watch.Value).Select(key => key.Kind).ToHashSet();
 
@@ -55,17 +77,16 @@ public sealed class ProgrammeWatchRound(
         DateTime now,
         CancellationToken cancellationToken)
     {
+        int? delivered;
+
         try
         {
             WatchedGuide guide = await GuideOfAsync(watch, cancellationToken);
             ProgrammeWatchStep foreseen = ProgrammeWatchLook.At(watch, guide, ToldOf(watch.Id, told), now);
 
-            if (foreseen == ProgrammeWatchStep.Nothing)
-            {
-                return null;
-            }
-
-            return await writes.AllOrNothingAsync(inner => TurnAsync(watch.Id, guide, now, inner), cancellationToken);
+            delivered = foreseen == ProgrammeWatchStep.Nothing
+                ? null
+                : await writes.AllOrNothingAsync(inner => TurnAsync(watch.Id, guide, now, inner), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -73,13 +94,28 @@ public sealed class ProgrammeWatchRound(
         }
         catch (Exception failure)
         {
-            logger.LogError(
+            FailedLookCount count = failed.Failed(Looks, Watched, watch.Id.Value, failure);
+
+            logger.Log(
+                count.IsNews ? LogLevel.Error : LogLevel.Debug,
                 failure,
-                "The programme asked to be told of in row {Watch} could not be turned; the others of this look are unaffected.",
-                watch.Id.Value);
+                "The programme asked to be told of in row {Watch} could not be turned; the others of this look are unaffected. "
+                + "That is failed look {Failures} of it, and it is looked at again.",
+                watch.Id.Value,
+                count.Failures);
 
             return null;
         }
+
+        if (failed.Recovered(Looks, Watched, watch.Id.Value) is { } before)
+        {
+            logger.LogInformation(
+                "The programme asked to be told of in row {Watch} could be looked at again, after {Failures} failed look(s).",
+                watch.Id.Value,
+                before);
+        }
+
+        return delivered;
     }
 
     private async Task<WatchedGuide> GuideOfAsync(ProgrammeWatch watch, CancellationToken cancellationToken)

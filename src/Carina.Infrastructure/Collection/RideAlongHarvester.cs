@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 
 using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -78,7 +79,12 @@ public sealed class RideAlongHarvester(
                 continue;
             }
 
-            Task rider = Task.Run(() => RideAsync(sessionId, stoppingToken), CancellationToken.None);
+            Task rider = BackgroundWork.Start(
+                logger,
+                stoppingToken,
+                () => RideAsync(sessionId, stoppingToken),
+                "Riding along with {SessionId} failed and stops; the guide is not updated from this session any more.",
+                sessionId.Value);
 
             riding[sessionId] = rider;
             _ = rider.ContinueWith(
@@ -112,9 +118,12 @@ public sealed class RideAlongHarvester(
 
         if (!opened.TryGetValue(out Stream? stream))
         {
-            logger.LogDebug(
-                "Riding along with {SessionId} was refused: {Problem}",
+            logger.Log(
+                opened.Outcome is DriverCallOutcome.Unreachable ? LogLevel.Warning : LogLevel.Debug,
+                opened.Cause,
+                "Riding along with {SessionId} could not begin ({Outcome}: {Problem}); the guide is not updated from this session.",
                 sessionId.Value,
+                opened.Outcome,
                 opened.Problem?.Title ?? opened.Failure);
 
             return;
@@ -175,7 +184,7 @@ public sealed class RideAlongHarvester(
 
         load.Wrote(writing);
 
-        logger.LogInformation(
+        logger.LogDebug(
             "Riding along with {SessionId} for {ElapsedSeconds} s read {Bytes} byte(s): reading them took "
             + "{ReadingMilliseconds} ms and allocated {AllocatedBytes} byte(s), and writing the guide down took "
             + "{WritingMilliseconds} ms.",
@@ -203,7 +212,8 @@ public sealed class RideAlongHarvester(
                 .GetRequiredService<ProgrammeWriter>()
                 .WriteAsync(gathered.Tables, gathered.HeardWhole, cancellationToken);
 
-            logger.LogInformation(
+            logger.Log(
+                written.Added + written.Updated + written.Discarded + written.Clamped > 0 ? LogLevel.Information : LogLevel.Debug,
                 "Riding along with {SessionId} added {Added} and updated {Updated} programme(s), threw away "
                 + "{Discarded} event(s) that could not be taken and cut {Clamped} programme(s) to the length kept.",
                 sessionId.Value,

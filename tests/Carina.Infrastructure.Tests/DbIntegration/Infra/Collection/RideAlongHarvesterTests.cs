@@ -4,13 +4,17 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Collection;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Infrastructure.Tests.DbIntegration.Infra.Collection;
 
@@ -125,6 +129,99 @@ public sealed class RideAlongHarvesterTests(RepositoryDatabase database)
         Assert.Single(driver.RiddenAs);
     }
 
+    [Fact(DisplayName = "a ride that throws is one error with the exception and the session, and the harvester keeps going")]
+    public async Task ARideThatThrowsIsOneErrorWithTheExceptionAndTheSession()
+    {
+        int network = NextNetwork();
+        ScriptedDriverClient driver = Recording(network, out SessionId recording);
+        var lines = new WrittenLines();
+
+        driver.Script(TuningParameters.Terrestrial(22), new ChannelScript
+        {
+            Paced = () => PacedStream.FallingOverWith(new InvalidDataException("The stream could not be read as one.")),
+        });
+
+        await using ServiceProvider provider = Provider(driver, log: lines);
+        RideAlongHarvester harvester = HarvesterIn(provider);
+        using var stopping = new CancellationTokenSource();
+
+        await harvester.StartAsync(stopping.Token);
+
+        for (int attempt = 0; attempt < 200 && lines.At(LogLevel.Error).Count == 0; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25), Cancel);
+        }
+
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancel);
+        await stopping.CancelAsync();
+        await harvester.StopAsync(Cancel);
+
+        WrittenLine failed = Assert.Single(lines.At(LogLevel.Error));
+
+        Assert.StartsWith("Riding along with", failed.Text, StringComparison.Ordinal);
+        Assert.IsType<InvalidDataException>(failed.Thrown);
+        Assert.Equal(recording.Value, failed.Value("SessionId"));
+        Assert.Single(driver.RiddenAs);
+    }
+
+    [Fact(DisplayName = "what a ride cost is said only at Debug, and what it wrote is kept only when it wrote something")]
+    public async Task WhatARideCostIsSaidOnlyAtDebugAndWhatItWroteIsKeptOnlyWhenItWroteSomething()
+    {
+        int network = NextNetwork();
+        ScriptedDriverClient driver = Recording(network, out _);
+        var lines = new WrittenLines();
+
+        await using ServiceProvider provider = Provider(driver, log: lines);
+        await RunAsync(provider, async () => await ProgrammeAsync(network) is not null);
+
+        WrittenLine[] ridden = [.. lines.Starting("Riding along with")];
+
+        Assert.All(
+            ridden.Where(line => line.Value("ReadingMilliseconds") is not null),
+            line => Assert.Equal(LogLevel.Debug, line.Level));
+        Assert.All(
+            ridden.Where(line => line.Value("Added") is not null),
+            line => Assert.Equal(
+                line.Value("Added") is > 0 || line.Value("Updated") is > 0 ? LogLevel.Information : LogLevel.Debug,
+                line.Level));
+        Assert.Contains(ridden, line => line.Level is LogLevel.Information && line.Value("Added") is 1);
+    }
+
+    [Fact(DisplayName = "a session whose stream the driver could not be reached for is a warning with what went wrong")]
+    public async Task ASessionWhoseStreamTheDriverCouldNotBeReachedForIsAWarning()
+    {
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        SessionId gone = SessionId.Parse("recording-gone");
+
+        driver.Open.Add(new SessionSnapshot(
+            gone,
+            SessionPurpose.Recording,
+            driver.DeviceId,
+            SessionState.Active,
+            DateTimeOffset.UnixEpoch));
+
+        await using ServiceProvider provider = Provider(driver, log: lines);
+        RideAlongHarvester harvester = HarvesterIn(provider);
+        using var stopping = new CancellationTokenSource();
+
+        await harvester.StartAsync(stopping.Token);
+
+        for (int attempt = 0; attempt < 200 && lines.Saying("could not begin").Count == 0; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25), Cancel);
+        }
+
+        await stopping.CancelAsync();
+        await harvester.StopAsync(Cancel);
+
+        WrittenLine refused = Assert.Single(lines.Saying("could not begin"));
+
+        Assert.Equal(LogLevel.Warning, refused.Level);
+        Assert.Equal(gone.Value, refused.Value("SessionId"));
+        Assert.Equal(DriverCallOutcome.Unreachable, refused.Value("Outcome"));
+    }
+
     private static RideAlongHarvester HarvesterIn(ServiceProvider provider)
         => provider.GetServices<IHostedService>().OfType<RideAlongHarvester>().Single();
 
@@ -171,12 +268,13 @@ public sealed class RideAlongHarvesterTests(RepositoryDatabase database)
     private ServiceProvider Provider(
         ScriptedDriverClient driver,
         CollectionSettings? settings = null,
-        HeardLog? log = null)
+        ILoggerProvider? log = null)
         => database.Infrastructure(replace =>
         {
             if (log is not null)
             {
-                replace.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(log);
+                replace.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug));
+                replace.AddSingleton(log);
             }
 
             CollectionFixtures.WriterOnAStillClock(replace);

@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Channels;
 using Carina.Domain.Notifications;
 using Carina.Domain.Programmes;
@@ -9,6 +11,9 @@ using Carina.Infrastructure.Notifications;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -132,6 +137,31 @@ public sealed class RemoveNotificationDestinationActionTests
         Assert.True(status is HttpStatusCode.OK or HttpStatusCode.NoContent);
         Assert.Equal(HttpStatusCode.Created, again);
         Assert.NotEqual(id, Assert.Single(feature.HeldDestinations.Destinations).Id.Value);
+    }
+
+
+    [Fact(DisplayName = "removing a destination is written down once as information with the rules that went with it, by id and kind, and removing one that is not held says nothing")]
+    public async Task RemovingADestinationIsWrittenDown()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid id = await feature.RegisteredAsync();
+
+        (HttpStatusCode unknown, _) = await feature.DeleteAsync(NotificationFeature.OneOf(Guid.NewGuid()));
+        (HttpStatusCode removed, _) = await feature.DeleteAsync(NotificationFeature.OneOf(id));
+
+        Assert.Equal(HttpStatusCode.NotFound, unknown);
+        Assert.Equal(HttpStatusCode.OK, removed);
+        SaidLine said = Assert.Single(heard.By<NotificationDestinationService>(), line => line.Text.Contains("was removed", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Equal(id.ToString(), said.Only("Destination"));
+        Assert.Equal(nameof(WebhookTarget.Slack), said.Only("Target"));
+        Assert.Equal("1", said.Only("RulesRemoved"));
+        Assert.Equal("0", said.Only("RulesNarrowed"));
+        Assert.Equal("0", said.Only("Watches"));
+        Assert.DoesNotContain("made-up", said.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, heard.By<NotificationDestinationService>().Count);
     }
 
     private static ProgrammeWatch Settled(

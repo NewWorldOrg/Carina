@@ -26,7 +26,8 @@ public sealed class NotificationDestinationService(
     NoticeDispatch dispatch,
     NoticeTrials trials,
     NoticeLinkBase links,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<NotificationDestinationService> logger)
 {
     public const string TrialTitle = "テスト送信";
 
@@ -101,6 +102,11 @@ public sealed class NotificationDestinationService(
             },
             cancellationToken);
 
+        logger.LogInformation(
+            "Notification destination {Destination} was registered as a {Target} destination.",
+            destination.Id.Value,
+            destination.Target);
+
         return ServiceResult<ListedNotificationDestination, NotificationFailure>.Success(new ListedNotificationDestination(destination, true));
     }
 
@@ -158,6 +164,13 @@ public sealed class NotificationDestinationService(
             dispatch.Forget(id);
         }
 
+        logger.LogInformation(
+            "Notification destination {Destination} ({Target}) was revised; address rewritten: {AddressRewritten}, enabled: {Enabled}.",
+            id.Value,
+            held.Target,
+            webhook is not null,
+            held.Enabled);
+
         return ServiceResult<ListedNotificationDestination, NotificationFailure>.Success(Listed(held));
     }
 
@@ -174,19 +187,30 @@ public sealed class NotificationDestinationService(
 
         DateTime now = Now();
 
-        await writes.AllOrNothingAsync(
+        NotificationDestinationRetirement retired = await writes.AllOrNothingAsync(
             async inner =>
             {
                 await rules.TakeTurnAsync(inner);
 
-                await KeepAsync(await retiring.RetireAsync(id, now, inner), inner);
+                NotificationDestinationRetirement retirement = await retiring.RetireAsync(id, now, inner);
+
+                await KeepAsync(retirement, inner);
                 await destinations.RemoveAsync(held, inner);
 
-                return true;
+                return retirement;
             },
             cancellationToken);
 
         dispatch.Forget(id);
+
+        logger.LogInformation(
+            "Notification destination {Destination} ({Target}) was removed; {RulesRemoved} rule(s) that sent only to it went with it, "
+            + "{RulesNarrowed} rule(s) no longer send to it and {Watches} programme watch(es) no longer tell it.",
+            id.Value,
+            held.Target,
+            retired.Emptied.Count,
+            retired.Narrowed.Count,
+            retired.NoLongerTelling.Count);
 
         return ServiceResult<NotificationRemoved, NotificationFailure>.Success(new NotificationRemoved(id.Value));
     }
@@ -233,8 +257,18 @@ public sealed class NotificationDestinationService(
         NotificationDestination held,
         CancellationToken cancellationToken)
     {
-        if (pushSeal.Open(held.SealedUrl) is not { } subscription || !messages.CanSign())
+        if (pushSeal.Open(held.SealedUrl) is not { } subscription)
         {
+            return Failure<NoticeTrialOutcome>(UnopenedBrowser, NotificationFailure.Unreadable);
+        }
+
+        if (!messages.CanSign(out Exception? unusable))
+        {
+            logger.LogWarning(
+                unusable,
+                "A trial to browser {Destination} was refused because the Web Push server key cannot be read.",
+                held.Id.Value);
+
             return Failure<NoticeTrialOutcome>(UnopenedBrowser, NotificationFailure.Unreadable);
         }
 
