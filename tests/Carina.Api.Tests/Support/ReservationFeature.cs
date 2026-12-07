@@ -397,6 +397,7 @@ internal sealed class ReservationFeature : IAsyncDisposable
                 services.AddSingleton<IAtomicWrite>(new UnguardedWrites());
                 services.AddSingleton<IAppEventPublisher>(Events);
                 services.AddSingleton<TimeProvider>(new FixedTimeProvider(Noon));
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         Client = configured.WithTestScheme().CreateClient();
@@ -410,6 +411,8 @@ internal sealed class ReservationFeature : IAsyncDisposable
     }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldReservationLedger Reservations { get; } = new();
 

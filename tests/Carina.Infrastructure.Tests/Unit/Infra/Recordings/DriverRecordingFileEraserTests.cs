@@ -4,11 +4,12 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.DataBroadcast;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Thumbnails;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -214,6 +215,38 @@ public sealed class DriverRecordingFileEraserTests : IDisposable
     }
 
     [Fact]
+    public async Task APictureThatWillNotComeOffTheDiskIsWrittenWithItsRecordingAndWhatStoppedIt()
+    {
+        var log = new WrittenLines();
+        RecordingId id = RecordingId.New();
+        Directory.CreateDirectory(Path.Combine(gallery, id.Wire + ThumbnailJob.Extension));
+
+        await Eraser(log).EraseAsync(id, Primary, Cancel);
+
+        WrittenLine line = Assert.Single(log.At(LogLevel.Warning, LogLevel.Error));
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(id.Wire, line.Only("Recording"));
+        Assert.Equal("picture drawn of this recording", line.Only("What"));
+        Assert.IsType<UnauthorizedAccessException>(line.Thrown, exactMatch: false);
+    }
+
+    [Fact]
+    public async Task ARefusalThatCarriesNoExceptionIsLeftToWhoeverAskedToWriteDown()
+    {
+        var log = new WrittenLines();
+        RecordingId id = RecordingId.New();
+        driver.Declaring = DriverCall<IReadOnlyList<StorageRootDto>>.Reached(
+            [new StorageRootDto { Name = "elsewhere", Writable = true }]);
+
+        RecordingErasure refused = await Eraser(log).EraseAsync(id, Primary, Cancel);
+
+        Assert.Equal(ErasureFault.RootOutOfReach, refused.Fault);
+        Assert.Empty(log.Kept);
+        Assert.Equal(id.Wire, Assert.Single(log.At(LogLevel.Debug)).Only("Recording"));
+    }
+
+    [Fact]
     public async Task ADriverThatCannotBeReachedLeavesThePictureWhereItIs()
     {
         RecordingId id = RecordingId.New();
@@ -412,15 +445,15 @@ public sealed class DriverRecordingFileEraserTests : IDisposable
         return path;
     }
 
-    private DriverRecordingFileEraser Eraser() => Built(gallery, shelf);
+    private DriverRecordingFileEraser Eraser(WrittenLines? log = null) => Built(gallery, shelf, log);
 
     private DriverRecordingFileEraser EraserWithNowhereForPictures() => Built(null, null);
 
-    private DriverRecordingFileEraser Built(string? pictures, string? captions)
+    private DriverRecordingFileEraser Built(string? pictures, string? captions, WrittenLines? log = null)
         => new(
             driver,
             survey,
             new ThumbnailSettings { WrittenTo = pictures },
             new CaptionSettings { WrittenTo = captions },
-            NullLogger<DriverRecordingFileEraser>.Instance);
+            (log ?? new WrittenLines()).For<DriverRecordingFileEraser>());
 }

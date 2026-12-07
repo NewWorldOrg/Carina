@@ -4,15 +4,18 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
 using static Carina.Infrastructure.Tests.Fixtures.Recordings.RecordingTickFixture;
 
+using EventId = Carina.Domain.Programmes.EventId;
 using HeldRecordings = Carina.Infrastructure.Tests.Fixtures.Recordings.HeldRecordings;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
@@ -354,6 +357,59 @@ public sealed class ProgramExtensionFollowerTests
         Assert.Equal(2, driver.Extended.Count);
     }
 
+    [Fact]
+    public async Task ADriverThatCannotBeReachedIsWrittenAsAWarningOnceWhileTheSameEndIsAskedFor()
+    {
+        var recordings = new HeldRecordings();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        recordings.Rows.Add(running);
+
+        var cause = new IOException("the pipe broke");
+        var driver = new RecordingDriver
+        {
+            RefusesToExtend = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", cause),
+        };
+        EndsAlreadyAsked asked = new();
+        WrittenLines log = new();
+        HeldProgrammes guide = Announcing(Airs.AddMinutes(45));
+
+        await Tick(Follower(recordings, driver, guide, asked, log), running);
+        await Tick(Follower(recordings, driver, guide, asked, log), running);
+        await Tick(Follower(recordings, driver, guide, asked, log), running);
+
+        WrittenLine told = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Same(cause, told.Thrown);
+        Assert.Equal(running.Id.Wire, told.Only("Recording"));
+        Assert.Equal(DriverCallOutcome.Unreachable, told.Value("Outcome"));
+        Assert.Equal("the driver did not answer", told.Only("Reason"));
+        Assert.Equal(2, log.At(LogLevel.Debug).Count);
+        Assert.Equal(3, driver.Extended.Count);
+    }
+
+    [Fact]
+    public async Task ADriverThatRefusesToHoldTheTunerIsWrittenWithWhatItSaid()
+    {
+        var recordings = new HeldRecordings();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        recordings.Rows.Add(running);
+
+        var driver = new RecordingDriver
+        {
+            RefusesToExtend = DriverCall<SessionSnapshot>.Refused(new DriverProblem("deviceBusy", [])),
+        };
+        WrittenLines log = new();
+
+        await Tick(Follower(recordings, driver, Announcing(Airs.AddMinutes(45)), log: log), running);
+
+        WrittenLine told = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(running.Id.Wire, told.Only("Recording"));
+        Assert.Equal("deviceBusy", told.Only("Reason"));
+    }
+
     private static async Task<IReadOnlyList<RecordingFollowed>> Follow(
         HeldRecordings recordings,
         RecordingDriver driver,
@@ -374,14 +430,15 @@ public sealed class ProgramExtensionFollowerTests
         HeldRecordings recordings,
         RecordingDriver driver,
         HeldProgrammes programmes,
-        EndsAlreadyAsked? asked = null)
+        EndsAlreadyAsked? asked = null,
+        WrittenLines? log = null)
         => new(
             recordings,
             programmes,
             driver,
             asked ?? new EndsAlreadyAsked(),
             Settings,
-            NullLogger<ProgramExtensionFollower>.Instance);
+            log?.For<ProgramExtensionFollower>() ?? NullLogger<ProgramExtensionFollower>.Instance);
 
     private static Task<IReadOnlyList<RecordingFollowed>> Tick(
         ProgramExtensionFollower follower,

@@ -6,6 +6,8 @@ using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Reservations;
@@ -239,7 +241,8 @@ public sealed class BroadcastGroupServiceTests
             write,
             RollingHorizon.Default,
             new SilentEvents(),
-            clock);
+            clock,
+            NullLogger<ReservationSchedulingService>.Instance);
 
         return new Held(
             new BroadcastGroupService(

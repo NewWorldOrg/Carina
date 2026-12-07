@@ -271,7 +271,8 @@ public sealed class OrphanRecoveryService(
 
         tally.Marked++;
 
-        logger.LogWarning(
+        logger.Log(
+            outcome is RecordingOutcome.Failed ? LogLevel.Error : LogLevel.Warning,
             "Recording {Recording} was over and nothing was writing it, so it ends {Outcome} against a file of "
             + "{Bytes} byte(s) that stays where it is.",
             recording.Id.Wire,
@@ -306,7 +307,7 @@ public sealed class OrphanRecoveryService(
 
         tally.Marked++;
 
-        logger.LogWarning(
+        logger.LogError(
             "Recording {Recording} was left by a stream the driver ended for want of room on the disk, so it "
             + "fails here rather than being opened again onto a disk with no room; its file of {Bytes} byte(s) "
             + "stays where it is.",

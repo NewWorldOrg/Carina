@@ -40,9 +40,10 @@ public sealed class DriverStrayFileEraser(
                 listing.Reachable,
                 [.. listing.Files.Select(file => file.Path)]) is { } absence)
         {
-            logger.LogWarning(
-                "A file no recording owns was asked to go and output root {Root} is {Absence}, so nothing "
-                + "under it is removed.",
+            logger.LogDebug(
+                "{Path}, which no recording owns, was asked to go and output root {Root} is {Absence}, so "
+                + "nothing under it is removed.",
+                finding.Path,
                 finding.Root.Value,
                 absence);
 
@@ -51,9 +52,10 @@ public sealed class DriverStrayFileEraser(
 
         if (StrayFileDisposal.Change(finding, listing.At(finding.Path)) is { } change)
         {
-            logger.LogInformation(
-                "A file no recording owns under output root {Root} was asked to go and is {Change} since it "
-                + "was found, so it is left where it is.",
+            logger.LogDebug(
+                "{Path}, which no recording owns under output root {Root}, was asked to go and is {Change} "
+                + "since it was found, so it is left where it is.",
+                finding.Path,
                 finding.Root.Value,
                 change);
 
@@ -76,8 +78,9 @@ public sealed class DriverStrayFileEraser(
         }
 
         logger.LogInformation(
-            "A file no recording owns was asked for by hand and the process that owns output root {Root} "
-            + "took it off the disk.",
+            "{Path}, which no recording owns, was asked for by hand and the process that owns output root "
+            + "{Root} took it off the disk.",
+            finding.Path,
             finding.Root.Value);
 
         return StrayFileErasure.Erased(erased.FileRemoved);

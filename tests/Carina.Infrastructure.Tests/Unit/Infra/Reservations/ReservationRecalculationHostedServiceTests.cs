@@ -5,17 +5,21 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Rules;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Collection;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.Infrastructure.Tests.Fixtures.Rules;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Reservations;
 
@@ -244,6 +248,220 @@ public sealed class ReservationRecalculationHostedServiceTests
         Assert.Empty(pass.Faults);
         Assert.Equal([booked.Id], pass.Regrouped!.Retargeted);
         Assert.Equal(Listed + 1, booked.ServiceId.Value);
+    }
+
+    [Fact(DisplayName = "a pass writes one line for each reservation a rule made, naming the reservation and the rule")]
+    public async Task APassWritesALineForEachReservationARuleMade()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        Rule rule = Written("keyword=hill");
+        world.Rules.Rules.Add(rule);
+        world.Guide(Broadcast(1, "hill walking"));
+
+        await world.Passing(RecalculationTrigger.RulesChanged);
+
+        Reservation made = Assert.Single(world.Reservations.Held);
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Null(line.Thrown);
+        Assert.StartsWith("Reservation ", line.Text, StringComparison.Ordinal);
+        Assert.Contains("was made by rule", line.Text, StringComparison.Ordinal);
+        Assert.Equal(made.Id.Value, line.Value("Reservation"));
+        Assert.Equal(rule.Id.Value, line.Value("Rule"));
+    }
+
+    [Fact(DisplayName = "a pass that changes nothing keeps no line: what it counted is said at debug only")]
+    public async Task APassThatChangesNothingKeepsNoLine()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        world.Rules.Rules.Add(Written("keyword=hill"));
+        world.Guide(Broadcast(1, "river fishing"));
+
+        RecalculationPass pass = await world.Passing(RecalculationTrigger.RulesChanged);
+
+        Assert.True(pass.Ran);
+        Assert.Empty(log.Kept);
+        Assert.Single(log.At(LogLevel.Debug), line => line.Value("Milliseconds") is not null);
+    }
+
+    [Fact(DisplayName = "a reservation a rule let go is written down with the reservation and the rule")]
+    public async Task AReservationARuleLetGoIsWrittenDown()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        Rule rule = Written("keyword=hill");
+        world.Rules.Rules.Add(rule);
+        world.Visited();
+        Reservation held = Standing(Broadcast(1, "hill walking"), rule.Id);
+        world.Reservations.Standing(held);
+
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        RecalculationPass pass = await world.Passing();
+
+        WrittenLine line = Assert.Single(log.Kept, said => said.Text.Contains("was withdrawn", StringComparison.Ordinal));
+
+        Assert.Single(pass.Applied!.Withdrawn);
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(held.Id.Value, line.Value("Reservation"));
+        Assert.Equal(rule.Id.Value, line.Value("Rule"));
+    }
+
+    [Fact(DisplayName = "a rule whose query cannot be read is written down as switched off, once, as a warning that names it")]
+    public async Task ARuleSwitchedOffBecauseItsQueryCannotBeReadIsWrittenDown()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        Rule unreadable = Written("keyword=h");
+        world.Rules.Rules.Add(unreadable);
+        world.Guide(Broadcast(1, "hill walking"));
+
+        RecalculationPass pass = await world.Passing(RecalculationTrigger.RulesChanged);
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal([unreadable.Id], [.. pass.Applied!.TurnedOff.Select(rule => rule.Id)]);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Null(line.Thrown);
+        Assert.Contains("was switched off", line.Text, StringComparison.Ordinal);
+        Assert.Equal(unreadable.Id.Value, line.Value("Rule"));
+        Assert.Equal("a rule", line.Value("Name"));
+    }
+
+    [Fact(DisplayName = "a reservation whose window closed with nothing recorded is written down as a warning that names it and says which way it went")]
+    public async Task AReservationNothingRecordedIsWrittenDownInTheLogToo()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        Reservation gone = Passed(Now.AddHours(-2), Now.AddMinutes(-30));
+        world.Reservations.Standing(gone);
+
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        await world.Passing();
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Null(line.Thrown);
+        Assert.Contains("was not recorded", line.Text, StringComparison.Ordinal);
+        Assert.Equal(gone.Id.Value, line.Value("Reservation"));
+        Assert.Equal(ReservationOutcomeKind.Missed, line.Value("Kind"));
+    }
+
+    [Fact(DisplayName = "a pass that cannot count the tuners says once that settling was put off and how many reservations the rules could not make")]
+    public async Task APassThatCannotCountTheTunersSaysSettlingWasPutOff()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        world.Seating.CannotBeCounted = true;
+        world.Rules.Rules.Add(Written("keyword=hill"));
+        world.Guide(Broadcast(1, "hill walking"), Broadcast(2, "hillside"));
+
+        RecalculationPass pass = await world.Passing(RecalculationTrigger.RulesChanged);
+
+        WrittenLine putOff = Assert.Single(log.Kept, line => line.Text.StartsWith("Settling the allocation was put off", StringComparison.Ordinal));
+        WrittenLine notMade = Assert.Single(log.Kept, line => line.Value("Refused") is not null);
+
+        Assert.Equal(SchedulingRefusal.CapacityUnknown, pass.Settled!.Refusal);
+        Assert.Equal(2, log.Kept.Count);
+        Assert.Equal(LogLevel.Warning, putOff.Level);
+        Assert.Equal(SchedulingRefusal.CapacityUnknown, putOff.Value("Refusal"));
+        Assert.Equal(LogLevel.Warning, notMade.Level);
+        Assert.Equal(2, notMade.Value("Refused"));
+    }
+
+    [Fact(DisplayName = "passes that go on being unable to count the tuners warn once, and the pass that settles the allocation again says so")]
+    public async Task PassesThatGoOnBeingUnableToCountTheTunersWarnOnceAndTheReturnIsWrittenDown()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        world.Seating.CannotBeCounted = true;
+        world.Rules.Rules.Add(Written("keyword=hill"));
+        world.Guide(Broadcast(1, "hill walking"), Broadcast(2, "hillside"));
+
+        await world.Passing(RecalculationTrigger.RulesChanged);
+        await world.Passing(RecalculationTrigger.RulesChanged);
+        await world.Passing(RecalculationTrigger.PeriodicReconciliation);
+
+        Assert.Equal(2, log.Kept.Count);
+        Assert.Equal(2, log.At(LogLevel.Debug).Count(line => line.Text.StartsWith("Settling the allocation was put off", StringComparison.Ordinal)));
+        Assert.Contains(log.At(LogLevel.Debug), line => line.Value("Refused") is 2);
+
+        world.Seating.CannotBeCounted = false;
+
+        await world.Passing(RecalculationTrigger.RulesChanged);
+        await world.Passing(RecalculationTrigger.RulesChanged);
+
+        WrittenLine back = Assert.Single(log.Saying("The allocation is settled again"));
+
+        Assert.Equal(LogLevel.Information, back.Level);
+        Assert.Null(back.Thrown);
+        Assert.Equal(2, log.At(LogLevel.Warning).Count);
+
+        world.Seating.CannotBeCounted = true;
+
+        await world.Passing(RecalculationTrigger.PeriodicReconciliation);
+
+        Assert.Equal(2, log.Saying("Settling the allocation was put off").Count(line => line.Level is LogLevel.Warning));
+    }
+
+    [Fact(DisplayName = "a stage that throws is written down once, as an error that carries the exception")]
+    public async Task AStageThatThrowsIsWrittenDownOnceWithTheException()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        var thrown = new InvalidOperationException("the guide would not answer");
+        world.Programmes.Throws = thrown;
+
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        RecalculationPass pass = await world.Passing();
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal([RecalculationStage.Rules], [.. pass.Faults.Select(fault => fault.Stage)]);
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Same(thrown, line.Thrown);
+    }
+
+    [Fact(DisplayName = "a reservation moved onto the primary of its moved broadcast is written down by its id")]
+    public async Task AReservationMovedOntoThePrimaryOfItsMovedBroadcastIsWrittenDown()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        Programme suppressed = Programme.Rehydrate(
+            new ProgrammeId(new NetworkId(Network), new ServiceId(Listed), new EventId(1)),
+            new TransportStreamId(Carried),
+            Now.AddHours(2),
+            Now.AddHours(3),
+            "moved",
+            "a summary",
+            false,
+            Now,
+            related: [new RelatedProgramme(Network, Listed + 1, 2, RelationKind.Moved)]);
+        Programme primary = Programme.Rehydrate(
+            new ProgrammeId(new NetworkId(Network), new ServiceId(Listed + 1), new EventId(2)),
+            new TransportStreamId(Carried),
+            Now.AddHours(2),
+            Now.AddHours(3),
+            "moved",
+            "a summary",
+            false,
+            Now,
+            running: ProgrammeRunning.Running);
+        world.Guide(suppressed, primary);
+        Reservation booked = Standing(suppressed);
+        world.Reservations.Standing(booked);
+
+        world.Recalculating.Nudge(RecalculationTrigger.ProgrammesChanged);
+        RecalculationPass pass = await world.Passing();
+
+        WrittenLine line = Assert.Single(log.Kept, said => said.Text.Contains("was moved onto the listing", StringComparison.Ordinal));
+
+        Assert.Equal([booked.Id], pass.Regrouped!.Retargeted);
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(booked.Id.Value, line.Value("Reservation"));
     }
 
     [Fact]
@@ -639,7 +857,7 @@ public sealed class ReservationRecalculationHostedServiceTests
     {
         private readonly ServiceProvider provider;
 
-        private World(bool seatingThrows, bool rushed, HeardLog? log)
+        private World(bool seatingThrows, bool rushed, ILoggerProvider? log)
         {
             Write = new WatchedWrite();
             Outcomes = new HeldOutcomes(Write);
@@ -670,6 +888,15 @@ public sealed class ReservationRecalculationHostedServiceTests
             };
 
             var services = new ServiceCollection();
+            services.AddLogging(logging =>
+            {
+                logging.SetMinimumLevel(LogLevel.Trace);
+
+                if (log is not null)
+                {
+                    logging.AddProvider(log);
+                }
+            });
             services.AddSingleton<TimeProvider>(new Fixtures.Reservations.FixedClock(Now));
             services.AddSingleton<IRuleRepository>(Rules);
             services.AddSingleton<IProgrammeRepository>(Programmes);
@@ -690,6 +917,7 @@ public sealed class ReservationRecalculationHostedServiceTests
             services.AddSingleton(new RuleApplicationSettings());
             services.AddSingleton(new ReservationOutcomeSettings());
             services.AddScoped<ProgrammeSearchScopeDomainService>();
+            services.AddSingleton<TroublesAlreadyTold>();
             services.AddScoped<RuleMatcher>();
             services.AddScoped<ReservationOutcomeDomainService>();
             services.AddScoped<ReservationSchedulingService>();
@@ -711,8 +939,7 @@ public sealed class ReservationRecalculationHostedServiceTests
                     BetweenReconciliations = TimeSpan.FromHours(1),
                 },
                 rushed ? new RushedClock(Now) : new Fixtures.Reservations.FixedClock(Now),
-                log?.For<ReservationRecalculationHostedService>()
-                ?? NullLogger<ReservationRecalculationHostedService>.Instance);
+                provider.GetRequiredService<ILogger<ReservationRecalculationHostedService>>());
         }
 
         public HeldRules Rules { get; } = new();
@@ -737,7 +964,7 @@ public sealed class ReservationRecalculationHostedServiceTests
 
         public ReservationRecalculationHostedService Recalculating { get; }
 
-        public static World Of(bool seatingThrows = false, bool rushed = false, HeardLog? log = null)
+        public static World Of(bool seatingThrows = false, bool rushed = false, ILoggerProvider? log = null)
             => new(seatingThrows, rushed, log);
 
         public Task<RecalculationPass> Passing()

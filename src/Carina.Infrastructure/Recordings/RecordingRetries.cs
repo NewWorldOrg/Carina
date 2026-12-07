@@ -1,8 +1,11 @@
+using System.Data.Common;
+
 using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Recordings;
@@ -82,9 +85,10 @@ public sealed class RecordingRetries(
         if (await reservations.FindAsync(reservation, cancellationToken) is not { } found)
         {
             logger.LogWarning(
-                "A start was tried again ({Result}) for a reservation that is gone, so the ledger has nowhere to "
-                + "write it down.",
-                attempt.Result);
+                "A start was tried again ({Result}) for reservation {Reservation}, which is gone, so the ledger has "
+                + "nowhere to write it down.",
+                attempt.Result,
+                reservation.Value);
 
             return;
         }
@@ -104,9 +108,10 @@ public sealed class RecordingRetries(
         if (await reservations.FindAsync(reservation, cancellationToken) is not { } found)
         {
             logger.LogWarning(
-                "Trying a start again was given up ({Reason}) for a reservation that is gone, so the ledger has "
-                + "nowhere to write it down.",
-                because);
+                "Trying a start again was given up ({Reason}) for reservation {Reservation}, which is gone, so the "
+                + "ledger has nowhere to write it down.",
+                because,
+                reservation.Value);
 
             return;
         }
@@ -116,7 +121,8 @@ public sealed class RecordingRetries(
             cancellationToken);
 
         logger.LogWarning(
-            "A reservation whose start failed is not started again: {Reason} ({Structural}).",
+            "Reservation {Reservation}, whose start failed, is not started again: {Reason} ({Structural}).",
+            reservation.Value,
             because,
             structural);
     }
@@ -129,12 +135,14 @@ public sealed class RecordingRetries(
                 await programmes.FindAsync(due.Programme.Id, cancellationToken),
                 await programmes.HeardWholeAtAsync(due.NetworkId.Value, due.ServiceId.Value, cancellationToken));
         }
-        catch (Exception failure) when (failure is not OperationCanceledException)
+        catch (Exception failure) when (failure is DbException or DbUpdateException)
         {
             logger.LogWarning(
                 failure,
-                "The guide could not be read while a failed start was weighed for another attempt, so only the "
-                + "window the reservation promised says whether its programme is still on the air.");
+                "The guide could not be read while the failed start of reservation {Reservation} was weighed for "
+                + "another attempt, so only the window the reservation promised says whether its programme is "
+                + "still on the air.",
+                due.Id.Value);
 
             return GuideStanding.NothingKnown;
         }
@@ -149,25 +157,13 @@ public sealed class RecordingRetries(
     {
         RecordingWindow window = RecordingWindow.Promised(due.EffectiveStartAt, due.EffectiveEndAt, settings.TuningLead);
 
-        try
-        {
-            DiskPrecheckVerdict verdict = await disks.WeighAsync(
-                settings.OutputRoot,
-                new RecordingDemand(tuning.Typed().Kind, window.Start, window.End),
-                running,
-                now,
-                cancellationToken);
+        DiskPrecheckVerdict verdict = await disks.WeighAsync(
+            settings.OutputRoot,
+            new RecordingDemand(tuning.Typed().Kind, window.Start, window.End),
+            running,
+            now,
+            cancellationToken);
 
-            return !verdict.HasRoom;
-        }
-        catch (Exception failure) when (failure is not OperationCanceledException)
-        {
-            logger.LogWarning(
-                failure,
-                "The disk could not be weighed while a failed start was weighed for another attempt; the attempt "
-                + "weighs it again as every start does.");
-
-            return false;
-        }
+        return !verdict.HasRoom;
     }
 }

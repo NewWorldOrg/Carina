@@ -3,7 +3,10 @@ using Carina.Domain.Driver;
 using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Quality;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Quality;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -25,6 +28,114 @@ public sealed class SupplyWatchRoundTests
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     private static readonly TimeSpan BetweenPasses = TimeSpan.FromMinutes(5);
+
+    [Fact]
+    public async Task AnIncidentThatOpensAgainstATunerIsWrittenAsAWarningNamingTheTunerAndWhatWasReadAgainstWhichLevel()
+    {
+        SupplyWatchHarness harness = new();
+
+        harness.HoldingATuner(Noon - TimeSpan.FromMinutes(30));
+
+        await harness.Round().WatchAsync(Cancel);
+
+        QualityIncident opened = Assert.Single(harness.Incidents.Incidents);
+        WrittenLine line = Assert.Single(harness.Log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(nameof(QualitySubjectKind.Tuner), line.Only("SubjectKind"));
+        Assert.Equal(SupplyWatchHarness.Device, line.Only("Subject"));
+        Assert.Equal(nameof(QualityThresholdKey.SupplySilence), line.Only("Breached"));
+        Assert.Equal(nameof(SupplySilence.SignalSamples), line.Only("Detail"));
+        Assert.Equal(opened.Observed, line.Value("Observed"));
+        Assert.Equal(opened.Applied.Current, line.Value("Level"));
+    }
+
+    [Fact]
+    public async Task AnIncidentThatOpensAgainstARecordingNamesTheRecordingSoThatItsProgrammeCanBeShown()
+    {
+        SupplyWatchHarness harness = new();
+
+        harness.HoldingNothing();
+        harness.Writing(Noon - TimeSpan.FromHours(1), TimeSpan.FromMinutes(50), Noon);
+
+        await harness.Round().WatchAsync(Cancel);
+
+        QualityIncident opened = Assert.Single(harness.Incidents.Incidents);
+        WrittenLine line = Assert.Single(harness.Log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(opened.Subject.Key, line.Only("Recording"));
+        Assert.Equal(nameof(SupplySilence.RecordingProgress), line.Only("Detail"));
+    }
+
+    [Fact]
+    public async Task AnIncidentThatGoesOnIsNotWrittenAgainAndOneThatClearsIsWrittenAsInformation()
+    {
+        SupplyWatchHarness harness = new();
+
+        harness.HoldingNothing();
+        harness.Visited(Noon - TimeSpan.FromHours(7));
+
+        await harness.Round().WatchAsync(Cancel);
+        await harness.Round().WatchAsync(Cancel);
+
+        Assert.Single(harness.Log.Kept);
+
+        harness.Supply.Readings.Clear();
+        harness.Visited(Noon - SupplyWatchHarness.Collection.BetweenVisits - TimeSpan.FromMinutes(1));
+        await harness.Round().WatchAsync(Cancel);
+
+        WrittenLine cleared = harness.Log.Kept[^1];
+
+        Assert.Equal(2, harness.Log.Kept.Count);
+        Assert.Equal(LogLevel.Information, cleared.Level);
+        Assert.Equal(nameof(QualitySubjectKind.Guide), cleared.Only("SubjectKind"));
+        Assert.Equal(QualitySubject.TheGuideLedger.Key, cleared.Only("Subject"));
+        Assert.Equal(nameof(QualityThresholdKey.SupplySilence), cleared.Only("Breached"));
+        Assert.Equal(0d, cleared.Value("Seconds"));
+    }
+
+    [Fact]
+    public async Task TheCountsOfAPassAreWrittenOnlyForDebugging()
+    {
+        SupplyWatchHarness harness = new();
+
+        harness.HoldingATuner(Noon - TimeSpan.FromMinutes(30));
+
+        await harness.Round().WatchAsync(Cancel);
+
+        WrittenLine counted = Assert.Single(harness.Log.At(LogLevel.Debug));
+
+        Assert.Equal(1, counted.Value("Opened"));
+        Assert.Equal(0, counted.Value("Resolved"));
+    }
+
+    [Fact]
+    public async Task ADriverThatWillNotSayWhatItHoldsIsWrittenOnceWithWhyAndAgainWhenItAnswers()
+    {
+        SupplyWatchHarness harness = new();
+        var cause = new IOException("the socket is not there");
+
+        harness.Driver.Tuners = DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable("the socket is not there", cause);
+
+        await harness.Round().WatchAsync(Cancel);
+        await harness.Round().WatchAsync(Cancel);
+
+        WrittenLine line = Assert.Single(harness.Log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(nameof(DriverCallOutcome.Unreachable), line.Only("Outcome"));
+        Assert.Equal("the socket is not there", line.Only("Reason"));
+        Assert.Same(cause, line.Thrown);
+        Assert.Single(harness.Log.At(LogLevel.Debug));
+
+        harness.HoldingNothing();
+
+        await harness.Round().WatchAsync(Cancel);
+
+        Assert.Equal(LogLevel.Information, harness.Log.Kept[^1].Level);
+        Assert.Equal(2, harness.Log.Kept.Count);
+    }
 
     [Fact(DisplayName = "a recording in flight that has stopped being written to is quiet")]
     public async Task ARecordingInFlightThatHasStoppedBeingWrittenToIsQuiet()

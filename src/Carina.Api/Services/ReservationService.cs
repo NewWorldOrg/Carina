@@ -65,7 +65,8 @@ public sealed class ReservationService(
     ReservationPlanningDomainService planning,
     ReservationSchedulingService scheduler,
     IAppEventPublisher events,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<ReservationService> logger)
 {
     public async Task<ServiceResult<PaginatedList<Reservation>>> ListAsync(
         ReservationQuery query,
@@ -131,6 +132,14 @@ public sealed class ReservationService(
             return AlreadyReserved<ReservationSettlement>(raced);
         }
 
+        if (run.Settled)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was made by hand for a broadcast that starts at {StartsAt:O}.",
+                planned.Id.Value,
+                planned.StartAt);
+        }
+
         IReadOnlyList<ReservationId> alongside = run.Settled
             ? await ReserveAlongsideAsync(draft, resolution, planned, at, cancellationToken)
             : [];
@@ -160,7 +169,10 @@ public sealed class ReservationService(
 
             try
             {
-                displaced.AddRange((await scheduler.CreateAsync(segment, cancellationToken)).Displaced);
+                SchedulingRun beside = await scheduler.CreateAsync(segment, cancellationToken);
+
+                displaced.AddRange(beside.Displaced);
+                Tell(beside, segment, asked);
             }
             catch (DbUpdateException)
             {
@@ -172,6 +184,21 @@ public sealed class ReservationService(
         }
 
         return [.. displaced.Where(id => !made.Contains(id))];
+    }
+
+    private void Tell(SchedulingRun beside, Reservation segment, Reservation asked)
+    {
+        if (!beside.Settled)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "Reservation {Reservation} was made beside {Asked}, which was made by hand, for another part of the "
+            + "same broadcast that starts at {StartsAt:O}.",
+            segment.Id.Value,
+            asked.Id.Value,
+            segment.StartAt);
     }
 
     private static Reservation Planned(ReservationDraft draft, Programme programme, BroadcastTarget? target, DateTime at)
@@ -224,7 +251,59 @@ public sealed class ReservationService(
 
         SchedulingRun run = await scheduler.ReviseAsync(reservation, revision, cancellationToken);
 
+        if (run.Settled)
+        {
+            Tell(reservation, revision);
+        }
+
         return await SettledAsync(run, reservation, [], cancellationToken);
+    }
+
+    private void Tell(Reservation reservation, ReservationRevision revision)
+    {
+        if (revision.Move is ReservationMove.Cancel)
+        {
+            logger.LogInformation("Reservation {Reservation} was cancelled by hand.", reservation.Id.Value);
+
+            return;
+        }
+
+        if (revision.Move is ReservationMove.Restore)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was brought back by hand after being cancelled.",
+                reservation.Id.Value);
+
+            return;
+        }
+
+        logger.LogInformation(
+            "Reservation {Reservation} was changed by hand: {Changed}.",
+            reservation.Id.Value,
+            string.Join(", ", Changed(revision)));
+    }
+
+    private static IEnumerable<string> Changed(ReservationRevision revision)
+    {
+        if (revision.Priority is { } priority)
+        {
+            yield return $"priority {priority.Value}";
+        }
+
+        if (revision.MarginBefore is { } before)
+        {
+            yield return $"margin before {before.Value}";
+        }
+
+        if (revision.MarginAfter is { } after)
+        {
+            yield return $"margin after {after.Value}";
+        }
+
+        if (revision.EncodeWhenRecorded is { } encode)
+        {
+            yield return encode ? "encode when recorded" : "no encode when recorded";
+        }
     }
 
     public async Task<ServiceResult<ReservationDiscarded, ReservationFailure>> DiscardAsync(
@@ -240,6 +319,7 @@ public sealed class ReservationService(
 
         if (discard is ReservationDiscard.Discarded)
         {
+            logger.LogInformation("Reservation {Reservation} was thrown away by hand.", id.Value);
             events.Signal(AppEventName.Reservations);
         }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Auth;
 using Carina.Domain.Captions;
@@ -15,6 +16,7 @@ using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Thumbnails;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Net.Http.Headers;
 
@@ -29,6 +31,52 @@ public sealed class DeleteRecordingActionTests
         "A recording is named by the thirty-two hexadecimal digits the ledger holds, without separators.";
 
     private static readonly DateTime Noon = new(2026, 9, 16, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public async Task ADeletionGivenUpOnIsWrittenAsAWarningWithTheRecordingAndHowLongItWasGiven()
+    {
+        await using var feature = new RecordingFeature(null, TimeSpan.FromMilliseconds(50));
+        Recording held = EndedAfterTwentyMinutes(feature);
+        feature.Eraser.NeverFinishes = true;
+
+        await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<RecordingService>());
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(held.Id.Wire, line.Only("Recording"));
+        Assert.Equal(TimeSpan.FromMilliseconds(50).ToString(), line.Only("Limit"));
+        Assert.Contains("given up on", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADeletionThatWasRefusedIsWrittenOnceAsAWarningWithTheRecordingTheFaultAndWhatWasSaid()
+    {
+        await using var feature = new RecordingFeature();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        feature.Eraser.Answer = RecordingErasure.Refused(ErasureFault.DriverRefused, "it declares no such thing");
+
+        await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<RecordingService>());
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(held.Id.Wire, line.Only("Recording"));
+        Assert.Equal(nameof(ErasureFault.DriverRefused), line.Only("Fault"));
+        Assert.Equal("it declares no such thing", line.Only("Note"));
+        Assert.Contains("stays in the ledger", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADeletionThatWentThroughWritesNoWarningOfItsOwn()
+    {
+        await using var feature = new RecordingFeature();
+        Recording held = EndedAfterTwentyMinutes(feature);
+
+        await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        Assert.Empty(feature.Heard.By<RecordingService>());
+    }
 
     [Theory]
     [InlineData("DELETE", "/api/recordings")]

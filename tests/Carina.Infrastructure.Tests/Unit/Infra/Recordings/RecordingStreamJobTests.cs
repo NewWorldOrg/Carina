@@ -2,9 +2,11 @@ using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Driver;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -348,6 +350,31 @@ public sealed class RecordingStreamJobTests
     }
 
     [Fact]
+    public async Task TheCountsOfAPassAreOnlyEverWrittenForDebugging()
+    {
+        Recording recording = InFlight(until: Airs.AddHours(2));
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver
+        {
+            WhenAsked = DriverCall<SessionSnapshot>.Refused(new DriverProblem("driverBusy", [])),
+        };
+        var clock = new HandTurnedClock(Airs);
+        WrittenLines log = new();
+        using RecordingStreamJob job = Job(ledger, driver, clock, Relay(), Paced, log: log);
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Passes(clock, ledger, 3);
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
+
+        Assert.Empty(log.Kept);
+        Assert.NotEmpty(log.At(LogLevel.Debug));
+        Assert.All(log.At(LogLevel.Debug), line => Assert.Equal(1, line.Value("OutOfTouch")));
+    }
+
+    [Fact]
     public async Task AnOutcomeIsToldAtOnceWhileThePaceIsStillHoldingTheCounts()
     {
         Recording recording = InFlight(until: Airs.AddSeconds(15));
@@ -428,7 +455,8 @@ public sealed class RecordingStreamJobTests
         DriverSignalRelay signals,
         RecordingWatchSettings? settings = null,
         SilentEvents? events = null,
-        RecordingProgressSettings? progress = null)
+        RecordingProgressSettings? progress = null,
+        WrittenLines? log = null)
         => new(
             Supervisor(ledger, driver, clock, settings: settings ?? Settings),
             signals,
@@ -436,5 +464,5 @@ public sealed class RecordingStreamJobTests
             progress ?? RecordingProgressSettings.Default,
             events ?? new SilentEvents(),
             clock,
-            NullLogger<RecordingStreamJob>.Instance);
+            log?.For<RecordingStreamJob>() ?? NullLogger<RecordingStreamJob>.Instance);
 }

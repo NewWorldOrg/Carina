@@ -311,6 +311,7 @@ internal sealed class RecordingFeature : IAsyncDisposable
                 services.AddSingleton<IPlaybackPositionRepository>(Positions);
                 services.AddSingleton(new RecordingDeletions(longestDeletion));
                 services.AddSingleton<TimeProvider>(new FixedTimeProvider(Noon.AddMinutes(30)));
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         Client = Built.WithTestScheme().CreateClient();
@@ -322,6 +323,8 @@ internal sealed class RecordingFeature : IAsyncDisposable
     public WebApplicationFactory<Program> Built { get; }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldRecordings Recordings { get; } = new();
 

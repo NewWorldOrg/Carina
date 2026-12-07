@@ -3,8 +3,6 @@ using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.DriverStatus;
 
-using Microsoft.Extensions.Logging.Abstractions;
-
 using Puppis.Contracts;
 
 namespace Carina.Api.Tests.Unit.App.DriverStatus;
@@ -22,8 +20,7 @@ public sealed class DriverStatusServiceTests
             []);
         var service = new DriverStatusService(
             new StubDriverStatusReader(observation),
-            new FixedTimeProvider(ObservedAt),
-            NullLogger<DriverStatusService>.Instance);
+            new FixedTimeProvider(ObservedAt));
 
         ServiceResult<DriverStatusSnapshot> result = await service.GetStatusAsync(CancellationToken.None);
 
@@ -34,17 +31,15 @@ public sealed class DriverStatusServiceTests
     }
 
     [Fact]
-    public async Task ABrokenReaderBecomesAFailureNotAnException()
+    public async Task ABrokenReaderIsLeftToTheBoundaryOfTheRequestRatherThanTurnedIntoAnAnswerHere()
     {
         var service = new DriverStatusService(
             new ThrowingDriverStatusReader(),
-            new FixedTimeProvider(ObservedAt),
-            NullLogger<DriverStatusService>.Instance);
+            new FixedTimeProvider(ObservedAt));
 
-        ServiceResult<DriverStatusSnapshot> result = await service.GetStatusAsync(CancellationToken.None);
+        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.GetStatusAsync(CancellationToken.None));
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal("The driver status is unavailable.", result.ErrorMessage);
-        Assert.DoesNotContain("The monitor is broken.", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("The monitor is broken.", thrown.Message);
     }
 }

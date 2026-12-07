@@ -155,7 +155,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<TunerLedgerDto>.Unreachable(WhyUnreachable(error));
+            return DriverCall<TunerLedgerDto>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -193,7 +193,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<TunerLedgerDto>.Unreachable(WhyUnreachable(error));
+            return DriverCall<TunerLedgerDto>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -222,7 +222,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<DriverRestartDto>.Unreachable(WhyUnreachable(error));
+            return DriverCall<DriverRestartDto>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -257,7 +257,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<TunerSnapshot>.Unreachable(WhyUnreachable(error));
+            return DriverCall<TunerSnapshot>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -322,7 +322,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<SessionSnapshot>.Unreachable(WhyUnreachable(error, SessionStartPatience));
+            return DriverCall<SessionSnapshot>.Unreachable(WhyUnreachable(error, SessionStartPatience), error);
         }
     }
 
@@ -350,7 +350,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<SessionSnapshot>.Unreachable(WhyUnreachable(error));
+            return DriverCall<SessionSnapshot>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -376,7 +376,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<SessionSnapshot>.Unreachable(WhyUnreachable(error));
+            return DriverCall<SessionSnapshot>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -409,7 +409,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<RecordingErasedDto>.Unreachable(WhyUnreachable(error));
+            return DriverCall<RecordingErasedDto>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -438,7 +438,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<StrayFileErasedDto>.Unreachable(WhyUnreachable(error));
+            return DriverCall<StrayFileErasedDto>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -509,7 +509,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<T>.Unreachable(WhyUnreachable(error));
+            return DriverCall<T>.Unreachable(WhyUnreachable(error), error);
         }
     }
 
@@ -544,7 +544,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         }
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
-            return DriverCall<Stream>.Unreachable(WhyUnreachable(error));
+            return DriverCall<Stream>.Unreachable(WhyUnreachable(error), error);
         }
         finally
         {
@@ -637,7 +637,7 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
     {
         string reason = Reason(error, waited);
 
-        logger.LogWarning(
+        logger.LogDebug(
             error,
             "The driver could not be reached over {Socket}; the caller is told {Reason}",
             socketPath.Value,

@@ -1,5 +1,8 @@
+using System.Globalization;
+
 using Carina.Domain.Driver;
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 
@@ -14,8 +17,11 @@ public sealed class SignalSampleRound(
     QualitySessionMeasuringDomainService measuring,
     IQualitySignalSampleRepository samples,
     TimeProvider clock,
+    TroublesAlreadyTold told,
     ILogger<SignalSampleRound> logger)
 {
+    private const string SessionsNothingNames = "sessions-no-candidate-names";
+
     private static readonly SignalSampleTaking NothingTaken = new(0, 0, 0, 0, 0);
 
     public async Task<SignalSampleTaking> TakeAsync(CancellationToken cancellationToken)
@@ -43,12 +49,7 @@ public sealed class SignalSampleRound(
 
         await samples.AddAsync(taking, cancellationToken);
 
-        if (sources.Unnamed > 0)
-        {
-            logger.LogWarning(
-                "{Unnamed} session(s) were held on a multiplex no candidate channel names, so what they measured has no channel to be filed under.",
-                sources.Unnamed);
-        }
+        Tell(sources.Unnamed);
 
         QualitySessionTally tally = await MeasureSessionsAsync(hello, sources, at, cancellationToken);
 
@@ -58,6 +59,28 @@ public sealed class SignalSampleRound(
             sources.Unnamed,
             tally.Measured,
             tally.Closed);
+    }
+
+    private void Tell(int unnamed)
+    {
+        if (unnamed > 0)
+        {
+            logger.Log(
+                told.IsNews(SessionsNothingNames, Guid.Empty, unnamed.ToString(CultureInfo.InvariantCulture))
+                    ? LogLevel.Warning
+                    : LogLevel.Debug,
+                "{Unnamed} session(s) are held on a multiplex no candidate channel names, so what they measure "
+                + "has no channel to be filed under; this is said again when that number changes.",
+                unnamed);
+
+            return;
+        }
+
+        if (told.Cleared(SessionsNothingNames, Guid.Empty))
+        {
+            logger.LogInformation(
+                "Every session the driver holds is on a multiplex a candidate channel names again.");
+        }
     }
 
     private async Task<QualitySessionTally> MeasureSessionsAsync(

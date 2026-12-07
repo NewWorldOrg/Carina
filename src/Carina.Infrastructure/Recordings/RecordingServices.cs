@@ -1,5 +1,6 @@
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Persistence.Repositories;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,7 @@ public static class RecordingServices
         services.AddScoped<IBusynessReader, BusynessReader>();
         services.AddScoped<ProgramExtensionFollower>();
         services.TryAddSingleton<EndsAlreadyAsked>();
+        services.TryAddSingleton<TroublesAlreadyTold>();
         services.AddScoped<RecordingRefusalReporter>();
         services.TryAddSingleton<RetryPolicy>(provider =>
             provider.GetRequiredService<IOptions<RecordingRetryOptions>>().Value.Read());

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Base;
 using Carina.Domain.Channels;
@@ -8,6 +9,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Reservations;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -21,6 +23,35 @@ public sealed class CreateReservationActionTests
     private const string Seat = "adapter-of-this-host";
 
     private const string NotPlacedYet = "adapter-nobody-has-placed";
+
+    [Fact]
+    public async Task AReservationMadeByHandIsWrittenWithItsIdentifier()
+    {
+        await using var feature = new ReservationFeature();
+        feature.Announced(4001);
+
+        await feature.PostAsync("/api/reservations", Asking(4001));
+
+        Reservation made = Assert.Single(feature.Reservations.Held);
+        SaidLine line = Assert.Single(feature.Heard.By<ReservationService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(made.Id.Value.ToString(), line.Only("Reservation"));
+        Assert.Contains("made by hand", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AReservationThatWasNotMadeWritesNothing()
+    {
+        await using var feature = new ReservationFeature();
+        feature.Announced(4001);
+        feature.Seating.Capacity = null;
+
+        await feature.PostAsync("/api/reservations", Asking(4001));
+
+        Assert.Empty(feature.Reservations.Held);
+        Assert.Empty(feature.Heard.By<ReservationService>());
+    }
 
     [Fact]
     public async Task AReservationIsAnsweredAsSecuredInTheSameBreathItIsMade()
