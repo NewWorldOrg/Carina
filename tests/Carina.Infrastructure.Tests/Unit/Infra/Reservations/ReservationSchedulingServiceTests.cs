@@ -330,6 +330,55 @@ public sealed class ReservationSchedulingServiceTests
         Assert.Contains("has somewhere to tune again", back.Text, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "a reservation that can be tuned again and has no tuner to record on is written down as contended, so the line that later gives it a tuner has one before it")]
+    public async Task AReservationThatComesBackFromNowhereToTuneIntoContentionIsWrittenDownAsContended()
+    {
+        WrittenLines log = new();
+        WatchedWrite write = new();
+        HeldReservations ledger = new(write);
+        TuningByService directory = new();
+        directory.Answer(1024, Terrestrial27);
+        directory.Answer(1032, TuningResolution.Refused(TuningRefusal.NoSelectedChannel));
+
+        Reservation kept = ReservationFixtures.Planned(
+            programme: ReservationFixtures.Programme(ReservationFixtures.NextEventId()),
+            priority: new Priority(20));
+        Reservation stranded = ReservationFixtures.Planned(
+            programme: ReservationFixtures.Programme(ReservationFixtures.NextEventId(), serviceId: 1032),
+            priority: new Priority(10));
+
+        ledger.Standing(kept, stranded);
+        ReservationSchedulingService narrow = Scheduler(ledger, directory, write, Seats(TunerKind.Terrestrial), log);
+        await narrow.RecalculateAsync(Cancel);
+
+        Assert.Equal(ReservationState.Scheduled, stranded.State);
+        Assert.Contains("has nowhere to tune", Assert.Single(log.Everything).Text, StringComparison.Ordinal);
+
+        directory.Answer(1032, Terrestrial29);
+        await narrow.RecalculateAsync(Cancel);
+        await narrow.RecalculateAsync(Cancel);
+
+        Assert.Equal(ReservationState.Conflict, stranded.State);
+        Assert.Equal(3, log.Everything.Count);
+
+        WrittenLine back = Assert.Single(log.Everything, line => line.Level is LogLevel.Information);
+        WrittenLine contended = Assert.Single(log.Saying("stands contended"));
+
+        Assert.Equal(stranded.Id.Value, back.Value("Reservation"));
+        Assert.Contains("has somewhere to tune again", back.Text, StringComparison.Ordinal);
+        Assert.Equal(LogLevel.Warning, contended.Level);
+        Assert.Null(contended.Thrown);
+        Assert.Equal(stranded.Id.Value, contended.Value("Reservation"));
+
+        await Scheduler(ledger, directory, write, Seats(TunerKind.Terrestrial, TunerKind.Terrestrial), log)
+            .RecalculateAsync(Cancel);
+
+        WrittenLine seated = Assert.Single(log.Saying("has a tuner to record on again"));
+
+        Assert.Equal(4, log.Everything.Count);
+        Assert.Equal(stranded.Id.Value, seated.Value("Reservation"));
+    }
+
     [Fact(DisplayName = "a run that writes nothing because the tuners cannot be counted names no reservation in the log")]
     public async Task ARunThatWritesNothingNamesNoReservationInTheLog()
     {

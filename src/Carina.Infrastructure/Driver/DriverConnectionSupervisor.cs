@@ -284,8 +284,6 @@ public sealed class DriverConnectionSupervisor(
 
         if (instanceSeen is { } previous && !string.Equals(previous, hello.InstanceId, StringComparison.Ordinal))
         {
-            lackingTold = string.Empty;
-
             logger.LogInformation(
                 "The driver was started anew: instance {Instance} answers where {Previous} did, and the sessions "
                 + "it holds are taken up again.",

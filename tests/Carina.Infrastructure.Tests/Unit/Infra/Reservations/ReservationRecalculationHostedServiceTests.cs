@@ -5,6 +5,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Rules;
 using Carina.Infrastructure.Tests.Fixtures;
@@ -369,6 +370,41 @@ public sealed class ReservationRecalculationHostedServiceTests
         Assert.Equal(SchedulingRefusal.CapacityUnknown, putOff.Value("Refusal"));
         Assert.Equal(LogLevel.Warning, notMade.Level);
         Assert.Equal(2, notMade.Value("Refused"));
+    }
+
+    [Fact(DisplayName = "passes that go on being unable to count the tuners warn once, and the pass that settles the allocation again says so")]
+    public async Task PassesThatGoOnBeingUnableToCountTheTunersWarnOnceAndTheReturnIsWrittenDown()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        world.Seating.CannotBeCounted = true;
+        world.Rules.Rules.Add(Written("keyword=hill"));
+        world.Guide(Broadcast(1, "hill walking"), Broadcast(2, "hillside"));
+
+        await world.Passing(RecalculationTrigger.RulesChanged);
+        await world.Passing(RecalculationTrigger.RulesChanged);
+        await world.Passing(RecalculationTrigger.PeriodicReconciliation);
+
+        Assert.Equal(2, log.Kept.Count);
+        Assert.Equal(2, log.At(LogLevel.Debug).Count(line => line.Text.StartsWith("Settling the allocation was put off", StringComparison.Ordinal)));
+        Assert.Contains(log.At(LogLevel.Debug), line => line.Value("Refused") is 2);
+
+        world.Seating.CannotBeCounted = false;
+
+        await world.Passing(RecalculationTrigger.RulesChanged);
+        await world.Passing(RecalculationTrigger.RulesChanged);
+
+        WrittenLine back = Assert.Single(log.Saying("The allocation is settled again"));
+
+        Assert.Equal(LogLevel.Information, back.Level);
+        Assert.Null(back.Thrown);
+        Assert.Equal(2, log.At(LogLevel.Warning).Count);
+
+        world.Seating.CannotBeCounted = true;
+
+        await world.Passing(RecalculationTrigger.PeriodicReconciliation);
+
+        Assert.Equal(2, log.Saying("Settling the allocation was put off").Count(line => line.Level is LogLevel.Warning));
     }
 
     [Fact(DisplayName = "a stage that throws is written down once, as an error that carries the exception")]
@@ -881,6 +917,7 @@ public sealed class ReservationRecalculationHostedServiceTests
             services.AddSingleton(new RuleApplicationSettings());
             services.AddSingleton(new ReservationOutcomeSettings());
             services.AddScoped<ProgrammeSearchScopeDomainService>();
+            services.AddSingleton<TroublesAlreadyTold>();
             services.AddScoped<RuleMatcher>();
             services.AddScoped<ReservationOutcomeDomainService>();
             services.AddScoped<ReservationSchedulingService>();

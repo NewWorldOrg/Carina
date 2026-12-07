@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Threading.Channels;
 
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Rules;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -19,8 +21,13 @@ public sealed class ReservationRecalculationHostedService(
     private readonly Channel<byte> doorbell = Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
+    private const string AnAllocationPutOff = "an allocation put off";
+
+    private const string ReservationsTheRulesCouldNotMake = "reservations the rules could not make";
+
     private readonly HashSet<RecalculationTrigger> asked = [];
     private readonly Lock gate = new();
+    private readonly TroublesAlreadyTold told = new();
 
     private int running;
     private long cursor;
@@ -402,7 +409,13 @@ public sealed class ReservationRecalculationHostedService(
 
         if (applied.Refused.Count > 0)
         {
-            logger.LogWarning(
+            bool news = told.IsNews(
+                ReservationsTheRulesCouldNotMake,
+                Guid.Empty,
+                applied.Refused.Count.ToString(CultureInfo.InvariantCulture));
+
+            logger.Log(
+                news ? LogLevel.Warning : LogLevel.Debug,
                 "{Refused} reservation(s) the rules asked for were not made because the allocation could not be "
                 + "settled; nothing was written for them.",
                 applied.Refused.Count);
@@ -441,10 +454,18 @@ public sealed class ReservationRecalculationHostedService(
     {
         if (settled.Settled)
         {
+            told.Cleared(ReservationsTheRulesCouldNotMake, Guid.Empty);
+
+            if (told.Cleared(AnAllocationPutOff, Guid.Empty))
+            {
+                logger.LogInformation("The allocation is settled again.");
+            }
+
             return;
         }
 
-        logger.LogWarning(
+        logger.Log(
+            told.IsNews(AnAllocationPutOff, Guid.Empty, settled.Refusal.ToString()) ? LogLevel.Warning : LogLevel.Debug,
             "Settling the allocation was put off: {Refusal}; reservations keep the seats they had.",
             settled.Refusal);
     }

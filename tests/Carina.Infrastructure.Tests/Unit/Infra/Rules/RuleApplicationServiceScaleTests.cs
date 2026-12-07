@@ -4,6 +4,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Rules;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -71,7 +72,7 @@ public sealed class RuleApplicationServiceScaleTests
                 new SilentEvents(),
                 new FixedClock(Now),
                 NullLogger<ReservationSchedulingService>.Instance),
-            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
+            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
             new RuleApplicationSettings { Rows = 5_000 },
             write,
             new SilentEvents(),
@@ -127,7 +128,7 @@ public sealed class RuleApplicationServiceScaleTests
                 new SilentEvents(),
                 new FixedClock(Now),
                 NullLogger<ReservationSchedulingService>.Instance),
-            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
+            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
             new RuleApplicationSettings { Rows = 5_000 },
             write,
             new SilentEvents(),

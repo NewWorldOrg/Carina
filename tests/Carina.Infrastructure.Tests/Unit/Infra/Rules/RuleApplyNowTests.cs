@@ -5,6 +5,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Rules;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -397,6 +398,7 @@ public sealed class RuleApplyNowTests
             services.AddSingleton(RollingHorizon.Default);
             services.AddSingleton(new RuleApplicationSettings());
             services.AddScoped<ProgrammeSearchScopeDomainService>();
+            services.AddSingleton<TroublesAlreadyTold>();
             services.AddScoped<RuleMatcher>();
             services.AddScoped<ReservationOutcomeDomainService>();
             services.AddScoped<ReservationSchedulingService>();

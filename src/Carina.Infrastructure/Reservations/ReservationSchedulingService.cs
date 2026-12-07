@@ -156,7 +156,7 @@ public sealed class ReservationSchedulingService(
                 unreachable.Value);
         }
 
-        foreach (ReservationId contended in made.Fell)
+        foreach (ReservationId contended in made.Contended)
         {
             logger.LogWarning(
                 "Reservation {Reservation} has no tuner to record on and stands contended.",
@@ -242,6 +242,7 @@ public sealed class ReservationSchedulingService(
     {
         int moved = 0;
         List<ReservationId> fell = [];
+        List<ReservationId> contended = [];
         List<ReservationId> seated = [];
         List<ReservationId> lostReception = [];
         List<ReservationId> regainedReception = [];
@@ -275,6 +276,11 @@ public sealed class ReservationSchedulingService(
                 moved++;
             }
 
+            if (stood is ReservationState.Scheduled && reservation.State is ReservationState.Conflict)
+            {
+                contended.Add(reservation.Id);
+            }
+
             if (stood is ReservationState.Scheduled && !unreachable && reservation.State is ReservationState.Conflict)
             {
                 fell.Add(reservation.Id);
@@ -293,6 +299,7 @@ public sealed class ReservationSchedulingService(
 
         return new Movement(moved, fell)
         {
+            Contended = contended,
             Seated = seated,
             LostReception = lostReception,
             RegainedReception = regainedReception,
@@ -369,6 +376,8 @@ public sealed class ReservationSchedulingService(
     private sealed record Movement(int Moved, IReadOnlyList<ReservationId> Fell)
     {
         public static readonly Movement Nothing = new(0, []);
+
+        public IReadOnlyList<ReservationId> Contended { get; init; } = [];
 
         public IReadOnlyList<ReservationId> Seated { get; init; } = [];
 

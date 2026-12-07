@@ -1,6 +1,7 @@
 using Carina.Domain.Programmes;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Programmes;
 
 using Microsoft.Extensions.Logging;
@@ -30,8 +31,11 @@ public sealed record RuleMatchRun(
 public sealed class RuleMatcher(
     ProgrammeSearchScopeDomainService scope,
     TimeProvider clock,
+    TroublesAlreadyTold told,
     ILogger<RuleMatcher> logger)
 {
+    private const string ARuleThatCouldNotBeRead = "a rule that could not be read";
+
     public static IReadOnlyList<Rule> InPrecedence(IEnumerable<Rule> rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
@@ -65,6 +69,8 @@ public sealed class RuleMatcher(
         {
             if (!rule.Enabled)
             {
+                told.Cleared(ARuleThatCouldNotBeRead, rule.Id.Value);
+
                 continue;
             }
 
@@ -72,6 +78,7 @@ public sealed class RuleMatcher(
             {
                 rule.Disable();
                 turnedOff.Add(rule);
+                told.Cleared(ARuleThatCouldNotBeRead, rule.Id.Value);
 
                 continue;
             }
@@ -89,7 +96,10 @@ public sealed class RuleMatcher(
             {
                 faulted.Add(new RuleFault(rule, cause));
 
-                logger.LogError(
+                logger.Log(
+                    told.IsNews(ARuleThatCouldNotBeRead, rule.Id.Value, cause.GetType().FullName ?? string.Empty)
+                        ? LogLevel.Error
+                        : LogLevel.Debug,
                     cause,
                     "Rule {Rule} ({Name}) could not be read against the guide; it takes no programme in this pass "
                     + "and the reservations it holds are kept.",
@@ -97,6 +107,14 @@ public sealed class RuleMatcher(
                     rule.Name);
 
                 continue;
+            }
+
+            if (told.Cleared(ARuleThatCouldNotBeRead, rule.Id.Value))
+            {
+                logger.LogInformation(
+                    "Rule {Rule} ({Name}) is read against the guide again.",
+                    rule.Id.Value,
+                    rule.Name);
             }
 
             foreach (RuleMatch take in takes)

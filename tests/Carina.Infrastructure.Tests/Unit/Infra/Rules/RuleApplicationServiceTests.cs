@@ -3,6 +3,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Rules;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -1804,7 +1805,7 @@ public sealed class RuleApplicationServiceTests
                     new SilentEvents(),
                     new FixedClock(Now),
                     NullLogger<ReservationSchedulingService>.Instance),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
                 settings,
                 Write,
                 Events,
@@ -1938,7 +1939,7 @@ public sealed class RuleApplicationServiceTests
                 new RuleWithdrawalDomainService(Reservations, Streams, Visits, new HeldEpochs(), new FixedClock(Now)),
                 new RuleTakingDomainService(Reservations),
                 Scheduling,
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),
@@ -2026,7 +2027,7 @@ public sealed class RuleApplicationServiceTests
                     new SilentEvents(),
                     new FixedClock(Now),
                     NullLogger<ReservationSchedulingService>.Instance),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),
@@ -2159,7 +2160,7 @@ public sealed class RuleApplicationServiceTests
                     new SilentEvents(),
                     new FixedClock(Now),
                     NullLogger<ReservationSchedulingService>.Instance),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), new FixedClock(Now), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),
@@ -2301,7 +2302,7 @@ public sealed class RuleApplicationServiceTests
                     new SilentEvents(),
                     new FixedClock(NowAWeekLater),
                     NullLogger<ReservationSchedulingService>.Instance),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(NowAWeekLater), NullLogger<RuleMatcher>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(NowAWeekLater), new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
                 Settings,
                 Write,
                 new SilentEvents(),
@@ -2535,7 +2536,7 @@ public sealed class RuleApplicationServiceTests
                 new RuleWithdrawalDomainService(Reservations, Streams, new HeldStreamVisits(), new HeldEpochs(), clock),
                 new RuleTakingDomainService(Reservations),
                 Scheduling,
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), clock, NullLogger<RuleMatcher>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), clock, new TroublesAlreadyTold(), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),

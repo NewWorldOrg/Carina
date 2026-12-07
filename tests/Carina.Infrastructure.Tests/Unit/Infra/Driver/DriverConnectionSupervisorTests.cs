@@ -680,6 +680,64 @@ public sealed class DriverConnectionSupervisorTests
         Assert.Equal("live", lacking.Value("Missing"));
     }
 
+    [Fact(DisplayName = "a driver lacking a capability that is replaced by one answering with all of them is written down as answering with every capability")]
+    public async Task ADriverLackingACapabilityThatIsReplacedByOneWithAllOfThemIsSaidToAnswerWithEveryCapability()
+    {
+        string socketPath = NewSocketPath();
+        FakeDriver first = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: ["recording"]));
+        WrittenLines log = new();
+        await using Harness harness = await Harness.StartAsync(socketPath, log: log);
+
+        await Eventually.Happens(() => harness.Hook.CallCount == 1, "the first adoption");
+        await first.DisposeAsync();
+        await Eventually.Happens(
+            () => harness.Monitor.Current.Connection is DriverConnection.NotConnected,
+            "the loss is noticed");
+
+        await using FakeDriver second = await FakeDriver.StartAsync(socketPath, FakeDriver.HelloFor("instance-b"));
+
+        await Eventually.Happens(() => harness.Hook.CallCount == 2, "the re-adoption");
+        await Eventually.Happens(
+            () => log.Starting("The driver now answers with every capability").Count >= 1,
+            "the capabilities are said to be whole again");
+
+        WrittenLine lacking = Assert.Single(log.Starting("The driver answers without capabilities"));
+        WrittenLine whole = Assert.Single(log.Starting("The driver now answers with every capability"));
+
+        Assert.Equal(LogLevel.Warning, lacking.Level);
+        Assert.Equal("live", lacking.Value("Missing"));
+        Assert.Equal(LogLevel.Information, whole.Level);
+        Assert.Null(whole.Thrown);
+    }
+
+    [Fact(DisplayName = "a driver lacking a capability that is replaced by one lacking the same is not warned about a second time")]
+    public async Task ADriverReplacedByOneLackingTheSameCapabilityIsNotWarnedAboutASecondTime()
+    {
+        string socketPath = NewSocketPath();
+        FakeDriver first = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: ["recording"]));
+        WrittenLines log = new();
+        await using Harness harness = await Harness.StartAsync(socketPath, log: log);
+
+        await Eventually.Happens(() => harness.Hook.CallCount == 1, "the first adoption");
+        await first.DisposeAsync();
+        await Eventually.Happens(
+            () => harness.Monitor.Current.Connection is DriverConnection.NotConnected,
+            "the loss is noticed");
+
+        await using FakeDriver second = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-b", capabilities: ["recording"]));
+
+        await Eventually.Happens(() => harness.Hook.CallCount == 2, "the re-adoption");
+
+        Assert.Single(log.Starting("The driver answers without capabilities"));
+        Assert.Empty(log.Starting("The driver now answers with every capability"));
+    }
+
     [Fact]
     public async Task ADrainingDriverIsWrittenDownOnceHoweverOftenItIsPolled()
     {
