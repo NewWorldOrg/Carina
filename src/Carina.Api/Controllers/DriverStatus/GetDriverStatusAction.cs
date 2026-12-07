@@ -16,16 +16,9 @@ public sealed class GetDriverStatusAction(DriverStatusService driverStatusServic
 {
     [HttpGet]
     [ProducesResponseType<BaseResponder<DriverStatusResponder>>(StatusCodes.Status200OK)]
-    [ProducesResponseType<BaseResponder<DriverStatusResponder>>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> Invoke(CancellationToken cancellationToken)
     {
         ServiceResult<DriverStatusSnapshot> result = await driverStatusService.GetStatusAsync(cancellationToken);
-        if (!result.IsSuccess)
-        {
-            return StatusCode(
-                StatusCodes.Status503ServiceUnavailable,
-                BaseResponder<DriverStatusResponder>.Error(result.ErrorMessage!));
-        }
 
         return Ok(BaseResponder<DriverStatusResponder>.Success(
             DriverStatusResponder.Of(result.Data!)));

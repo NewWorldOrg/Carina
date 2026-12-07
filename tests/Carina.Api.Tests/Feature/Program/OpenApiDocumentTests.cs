@@ -1321,6 +1321,17 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal("string", envelope["properties"]!["message"]!["type"]!.GetValue<string>());
     }
 
+    [Fact(DisplayName = "the driver's status is described as answered, refused for want of a session, or failed, and not as unavailable")]
+    public async Task TheDriverStatusIsNotDescribedAsUnavailable()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode operation = document["paths"]!["/api/driver/status"]!["get"]!;
+
+        Assert.Equal(
+            ["200", "401", "500"],
+            operation["responses"]!.AsObject().Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray());
+    }
+
     [Fact]
     public async Task BothEndpointsAnswerInTheMediaTypeTheDocumentPromises()
     {
