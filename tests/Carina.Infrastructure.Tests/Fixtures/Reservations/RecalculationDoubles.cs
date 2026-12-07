@@ -18,6 +18,8 @@ internal sealed class GatedSeating(TunerCapacity capacity, bool throws = false) 
 
     public TaskCompletionSource Arrived { get; } = new();
 
+    public bool CannotBeCounted { get; set; }
+
     public async Task<TunerCapacity?> ReadAsync(CancellationToken cancellationToken)
     {
         lock (gate)
@@ -36,9 +38,12 @@ internal sealed class GatedSeating(TunerCapacity capacity, bool throws = false) 
                 await held.Task;
             }
 
-            return throws
-                ? throw new InvalidOperationException("the seating would not answer")
-                : capacity;
+            if (throws)
+            {
+                throw new InvalidOperationException("the seating would not answer");
+            }
+
+            return CannotBeCounted ? null : capacity;
         }
         finally
         {

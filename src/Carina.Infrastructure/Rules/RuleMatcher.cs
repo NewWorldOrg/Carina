@@ -3,6 +3,8 @@ using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
 using Carina.Infrastructure.Programmes;
 
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Infrastructure.Rules;
 
 public sealed record RuleMatch(Rule Rule, ProgrammeMatch Programme)
@@ -25,7 +27,10 @@ public sealed record RuleMatchRun(
         new Dictionary<RuleId, ProgrammeSearch>();
 }
 
-public sealed class RuleMatcher(ProgrammeSearchScopeDomainService scope, TimeProvider clock)
+public sealed class RuleMatcher(
+    ProgrammeSearchScopeDomainService scope,
+    TimeProvider clock,
+    ILogger<RuleMatcher> logger)
 {
     public static IReadOnlyList<Rule> InPrecedence(IEnumerable<Rule> rules)
     {
@@ -83,6 +88,13 @@ public sealed class RuleMatcher(ProgrammeSearchScopeDomainService scope, TimePro
             catch (Exception cause) when (cause is not OperationCanceledException)
             {
                 faulted.Add(new RuleFault(rule, cause));
+
+                logger.LogError(
+                    cause,
+                    "Rule {Rule} ({Name}) could not be read against the guide; it takes no programme in this pass "
+                    + "and the reservations it holds are kept.",
+                    rule.Id.Value,
+                    rule.Name);
 
                 continue;
             }

@@ -2,8 +2,12 @@ using Carina.Domain.Channels;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Reservations;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
@@ -250,6 +254,96 @@ public sealed class ReservationSchedulingServiceTests
             .RecalculateAsync(Cancel);
 
         Assert.Equal([lost.Id], run.Displaced);
+    }
+
+    [Fact(DisplayName = "a reservation that loses its tuner is written down once as a warning that names it, and one that gets a tuner back as a line of its own")]
+    public async Task AReservationThatLosesItsTunerAndGetsItBackIsWrittenDownEachTime()
+    {
+        WrittenLines log = new();
+        WatchedWrite write = new();
+        HeldReservations ledger = new(write);
+        TuningByService directory = TwoServices();
+
+        Reservation kept = ReservationFixtures.Planned(
+            programme: ReservationFixtures.Programme(ReservationFixtures.NextEventId()),
+            priority: new Priority(20));
+        Reservation lost = ReservationFixtures.Planned(
+            programme: ReservationFixtures.Programme(ReservationFixtures.NextEventId(), serviceId: 1032),
+            priority: new Priority(10));
+
+        ledger.Standing(kept, lost);
+        await Scheduler(ledger, directory, write, Seats(TunerKind.Terrestrial, TunerKind.Terrestrial), log)
+            .RecalculateAsync(Cancel);
+
+        Assert.Empty(log.Everything);
+
+        ReservationSchedulingService narrowed = Scheduler(ledger, directory, write, Seats(TunerKind.Terrestrial), log);
+        await narrowed.RecalculateAsync(Cancel);
+        await narrowed.RecalculateAsync(Cancel);
+
+        WrittenLine fell = Assert.Single(log.Everything);
+
+        Assert.Equal(LogLevel.Warning, fell.Level);
+        Assert.Null(fell.Thrown);
+        Assert.Equal(lost.Id.Value, fell.Value("Reservation"));
+        Assert.Contains("stands contended", fell.Text, StringComparison.Ordinal);
+
+        await Scheduler(ledger, directory, write, Seats(TunerKind.Terrestrial, TunerKind.Terrestrial), log)
+            .RecalculateAsync(Cancel);
+
+        WrittenLine seated = Assert.Single(log.Everything, line => line.Level is LogLevel.Information);
+
+        Assert.Equal(2, log.Everything.Count);
+        Assert.Equal(lost.Id.Value, seated.Value("Reservation"));
+        Assert.Contains("has a tuner to record on again", seated.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a reservation left with nowhere to tune is written down once as a warning that names it, and once more when it can be tuned again")]
+    public async Task AReservationLeftWithNowhereToTuneIsWrittenDownAndSoIsItsReturn()
+    {
+        WrittenLines log = new();
+        WatchedWrite write = new();
+        HeldReservations ledger = new(write);
+        TuningByService directory = new();
+        directory.Answer(1024, TuningResolution.Refused(TuningRefusal.NoSuchService));
+
+        Reservation planned = ReservationFixtures.Planned();
+        ReservationSchedulingService scheduler = Scheduler(ledger, directory, write, Seats(TunerKind.Terrestrial), log);
+        await scheduler.CreateAsync(planned, Cancel);
+        await scheduler.RecalculateAsync(Cancel);
+
+        WrittenLine nowhere = Assert.Single(log.Everything);
+
+        Assert.Equal(LogLevel.Warning, nowhere.Level);
+        Assert.Null(nowhere.Thrown);
+        Assert.Equal(planned.Id.Value, nowhere.Value("Reservation"));
+        Assert.Contains("has nowhere to tune", nowhere.Text, StringComparison.Ordinal);
+
+        directory.Answer(1024, Terrestrial27);
+        await scheduler.RecalculateAsync(Cancel);
+        await scheduler.RecalculateAsync(Cancel);
+
+        WrittenLine back = Assert.Single(log.Everything, line => line.Level is LogLevel.Information);
+
+        Assert.Equal(2, log.Everything.Count);
+        Assert.Equal(planned.Id.Value, back.Value("Reservation"));
+        Assert.Contains("has somewhere to tune again", back.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a run that writes nothing because the tuners cannot be counted names no reservation in the log")]
+    public async Task ARunThatWritesNothingNamesNoReservationInTheLog()
+    {
+        WrittenLines log = new();
+        WatchedWrite write = new();
+        HeldReservations ledger = new(write);
+        TuningByService directory = new();
+        directory.Answer(1024, Terrestrial27);
+
+        SchedulingRun run = await Scheduler(ledger, directory, write, null, log)
+            .CreateAsync(ReservationFixtures.Planned(), Cancel);
+
+        Assert.Equal(SchedulingRefusal.CapacityUnknown, run.Refusal);
+        Assert.Empty(log.Everything);
     }
 
     [Fact]
@@ -618,7 +712,8 @@ public sealed class ReservationSchedulingServiceTests
             write,
             RollingHorizon.Default,
             new SilentEvents(),
-            new FixedClock(Now));
+            new FixedClock(Now),
+            NullLogger<ReservationSchedulingService>.Instance);
 
         SchedulingRun run = await scheduler.CreateAsync(ReservationFixtures.Planned(), Cancel);
 
@@ -658,7 +753,8 @@ public sealed class ReservationSchedulingServiceTests
             write,
             RollingHorizon.Default,
             new SilentEvents(),
-            new FixedClock(Now));
+            new FixedClock(Now),
+            NullLogger<ReservationSchedulingService>.Instance);
 
         SchedulingRun run = await scheduler.ReviseAsync(
             revised,
@@ -694,7 +790,8 @@ public sealed class ReservationSchedulingServiceTests
             write,
             RollingHorizon.Default,
             new SilentEvents(),
-            new FixedClock(Now));
+            new FixedClock(Now),
+            NullLogger<ReservationSchedulingService>.Instance);
 
         await scheduler.PreviewAsync([], Cancel);
 
@@ -987,7 +1084,8 @@ public sealed class ReservationSchedulingServiceTests
         WatchedWrite write,
         TunerCapacity? capacity,
         IRecordingRepository recordings,
-        SilentEvents? events = null)
+        SilentEvents? events = null,
+        WrittenLines? log = null)
         => new(
             ledger,
             recordings,
@@ -996,5 +1094,14 @@ public sealed class ReservationSchedulingServiceTests
             write,
             RollingHorizon.Default,
             events ?? new SilentEvents(),
-            new FixedClock(Now));
+            new FixedClock(Now),
+            log?.For<ReservationSchedulingService>() ?? NullLogger<ReservationSchedulingService>.Instance);
+
+    private static ReservationSchedulingService Scheduler(
+        HeldReservations ledger,
+        TuningByService directory,
+        WatchedWrite write,
+        TunerCapacity? capacity,
+        WrittenLines log)
+        => Scheduler(ledger, directory, write, capacity, new NoRecordings(), null, log);
 }

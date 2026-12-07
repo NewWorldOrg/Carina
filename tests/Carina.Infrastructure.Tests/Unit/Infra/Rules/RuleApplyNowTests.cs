@@ -379,6 +379,7 @@ public sealed class RuleApplyNowTests
             };
 
             var services = new ServiceCollection();
+            services.AddLogging();
             services.AddSingleton<TimeProvider>(new FixedClock(NowAWeekLater));
             services.AddSingleton<IRuleRepository>(Rules);
             services.AddSingleton<IProgrammeRepository>(Programmes);

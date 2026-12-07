@@ -9,6 +9,8 @@ using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.Infrastructure.Tests.Fixtures.Rules;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Rules;
@@ -1800,8 +1802,9 @@ public sealed class RuleApplicationServiceTests
                     Write,
                     RollingHorizon.Default,
                     new SilentEvents(),
-                    new FixedClock(Now)),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now)),
+                    new FixedClock(Now),
+                    NullLogger<ReservationSchedulingService>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
                 settings,
                 Write,
                 Events,
@@ -1924,7 +1927,8 @@ public sealed class RuleApplicationServiceTests
                 Write,
                 RollingHorizon.Default,
                 new SilentEvents(),
-                new FixedClock(Now));
+                new FixedClock(Now),
+                NullLogger<ReservationSchedulingService>.Instance);
 
             Applying = new RuleApplicationService(
                 Rules,
@@ -1934,7 +1938,7 @@ public sealed class RuleApplicationServiceTests
                 new RuleWithdrawalDomainService(Reservations, Streams, Visits, new HeldEpochs(), new FixedClock(Now)),
                 new RuleTakingDomainService(Reservations),
                 Scheduling,
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now)),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),
@@ -2020,8 +2024,9 @@ public sealed class RuleApplicationServiceTests
                     Write,
                     RollingHorizon.Default,
                     new SilentEvents(),
-                    new FixedClock(Now)),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now)),
+                    new FixedClock(Now),
+                    NullLogger<ReservationSchedulingService>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),
@@ -2152,8 +2157,9 @@ public sealed class RuleApplicationServiceTests
                     Write,
                     RollingHorizon.Default,
                     new SilentEvents(),
-                    new FixedClock(Now)),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), new FixedClock(Now)),
+                    new FixedClock(Now),
+                    NullLogger<ReservationSchedulingService>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),
@@ -2293,8 +2299,9 @@ public sealed class RuleApplicationServiceTests
                     Write,
                     RollingHorizon.Default,
                     new SilentEvents(),
-                    new FixedClock(NowAWeekLater)),
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(NowAWeekLater)),
+                    new FixedClock(NowAWeekLater),
+                    NullLogger<ReservationSchedulingService>.Instance),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, Services), new FixedClock(NowAWeekLater), NullLogger<RuleMatcher>.Instance),
                 Settings,
                 Write,
                 new SilentEvents(),
@@ -2517,7 +2524,8 @@ public sealed class RuleApplicationServiceTests
                 Write,
                 RollingHorizon.Default,
                 new SilentEvents(),
-                clock);
+                clock,
+                NullLogger<ReservationSchedulingService>.Instance);
 
             Applying = new RuleApplicationService(
                 Rules,
@@ -2527,7 +2535,7 @@ public sealed class RuleApplicationServiceTests
                 new RuleWithdrawalDomainService(Reservations, Streams, new HeldStreamVisits(), new HeldEpochs(), clock),
                 new RuleTakingDomainService(Reservations),
                 Scheduling,
-                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), clock),
+                new RuleMatcher(new ProgrammeSearchScopeDomainService(Streams, new CountedServices()), clock, NullLogger<RuleMatcher>.Instance),
                 new RuleApplicationSettings(),
                 Write,
                 new SilentEvents(),

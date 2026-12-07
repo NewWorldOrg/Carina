@@ -10,6 +10,8 @@ using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.Infrastructure.Tests.Fixtures.Rules;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Rules;
@@ -67,8 +69,9 @@ public sealed class RuleApplicationServiceScaleTests
                 write,
                 RollingHorizon.Default,
                 new SilentEvents(),
-                new FixedClock(Now)),
-            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now)),
+                new FixedClock(Now),
+                NullLogger<ReservationSchedulingService>.Instance),
+            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
             new RuleApplicationSettings { Rows = 5_000 },
             write,
             new SilentEvents(),
@@ -122,8 +125,9 @@ public sealed class RuleApplicationServiceScaleTests
                 write,
                 RollingHorizon.Default,
                 new SilentEvents(),
-                new FixedClock(Now)),
-            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now)),
+                new FixedClock(Now),
+                NullLogger<ReservationSchedulingService>.Instance),
+            new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(Now), NullLogger<RuleMatcher>.Instance),
             new RuleApplicationSettings { Rows = 5_000 },
             write,
             new SilentEvents(),

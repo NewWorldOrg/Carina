@@ -4,6 +4,8 @@ using Carina.Domain.Events;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 
+using Microsoft.Extensions.Logging;
+
 using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Reservations;
@@ -16,7 +18,8 @@ public sealed class ReservationSchedulingService(
     IAtomicWrite write,
     RollingHorizon horizon,
     IAppEventPublisher events,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<ReservationSchedulingService> logger)
 {
     public Task<SchedulingRun> CreateAsync(Reservation reservation, CancellationToken cancellationToken)
     {
@@ -82,7 +85,7 @@ public sealed class ReservationSchedulingService(
             return SchedulingRun.Refused(SchedulingRefusal.CapacityUnknown);
         }
 
-        int moved = 0;
+        Movement made = Movement.Nothing;
 
         SchedulingRun written;
 
@@ -111,7 +114,7 @@ public sealed class ReservationSchedulingService(
                     }
 
                     Movement movement = Apply(run.Plan, considered, at);
-                    moved = movement.Moved;
+                    made = movement;
 
                     await reservations.SaveAllAsync(Touched(standing, revised), token);
 
@@ -129,12 +132,46 @@ public sealed class ReservationSchedulingService(
             return SchedulingRun.Refused(SchedulingRefusal.SomethingArrivedWhileReading);
         }
 
-        if (written.Settled && (moved > 0 || joining.Count > 0 || revised is not null))
+        if (!written.Settled)
+        {
+            return written;
+        }
+
+        Tell(made);
+
+        if (made.Moved > 0 || joining.Count > 0 || revised is not null)
         {
             events.Signal(AppEventName.Reservations);
         }
 
         return written;
+    }
+
+    private void Tell(Movement made)
+    {
+        foreach (ReservationId unreachable in made.LostReception)
+        {
+            logger.LogWarning(
+                "Reservation {Reservation} has nowhere to tune, so it is not recorded as things stand.",
+                unreachable.Value);
+        }
+
+        foreach (ReservationId contended in made.Fell)
+        {
+            logger.LogWarning(
+                "Reservation {Reservation} has no tuner to record on and stands contended.",
+                contended.Value);
+        }
+
+        foreach (ReservationId reachable in made.RegainedReception)
+        {
+            logger.LogInformation("Reservation {Reservation} has somewhere to tune again.", reachable.Value);
+        }
+
+        foreach (ReservationId seated in made.Seated)
+        {
+            logger.LogInformation("Reservation {Reservation} has a tuner to record on again.", seated.Value);
+        }
     }
 
     private static bool Applied(Reservation reservation, ReservationRevision revision)
@@ -205,6 +242,9 @@ public sealed class ReservationSchedulingService(
     {
         int moved = 0;
         List<ReservationId> fell = [];
+        List<ReservationId> seated = [];
+        List<ReservationId> lostReception = [];
+        List<ReservationId> regainedReception = [];
 
         foreach (Reservation reservation in considered)
         {
@@ -239,9 +279,24 @@ public sealed class ReservationSchedulingService(
             {
                 fell.Add(reservation.Id);
             }
+
+            if (stood is ReservationState.Conflict && reservation.State is ReservationState.Scheduled)
+            {
+                seated.Add(reservation.Id);
+            }
+
+            if (reservation.ReceptionUnavailable != unreachable)
+            {
+                (unreachable ? regainedReception : lostReception).Add(reservation.Id);
+            }
         }
 
-        return new Movement(moved, fell);
+        return new Movement(moved, fell)
+        {
+            Seated = seated,
+            LostReception = lostReception,
+            RegainedReception = regainedReception,
+        };
     }
 
     private async Task<Dictionary<ServiceKey, TuningResolution>?> ResolveAsync(
@@ -311,5 +366,14 @@ public sealed class ReservationSchedulingService(
 
     private readonly record struct ServiceKey(int NetworkId, int ServiceId);
 
-    private sealed record Movement(int Moved, IReadOnlyList<ReservationId> Fell);
+    private sealed record Movement(int Moved, IReadOnlyList<ReservationId> Fell)
+    {
+        public static readonly Movement Nothing = new(0, []);
+
+        public IReadOnlyList<ReservationId> Seated { get; init; } = [];
+
+        public IReadOnlyList<ReservationId> LostReception { get; init; } = [];
+
+        public IReadOnlyList<ReservationId> RegainedReception { get; init; } = [];
+    }
 }

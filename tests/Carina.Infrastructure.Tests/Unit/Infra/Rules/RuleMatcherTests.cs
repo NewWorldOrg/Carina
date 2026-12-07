@@ -3,8 +3,14 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
 using Carina.Infrastructure.Rules;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Rules;
 
@@ -254,7 +260,10 @@ public sealed class RuleMatcherTests
         var catalogue = new HeldServices();
         catalogue.Services.Add(Service(Listed, ServiceCategory.Television));
         catalogue.Services.Add(Service(Unlisted, ServiceCategory.OneSeg));
-        var matcher = new RuleMatcher(new ProgrammeSearchScopeDomainService(streams, catalogue), new FixedClock(At));
+        var matcher = new RuleMatcher(
+            new ProgrammeSearchScopeDomainService(streams, catalogue),
+            new FixedClock(At),
+            NullLogger<RuleMatcher>.Instance);
 
         RuleMatchRun run = await matcher.AgainstAsync(
             [Written("keyword=hill", 10, 1)],
@@ -311,8 +320,66 @@ public sealed class RuleMatcherTests
     private static string[] Named(RuleMatchRun run)
         => [.. run.Matches.Select(match => match.Programme.Name).Order(StringComparer.Ordinal)];
 
-    private static RuleMatcher Matcher(HeldStreams streams)
-        => new(new ProgrammeSearchScopeDomainService(streams, new HeldServices()), new FixedClock(At));
+    private static RuleMatcher Matcher(HeldStreams streams, WrittenLines? log = null)
+        => new(
+            new ProgrammeSearchScopeDomainService(streams, new HeldServices()),
+            new FixedClock(At),
+            log?.For<RuleMatcher>() ?? NullLogger<RuleMatcher>.Instance);
+
+    [Fact(DisplayName = "a rule whose reading throws is written down once as an error with the exception and its id, and the rules after it are still read")]
+    public async Task ARuleWhoseReadingThrowsIsWrittenDownWithTheExceptionAndTheOthersAreStillRead()
+    {
+        WrittenLines log = new();
+        var streams = new HeldStreams([Terrestrial(Listed)]);
+        RuleMatcher matcher = Matcher(streams, log);
+        Rule falling = Written("keyword=hill", 50, 1, name: "falls over");
+        Rule standing = Written("keyword=river", 10, 2, name: "stands");
+        var guide = new GuideThatFallsOverOnce(Guide(Programme(Listed, 1, "river fishing")));
+
+        RuleMatchRun run = await matcher.AgainstAsync([falling, standing], guide, Cancel);
+
+        RuleFault fault = Assert.Single(run.Faulted);
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(["river fishing"], Named(run));
+        Assert.Equal(falling.Id, fault.Rule.Id);
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Same(fault.Cause, line.Thrown);
+        Assert.IsType<InvalidOperationException>(line.Thrown);
+        Assert.Equal(falling.Id.Value, line.Value("Rule"));
+        Assert.Equal("falls over", line.Value("Name"));
+    }
+
+    [Fact(DisplayName = "a pass in which every rule reads writes no line")]
+    public async Task APassInWhichEveryRuleReadsWritesNoLine()
+    {
+        WrittenLines log = new();
+        var streams = new HeldStreams([Terrestrial(Listed)]);
+        RuleMatcher matcher = Matcher(streams, log);
+
+        await matcher.AgainstAsync(
+            [Written("keyword=hill", 10, 1)],
+            Guide(Programme(Listed, 1, "hill walking")),
+            Cancel);
+
+        Assert.Empty(log.Everything);
+    }
+
+    private sealed class GuideThatFallsOverOnce(IReadOnlyList<ProgrammeMatch> guide) : IReadOnlyList<ProgrammeMatch>
+    {
+        private int read;
+
+        public int Count => guide.Count;
+
+        public ProgrammeMatch this[int index] => guide[index];
+
+        public IEnumerator<ProgrammeMatch> GetEnumerator()
+            => Interlocked.Increment(ref read) is 1
+                ? throw new InvalidOperationException("the guide fell over under this rule")
+                : guide.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     [Fact]
     public async Task ARuleThatNarrowsToOneDayLeavesTheOtherDaysWhereTheyAre()
