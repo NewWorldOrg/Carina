@@ -1,6 +1,7 @@
 using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
@@ -165,6 +166,79 @@ public sealed class RecordingTickJobTests
         Assert.All(told.Skip(1), line => Assert.Equal(LogLevel.Debug, line.Level));
         Assert.All(told, line => Assert.Equal(due.Id.Value, line.Value("Reservation")));
         Assert.DoesNotContain(log.Kept, line => line.Level is LogLevel.Information);
+    }
+
+    [Fact(DisplayName = "a reservation refused the same way on ticks that are not consecutive, with ticks between on which it waits, is a warning once")]
+    public async Task AReservationRefusedTheSameWayOnTicksThatAreNotConsecutiveIsAWarningOnce()
+    {
+        WrittenLines log = new();
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        RefusalLedger ledger = new RefusalLedger().Knowing(due);
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Refused(new DriverProblem(SessionRefusalTitles.NoLock, [])),
+        };
+        long moment = Airs.Ticks;
+
+        using RecordingTickJob job = Job(
+            reservations,
+            new HeldRecordings(),
+            driver,
+            new HurriedTicks(),
+            log: log,
+            ledger: ledger,
+            at: () => new DateTime(Interlocked.Read(ref moment), DateTimeKind.Utc));
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Eventually.Happens(
+            () => log.Saying("was due and did not start").Count >= 1,
+            "the first refusal was never written down");
+
+        int ticksAtTheFirstRefusal = reservations.AskedAhead.Count;
+
+        await Eventually.Happens(
+            () => reservations.AskedAhead.Count >= ticksAtTheFirstRefusal + 3,
+            "the loop never ticked while the reservation waited");
+
+        Assert.Single(log.Saying("was due and did not start"));
+
+        int ticksWhenTriedAgain = reservations.AskedAhead.Count;
+        Interlocked.Exchange(ref moment, (Airs + RetryPolicy.Default.BetweenAttempts).Ticks);
+
+        await Eventually.Happens(
+            () => log.Saying("was due and did not start").Count >= 2,
+            "the start was never tried again");
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
+
+        IReadOnlyList<WrittenLine> told = log.Saying("was due and did not start");
+
+        Assert.True(ticksWhenTriedAgain >= ticksAtTheFirstRefusal + 3);
+        Assert.Equal(LogLevel.Warning, told[0].Level);
+        Assert.All(told.Skip(1), line => Assert.Equal(LogLevel.Debug, line.Level));
+        Assert.All(told, line => Assert.Equal(due.Id.Value, line.Value("Reservation")));
+    }
+
+    [Fact(DisplayName = "a reservation that did not start because the driver could not be reached carries the exception of the call")]
+    public async Task AReservationThatDidNotStartBecauseTheDriverCouldNotBeReachedCarriesTheExceptionOfTheCall()
+    {
+        WrittenLines log = new();
+        RecordingTick due = Due(1);
+        var cause = new IOException("the pipe broke");
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the socket was not there", cause),
+            HoldsWhatItStarted = false,
+        };
+
+        await Ticked(Once(due), log, driver, written => written.At(LogLevel.Warning).Count >= 1);
+
+        WrittenLine warned = Assert.Single(log.At(LogLevel.Warning));
+
+        Assert.Same(cause, warned.Thrown);
+        Assert.Equal(RecordingRefusalKind.DriverUnreachable, warned.Value("Kind"));
     }
 
     [Fact]
@@ -422,7 +496,9 @@ public sealed class RecordingTickJobTests
         CountedNotices? notices = null,
         SilentEvents? events = null,
         HeldProgrammes? guide = null,
-        WrittenLines? log = null)
+        WrittenLines? log = null,
+        RefusalLedger? ledger = null,
+        Func<DateTime>? at = null)
     {
         RecordingSettings held = settings ?? RecordingSettings.Default;
         var services = new ServiceCollection();
@@ -431,7 +507,7 @@ public sealed class RecordingTickJobTests
         {
             var disks = new DiskPrecheckService(new StorageMonitor(driver, clock, StorageMonitorSettings.Default));
             var programmes = new HeldProgrammes();
-            var ledger = new RefusalLedger();
+            RefusalLedger kept = ledger ?? new RefusalLedger();
 
             return new RecordingRound(
                 reservations,
@@ -447,10 +523,10 @@ public sealed class RecordingTickJobTests
                     new EndsAlreadyAsked(),
                     held,
                     NullLogger<ProgramExtensionFollower>.Instance),
-                ledger.Reporter,
-                ledger.Retries(programmes, disks, held),
+                kept.Reporter,
+                kept.Retries(programmes, disks, held),
                 held,
-                new HeldMoment(Airs),
+                new HeldMoment(at?.Invoke() ?? Airs),
                 new TroublesAlreadyTold(),
                 NullLogger<RecordingRound>.Instance);
         });

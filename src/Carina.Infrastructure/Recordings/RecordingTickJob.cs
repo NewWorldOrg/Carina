@@ -1,5 +1,6 @@
 using Carina.Domain.Events;
 using Carina.Domain.Reservations;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -107,7 +108,9 @@ public sealed class RecordingTickJob(
                 run.HeldBack.Count);
         }
 
-        refusals.KeepOnly(ARefusedStart, run.Refused.Select(refusal => refusal.Reservation.Value).ToHashSet());
+        refusals.KeepOnly(
+            ARefusedStart,
+            run.DueToStart.Concat(run.Refused.Select(refusal => refusal.Reservation)).Select(due => due.Value).ToHashSet());
 
         foreach (RecordingRefusal refusal in run.Refused)
         {
@@ -142,6 +145,7 @@ public sealed class RecordingTickJob(
 
         logger.Log(
             news ? LogLevel.Warning : LogLevel.Debug,
+            refusal.Cause,
             "Reservation {Reservation} was due and did not start: {Kind} ({Refusal}, {Note}); later ticks try "
             + "it again while its window is open, unless the retry rules give it up.",
             refusal.Reservation.Value,

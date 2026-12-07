@@ -2,6 +2,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;

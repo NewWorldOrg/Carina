@@ -1598,6 +1598,63 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal("Recording " + recording.Id.Wire + " is being written again.", log.Kept[1].Text);
     }
 
+    [Fact(DisplayName = "a driver that could not be reached is written down with the exception of the call, while the recording runs and once it is over")]
+    public async Task ADriverThatCouldNotBeReachedIsWrittenDownWithTheExceptionOfTheCall()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var cause = new IOException("the pipe broke");
+        var driver = new WatchedDriver
+        {
+            WhenAsked = DriverCall<SessionSnapshot>.Unreachable("the socket was not there", cause),
+        };
+        var clock = new WatchClock(Airs.AddMinutes(10));
+        WrittenLines log = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            driver,
+            clock,
+            logger: log.For<RecordingStreamSupervisor>());
+
+        await supervisor.WatchAsync(Cancel);
+
+        clock.Now = Airs.AddMinutes(31);
+
+        await supervisor.WatchAsync(Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], log.Kept.Select(line => line.Level));
+        Assert.StartsWith("The driver would not say", log.Kept[0].Text, StringComparison.Ordinal);
+        Assert.Contains("is over and the driver will not say", log.Kept[1].Text, StringComparison.Ordinal);
+        Assert.All(log.Kept, line => Assert.Same(cause, line.Thrown));
+    }
+
+    [Fact(DisplayName = "a stream that cannot be opened again because the driver could not be reached is written down with the exception of the call")]
+    public async Task AStreamThatCannotBeOpenedAgainBecauseTheDriverCouldNotBeReachedCarriesTheExceptionOfTheCall()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var cause = new IOException("the pipe broke");
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] = Over(recording, SessionStopReason.Preempted);
+        driver.WhenStarted = DriverCall<SessionSnapshot>.Unreachable("the socket was not there", cause);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                driver,
+                new WatchClock(Airs.AddMinutes(10)),
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine refused = Assert.Single(log.Saying("attempts to open it again were refused"));
+
+        Assert.Equal(LogLevel.Warning, refused.Level);
+        Assert.Same(cause, refused.Thrown);
+        Assert.Equal(DriverCallOutcome.Unreachable, refused.Value("Outcome"));
+    }
+
     [Fact]
     public async Task AStreamThatCannotBeOpenedAgainIsAWarningOnceWithWhatTheDriverAnsweredAndQuietAfterThat()
     {

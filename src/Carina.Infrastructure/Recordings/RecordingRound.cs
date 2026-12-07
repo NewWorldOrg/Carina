@@ -7,6 +7,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -41,6 +42,8 @@ public sealed record RecordingRefusal(
     public CandidateChannelId? TunedWith { get; init; }
 
     public IReadOnlyList<Guid> RecordedInstead { get; init; } = [];
+
+    public Exception? Cause { get; init; }
 }
 
 public sealed record RecordingRun(
@@ -56,6 +59,8 @@ public sealed record RecordingRun(
     public IReadOnlyList<ReservationId> GaveUp { get; init; } = [];
 
     public IReadOnlyList<ReservationId> HeldBack { get; init; } = [];
+
+    public IReadOnlyList<ReservationId> DueToStart { get; init; } = [];
 }
 
 public sealed class RecordingRound(
@@ -85,6 +90,8 @@ public sealed class RecordingRound(
 
     private const string AStartThatFailed = "a start that failed";
 
+    private const string ATickThatFailedForIt = "a tick that failed for it";
+
     private const string AStopNotTaken = "a stop the driver did not take";
 
     private enum SessionStanding
@@ -106,6 +113,7 @@ public sealed class RecordingRound(
             cancellationToken);
 
         told.KeepOnly(AStartThatFailed, due.Select(tick => tick.Id.Value).ToHashSet());
+        told.KeepOnly(ATickThatFailedForIt, due.Select(tick => tick.Id.Value).ToHashSet());
         told.KeepOnly(AStopNotTaken, running.Select(recording => recording.Id.Value).ToHashSet());
 
         IReadOnlyList<RecordingFollowed> followed = await follower.FollowAsync(
@@ -124,6 +132,7 @@ public sealed class RecordingRound(
             Retried = starting.Retried,
             GaveUp = starting.GaveUp,
             HeldBack = starting.HeldBack,
+            DueToStart = [.. due.Where(tick => !tick.InFlight).Select(tick => tick.Id)],
         };
     }
 
@@ -175,6 +184,7 @@ public sealed class RecordingRound(
 
         logger.Log(
             told.IsNews(AStopNotTaken, recording.Id.Value, $"{answer.Outcome}: {reason}") ? LogLevel.Warning : LogLevel.Debug,
+            answer.Cause,
             "Recording {Recording} is past its window and the driver did not take the request to stop it "
             + "({Outcome}: {Reason}); the next tick asks again.",
             recording.Id.Wire,
@@ -195,79 +205,96 @@ public sealed class RecordingRound(
 
         foreach (RecordingTick due in reservationsDue)
         {
-            if (due.InFlight)
+            try
             {
-                continue;
+                await StartOneAsync(due, running, starting, now, cancellationToken);
             }
-
-            TuningResolution resolution = await directory.ResolveTuningAsync(
-                due.NetworkId,
-                due.ServiceId,
-                cancellationToken);
-
-            if (resolution.Tuning is not { } tuning)
+            catch (Exception failure) when (failure is not OperationCanceledException)
             {
-                if (due.IsStillAhead(now))
-                {
-                    starting.HeldBack.Add(due.Id);
-
-                    continue;
-                }
-
-                starting.Refused.Add(new RecordingRefusal(
-                    due.Id,
-                    RecordingRefusalKind.TuningRefused,
-                    resolution.Refusal,
-                    resolution.Refusal.ToString()));
-
-                continue;
-            }
-
-            RetryHistory? history = await retries.HistoryAsync(due.Id, cancellationToken);
-
-            if (history is not null
-                && !await TryingAgainAsync(due, history, resolution, running, starting, now, cancellationToken))
-            {
-                continue;
-            }
-
-            if (!await reservations.ClaimAsync(due.Id, now, cancellationToken))
-            {
-                starting.Refused.Add(new RecordingRefusal(
-                    due.Id,
-                    RecordingRefusalKind.ClaimLostToAnother,
-                    TuningRefusal.None,
-                    ClaimHeldElsewhere));
-
-                continue;
-            }
-
-            int startedBefore = starting.Started.Count;
-            int refusedBefore = starting.Refused.Count;
-            int heldBackBefore = starting.HeldBack.Count;
-
-            await ClaimedAsync(
-                due,
-                tuning,
-                resolution.CandidateChannelId,
-                running,
-                starting,
-                now,
-                cancellationToken);
-
-            if (history is not null && starting.HeldBack.Count == heldBackBefore)
-            {
-                await retries.TriedAsync(
-                    due.Id,
-                    WhatCameOf(starting, startedBefore, refusedBefore),
-                    now,
-                    cancellationToken);
-
-                starting.Retried.Add(due.Id);
+                TickFailedFor(due.Id, failure);
             }
         }
 
         return starting;
+    }
+
+    private async Task StartOneAsync(
+        RecordingTick due,
+        List<Recording> running,
+        Starting starting,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (due.InFlight)
+        {
+            return;
+        }
+
+        TuningResolution resolution = await directory.ResolveTuningAsync(
+            due.NetworkId,
+            due.ServiceId,
+            cancellationToken);
+
+        if (resolution.Tuning is not { } tuning)
+        {
+            if (due.IsStillAhead(now))
+            {
+                starting.HeldBack.Add(due.Id);
+
+                return;
+            }
+
+            starting.Refused.Add(new RecordingRefusal(
+                due.Id,
+                RecordingRefusalKind.TuningRefused,
+                resolution.Refusal,
+                resolution.Refusal.ToString()));
+
+            return;
+        }
+
+        RetryHistory? history = await retries.HistoryAsync(due.Id, cancellationToken);
+
+        if (history is not null
+            && !await TryingAgainAsync(due, history, resolution, running, starting, now, cancellationToken))
+        {
+            return;
+        }
+
+        if (!await reservations.ClaimAsync(due.Id, now, cancellationToken))
+        {
+            starting.Refused.Add(new RecordingRefusal(
+                due.Id,
+                RecordingRefusalKind.ClaimLostToAnother,
+                TuningRefusal.None,
+                ClaimHeldElsewhere));
+
+            return;
+        }
+
+        int startedBefore = starting.Started.Count;
+        int refusedBefore = starting.Refused.Count;
+        int heldBackBefore = starting.HeldBack.Count;
+
+        await ClaimedAsync(
+            due,
+            tuning,
+            resolution.CandidateChannelId,
+            running,
+            starting,
+            now,
+            cancellationToken);
+
+        if (history is not null && starting.HeldBack.Count == heldBackBefore)
+        {
+            await retries.TriedAsync(
+                due.Id,
+                WhatCameOf(starting, startedBefore, refusedBefore),
+                now,
+                cancellationToken);
+
+            starting.Retried.Add(due.Id);
+        }
     }
 
     private async Task<bool> TryingAgainAsync(
@@ -385,6 +412,7 @@ public sealed class RecordingRound(
                 starting.Unconfirmed.Add(id);
 
                 logger.LogWarning(
+                    answer.Cause,
                     "Recording {Recording} was written down for reservation {Reservation} though the driver could "
                     + "not be asked whether its session stands ({Reason}); the watch reads what the driver holds "
                     + "and settles it.",
@@ -479,6 +507,16 @@ public sealed class RecordingRound(
             + "again.",
             reservation.Value);
 
+    private void TickFailedFor(ReservationId reservation, Exception failure)
+        => logger.Log(
+            told.IsNews(ATickThatFailedForIt, reservation.Value, failure.GetType().FullName ?? string.Empty)
+                ? LogLevel.Error
+                : LogLevel.Debug,
+            failure,
+            "Reservation {Reservation} could not be taken through this tick; the other reservations of the tick go "
+            + "on and the next tick comes back to it.",
+            reservation.Value);
+
     private async Task<bool> AbandonAsync(ReservationId reservation, SessionId? issued, DateTime claimedAt)
     {
         try
@@ -493,6 +531,7 @@ public sealed class RecordingRound(
                 if (stopped.Outcome is not DriverCallOutcome.Reached)
                 {
                     logger.LogWarning(
+                        stopped.Cause,
                         "Session {Session} begun for reservation {Reservation} could not be stopped after its start "
                         + "failed ({Outcome}: {Reason}); the claim on the reservation is kept so that nothing starts "
                         + "beside a session that may still stand.",
@@ -541,6 +580,7 @@ public sealed class RecordingRound(
             Reported = RecordingStartReading.Of(answer.Problem),
             TunedWith = tunedWith,
             RecordedInstead = RecordedInstead.AtTheRefusal(running),
+            Cause = answer.Cause,
         };
     }
 

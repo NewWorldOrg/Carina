@@ -364,9 +364,10 @@ public sealed class ProgramExtensionFollowerTests
         Recording running = InFlight(Airs, Airs.AddMinutes(30));
         recordings.Rows.Add(running);
 
+        var cause = new IOException("the pipe broke");
         var driver = new RecordingDriver
         {
-            RefusesToExtend = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer"),
+            RefusesToExtend = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", cause),
         };
         EndsAlreadyAsked asked = new();
         WrittenLines log = new();
@@ -379,6 +380,7 @@ public sealed class ProgramExtensionFollowerTests
         WrittenLine told = Assert.Single(log.Kept);
 
         Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Same(cause, told.Thrown);
         Assert.Equal(running.Id.Wire, told.Only("Recording"));
         Assert.Equal(DriverCallOutcome.Unreachable, told.Value("Outcome"));
         Assert.Equal("the driver did not answer", told.Only("Reason"));

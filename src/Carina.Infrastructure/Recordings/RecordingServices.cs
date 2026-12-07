@@ -1,5 +1,6 @@
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Persistence.Repositories;
 
 using Microsoft.Extensions.DependencyInjection;

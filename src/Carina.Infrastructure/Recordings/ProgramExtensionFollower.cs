@@ -126,6 +126,7 @@ public sealed class ProgramExtensionFollower(
 
             logger.Log(
                 news ? LogLevel.Warning : LogLevel.Debug,
+                answer.Cause,
                 "Recording {Recording} runs past {Held:O} and the driver would not hold its tuner that long "
                 + "({Outcome}: {Reason}); the window it was promised stands and is what stops it.",
                 recording.Id.Wire,

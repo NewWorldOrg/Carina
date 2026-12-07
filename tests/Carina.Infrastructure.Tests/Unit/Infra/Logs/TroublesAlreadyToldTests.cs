@@ -1,6 +1,6 @@
-using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Logs;
 
-namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
+namespace Carina.Infrastructure.Tests.Unit.Infra.Logs;
 
 [Trait("Category", "Unit")]
 public sealed class TroublesAlreadyToldTests

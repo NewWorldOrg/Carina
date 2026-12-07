@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace Carina.Infrastructure.Recordings;
+namespace Carina.Infrastructure.Logs;
 
 public sealed class TroublesAlreadyTold
 {

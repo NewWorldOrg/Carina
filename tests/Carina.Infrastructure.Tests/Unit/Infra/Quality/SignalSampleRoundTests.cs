@@ -1,8 +1,8 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Quality;
-using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Quality;
 using Carina.TestSupport;

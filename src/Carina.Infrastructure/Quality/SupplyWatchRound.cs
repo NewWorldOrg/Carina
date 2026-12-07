@@ -2,7 +2,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Events;
 using Carina.Domain.Quality;
-using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 

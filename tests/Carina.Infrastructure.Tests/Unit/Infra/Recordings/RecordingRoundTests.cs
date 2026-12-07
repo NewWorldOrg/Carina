@@ -4,6 +4,7 @@ using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
@@ -627,20 +628,79 @@ public sealed class RecordingRoundTests
         Assert.Equal(Assert.Single(driver.Stopped).Value, told.Value("Session"));
     }
 
-    [Fact]
-    public async Task AnUndoThatThrowsSomethingTheLedgerDoesNotThrowReachesWhoeverRanTheRound()
+    [Fact(DisplayName = "an undo that throws something the ledger does not throw is an error naming the reservation, and the round goes on")]
+    public async Task AnUndoThatThrowsSomethingTheLedgerDoesNotThrowIsAnErrorNamingTheReservationAndTheRoundGoesOn()
     {
+        RecordingTick due = Due(1);
         var recordings = new HeldRecordings
         {
             RefusingToAdd = new InvalidOperationException("the ledger would not take it"),
         };
         var broken = new InvalidOperationException("the stop came apart");
         var driver = new RecordingDriver { ThrowingOnStop = broken };
+        WrittenLines log = new();
 
-        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Round(Holding(Due(1)), recordings, driver).RunAsync(CancellationToken.None));
+        RecordingRun run = await Round(Holding(due), recordings, driver, log: log).RunAsync(CancellationToken.None);
 
-        Assert.Same(broken, thrown);
+        WrittenLine told = Assert.Single(log.Saying("could not be taken through this tick"));
+
+        Assert.Empty(run.Started);
+        Assert.Equal(LogLevel.Error, told.Level);
+        Assert.Same(broken, told.Thrown);
+        Assert.Equal(due.Id.Value, told.Value("Reservation"));
+    }
+
+    [Fact(DisplayName = "a reservation whose failed start cannot be weighed for another attempt is an error naming it, and the next reservation of the tick still starts")]
+    public async Task AReservationWhoseRetryCannotBeWeighedDoesNotStopTheNextOneFromStarting()
+    {
+        RecordingTick first = Due(1);
+        RecordingTick second = Due(2);
+        WrittenLines log = new();
+        RefusalLedger ledger = new RefusalLedger { Log = log }.Knowing(first, second);
+        ledger.Outcomes.Standing(ReservationOutcome.Record(
+            ReservationOutcomeId.New(),
+            ledger.Reservations.Held.Single(held => held.Id.Equals(first.Id)),
+            ReservationOutcomeKind.TuneFailure,
+            TuneFailureKind.NoLock,
+            null,
+            [RecordingFault.TuneFailed],
+            [],
+            Airs.AddMinutes(-5)));
+        var broken = new InvalidOperationException("the guide came apart");
+        var recordings = new HeldRecordings();
+        TroublesAlreadyTold told = new();
+
+        RecordingRun run = await Round(
+                Holding(first, second),
+                recordings,
+                new RecordingDriver(),
+                ledger: ledger,
+                programmes: new GuideThatBreaksFor(first.Programme.Id, broken),
+                log: log,
+                told: told)
+            .RunAsync(CancellationToken.None);
+
+        WrittenLine failed = Assert.Single(log.At(LogLevel.Error));
+
+        Assert.Equal(second.Id, Assert.Single(recordings.Rows).ReservationId);
+        Assert.Single(run.Started);
+        Assert.Empty(run.Refused);
+        Assert.Same(broken, failed.Thrown);
+        Assert.Equal(first.Id.Value, failed.Value("Reservation"));
+        Assert.Contains("could not be taken through this tick", failed.Text, StringComparison.Ordinal);
+
+        await Round(
+                Holding(first),
+                recordings,
+                new RecordingDriver(),
+                ledger: ledger,
+                programmes: new GuideThatBreaksFor(first.Programme.Id, broken),
+                log: log,
+                told: told)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Single(log.At(LogLevel.Error));
+        Assert.Single(log.Saying("could not be taken through this tick"), line => line.Level is LogLevel.Debug);
     }
 
     [Fact]
@@ -712,6 +772,56 @@ public sealed class RecordingRoundTests
         Assert.Equal([LogLevel.Warning, LogLevel.Information], log.Kept.Select(line => line.Level));
     }
 
+    [Fact(DisplayName = "a stop the driver could not be reached for carries the exception of the call")]
+    public async Task AStopTheDriverCouldNotBeReachedForCarriesTheExceptionOfTheCall()
+    {
+        var recordings = new HeldRecordings();
+        recordings.Rows.Add(InFlight(Airs.AddMinutes(-30), Airs));
+        var cause = new IOException("the pipe broke");
+        var driver = new RecordingDriver
+        {
+            RefusesToStop = DriverCall<SessionSnapshot>.Unreachable("the socket was not there", cause),
+        };
+        WrittenLines log = new();
+
+        await Round(Holding(), recordings, driver, log: log).RunAsync(CancellationToken.None);
+
+        WrittenLine warned = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, warned.Level);
+        Assert.Same(cause, warned.Thrown);
+    }
+
+    [Fact(DisplayName = "a reservation the driver could not be reached for is refused with the exception of the call")]
+    public async Task AReservationTheDriverCouldNotBeReachedForIsRefusedWithTheExceptionOfTheCall()
+    {
+        var cause = new IOException("the pipe broke");
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the socket was not there", cause),
+            HoldsWhatItStarted = false,
+        };
+
+        RecordingRun run = await Round(Holding(Due(1)), new HeldRecordings(), driver).RunAsync(CancellationToken.None);
+
+        RecordingRefusal refusal = Assert.Single(run.Refused);
+
+        Assert.Equal(RecordingRefusalKind.DriverUnreachable, refusal.Kind);
+        Assert.Same(cause, refusal.Cause);
+    }
+
+    [Fact(DisplayName = "the reservations still to start are named on the run, and one already in flight is not among them")]
+    public async Task TheReservationsStillToStartAreNamedOnTheRun()
+    {
+        RecordingTick waiting = Due(1);
+        RecordingTick running = Due(2, startedAt: Airs.AddMinutes(-1));
+
+        RecordingRun run = await Round(Holding(waiting, running), new HeldRecordings(), new RecordingDriver())
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal([waiting.Id], run.DueToStart);
+    }
+
     [Fact]
     public async Task AStartThatThrowsIsAnErrorCarryingTheExceptionOnceAndQuietWhileItFailsTheSameWay()
     {
@@ -766,9 +876,10 @@ public sealed class RecordingRoundTests
         {
             RefusingToAdd = new InvalidOperationException("the ledger would not take it"),
         };
+        var cause = new IOException("the pipe broke");
         var driver = new RecordingDriver
         {
-            RefusesToStop = DriverCall<SessionSnapshot>.Unreachable("the socket went away too"),
+            RefusesToStop = DriverCall<SessionSnapshot>.Unreachable("the socket went away too", cause),
         };
         WrittenLines log = new();
 
@@ -776,7 +887,7 @@ public sealed class RecordingRoundTests
 
         WrittenLine warned = Assert.Single(log.At(LogLevel.Warning));
 
-        Assert.Null(warned.Thrown);
+        Assert.Same(cause, warned.Thrown);
         Assert.Equal(due.Id.Value, warned.Value("Reservation"));
         Assert.Equal(Assert.Single(driver.Stopped).Value, warned.Value("Session"));
         Assert.Equal(DriverCallOutcome.Unreachable, warned.Value("Outcome"));
@@ -789,9 +900,10 @@ public sealed class RecordingRoundTests
     {
         RecordingTick due = Due(1);
         var recordings = new HeldRecordings();
+        var cause = new IOException("the pipe broke");
         var driver = new RecordingDriver
         {
-            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the answer never came"),
+            RefusesToStart = DriverCall<SessionSnapshot>.Unreachable("the answer never came", cause),
             AnswersWhenAsked = DriverCall<SessionSnapshot>.Unreachable("still nothing"),
         };
         WrittenLines log = new();
@@ -802,6 +914,7 @@ public sealed class RecordingRoundTests
         WrittenLine warned = Assert.Single(log.Kept);
 
         Assert.Equal(LogLevel.Warning, warned.Level);
+        Assert.Same(cause, warned.Thrown);
         Assert.Equal(written.Id.Wire, warned.Value("Recording"));
         Assert.Equal(due.Id.Value, warned.Value("Reservation"));
         Assert.Equal("the answer never came", warned.Value("Reason"));
@@ -1471,6 +1584,15 @@ public sealed class RecordingRoundTests
             new ServiceId(1024),
             TuningParameters.Terrestrial(27),
             Airs.AddDays(-1));
+
+    private sealed class GuideThatBreaksFor(ProgrammeId broken, Exception failure) : IAnnouncedProgrammes
+    {
+        public Task<Programme?> FindAsync(ProgrammeId id, CancellationToken cancellationToken)
+            => id.Equals(broken) ? throw failure : Task.FromResult<Programme?>(null);
+
+        public Task<DateTime?> HeardWholeAtAsync(int networkId, int serviceId, CancellationToken cancellationToken)
+            => Task.FromResult<DateTime?>(null);
+    }
 
     private sealed class Scene
     {

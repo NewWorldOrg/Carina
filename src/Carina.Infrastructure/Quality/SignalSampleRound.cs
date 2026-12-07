@@ -2,7 +2,7 @@ using System.Globalization;
 
 using Carina.Domain.Driver;
 using Carina.Domain.Quality;
-using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 

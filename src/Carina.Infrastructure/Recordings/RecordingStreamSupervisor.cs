@@ -4,6 +4,7 @@ using Carina.Domain.DriverStatus;
 using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -254,6 +255,7 @@ public sealed class RecordingStreamSupervisor(
         {
             logger.Log(
                 level,
+                asked.Cause,
                 "Recording {Recording} is over and the driver will not say whether anything is still writing it "
                 + "({Outcome}: {Reason}), so it stays in flight for recovery rather than being given an outcome "
                 + "nothing observed.",
@@ -266,6 +268,7 @@ public sealed class RecordingStreamSupervisor(
 
         logger.Log(
             level,
+            asked.Cause,
             "The driver would not say what it holds for recording {Recording} ({Outcome}: {Reason}), which says "
             + "nothing about whether the recording is still being written, so nothing is decided from it and the "
             + "next watch asks again.",
@@ -494,6 +497,7 @@ public sealed class RecordingStreamSupervisor(
             told.IsNews(LeftWithoutAStream, recording.Id.Value, $"{refused?.Outcome}|{problem}")
                 ? LogLevel.Warning
                 : LogLevel.Debug,
+            refused?.Cause,
             "Recording {Recording} has lost its stream and {Attempts} attempts to open it again were refused "
             + "({Outcome}: {Problem}); the recording stays interrupted and the next watch tries again.",
             recording.Id.Wire,
