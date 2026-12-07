@@ -10,13 +10,13 @@ public sealed class PacedStream : Stream
     private readonly SemaphoreSlim allowed = new(0);
     private readonly SemaphoreSlim parked = new(0);
 
-    private readonly bool torn;
+    private readonly Exception? torn;
 
     private int at;
     private int reads;
     private int seen;
 
-    private PacedStream(byte[] bytes, int chunkSize, bool gated, bool torn = false)
+    private PacedStream(byte[] bytes, int chunkSize, bool gated, Exception? torn = null)
     {
         this.bytes = bytes;
         this.chunkSize = chunkSize;
@@ -30,7 +30,10 @@ public sealed class PacedStream : Stream
 
     public static PacedStream Sliced(byte[] bytes, int chunkSize) => new(bytes, chunkSize, gated: false);
 
-    public static PacedStream Torn() => new([], 0, gated: false, torn: true);
+    public static PacedStream Torn()
+        => FallingOverWith(new IOException("The driver tore the stream down before its end."));
+
+    public static PacedStream FallingOverWith(Exception failure) => new([], 0, gated: false, torn: failure);
 
     public int Reads => Volatile.Read(ref reads);
 
@@ -74,9 +77,9 @@ public sealed class PacedStream : Stream
             await allowed.WaitAsync(cancellationToken);
         }
 
-        if (torn)
+        if (torn is not null)
         {
-            throw new IOException("The driver tore the stream down before its end.");
+            throw torn;
         }
 
         Interlocked.Increment(ref reads);

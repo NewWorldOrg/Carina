@@ -1,8 +1,10 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Tests.Fixtures;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Collection;
@@ -57,12 +59,72 @@ public sealed class CollectionBoostTests
         Assert.Equal(BoostRefusal.TooSoonAfterTheLastOne, boost.MayStart().Refusal);
     }
 
-    private static ServiceProvider Provider(HoldingStreams held)
+    [Fact(DisplayName = "a boost that fails is one error with the exception and the boost's id, and the next one may start")]
+    public async Task ABoostThatFailsIsOneErrorWithTheException()
+    {
+        var held = new HoldingStreams([Stream()]);
+        var lines = new WrittenLines();
+        await using ServiceProvider provider = Provider(held);
+        using var boost = new CollectionBoost(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            new CollectionSettings { BetweenBoosts = TimeSpan.Zero },
+            TimeProvider.System,
+            lines.For<CollectionBoost>());
+
+        held.Release();
+
+        BoostStarted? started = await boost.StartAsync(_ => true, Cancel);
+
+        await boost.Settled;
+
+        WrittenLine failed = Assert.Single(lines.Kept);
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.StartsWith("Boost ", failed.Text, StringComparison.Ordinal);
+        Assert.IsType<InvalidOperationException>(failed.Thrown);
+        Assert.Equal(started!.BoostId, failed.Value("BoostId"));
+        Assert.True(boost.MayStart().IsAllowed);
+    }
+
+    [Fact(DisplayName = "a boost that runs out of its time is a warning that names the limit, without an exception")]
+    public async Task ABoostThatRunsOutOfItsTimeIsAWarningThatNamesTheLimit()
+    {
+        var held = new HoldingStreams([Stream()]);
+        var lines = new WrittenLines();
+        var settings = new CollectionSettings { LongestBoost = TimeSpan.FromMilliseconds(50) };
+        await using ServiceProvider provider = Provider(held, services => services.AddScoped<CollectionRound>(_ =>
+        {
+            Thread.Sleep(TimeSpan.FromMilliseconds(400));
+
+            throw new OperationCanceledException();
+        }));
+        using var boost = new CollectionBoost(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            settings,
+            TimeProvider.System,
+            lines.For<CollectionBoost>());
+
+        held.Release();
+
+        BoostStarted? started = await boost.StartAsync(_ => true, Cancel);
+
+        await boost.Settled;
+
+        WrittenLine ranOut = Assert.Single(lines.Kept);
+
+        Assert.Equal(LogLevel.Warning, ranOut.Level);
+        Assert.Null(ranOut.Thrown);
+        Assert.Equal(started!.BoostId, ranOut.Value("BoostId"));
+        Assert.Equal(settings.LongestBoost, ranOut.Value("Limit"));
+    }
+
+    private static ServiceProvider Provider(HoldingStreams held, Action<IServiceCollection>? more = null)
     {
         var services = new ServiceCollection();
 
         services.AddLogging();
         services.AddScoped<IBroadcastStreamDirectory>(_ => held);
+        more?.Invoke(services);
 
         return services.BuildServiceProvider();
     }

@@ -6,14 +6,18 @@ using Carina.Domain.Driver;
 using Carina.Domain.Events;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures.Collection;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Infrastructure.Tests.DbIntegration.Infra.Collection;
 
@@ -191,6 +195,186 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
             Cancel, Cancel);
 
         Assert.Equal(2, walked.Visited);
+    }
+
+    [Fact(DisplayName = "a visit the driver could not be reached for is counted as broken off and said as a warning with what went wrong")]
+    public async Task AVisitTheDriverCouldNotBeReachedForIsSaidAsAWarningWithWhatWentWrong()
+    {
+        int network = NextNetwork();
+        var unreachable = new HttpRequestException("the connection was refused");
+        var driver = new ScriptedDriverClient { UnreachableFrom = "the driver did not answer", UnreachableCause = unreachable };
+        var lines = new WrittenLines();
+
+        driver.Script(TuningParameters.Terrestrial(22), ChannelScript.NoLock());
+        driver.Script(TuningParameters.Terrestrial(24), Carrying(network, 2));
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        RoundResult walked = await Round(scope).WalkAsync(
+            [Stream(network, 1, 22), Stream(network, 2, 24)],
+            Cancel, Cancel);
+
+        Assert.Equal(new RoundResult(2, 0, 1) { Interrupted = 1 }, walked);
+
+        WrittenLine[] said = [.. lines.Starting("Visiting ")];
+
+        Assert.Equal(2, said.Length);
+        Assert.All(said, line => Assert.Equal(LogLevel.Warning, line.Level));
+        Assert.Equal(network, said[0].Value("NetworkId"));
+        Assert.Equal(1, said[0].Value("TransportStreamId"));
+        Assert.Equal(VisitOutcome.NoLock, said[0].Value("Outcome"));
+        Assert.Null(said[0].Thrown);
+        Assert.Equal(2, said[1].Value("TransportStreamId"));
+        Assert.Equal(VisitOutcome.Interrupted, said[1].Value("Outcome"));
+        Assert.Equal("the driver did not answer", said[1].Value("Detail"));
+        Assert.Same(unreachable, said[1].Thrown);
+    }
+
+    [Fact(DisplayName = "a stream that keeps coming back the same way is said once, and that it gives a guide again is said only after that")]
+    public async Task AStreamThatKeepsComingBackTheSameWayIsSaidOnceAndItsReturnOnlyAfterThat()
+    {
+        int network = NextNetwork();
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        BroadcastStream[] offered = [Stream(network, 1, 22), Stream(network, 2, 24)];
+
+        driver.Script(TuningParameters.Terrestrial(22), ChannelScript.NoLock());
+        driver.Script(TuningParameters.Terrestrial(24), Carrying(network, 2));
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        Assert.Equal(
+            [LogLevel.Warning, LogLevel.Debug],
+            lines.Starting("Visiting ").Select(line => line.Level));
+        Assert.Empty(lines.Saying("gives a guide again"));
+
+        driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));
+
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        WrittenLine back = Assert.Single(lines.Saying("gives a guide again"));
+
+        Assert.Equal(LogLevel.Information, back.Level);
+        Assert.Equal(network, back.Value("NetworkId"));
+        Assert.Equal(1, back.Value("TransportStreamId"));
+    }
+
+    [Fact(DisplayName = "a visit that throws is one error with the exception, is counted as broken off and does not stop the stream behind it")]
+    public async Task AVisitThatThrowsIsOneErrorWithTheExceptionAndTheWalkCarriesOn()
+    {
+        int network = NextNetwork();
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        var thrown = new InvalidOperationException("the visit fell over");
+        BroadcastStream[] offered = [Stream(network, 1, 22), Stream(network, 2, 24)];
+
+        driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));
+        driver.Script(TuningParameters.Terrestrial(24), Carrying(network, 2));
+        driver.Starting = tuning =>
+        {
+            if (tuning.Equals(TuningParameters.Terrestrial(22)))
+            {
+                throw thrown;
+            }
+        };
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+
+        RoundResult walked = await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        Assert.Equal(new RoundResult(2, 1, 0) { Interrupted = 1 }, walked);
+
+        WrittenLine failed = Assert.Single(lines.Starting("Visiting "));
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Same(thrown, failed.Thrown);
+        Assert.Equal(network, failed.Value("NetworkId"));
+        Assert.Equal(1, failed.Value("TransportStreamId"));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        StreamVisit? recorded = await Visits(reading).FindAsync(new NetworkId(network), new TransportStreamId(1), Cancel);
+
+        Assert.Equal(VisitOutcome.Interrupted, recorded!.Outcome);
+
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        Assert.Equal(
+            [LogLevel.Error, LogLevel.Debug],
+            lines.Starting("Visiting ").Select(line => line.Level));
+    }
+
+    [Fact(DisplayName = "a cancellation that is neither the driver going away nor the walk being called off is a failed visit, not the end of the walk")]
+    public async Task ACancellationThatIsNobodysSignalIsAFailedVisitAndNotTheEndOfTheWalk()
+    {
+        int network = NextNetwork();
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        using var interruption = new CancellationTokenSource();
+
+        driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));
+        driver.Script(TuningParameters.Terrestrial(24), Carrying(network, 2));
+        driver.Starting = tuning =>
+        {
+            if (tuning.Equals(TuningParameters.Terrestrial(22)))
+            {
+                throw new TaskCanceledException("a call of its own ran out of time");
+            }
+        };
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        RoundResult walked = await Round(scope).WalkAsync(
+            [Stream(network, 1, 22), Stream(network, 2, 24)],
+            interruption.Token,
+            Cancel);
+
+        Assert.Equal(new RoundResult(2, 1, 0) { Interrupted = 1 }, walked);
+        Assert.Empty(lines.Saying("The driver went away"));
+        Assert.IsType<TaskCanceledException>(Assert.Single(lines.At(LogLevel.Error)).Thrown);
+    }
+
+    [Fact(DisplayName = "the driver going away mid-walk is a warning that names the stream, after the stream is written down")]
+    public async Task TheDriverGoingAwayMidWalkIsAWarningThatNamesTheStream()
+    {
+        int network = NextNetwork();
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        using var interruption = new CancellationTokenSource();
+
+        driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));
+        driver.Starting = _ =>
+        {
+            interruption.Cancel();
+
+            throw new OperationCanceledException(interruption.Token);
+        };
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        await Round(scope).WalkAsync([Stream(network, 1, 22)], interruption.Token, Cancel);
+
+        WrittenLine away = Assert.Single(lines.Kept);
+
+        Assert.Equal(LogLevel.Warning, away.Level);
+        Assert.StartsWith("The driver went away mid-walk", away.Text, StringComparison.Ordinal);
+        Assert.Equal(network, away.Value("NetworkId"));
+        Assert.Equal(1, away.Value("TransportStreamId"));
+    }
+
+    private static async Task<RoundResult> WalkedInAScopeOfItsOwnAsync(
+        ServiceProvider container,
+        IReadOnlyList<BroadcastStream> offered)
+    {
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        return await Round(scope).WalkAsync(offered, Cancel, Cancel, hurried: true);
     }
 
     [Fact]
@@ -536,7 +720,7 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
         TimeProvider? clock = null,
         RescanNoticeBoard? board = null,
         RememberedTuneReports? reports = null,
-        Microsoft.Extensions.Logging.ILogger<CollectionRound>? logger = null)
+        ILogger<CollectionRound>? logger = null)
         => database.Infrastructure(replace =>
         {
             replace.AddSingleton<IDriverClient>(driver);

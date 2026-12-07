@@ -104,9 +104,16 @@ public sealed class CollectionBoost(
                 walked.Visited,
                 asked.Count);
         }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "Boost {BoostId} ran out of its {Limit} and stopped; the streams it did not reach wait for a sweep.",
+                boostId,
+                settings.LongestBoost);
+        }
         catch (Exception failure)
         {
-            logger.LogWarning(failure, "Boost {BoostId} ended early.", boostId);
+            logger.LogError(failure, "Boost {BoostId} failed and stopped; the streams it did not reach wait for a sweep.", boostId);
         }
         finally
         {

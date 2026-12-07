@@ -50,6 +50,8 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public string? UnreachableFrom { get; set; }
 
+    public Exception? UnreachableCause { get; set; }
+
     public string? GreetingFailure { get; set; }
 
     public List<TuningParameters> Started { get; } = [];
@@ -149,7 +151,7 @@ public sealed class ScriptedDriverClient : IDriverClient
 
             if (UnreachableFrom is { } failure && Started.Count > 1)
             {
-                return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable(failure));
+                return Task.FromResult(DriverCall<SessionSnapshot>.Unreachable(failure, UnreachableCause));
             }
 
             if (BusyRefusalsRemaining > 0)

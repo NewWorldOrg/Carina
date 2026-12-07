@@ -1,9 +1,11 @@
 using Carina.Broadcast.Tables;
 using Carina.BroadcastTestSupport;
+using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures.Collection;
 using Carina.TestSupport;
 
@@ -205,6 +207,81 @@ public sealed class StreamVisitorTests(RepositoryDatabase database)
 
         Assert.Equal(VisitOutcome.BasicOnly, result.Outcome);
         Assert.Equal(0, result.UnreadablePackets);
+    }
+
+    [Fact(DisplayName = "a visit the driver refused says the refusal in full")]
+    public async Task AVisitTheDriverRefusedSaysTheRefusalInFull()
+    {
+        var driver = new ScriptedDriverClient();
+
+        driver.Script(Channel, new ChannelScript
+        {
+            Refusal = new DriverProblem(SessionRefusalTitles.DeviceUnavailable, ["The tuner is switched off."]),
+        });
+
+        await using ServiceProvider container = Container(driver);
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        VisitResult result = await Visitor(scope).VisitAsync(Channel, hurried: false, Cancel);
+
+        Assert.Equal(VisitOutcome.Interrupted, result.Outcome);
+        Assert.Equal($"{SessionRefusalTitles.DeviceUnavailable}: The tuner is switched off.", result.Detail);
+        Assert.Null(result.Cause);
+    }
+
+    [Fact(DisplayName = "a stream that tears while it is read carries the exception that tore it")]
+    public async Task AStreamThatTearsCarriesTheExceptionThatToreIt()
+    {
+        var driver = new ScriptedDriverClient();
+
+        driver.Script(Channel, new ChannelScript { Paced = PacedStream.Torn });
+
+        await using ServiceProvider container = Container(driver);
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        VisitResult result = await Visitor(scope).VisitAsync(Channel, hurried: false, Cancel);
+
+        Assert.Equal(VisitOutcome.Interrupted, result.Outcome);
+        Assert.Equal("the stream broke off while it was read", result.Detail);
+        Assert.IsType<IOException>(result.Cause);
+    }
+
+    [Fact(DisplayName = "writing the guide down past the longest visit ends the visit as interrupted instead of throwing")]
+    public async Task WritingTheGuideDownPastTheLongestVisitEndsTheVisitAsInterrupted()
+    {
+        var driver = new ScriptedDriverClient();
+        var settings = new CollectionSettings { LongestVisit = TimeSpan.FromMilliseconds(300) };
+
+        driver.Script(Channel, new ChannelScript { Bytes = Schedule(NextNetwork()) });
+
+        await using ServiceProvider container = database.Infrastructure(replace =>
+        {
+            replace.AddSingleton<IDriverClient>(driver);
+            replace.AddSingleton(settings);
+            replace.AddScoped(scope => new ProgrammeWriter(
+                scope.GetRequiredService<IProgrammeRepository>(),
+                new WritesThatNeverEnd(),
+                new StillClock(),
+                new SilentEvents(),
+                new CountedNotices()));
+        });
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        VisitResult result = await Visitor(scope).VisitAsync(Channel, hurried: false, Cancel);
+
+        Assert.Equal(VisitOutcome.Interrupted, result.Outcome);
+        Assert.StartsWith("writing the guide down was still going after", result.Detail, StringComparison.Ordinal);
+        Assert.IsAssignableFrom<OperationCanceledException>(result.Cause);
+        Assert.Single(driver.Stopped);
+    }
+
+    private sealed class WritesThatNeverEnd : IAtomicWrite
+    {
+        public async Task<T> AllOrNothingAsync<T>(
+            Func<CancellationToken, Task<T>> write,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+            throw new InvalidOperationException("The wait was meant to be called off.");
+        }
     }
 
     private ServiceProvider Container(ScriptedDriverClient driver)

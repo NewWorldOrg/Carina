@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 
 using Carina.Broadcast.Tables;
 using Carina.Domain.Channels;
@@ -21,6 +22,10 @@ public sealed record VisitResult(
     public int RejectedTables { get; init; }
 
     public bool WorthWaitingOut { get; init; }
+
+    public Exception? Cause { get; init; }
+
+    public Exception? Thrown { get; init; }
 
     public IReadOnlyList<ServiceDescriptionTable> Descriptions { get; init; } = [];
 
@@ -57,9 +62,10 @@ public sealed class StreamVisitor(
             return new VisitResult(
                 SessionRefusalReading.Of(start.Problem),
                 new ProgrammesWritten(0, 0, 0),
-                start.Failure ?? start.Problem?.Title ?? "The driver described no session.")
+                Said(start, "the driver described no session"))
             {
                 WorthWaitingOut = SessionRefusalReading.IsWorthWaitingOut(start.Problem),
+                Cause = start.Cause,
             };
         }
 
@@ -74,7 +80,7 @@ public sealed class StreamVisitor(
                         _ => VisitOutcome.NoLock,
                     },
                     new ProgrammesWritten(0, 0, 0),
-                    session.FailureCause ?? session.FirstFault ?? "The driver could not tune this channel.");
+                    session.FailureCause ?? session.FirstFault ?? "the driver could not tune this channel");
             }
 
             return await ReadAsync(session.SessionId, abort);
@@ -94,12 +100,17 @@ public sealed class StreamVisitor(
             return new VisitResult(
                 VisitOutcome.NoBytes,
                 new ProgrammesWritten(0, 0, 0),
-                opened.Failure ?? opened.Problem?.Title ?? "The driver opened no stream.");
+                Said(opened, "the driver opened no stream"))
+            {
+                Cause = opened.Cause,
+            };
         }
 
         var harvest = new StreamHarvest(clock);
         bool anyBytes = false;
         bool interrupted = false;
+        string? ended = null;
+        Exception? broke = null;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 188);
         using CancellationTokenSource reading = CancellationTokenSource.CreateLinkedTokenSource(abort);
 
@@ -116,6 +127,7 @@ public sealed class StreamVisitor(
                 if (got == 0)
                 {
                     interrupted = anyBytes;
+                    ended = anyBytes ? "the stream ended before the guide was whole" : "the stream ended without a byte";
 
                     break;
                 }
@@ -127,47 +139,91 @@ public sealed class StreamVisitor(
         catch (OperationCanceledException) when (abort.IsCancellationRequested)
         {
             interrupted = true;
+            ended = "the walk was called off while the stream was read";
         }
         catch (OperationCanceledException)
         {
+            ended = string.Create(
+                CultureInfo.InvariantCulture,
+                $"the guide was not whole after the {settings.LongestVisit} a visit may last");
         }
-        catch (IOException)
+        catch (IOException failure)
         {
             interrupted = true;
+            ended = "the stream broke off while it was read";
+            broke = failure;
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
 
-        if (!anyBytes && !interrupted && await LockWasLostAsync(sessionId, abort))
+        DriverCall<IReadOnlyList<TunerSnapshot>>? tuners = !anyBytes && !interrupted
+            ? await driver.GetTunersAsync(abort)
+            : null;
+
+        if (LockWasLost(tuners, sessionId))
         {
-            return new VisitResult(VisitOutcome.NoLock, new ProgrammesWritten(0, 0, 0), null);
+            return new VisitResult(
+                VisitOutcome.NoLock,
+                new ProgrammesWritten(0, 0, 0),
+                "the tuner reported no lock and no byte arrived");
         }
 
         HarvestedStream done = harvest.Conclude(interrupted, anyBytes);
 
         using CancellationTokenSource writing = new(settings.LongestVisit);
 
-        ProgrammesWritten written = done.Tables.Count > 0
-            ? await writer.WriteAsync(done.Tables, done.Progress.HeardWhole(), writing.Token)
-            : new ProgrammesWritten(0, 0, 0);
-
-        return new VisitResult(done.Outcome, written, null)
+        try
         {
-            Descriptions = done.Descriptions,
+            ProgrammesWritten written = done.Tables.Count > 0
+                ? await writer.WriteAsync(done.Tables, done.Progress.HeardWhole(), writing.Token)
+                : new ProgrammesWritten(0, 0, 0);
+
+            return Counted(done, new VisitResult(done.Outcome, written, Gathers(done.Outcome) ? null : ended) with
+            {
+                Descriptions = done.Descriptions,
+                Tally = done.Progress.Tally(),
+                Cause = broke ?? tuners?.Cause,
+            });
+        }
+        catch (OperationCanceledException tookTooLong) when (writing.IsCancellationRequested)
+        {
+            return Counted(done, new VisitResult(
+                VisitOutcome.Interrupted,
+                new ProgrammesWritten(0, 0, 0),
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"writing the guide down was still going after {settings.LongestVisit}")) with
+            {
+                Cause = tookTooLong,
+            });
+        }
+    }
+
+    private static bool Gathers(VisitOutcome outcome) => outcome is VisitOutcome.Complete or VisitOutcome.BasicOnly;
+
+    private static VisitResult Counted(HarvestedStream done, VisitResult visit)
+        => visit with
+        {
             UnreadablePackets = done.UnreadablePackets,
             RejectedSections = done.RejectedSections,
             RejectedTables = done.RejectedTables,
-            Tally = done.Progress.Tally(),
         };
+
+    private static string Said<T>(DriverCall<T> call, string otherwise)
+    {
+        if (call.Problem is { } problem)
+        {
+            return problem.Problems.Count > 0 ? $"{problem.Title}: {string.Join(" ", problem.Problems)}" : problem.Title;
+        }
+
+        return call.Failure ?? otherwise;
     }
 
-    private async Task<bool> LockWasLostAsync(SessionId sessionId, CancellationToken cancellationToken)
+    private static bool LockWasLost(DriverCall<IReadOnlyList<TunerSnapshot>>? tuners, SessionId sessionId)
     {
-        DriverCall<IReadOnlyList<TunerSnapshot>> tuners = await driver.GetTunersAsync(cancellationToken);
-
-        if (!tuners.TryGetValue(out IReadOnlyList<TunerSnapshot>? snapshots))
+        if (tuners is null || !tuners.TryGetValue(out IReadOnlyList<TunerSnapshot>? snapshots))
         {
             return false;
         }
