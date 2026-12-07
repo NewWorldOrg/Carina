@@ -99,7 +99,7 @@ public sealed class RecordingStreamJob(
             return;
         }
 
-        logger.LogInformation(
+        logger.LogDebug(
             "A recording watch read {Watched} recording(s) in flight: {Broken} lost their stream, {Resumed} were "
             + "written to again, {Settled} ended, {LeftOpen} are still without a stream, {StoodDown} were still "
             + "being written after they had ended, {OutOfTouch} could not be asked about, and {Collisions} write(s) "

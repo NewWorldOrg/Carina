@@ -2,8 +2,11 @@ using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -141,6 +144,52 @@ public sealed class OrphanRecoveryServiceTests
         Assert.Equal(
             [RecordingFault.LeftRunningUnwatched, RecordingFault.NothingLanded],
             ended.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
+    [Theory]
+    [InlineData(0L, LogLevel.Error)]
+    [InlineData(3_400_000_000L, LogLevel.Warning)]
+    public async Task ARecordingMarkedForWhatWasLeftIsAnErrorOnlyWhenNothingWasLeft(long weighs, LogLevel level)
+    {
+        var ledger = new StreamLedger();
+        Recording running = InFlight(Airs, Now.AddMinutes(-1));
+        ledger.Hold(running);
+        WrittenLines log = new();
+
+        await Recovery(
+                ledger,
+                new WatchedDriver(),
+                new WatchClock(Now),
+                new WeighedFiles { Weighs = weighs },
+                logger: log.For<OrphanRecoveryService>())
+            .RecoverAsync(Hello(), [], Cancel);
+
+        WrittenLine ended = Assert.Single(log.Starting("Recording " + running.Id.Wire + " was over"));
+
+        Assert.Equal(level, ended.Level);
+        Assert.Equal(running.Id.Wire, ended.Value("Recording"));
+    }
+
+    [Fact]
+    public async Task ARecordingRecoveryFailsOnAFullDiskIsWrittenAsAnError()
+    {
+        var ledger = new StreamLedger();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        ledger.Hold(running);
+        WrittenLines log = new();
+
+        await Recovery(
+                ledger,
+                new WatchedDriver(),
+                new WatchClock(Now),
+                new WeighedFiles { Weighs = WhatLandedBeforeTheDiskFilled },
+                logger: log.For<OrphanRecoveryService>())
+            .RecoverAsync(Hello(), [FilledTheDisk(running)], Cancel);
+
+        WrittenLine failed = Assert.Single(log.At(LogLevel.Error));
+
+        Assert.Equal(running.Id.Wire, failed.Value("Recording"));
+        Assert.Contains("for want of room on the disk", failed.Text, StringComparison.Ordinal);
     }
 
     [Fact]

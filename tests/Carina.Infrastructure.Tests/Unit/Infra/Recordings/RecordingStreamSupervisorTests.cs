@@ -4,10 +4,12 @@ using Carina.Domain.DriverStatus;
 using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
 using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -1496,7 +1498,283 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal(1, watch.OutOfTouch);
         Assert.Empty(ledger.Saved);
         Assert.Null(ledger.Read(recording.Id).Outcome);
-        Assert.Equal(2, said.Lines.Count(line => line.StartsWith("Warning:", StringComparison.Ordinal)));
+        Assert.Single(said.Lines, line => line.StartsWith("Warning:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ADriverThatWillNotSayIsAWarningOnceWithWhatItAnsweredAndALineWhenItSaysAgain()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver
+        {
+            WhenAsked = DriverCall<SessionSnapshot>.Unreachable("the socket was not there"),
+        };
+        WrittenLines log = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            driver,
+            new WatchClock(Airs.AddMinutes(10)),
+            logger: log.For<RecordingStreamSupervisor>());
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        WrittenLine warned = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, warned.Level);
+        Assert.Equal(recording.Id.Wire, warned.Value("Recording"));
+        Assert.Equal(DriverCallOutcome.Unreachable, warned.Value("Outcome"));
+        Assert.Equal("the socket was not there", warned.Value("Reason"));
+        Assert.Equal(2, log.At(LogLevel.Debug).Count);
+
+        driver.Holding[RecordingSessions.Named(recording.Id)] = Live(recording, Airs);
+
+        await supervisor.WatchAsync(Cancel);
+
+        WrittenLine back = log.Kept[^1];
+
+        Assert.Equal(2, log.Kept.Count);
+        Assert.Equal(LogLevel.Information, back.Level);
+        Assert.Equal(recording.Id.Wire, back.Value("Recording"));
+        Assert.StartsWith("The driver says what it holds", back.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARecordingThatIsOverWhileTheDriverWillNotSayIsWarnedAboutOnceMoreAsOver()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver
+        {
+            WhenAsked = DriverCall<SessionSnapshot>.Refused(new DriverProblem("http500", [])),
+        };
+        var clock = new WatchClock(Airs.AddMinutes(10));
+        WrittenLines log = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            driver,
+            clock,
+            logger: log.For<RecordingStreamSupervisor>());
+
+        await supervisor.WatchAsync(Cancel);
+
+        clock.Now = Airs.AddMinutes(31);
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], log.Kept.Select(line => line.Level));
+        Assert.StartsWith("The driver would not say", log.Kept[0].Text, StringComparison.Ordinal);
+        Assert.Equal("http500", log.Kept[0].Value("Reason"));
+        Assert.Contains("is over and the driver will not say", log.Kept[1].Text, StringComparison.Ordinal);
+        Assert.Single(log.At(LogLevel.Debug));
+    }
+
+    [Fact]
+    public async Task AStreamThatBrokeIsAWarningNamingWhyAndItsReturnIsWrittenDown()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] = Over(recording, SessionStopReason.Preempted);
+        driver.WhenStarted = Live(recording, Airs.AddMinutes(10));
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                driver,
+                new WatchClock(Airs.AddMinutes(10)),
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], log.Kept.Select(line => line.Level));
+        Assert.Equal(recording.Id.Wire, log.Kept[0].Value("Recording"));
+        Assert.Equal(RecordingFault.TunerContended, log.Kept[0].Value("Fault"));
+        Assert.Equal("Recording " + recording.Id.Wire + " is being written again.", log.Kept[1].Text);
+    }
+
+    [Fact]
+    public async Task AStreamThatCannotBeOpenedAgainIsAWarningOnceWithWhatTheDriverAnsweredAndQuietAfterThat()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver();
+        WrittenLines log = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            driver,
+            new WatchClock(Airs.AddMinutes(10)),
+            logger: log.For<RecordingStreamSupervisor>());
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        Assert.Equal(2, log.Kept.Count);
+        Assert.StartsWith("Recording " + recording.Id.Wire + " lost its stream (DriverLost)", log.Kept[0].Text, StringComparison.Ordinal);
+
+        WrittenLine refused = log.Kept[1];
+
+        Assert.Equal(LogLevel.Warning, refused.Level);
+        Assert.Equal(recording.Id.Wire, refused.Value("Recording"));
+        Assert.Equal(5, refused.Value("Attempts"));
+        Assert.Equal(DriverCallOutcome.Refused, refused.Value("Outcome"));
+        Assert.Equal("noDeviceFree", refused.Value("Problem"));
+        Assert.Equal(2, log.At(LogLevel.Debug).Count);
+
+        driver.WhenStarted = Live(recording, Airs.AddMinutes(10));
+
+        await supervisor.WatchAsync(Cancel);
+
+        Assert.Equal("Recording " + recording.Id.Wire + " is being written again.", log.Kept[^1].Text);
+
+        driver.WhenStarted = null;
+        driver.Holding[RecordingSessions.Named(recording.Id)] = Over(recording, SessionStopReason.Preempted);
+
+        await supervisor.WatchAsync(Cancel);
+
+        Assert.Equal(LogLevel.Warning, log.Kept[^1].Level);
+        Assert.Contains("attempts to open it again were refused", log.Kept[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARecordingOnAServiceNothingCanTuneIsAWarningOnceWhileItStaysThatWay()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            new WatchedDriver(),
+            new WatchClock(Airs.AddMinutes(10)),
+            tuning: TuningResolution.Refused(TuningRefusal.NoSuchService),
+            logger: log.For<RecordingStreamSupervisor>());
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        Assert.Equal(2, log.Kept.Count);
+        Assert.Contains("lost its stream", log.Kept[0].Text, StringComparison.Ordinal);
+        Assert.Contains("can no longer tune", log.Kept[1].Text, StringComparison.Ordinal);
+        Assert.Equal(TuningRefusal.NoSuchService, log.Kept[1].Value("Refusal"));
+        Assert.Single(log.At(LogLevel.Debug));
+    }
+
+    [Fact]
+    public async Task ARecordingThatCannotBeJudgedYetIsAWarningOnceWhileItWaits()
+    {
+        Recording recording = Ready(TimeSpan.FromMinutes(30), asked: true);
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            Concluded(recording),
+            new WatchClock(Ended),
+            new WeighedFiles { Weighs = 3_400_000_000 },
+            tuning: TuningResolution.Refused(TuningRefusal.LedgerUnreadable),
+            logger: log.For<RecordingStreamSupervisor>());
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        WrittenLine warned = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, warned.Level);
+        Assert.Equal(recording.Id.Wire, warned.Value("Recording"));
+        Assert.Equal(TuningRefusal.LedgerUnreadable, warned.Value("Refusal"));
+        Assert.Single(log.At(LogLevel.Debug));
+    }
+
+    [Theory]
+    [InlineData(1800, 3_400_000_000L, RecordingOutcome.Complete, LogLevel.Information, "nothing")]
+    [InlineData(1750, 3_300_000_000L, RecordingOutcome.Truncated, LogLevel.Warning, "ShortOfTheWindow")]
+    [InlineData(1800, 0L, RecordingOutcome.Failed, LogLevel.Error, "NothingLanded")]
+    public async Task TheEndOfARecordingIsWrittenAtTheLevelItsOutcomeCallsForWithWhatWasNotedAgainstIt(
+        int secondsWritten,
+        long weighs,
+        RecordingOutcome outcome,
+        LogLevel level,
+        string noted)
+    {
+        Recording recording = Ready(TimeSpan.FromSeconds(secondsWritten), asked: true);
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                Concluded(recording),
+                new WatchClock(Ended),
+                new WeighedFiles { Weighs = weighs },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine ended = Assert.Single(log.Kept);
+
+        Assert.Equal(level, ended.Level);
+        Assert.Equal(recording.Id.Wire, ended.Value("Recording"));
+        Assert.Equal(outcome, ended.Value("Outcome"));
+        Assert.Equal(weighs, ended.Value("Bytes"));
+        Assert.Contains(noted, ended.Only("Faults"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARecordingThatFailsOnAFullDiskIsWrittenAsAnError()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] =
+            Over(recording, SessionStopReason.RecordingFailed, SessionRefusalTitles.DiskFull);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                driver,
+                new WatchClock(Airs.AddMinutes(10)),
+                new WeighedFiles { Weighs = WhatLandedBeforeTheDiskFilled },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine failed = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Equal(recording.Id.Wire, failed.Value("Recording"));
+    }
+
+    [Theory]
+    [InlineData(0L, LogLevel.Error)]
+    [InlineData(3_400_000_000L, LogLevel.Warning)]
+    public async Task ARecordingOverThatTheDriverKnowsNothingOfIsAnErrorOnlyWhenNothingIsLeftOfIt(
+        long weighs,
+        LogLevel level)
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                new WatchedDriver(),
+                new WatchClock(Airs.AddMinutes(31)),
+                new WeighedFiles { Weighs = weighs },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine ended = Assert.Single(log.Kept);
+
+        Assert.Equal(level, ended.Level);
+        Assert.Equal(recording.Id.Wire, ended.Value("Recording"));
     }
 
     [Fact]
