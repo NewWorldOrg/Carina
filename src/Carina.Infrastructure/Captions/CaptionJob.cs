@@ -294,15 +294,18 @@ public sealed class CaptionJob(
         }
         catch (Exception failure)
         {
-            CaptionState? settled = await FailedAsync(worklist, subject.Id, cancellationToken);
-
-            logger.LogError(
-                failure,
-                "Taking the captions of recording {Recording} threw, which leaves the recording itself untouched "
-                + "and counts as a failure.",
-                subject.Id.Wire);
-
-            return settled;
+            try
+            {
+                return await FailedAsync(worklist, subject.Id, cancellationToken);
+            }
+            finally
+            {
+                logger.LogError(
+                    failure,
+                    "Taking the captions of recording {Recording} threw, which leaves the recording itself untouched "
+                    + "and counts as a failure.",
+                    subject.Id.Wire);
+            }
         }
     }
 
@@ -445,7 +448,7 @@ public sealed class CaptionJob(
 
     private CaptionState? LostMount(CaptionSubject subject, Exception? unreadable)
     {
-        LogLevel level = lostRoots.IsNews(subject.Root) ? LogLevel.Warning : LogLevel.Debug;
+        LogLevel level = lostRoots.IsNews(subject.Root, unreadable) ? LogLevel.Warning : LogLevel.Debug;
 
         if (unreadable is null)
         {

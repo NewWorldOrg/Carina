@@ -8,7 +8,9 @@ public readonly record struct OutputRootLook(bool HoldsAnything, Exception? Unre
 
 public sealed class LostOutputRoots
 {
-    private readonly ConcurrentDictionary<OutputRoot, byte> lost = new();
+    private const string HoldsNothing = "holds nothing";
+
+    private readonly ConcurrentDictionary<OutputRoot, string> lost = new();
 
     public static OutputRootLook Look(string path)
     {
@@ -22,7 +24,15 @@ public sealed class LostOutputRoots
         }
     }
 
-    public bool IsNews(OutputRoot root) => lost.TryAdd(root, 0);
+    public bool IsNews(OutputRoot root, Exception? unreadable)
+    {
+        string standing = unreadable?.GetType().FullName ?? HoldsNothing;
+        bool news = !lost.TryGetValue(root, out string? last) || !string.Equals(last, standing, StringComparison.Ordinal);
+
+        lost[root] = standing;
+
+        return news;
+    }
 
     public bool CameBack(OutputRoot root) => lost.TryRemove(root, out _);
 }

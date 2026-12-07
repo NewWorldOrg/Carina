@@ -618,6 +618,45 @@ public sealed class CaptionJobTests : IDisposable
         Assert.Null(captioning.AskedFor);
     }
 
+    [Fact(DisplayName = "a root that held nothing and then cannot be read is a warning anew that carries what went wrong, and only Debug while that lasts")]
+    public async Task ARootLostForAnotherReasonThanBeforeIsAWarningAnew()
+    {
+        string mount = Directory.CreateDirectory(Path.Combine(recordings, "mount")).FullName;
+        worklist.Awaiting.Add(Subject());
+        CaptionJob job = Job(mountedAt: mount);
+
+        await job.RunAsync(Cancel);
+        Directory.Delete(mount);
+        await job.RunAsync(Cancel);
+        await job.RunAsync(Cancel);
+
+        IReadOnlyList<WrittenLine> told = [.. lines.Everything.Where(line => line.Only("Root") == Bulk.Value)];
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Debug], told.Select(line => line.Level));
+        Assert.Equal(
+            [null, typeof(DirectoryNotFoundException), typeof(DirectoryNotFoundException)],
+            told.Select(line => line.Thrown?.GetType()));
+        Assert.Contains("holds nothing at all", told[0].Text, StringComparison.Ordinal);
+        Assert.Contains("could not be read", told[1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a first taking that throws is still one error that carries what was thrown and names the recording when writing the failure down throws as well")]
+    public async Task AFirstTakingThatThrowsIsStillSaidWhenWritingTheFailureDownThrows()
+    {
+        CaptionSubject subject = Recorded();
+        InvalidOperationException thrown = new("the transcriber fell over");
+        TimeoutException unwritten = new("the ledger did not answer");
+        transcriber.Answer = _ => throw thrown;
+        worklist.CannotBeWritten = unwritten;
+
+        TimeoutException surfaced = await Assert.ThrowsAsync<TimeoutException>(() => Job().RunAsync(Cancel));
+
+        Assert.Same(unwritten, surfaced);
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Error));
+        Assert.Same(thrown, told.Thrown);
+        Assert.Equal(subject.Id.Wire, told.Only("Recording"));
+        Assert.StartsWith("Taking the captions of recording", told.Text, StringComparison.Ordinal);
+    }
+
     private CaptionSettings Settings() => new() { WrittenTo = shelved };
 
     private CaptionJob Job(CaptionSettings? settings = null, string? mountedAt = null)
@@ -704,6 +743,8 @@ public sealed class CaptionJobTests : IDisposable
 
         public TaskCompletionSource? Gate { get; set; }
 
+        public Exception? CannotBeWritten { get; set; }
+
         public async Task<IReadOnlyList<CaptionSubject>> AwaitingAsync(
             IReadOnlyList<OutputRoot> withinReach,
             int atMost,
@@ -737,6 +778,11 @@ public sealed class CaptionJobTests : IDisposable
 
         public Task<bool> CaptionAsync(RecordingId id, CaptionState state, int? pictures, CancellationToken cancellationToken)
         {
+            if (CannotBeWritten is { } unwritten)
+            {
+                return Task.FromException<bool>(unwritten);
+            }
+
             if (Gone.Contains(id))
             {
                 return Task.FromResult(false);

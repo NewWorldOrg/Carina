@@ -193,19 +193,22 @@ public sealed class DataBroadcastJob(
         }
         catch (Exception failure)
         {
-            DataBroadcastState? settled = await SettledAsync(
-                worklist.FailedAsync(subject.Id, cancellationToken),
-                subject.Id,
-                DataBroadcastState.Failed,
-                false);
-
-            logger.LogError(
-                failure,
-                "Taking the data broadcast of recording {Recording} threw, which leaves the recording itself untouched "
-                + "and counts as a failure.",
-                subject.Id.Wire);
-
-            return settled;
+            try
+            {
+                return await SettledAsync(
+                    worklist.FailedAsync(subject.Id, cancellationToken),
+                    subject.Id,
+                    DataBroadcastState.Failed,
+                    false);
+            }
+            finally
+            {
+                logger.LogError(
+                    failure,
+                    "Taking the data broadcast of recording {Recording} threw, which leaves the recording itself untouched "
+                    + "and counts as a failure.",
+                    subject.Id.Wire);
+            }
         }
     }
 
@@ -327,7 +330,7 @@ public sealed class DataBroadcastJob(
 
     private DataBroadcastState? LostMount(DataBroadcastSubject subject, Exception? unreadable)
     {
-        LogLevel level = lostRoots.IsNews(subject.Root) ? LogLevel.Warning : LogLevel.Debug;
+        LogLevel level = lostRoots.IsNews(subject.Root, unreadable) ? LogLevel.Warning : LogLevel.Debug;
 
         if (unreadable is null)
         {
