@@ -4,10 +4,12 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Infrastructure.Driver;
 using Carina.Infrastructure.Logos;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
@@ -222,6 +224,101 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         Assert.NotNull(visit.LastCollectedAt);
     }
 
+    [Fact(DisplayName = "a transport that will not lock is a warning with the reason once, quiet while it lasts, and a warning again after it was collected")]
+    public async Task ATransportThatWillNotLockIsAWarningOnceAndAgainOnlyAfterItWasCollected()
+    {
+        int network = BroadcastIds.NextNetwork();
+        await SeedAsync(network, SomeServiceId, SilentServiceId);
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        var settings = new LogoSweepSettings();
+        BroadcastStream transport = Streams(network, 1)[0];
+
+        driver.Script(Tuned(27), new ChannelScript
+        {
+            State = SessionState.Failed,
+            FailureTitle = SessionRefusalTitles.NoLock,
+            FailureCause = "the tuner never locked",
+        });
+
+        await using ServiceProvider provider = Provider(network, driver, settings: settings, log: lines);
+
+        await WalkedAsync(provider, transport);
+        await WalkedAsync(provider, transport);
+
+        WrittenLine[] swept = [.. lines.Starting("A logo sweep of")];
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug], swept.Select(line => line.Level));
+        Assert.Equal(network, swept[0].Value("NetworkId"));
+        Assert.Equal(SomeTransportStreamId, swept[0].Value("TransportStreamId"));
+        Assert.Equal(LogoVisitOutcome.NoLock, swept[0].Value("Outcome"));
+        Assert.Equal("the tuner never locked", swept[0].Value("Reason"));
+        Assert.Equal(settings.BeforeRetrying, swept[0].Value("Retry"));
+        Assert.Equal(LogoVisitOutcome.NoLock, Assert.Single(await VisitsAsync(network)).Outcome);
+
+        driver.Script(Tuned(27), new ChannelScript { Bytes = OnTheAir(network) });
+        await WalkedAsync(provider, transport);
+
+        Assert.Equal(LogLevel.Information, lines.Starting("A logo sweep of")[^1].Level);
+
+        driver.Script(Tuned(27), ChannelScript.NoLock() with { State = SessionState.Failed });
+        await WalkedAsync(provider, transport);
+
+        Assert.Equal(
+            [LogLevel.Warning, LogLevel.Debug, LogLevel.Information, LogLevel.Warning],
+            lines.Starting("A logo sweep of").Select(line => line.Level));
+    }
+
+    [Fact(DisplayName = "a visit whose stream tears is a warning that carries the exception and is tried again on the next sweep")]
+    public async Task AVisitWhoseStreamTearsIsAWarningThatCarriesTheException()
+    {
+        int network = BroadcastIds.NextNetwork();
+        await SeedAsync(network, SomeServiceId, SilentServiceId);
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+        var settings = new LogoSweepSettings();
+
+        driver.Script(Tuned(27), new ChannelScript { Paced = PacedStream.Torn });
+
+        await using ServiceProvider provider = Provider(network, driver, settings: settings, log: lines);
+
+        await WalkedAsync(provider, Streams(network, 1)[0]);
+
+        WrittenLine torn = Assert.Single(lines.Starting("A logo sweep of"));
+
+        Assert.Equal(LogLevel.Warning, torn.Level);
+        Assert.IsType<IOException>(torn.Thrown);
+        Assert.Equal(LogoVisitOutcome.Interrupted, torn.Value("Outcome"));
+        Assert.Equal("the stream broke off while it was read", torn.Value("Reason"));
+        Assert.Equal(settings.BetweenSweeps, torn.Value("Retry"));
+    }
+
+    [Fact(DisplayName = "a logo sweep that fails is one error with the exception")]
+    public async Task ALogoSweepThatFailsIsOneErrorWithTheException()
+    {
+        int network = BroadcastIds.NextNetwork();
+        var lines = new WrittenLines();
+
+        await using ServiceProvider provider = Provider(
+            network,
+            new ScriptedDriverClient(),
+            log: lines,
+            directory: new TransportsThatCannotBeListed());
+        await SettleAsync(provider);
+
+        WrittenLine failed = Assert.Single(lines.Starting("A logo sweep failed"));
+
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.IsType<InvalidOperationException>(failed.Thrown);
+    }
+
+    private static async Task WalkedAsync(ServiceProvider provider, BroadcastStream transport)
+    {
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        await scope.ServiceProvider.GetRequiredService<LogoRound>().WalkAsync([transport], Cancel, Cancel);
+    }
+
     private static TuningParameters Tuned(int physicalChannel) => TuningParameters.Terrestrial(physicalChannel);
 
     private static LogoCollector CollectorIn(ServiceProvider provider)
@@ -319,13 +416,21 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         int transports = 1,
         LogoSweepSettings? settings = null,
         TimeProvider? clock = null,
-        IDriverSignals? signals = null)
+        IDriverSignals? signals = null,
+        ILoggerProvider? log = null,
+        IBroadcastStreamDirectory? directory = null)
     {
-        var offered = new OfferedTransports(Streams(network, transports));
+        IBroadcastStreamDirectory offered = directory ?? new OfferedTransports(Streams(network, transports));
 
         return database.Infrastructure(replace =>
         {
-            replace.AddSingleton<IBroadcastStreamDirectory>(offered);
+            if (log is not null)
+            {
+                replace.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug));
+                replace.AddSingleton(log);
+            }
+
+            replace.AddSingleton(offered);
             replace.AddSingleton<IDriverClient>(driver);
             replace.AddSingleton(signals ?? new DriverSignalRelay(NullLogger<DriverSignalRelay>.Instance));
             replace.AddSingleton(settings ?? new LogoSweepSettings());
@@ -391,6 +496,15 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
             .Bytes);
 
         return stream.ToArray();
+    }
+
+    private sealed class TransportsThatCannotBeListed : IBroadcastStreamDirectory
+    {
+        public Task<IReadOnlyList<BroadcastStream>> ListAsync(CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The transports could not be listed.");
+
+        public Task<IReadOnlyList<IntendedStream>> ListIntendedAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<IntendedStream>>([]);
     }
 
     private sealed class OfferedTransports(IReadOnlyList<BroadcastStream> streams) : IBroadcastStreamDirectory

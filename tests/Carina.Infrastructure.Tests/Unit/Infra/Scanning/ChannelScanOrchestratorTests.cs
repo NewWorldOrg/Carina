@@ -835,6 +835,29 @@ public sealed class ChannelScanOrchestratorTests
         Assert.Equal(outcome.CouldNotStartBecause, refused.Value("Reason"));
     }
 
+    [Fact(DisplayName = "a signal that could not be measured is a warning with what went wrong, and the attempt is still written down")]
+    public async Task ASignalThatCouldNotBeMeasuredIsAWarningWithWhatWentWrong()
+    {
+        var unreachable = new HttpRequestException("the connection was refused");
+        ScriptedDriverClient driver = new ScriptedDriverClient
+        {
+            TunersFailure = "the tuners did not answer",
+            UnreachableCause = unreachable,
+        }
+            .Script(Channel53, Carrying(new SyntheticService(SomeServiceId, "Carina One")));
+        var harness = new ScanHarness(driver);
+
+        ScanOutcome outcome = await harness.Orchestrator.RunAsync(ScanScope.Over([Channel53]), Cancel);
+
+        WrittenLine unmeasured = Assert.Single(harness.Lines.At(LogLevel.Warning));
+
+        Assert.StartsWith("The signal of scan session", unmeasured.Text, StringComparison.Ordinal);
+        Assert.Same(unreachable, unmeasured.Thrown);
+        Assert.Equal("the tuners did not answer", unmeasured.Value("Problem"));
+        Assert.Null(Assert.Single(outcome.Attempts).Measurement);
+        Assert.Equal(ScanRunState.Completed, outcome.State);
+    }
+
     [Fact(DisplayName = "a cancellation nobody asked for is not read as the end of the walk")]
     public async Task ACancellationNobodyAskedForIsNotReadAsTheEndOfTheWalk()
     {

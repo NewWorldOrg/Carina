@@ -1,5 +1,7 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
+using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -33,7 +35,7 @@ public sealed class LogoCollector(
             }
             catch (Exception failure)
             {
-                logger.LogWarning(failure, "A logo sweep failed; the next one is unaffected.");
+                logger.LogError(failure, "A logo sweep failed; the next one is unaffected.");
             }
 
             try
@@ -72,6 +74,10 @@ public sealed class LogoCollector(
             walked,
             settings,
             clock.GetUtcNow().UtcDateTime);
+
+        provider.GetRequiredService<TroublesAlreadyTold>().KeepOnly(
+            LogoRound.VisitTrouble,
+            streams.Select(stream => StreamSubject.Of(stream.NetworkId, stream.TransportStreamId)).ToHashSet());
 
         if (due.Count is 0)
         {

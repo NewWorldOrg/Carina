@@ -5,6 +5,8 @@ using Carina.Domain.Channels;
 using Carina.Infrastructure.Logos;
 using Carina.TestSupport;
 
+using Puppis.Contracts;
+
 namespace Carina.Infrastructure.Tests.Unit.Infra.Logos;
 
 [Trait("Category", "Unit")]
@@ -149,6 +151,22 @@ public sealed class LogoVisitorTests
 
         Assert.Equal(LogoVisitOutcome.Collected, visit.Outcome);
         Assert.Equal(36, Assert.Single(visit.Logos).Image.Width);
+    }
+
+    [Fact(DisplayName = "a visit the driver refused says the refusal in full")]
+    public async Task AVisitTheDriverRefusedSaysTheRefusalInFull()
+    {
+        ScriptedDriverClient driver = new ScriptedDriverClient().Script(SomeTuning, new ChannelScript
+        {
+            Refusal = new DriverProblem(SessionRefusalTitles.DeviceUnavailable, ["The tuner is switched off."]),
+        });
+        var visitor = new LogoVisitor(driver, Settings, new HandTurnedClock());
+
+        LogoVisitResult visit = await visitor.VisitAsync(Transport(), CancellationToken.None);
+
+        Assert.Equal(LogoVisitOutcome.Interrupted, visit.Outcome);
+        Assert.Equal($"{SessionRefusalTitles.DeviceUnavailable}: The tuner is switched off.", visit.Reason);
+        Assert.Null(visit.Cause);
     }
 
     private static BroadcastStream Transport()
