@@ -557,6 +557,60 @@ public sealed class CompleteOidcLoginActionTests
         Assert.Equal(SignInRecord.Absent, said.Only("HandshakeCookie"));
     }
 
+    [Fact(DisplayName = "BR-AU-020: a code the provider refuses is written down once with the status and the provider's word, and without the secret")]
+    public async Task BrAu020ACodeTheProviderRefusesIsWrittenDownOnceWithTheStatusAndTheProvidersWord()
+    {
+        await using OidcProbe probe = OidcProbe.OverHttp(Heard).Configured();
+        probe.Idp.ClientSecret = "a-secret-the-provider-changed-to";
+
+        Uri authorize = await probe.AuthorizeUriAsync();
+        string code = probe.Idp.Authorize(authorize, new MockIdentityUser("owner"));
+
+        using HttpResponseMessage arrived = await probe.CallbackAsync(MockIdentityProvider.StateOf(authorize), code);
+
+        SaidLine said = Assert.Single(log.By<SignInRecord>(LogLevel.Warning));
+
+        Assert.Equal(
+            (
+                nameof(SignInMoment.TheWayBackFromTheProviderWasRefused),
+                "TheCodeWasRefused: token endpoint answered 400 invalid_client",
+                string.Empty),
+            (said.Only("Moment"), said.Only("Reason"), said.Thrown));
+        NothingSays(log.Everything, OidcProbe.Secret, "a-secret-the-provider-changed-to", code);
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a provider that stops answering on the way back is written down once with what was asked of it and the failure itself")]
+    public async Task BrAu020AProviderThatStopsAnsweringOnTheWayBackIsWrittenDownOnceWithTheFailureItself()
+    {
+        await using OidcProbe probe = OidcProbe.OverHttp(Heard).Configured();
+
+        Uri authorize = await probe.AuthorizeUriAsync();
+        string code = probe.Idp.Authorize(authorize, new MockIdentityUser("owner"));
+        probe.Idp.Reachable = false;
+
+        using HttpResponseMessage arrived = await probe.CallbackAsync(MockIdentityProvider.StateOf(authorize), code);
+
+        SaidLine said = Assert.Single(log.By<SignInRecord>(LogLevel.Warning));
+
+        Assert.Equal("TheCodeWasRefused: token endpoint could not be reached", said.Only("Reason"));
+        Assert.StartsWith(typeof(HttpRequestException).FullName!, said.Thrown, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a token signed by a key the provider does not publish is written down once with that as why")]
+    public async Task BrAu020ATokenSignedByAKeyTheProviderDoesNotPublishIsWrittenDownWithThatAsWhy()
+    {
+        await using OidcProbe probe = OidcProbe.OverHttp(Heard).Configured();
+        probe.Idp.SignsWithAKeyItNeverPublished = true;
+
+        using HttpResponseMessage arrived = await probe.SignInAsync(new MockIdentityUser("owner"));
+
+        SaidLine said = Assert.Single(log.By<SignInRecord>(LogLevel.Warning));
+
+        Assert.Equal(
+            "TheIdTokenDidNotVerify: the id token is not signed by a key the provider publishes",
+            said.Only("Reason"));
+    }
+
     [Fact(DisplayName = "BR-AU-020: nothing a sign-in through the provider carries or hands out is in any line: not the state, the code, the mark, the cookie, the subject or the mail address")]
     public async Task BrAu020NothingASignInThroughTheProviderCarriesOrHandsOutIsInAnyLine()
     {

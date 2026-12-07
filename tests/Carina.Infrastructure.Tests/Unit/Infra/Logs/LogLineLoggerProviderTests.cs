@@ -82,10 +82,31 @@ public sealed class LogLineLoggerProviderTests
     {
         ILogger logger = Provider().CreateLogger(typeof(LocalAccountBootstrap).FullName!);
 
-        logger.LogWarning("A made-up line with a first password.");
+        logger.LogWarning(LocalAccountBootstrap.TheFirstPassword, "A made-up line with a first password.");
 
-        Assert.False(logger.IsEnabled(SaidLevel.Critical));
         Assert.Equal(0, buffer.Count);
+    }
+
+    [Fact(DisplayName = "the other lines of the start that makes the first account are kept, so an account that could not be made can be read where the lines are read")]
+    public void TheOtherLinesOfTheStartThatMakesTheFirstAccountAreKept()
+    {
+        ILogger logger = Provider().CreateLogger(typeof(LocalAccountBootstrap).FullName!);
+        InvalidOperationException failure = new("A made-up failure.");
+
+        logger.LogError(failure, "A made-up line saying the account could not be made.");
+
+        LogLine line = Assert.Single(buffer.Take(10));
+        Assert.Equal(
+            (LineLevel.Error, typeof(LocalAccountBootstrap).FullName, failure.ToString()),
+            (line.Level, line.Category, line.Exception));
+    }
+
+    [Fact(DisplayName = "NFR: a line of another category is kept even when it carries the number the first password is said under")]
+    public void ALineOfAnotherCategoryUnderTheSameNumberIsKept()
+    {
+        Provider().CreateLogger(Category).LogWarning(LocalAccountBootstrap.TheFirstPassword, "A made-up line.");
+
+        Assert.Equal(1, buffer.Count);
     }
 
     private LogLineLoggerProvider Provider() => new(buffer, clock);

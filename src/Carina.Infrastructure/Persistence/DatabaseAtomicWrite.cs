@@ -20,32 +20,10 @@ public sealed class DatabaseAtomicWrite(CarinaDbContext context) : IAtomicWrite
 
         await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
-        T written;
-
-        try
-        {
-            written = await write(cancellationToken);
-        }
-        catch
-        {
-            await RollBackAsync(transaction);
-
-            throw;
-        }
+        T written = await write(cancellationToken);
 
         await transaction.CommitAsync(CancellationToken.None);
 
         return written;
-    }
-
-    private static async Task RollBackAsync(IDbContextTransaction transaction)
-    {
-        try
-        {
-            await transaction.RollbackAsync(CancellationToken.None);
-        }
-        catch (Exception undoing) when (undoing is not OperationCanceledException)
-        {
-        }
     }
 }

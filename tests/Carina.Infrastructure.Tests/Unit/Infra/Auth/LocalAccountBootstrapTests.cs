@@ -43,6 +43,14 @@ public sealed class LocalAccountBootstrapTests
         Assert.True(hasher.Matches(written, accounts.Account!.PasswordHash));
     }
 
+    [Fact(DisplayName = "the line that hands over the password is a warning said under the number the stored log leaves out")]
+    public async Task TheLineThatHandsOverThePasswordIsSaidUnderTheNumberTheStoredLogLeavesOut()
+    {
+        await Bootstrap().EnsureAnAccountExistsAsync(Provisioning(), accounts, Cancel);
+
+        Assert.Equal([(LogLevel.Warning, LocalAccountBootstrap.TheFirstPassword)], log.Said);
+    }
+
     [Fact]
     public async Task ASecondStartLeavesTheAccountAloneAndSaysNothingMore()
     {
@@ -100,6 +108,7 @@ public sealed class LocalAccountBootstrapTests
         Assert.Single(log.Lines);
         Assert.Contains("nobody can sign in", log.Lines[0], StringComparison.Ordinal);
         Assert.Contains("The store is not there.", log.Failures, StringComparer.Ordinal);
+        Assert.Equal([(LogLevel.Error, default(EventId))], log.Said);
     }
 
     private LocalAccountBootstrap Bootstrap()

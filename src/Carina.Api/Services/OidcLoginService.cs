@@ -20,7 +20,7 @@ public sealed class OidcLoginService(
 
     public const string Scope = "openid profile email";
 
-    public async Task<ServiceResult<OidcStart, OidcRefusal>> StartAsync(
+    public async Task<ServiceResult<OidcStart>> StartAsync(
         OidcStartAttempt attempt,
         CancellationToken cancellationToken)
     {
@@ -33,9 +33,11 @@ public sealed class OidcLoginService(
             return Refused(OidcRefusal.NoIdentityProviderIsConfigured);
         }
 
-        if (await directory.ForAsync(held, cancellationToken) is not { } endpoints)
+        OidcAnswer<OidcEndpoints> reached = await directory.ForAsync(held, cancellationToken);
+
+        if (reached.Value is not { } endpoints)
         {
-            return Refused(OidcRefusal.TheIdentityProviderIsOutOfReach);
+            return Refused(OidcRefusal.TheIdentityProviderIsOutOfReach, reached.Fault);
         }
 
         string mark = Unguessable.IsOne(attempt.BrowserMark) ? attempt.BrowserMark! : Unguessable.Issue();
@@ -46,8 +48,8 @@ public sealed class OidcLoginService(
 
         handshakes.Hold(pending);
 
-        return ServiceResult<OidcStart, OidcRefusal>.Success(
-            new OidcStart(
+        return ServiceResult<OidcStart>.Success(
+            OidcStart.Opened(
                 AuthorizeUri(endpoints, held.ClientId!, origin.RedirectUriFor(attempt.ArrivedAt).Value, pending),
                 mark,
                 policy.HandshakeLifetime));
@@ -88,12 +90,14 @@ public sealed class OidcLoginService(
             return TurnedAway(OidcRefusal.TheCodeWasRefused, pending);
         }
 
-        if (await directory.ForAsync(held, cancellationToken) is not { } endpoints)
+        OidcAnswer<OidcEndpoints> reached = await directory.ForAsync(held, cancellationToken);
+
+        if (reached.Value is not { } endpoints)
         {
-            return TurnedAway(OidcRefusal.TheIdentityProviderIsOutOfReach, pending);
+            return TurnedAway(OidcRefusal.TheIdentityProviderIsOutOfReach, pending, reached.Fault);
         }
 
-        string? idToken = await gateway.ExchangeAsync(
+        OidcAnswer<string> exchanged = await gateway.ExchangeAsync(
             endpoints,
             new OidcCodeExchange(
                 held.ClientId!,
@@ -103,14 +107,16 @@ public sealed class OidcLoginService(
                 pending.Pkce.Verifier),
             cancellationToken);
 
-        if (idToken is null)
+        if (exchanged.Value is not { } idToken)
         {
-            return TurnedAway(OidcRefusal.TheCodeWasRefused, pending);
+            return TurnedAway(OidcRefusal.TheCodeWasRefused, pending, exchanged.Fault);
         }
 
-        if (await gateway.ReadAsync(endpoints, idToken, cancellationToken) is not { } claims)
+        OidcAnswer<OidcClaims> read = await gateway.ReadAsync(endpoints, idToken, cancellationToken);
+
+        if (read.Value is not { } claims)
         {
-            return TurnedAway(OidcRefusal.TheIdTokenDidNotVerify, pending);
+            return TurnedAway(OidcRefusal.TheIdTokenDidNotVerify, pending, read.Fault);
         }
 
         OidcRefusal answered = new IdTokenExpectation(endpoints.Issuer, held.ClientId!, pending.Nonce)
@@ -169,13 +175,17 @@ public sealed class OidcLoginService(
         return new Uri($"{endpoints.Authorization}{separator}{query}");
     }
 
-    private static ServiceResult<OidcStart, OidcRefusal> Refused(OidcRefusal refusal)
-        => ServiceResult<OidcStart, OidcRefusal>.Failure(TheSameRefusalForEveryFailedSignIn, refusal);
+    private static ServiceResult<OidcStart> Refused(OidcRefusal refusal, OidcFault? fault = null)
+        => ServiceResult<OidcStart>.Success(OidcStart.Refused(refusal, fault));
 
-    private ServiceResult<OidcArrival> TurnedAway(OidcRefusal refusal, PendingOidcLogin? begunByThisBrowser = null)
+    private ServiceResult<OidcArrival> TurnedAway(
+        OidcRefusal refusal,
+        PendingOidcLogin? begunByThisBrowser = null,
+        OidcFault? fault = null)
         => ServiceResult<OidcArrival>.Success(
             OidcArrival.Refused(
                 refusal,
+                fault,
                 begunByThisBrowser?.ReturnPath ?? LoginRedirect.Home,
                 sessionPolicy.AbsoluteLifetime));
 }

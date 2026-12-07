@@ -185,6 +185,26 @@ public sealed class StartOidcLoginActionTests
         Assert.Equal(nameof(OidcRefusal.NoIdentityProviderIsConfigured), said.Only("Reason"));
     }
 
+    [Fact(DisplayName = "BR-AU-020: a provider out of reach is written down once with what was asked of it and the failure itself")]
+    public async Task BrAu020AProviderOutOfReachIsWrittenDownOnceWithWhatWasAskedAndTheFailureItself()
+    {
+        await using OidcProbe probe = OidcProbe.OverHttp(Heard).Configured();
+        probe.Idp.Reachable = false;
+
+        using HttpResponseMessage started = await probe.StartAsync();
+
+        SaidLine said = Assert.Single(Written());
+
+        Assert.Equal(
+            (
+                LogLevel.Warning,
+                nameof(SignInMoment.TheWayToTheProviderCouldNotBeOpened),
+                "TheIdentityProviderIsOutOfReach: discovery document could not be reached"),
+            (said.Level, said.Only("Moment"), said.Only("Reason")));
+        Assert.StartsWith(typeof(HttpRequestException).FullName!, said.Thrown, StringComparison.Ordinal);
+        Assert.Empty(log.By<Carina.Api.Services.OidcLoginService>());
+    }
+
     private static string Handed(HttpResponseMessage response)
         => Assert.Single(response.Headers.GetValues(HeaderNames.SetCookie));
 

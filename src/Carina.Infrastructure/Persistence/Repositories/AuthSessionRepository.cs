@@ -35,7 +35,16 @@ public sealed class AuthSessionRepository(CarinaDbContext context) : IAuthSessio
 
         Hold(session);
 
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.Entry(session).State = EntityState.Detached;
+
+            throw;
+        }
     }
 
     public async Task SaveAllAsync(IReadOnlyList<AuthSession> sessions, CancellationToken cancellationToken)

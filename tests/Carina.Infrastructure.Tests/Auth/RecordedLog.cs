@@ -12,6 +12,8 @@ internal sealed class RecordedLog : ILogger<LocalAccountBootstrap>
 
     public List<string> Failures { get; } = [];
 
+    public List<(LogLevel Level, EventId Said)> Said { get; } = [];
+
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull
         => null;
@@ -28,6 +30,7 @@ internal sealed class RecordedLog : ILogger<LocalAccountBootstrap>
         ArgumentNullException.ThrowIfNull(formatter);
 
         Lines.Add(formatter(state, exception));
+        Said.Add((logLevel, eventId));
 
         if (exception is not null)
         {

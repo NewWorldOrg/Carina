@@ -298,6 +298,31 @@ public sealed class SignInRecordTests
             StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "BR-AU-020: a sign-in that was refused or held off is a warning, whichever way in it came")]
+    [InlineData(SignInMoment.ALocalSignInWasRefused)]
+    [InlineData(SignInMoment.ALocalSignInWasHeldOff)]
+    [InlineData(SignInMoment.TheWayToTheProviderCouldNotBeOpened)]
+    [InlineData(SignInMoment.TheWayBackFromTheProviderWasRefused)]
+    public void BrAu020ASignInThatWasRefusedOrHeldOffIsAWarning(SignInMoment moment)
+    {
+        Record().Write(Asking("POST", "/api/auth/login", "api/auth/login", Tablet), moment);
+
+        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Lines).Level);
+    }
+
+    [Theory(DisplayName = "BR-AU-020: a sign-in that opened a session, a session that was used and a sign-out are information")]
+    [InlineData(SignInMoment.ALocalSignInOpenedASession)]
+    [InlineData(SignInMoment.TheWayToTheProviderWasOpened)]
+    [InlineData(SignInMoment.TheWayBackFromTheProviderOpenedASession)]
+    [InlineData(SignInMoment.TheSessionWasUsed)]
+    [InlineData(SignInMoment.SignedOut)]
+    public void BrAu020ASignInThatOpenedASessionIsInformation(SignInMoment moment)
+    {
+        Record().Write(Asking("POST", "/api/auth/login", "api/auth/login", Tablet), moment);
+
+        Assert.Equal(LogLevel.Information, Assert.Single(logger.Lines).Level);
+    }
+
     [Fact(DisplayName = "BR-AU-020: agents beyond what is remembered are not written, so the memory and the log both stay bounded")]
     public void BrAu020AgentsBeyondWhatIsRememberedAreNotWritten()
     {
@@ -341,11 +366,43 @@ public sealed class SignInRecordTests
         return context;
     }
 
+    [Fact(DisplayName = "BR-AU-020: a way in refused for a failure carries that failure on its one line")]
+    public void BrAu020AWayInRefusedForAFailureCarriesThatFailureOnItsOneLine()
+    {
+        HttpRequestException failure = new("the made-up provider could not be reached");
+
+        Record().Write(
+            Asking("GET", "/api/auth/oidc/callback", "api/auth/oidc/callback", Tablet),
+            SignInMoment.TheWayBackFromTheProviderWasRefused,
+            reason: "TheCodeWasRefused: token endpoint could not be reached",
+            thrown: failure);
+
+        Assert.Single(logger.Lines);
+        Assert.Contains(
+            "reason TheCodeWasRefused: token endpoint could not be reached,",
+            logger.Lines[0].Said,
+            StringComparison.Ordinal);
+        Assert.Equal([failure], logger.Thrown);
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a line with no failure behind it carries none")]
+    public void BrAu020ALineWithNoFailureBehindItCarriesNone()
+    {
+        Record().Write(
+            Asking("GET", "/api/auth/oidc/callback", "api/auth/oidc/callback", Tablet),
+            SignInMoment.TheWayBackFromTheProviderWasRefused,
+            reason: nameof(OidcRefusal.TheHandshakeLapsed));
+
+        Assert.Equal([null], logger.Thrown);
+    }
+
     private SignInRecord Record() => new(logger, clock);
 
     private sealed class RecordingLogger : ILogger<SignInRecord>
     {
         public List<(LogLevel Level, string Said)> Lines { get; } = [];
+
+        public List<Exception?> Thrown { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull
@@ -363,6 +420,7 @@ public sealed class SignInRecordTests
             ArgumentNullException.ThrowIfNull(formatter);
 
             Lines.Add((logLevel, formatter(state, exception)));
+            Thrown.Add(exception);
         }
     }
 }

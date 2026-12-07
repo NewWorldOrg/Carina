@@ -11,6 +11,8 @@ public sealed class LocalAccountBootstrap(
     PasswordHashPolicy policy,
     ILogger<LocalAccountBootstrap> logger) : BackgroundService
 {
+    public static readonly EventId TheFirstPassword = new(1, nameof(TheFirstPassword));
+
     public async Task EnsureAnAccountExistsAsync(
         LocalAccountProvisioningDomainService provisioning,
         ILocalAccountRepository accounts,
@@ -27,6 +29,7 @@ public sealed class LocalAccountBootstrap(
         await accounts.SaveAsync(made.Account, cancellationToken);
 
         logger.LogWarning(
+            TheFirstPassword,
             "No local account existed, so one was made. Sign in as {Username} with {Password} and change it: "
             + "this is the only time the password is written anywhere.",
             made.Account.Username,

@@ -93,6 +93,59 @@ public sealed class AuthSessionRepositoryTests(RepositoryDatabase database) : IA
         Assert.NotNull(await after.FindAsync(staying.Handle, Cancel));
     }
 
+    [Fact(DisplayName = "saving a session whose row was removed meanwhile, as a sign-out does, is refused as a write that found its row gone")]
+    public async Task SavingASessionWhoseRowWasRemovedMeanwhileIsRefusedAsAWriteThatFoundItsRowGone()
+    {
+        AuthSession started = Started(new Subject("carina"), "a device signing out as it asks");
+
+        await using (AsyncServiceScope writing = services.CreateAsyncScope())
+        {
+            await Sessions(writing).SaveAsync(started, Cancel);
+        }
+
+        await using AsyncServiceScope asking = services.CreateAsyncScope();
+        AuthSession read = (await Sessions(asking).FindAsync(started.Handle, Cancel))!;
+
+        await using (AsyncServiceScope signingOut = services.CreateAsyncScope())
+        {
+            await Sessions(signingOut).DeleteAsync(started.Handle, Cancel);
+        }
+
+        Assert.True(read.Touch(At + SessionPolicy.Default.BetweenLastUsedWrites + TimeSpan.FromMinutes(1), SessionPolicy.Default));
+
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => Sessions(asking).SaveAsync(read, Cancel));
+    }
+
+    [Fact(DisplayName = "after a save refused because its row was gone, the same request can save another session, as a sign-in carrying a signed-out cookie does")]
+    public async Task AfterASaveRefusedBecauseItsRowWasGoneTheSameRequestCanSaveAnotherSession()
+    {
+        AuthSession signedOut = Started(new Subject("carina"), "a device carrying a cookie that was signed out");
+
+        await using (AsyncServiceScope writing = services.CreateAsyncScope())
+        {
+            await Sessions(writing).SaveAsync(signedOut, Cancel);
+        }
+
+        await using AsyncServiceScope request = services.CreateAsyncScope();
+        AuthSession read = (await Sessions(request).FindAsync(signedOut.Handle, Cancel))!;
+
+        await using (AsyncServiceScope signingOut = services.CreateAsyncScope())
+        {
+            await Sessions(signingOut).DeleteAsync(signedOut.Handle, Cancel);
+        }
+
+        read.Touch(At + SessionPolicy.Default.BetweenLastUsedWrites + TimeSpan.FromMinutes(1), SessionPolicy.Default);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => Sessions(request).SaveAsync(read, Cancel));
+
+        AuthSession signedIn = Started(new Subject("carina"), "the same device signing in again");
+        await Sessions(request).SaveAsync(signedIn, Cancel);
+
+        await using AsyncServiceScope after = services.CreateAsyncScope();
+
+        Assert.NotNull(await Sessions(after).FindAsync(signedIn.Handle, Cancel));
+        Assert.Null(await Sessions(after).FindAsync(signedOut.Handle, Cancel));
+    }
+
     [Fact]
     public async Task ForgettingNothingIsAskedOfTheStoreAsNothing()
     {

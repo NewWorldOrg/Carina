@@ -14,7 +14,11 @@ public sealed class LogLineLoggerProvider(LogLineBuffer buffer, TimeProvider clo
     public static IReadOnlyList<string> CategoriesNotKept { get; } =
     [
         typeof(LogLineWriterJob).FullName!,
-        typeof(LocalAccountBootstrap).FullName!,
+    ];
+
+    public static IReadOnlyList<(string Category, EventId Said)> LinesNotKept { get; } =
+    [
+        (typeof(LocalAccountBootstrap).FullName!, LocalAccountBootstrap.TheFirstPassword),
     ];
 
     public static LineLevel? Kept(SaidLevel level)
@@ -53,7 +57,7 @@ public sealed class LogLineLoggerProvider(LogLineBuffer buffer, TimeProvider clo
         {
             ArgumentNullException.ThrowIfNull(formatter);
 
-            if (Kept(logLevel) is not { } level || LogLineWriting.IsUnderway)
+            if (Kept(logLevel) is not { } level || LogLineWriting.IsUnderway || LinesNotKept.Contains((category, eventId)))
             {
                 return;
             }

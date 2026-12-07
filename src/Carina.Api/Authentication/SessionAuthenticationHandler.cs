@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using Carina.Domain.Auth;
 
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Carina.Api.Authentication;
@@ -33,21 +34,49 @@ public sealed class SessionAuthenticationHandler(
 
         if (session is null || session.StatusAt(now, policy) is not SessionStatus.Active)
         {
-            Response.Cookies.Delete(SessionCookie.Name, SessionCookie.Discarding(Request.IsHttps));
-            NeverStored.Mark(Response);
-            record.Write(Context, WhyItOpenedNothing(session), session?.Method, session?.DeviceLabel);
-
-            return AuthenticateResult.NoResult();
+            return OpenedNothing(session);
         }
 
-        if (session.Touch(now, policy))
+        if (!session.Touch(now, policy))
+        {
+            return Opened(session);
+        }
+
+        if (!await IsStillThereToBeSavedAsync(session))
+        {
+            return OpenedNothing(null);
+        }
+
+        record.Write(Context, SignInMoment.TheSessionWasUsed, session.Method, session.DeviceLabel);
+
+        return Opened(session);
+    }
+
+    private AuthenticateResult Opened(AuthSession session)
+        => AuthenticateResult.Success(
+            new AuthenticationTicket(SessionClaims.Principal(session, Scheme.Name), Scheme.Name));
+
+    private AuthenticateResult OpenedNothing(AuthSession? session)
+    {
+        Response.Cookies.Delete(SessionCookie.Name, SessionCookie.Discarding(Request.IsHttps));
+        NeverStored.Mark(Response);
+        record.Write(Context, WhyItOpenedNothing(session), session?.Method, session?.DeviceLabel);
+
+        return AuthenticateResult.NoResult();
+    }
+
+    private async Task<bool> IsStillThereToBeSavedAsync(AuthSession session)
+    {
+        try
         {
             await sessions.SaveAsync(session, Context.RequestAborted);
-            record.Write(Context, SignInMoment.TheSessionWasUsed, session.Method, session.DeviceLabel);
-        }
 
-        return AuthenticateResult.Success(
-            new AuthenticationTicket(SessionClaims.Principal(session, Scheme.Name), Scheme.Name));
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
     }
 
     private static SignInMoment WhyItOpenedNothing(AuthSession? session)

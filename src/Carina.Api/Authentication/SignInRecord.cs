@@ -22,7 +22,7 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
 
     public const string Absent = "absent";
 
-    public const string Unsaid = "-";
+    public const string Unsaid = PrintableText.Unsaid;
 
     public const string NoRoute = RouteShape.NoRoute;
 
@@ -48,7 +48,8 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
         AuthMethod? method = null,
         string? device = null,
         string? reason = null,
-        EndedSessions? ended = null)
+        EndedSessions? ended = null,
+        Exception? thrown = null)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -69,6 +70,7 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
 
         logger.Log(
             LevelOf(moment),
+            thrown,
             Line,
             moment,
             Plain(request.Method, LongestWord),
@@ -97,29 +99,14 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
     private static LogLevel LevelOf(SignInMoment moment)
         => moment is SignInMoment.TheWayToTheProviderCouldNotBeOpened
             or SignInMoment.TheWayBackFromTheProviderWasRefused
+            or SignInMoment.ALocalSignInWasRefused
+            or SignInMoment.ALocalSignInWasHeldOff
             ? LogLevel.Warning
             : LogLevel.Information;
 
     private static string RouteOf(HttpContext context) => Plain(RouteShape.Of(context), LongestRoute);
 
-    private static string Plain(string? said, int longest)
-    {
-        if (string.IsNullOrWhiteSpace(said))
-        {
-            return Unsaid;
-        }
-
-        ReadOnlySpan<char> kept = said.AsSpan().Trim(' ');
-        ReadOnlySpan<char> cut = kept.Length > longest ? kept[..longest] : kept;
-
-        return string.Create(cut.Length, cut, static (plain, from) =>
-        {
-            for (int at = 0; at < from.Length; at++)
-            {
-                plain[at] = from[at] is >= ' ' and <= '~' ? from[at] : '?';
-            }
-        });
-    }
+    private static string Plain(string? said, int longest) => PrintableText.Of(said, longest);
 
     private void WriteWhatWasEnded(
         HttpContext context,

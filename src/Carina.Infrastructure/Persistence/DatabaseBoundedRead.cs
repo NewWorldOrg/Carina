@@ -37,15 +37,7 @@ public sealed class DatabaseBoundedRead(CarinaDbContext context) : IBoundedRead
         }
         catch (Exception raised) when (!cancellationToken.IsCancellationRequested && RanOutOfTime(raised))
         {
-            await LetGoAsync(transaction);
-
             throw new ReadTookTooLongException(patience, raised);
-        }
-        catch
-        {
-            await LetGoAsync(transaction);
-
-            throw;
         }
 
         await transaction.CommitAsync(CancellationToken.None);
@@ -70,15 +62,4 @@ public sealed class DatabaseBoundedRead(CarinaDbContext context) : IBoundedRead
         => string.Create(
             CultureInfo.InvariantCulture,
             $"SET LOCAL statement_timeout = {(long)Math.Ceiling(patience.TotalMilliseconds)}");
-
-    private static async Task LetGoAsync(IDbContextTransaction transaction)
-    {
-        try
-        {
-            await transaction.RollbackAsync(CancellationToken.None);
-        }
-        catch (Exception undoing) when (undoing is not OperationCanceledException)
-        {
-        }
-    }
 }
