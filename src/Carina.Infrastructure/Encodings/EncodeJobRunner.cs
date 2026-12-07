@@ -35,6 +35,8 @@ public sealed class EncodeJobRunner(
 {
     public const int Tenths = 10;
 
+    private const int LongestComplaint = 500;
+
     public static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(10);
 
     public async Task<EncodeJobStatus> RunAsync(EncodeJob job, CancellationToken cancellationToken)
@@ -244,16 +246,16 @@ public sealed class EncodeJobRunner(
         await CaptionAsync(job, kept, cancellationToken);
 
         EncodePlacementOutcome placed = await placer.PlaceAsync(job, cancellationToken);
-        EncodeJobStatus ended = await SweptAsync(job, cancellationToken);
+        EncodeJobStatus ended;
 
-        if (job.Failure is { } failure)
+        try
         {
-            logger.LogError("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure.Failure, failure.Note);
-
-            return ended;
+            ended = await SweptAsync(job, cancellationToken);
         }
-
-        logger.LogInformation("Job {Job} ends {Status}; its artefact was {Placed}.", job.Id.Wire, job.Status, placed);
+        finally
+        {
+            ToldTheEnd(job, placed);
+        }
 
         if (ended is EncodeJobStatus.Completed)
         {
@@ -261,6 +263,18 @@ public sealed class EncodeJobRunner(
         }
 
         return ended;
+    }
+
+    private void ToldTheEnd(EncodeJob job, EncodePlacementOutcome placed)
+    {
+        if (job.Failure is { } failure)
+        {
+            logger.LogError("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure.Failure, failure.Note);
+
+            return;
+        }
+
+        logger.LogInformation("Job {Job} ends {Status}; its artefact was {Placed}.", job.Id.Wire, job.Status, placed);
     }
 
     private static string Said(string what, string complained)
@@ -504,9 +518,11 @@ public sealed class EncodeJobRunner(
         {
             return await captionTracks.MakeAsync(job, work, record, CaptionTrackNames.Making(job), cancellationToken);
         }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        catch (Exception failure) when (failure is not EncodeJobMovedMeanwhileException && !cancellationToken.IsCancellationRequested)
         {
-            return CaptionTrackMade.Broke("its files could not be read or written", failure);
+            return CaptionTrackMade.Broke(
+                $"putting it in ended in {failure.GetType().Name}: {ProgrammeNote.Of(failure.Message, LongestComplaint)}",
+                failure);
         }
     }
 
@@ -558,11 +574,14 @@ public sealed class EncodeJobRunner(
         job.Fail(failure, note, clock.GetUtcNow().UtcDateTime);
         await jobs.SaveAsync(job, cancellationToken);
 
-        EncodeJobStatus ended = await SweptAsync(job, cancellationToken);
-
-        logger.LogError("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure, job.Failure!.Note);
-
-        return ended;
+        try
+        {
+            return await SweptAsync(job, cancellationToken);
+        }
+        finally
+        {
+            logger.LogError("Job {Job} fails as {Failure}: {Note}", job.Id.Wire, failure, job.Failure!.Note);
+        }
     }
 
     private async Task<EncodeJobStatus> SweptAsync(EncodeJob job, CancellationToken cancellationToken)

@@ -52,7 +52,7 @@ public sealed class DrawnThumbnails(
         catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
         {
             logger.Log(
-                lately.IsNews(Unread, id.Value) ? LogLevel.Warning : LogLevel.Debug,
+                lately.IsNews(Unread, id.Value, unread.GetType().Name) ? LogLevel.Warning : LogLevel.Debug,
                 unread,
                 "The picture of recording {Recording} could not be read.",
                 id.Wire);

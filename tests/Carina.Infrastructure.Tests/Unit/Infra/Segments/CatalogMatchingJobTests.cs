@@ -92,6 +92,27 @@ public sealed class CatalogMatchingJobTests
         Assert.True(harness.Records.Row(behind)!.AwaitsMatching);
     }
 
+    [Fact(DisplayName = "a recording that goes on failing to be matched for another reason is an error again, with what was thrown that time")]
+    public async Task ARecordingThatCannotBeMatchedForAnotherReasonIsAnErrorAgain()
+    {
+        using CatalogMatchingHarness harness = new();
+        RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        HeardOf<CatalogMatchingJob> heard = new();
+        CatalogMatchingJob job = harness.Job(heard: heard);
+        TimeoutException away = new("the ledger did not answer");
+
+        harness.Worklist.WhileHearing = _ => throw new InvalidOperationException("its sound could not be heard");
+        await job.LookAsync(CancellationToken.None);
+        harness.Worklist.WhileHearing = _ => throw away;
+        await job.LookAsync(CancellationToken.None);
+        await job.LookAsync(CancellationToken.None);
+
+        IReadOnlyList<HeardLine> told = heard.Saying("could not be matched");
+        Assert.Equal([LogLevel.Error, LogLevel.Error, LogLevel.Debug], told.Select(line => line.Level));
+        Assert.Same(away, told[1].Thrown);
+        Assert.Equal(stuck.Wire, told[1].Value("Recording"));
+    }
+
     [Fact(DisplayName = "a recording followed to its end that cannot be matched is the same error and is not told on to be detected, and once it is matched nothing about it is remembered")]
     public async Task AFollowedRecordingThatCannotBeMatchedIsTheSameError()
     {
@@ -307,7 +328,7 @@ public sealed class CatalogMatchingJobTests
         Assert.NotEqual(Environment.CurrentManagedThreadId, seen.Thread);
         Assert.Equal(1, lowest.Ran);
         Assert.Equal(ThreadPriority.Lowest, seen.Priority);
-        Assert.Equal(OperatingSystem.IsLinux() ? LowestPriorityScheduler.LowestNice : null, await lowest.Lowered);
+        Assert.Equal(OperatingSystem.IsLinux() ? LowestPriorityScheduler.LowestNice : null, (await lowest.Lowered).Nice);
         Assert.Equal(OperatingSystem.IsLinux() ? "19" : null, seen.Nice);
     }
 

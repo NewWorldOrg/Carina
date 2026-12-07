@@ -184,6 +184,8 @@ internal sealed class HeardOf<T> : ILogger<T>
 
     public IReadOnlyList<HeardLine> Lines => [.. lines];
 
+    public Action<HeardLine>? WhenSaying { get; set; }
+
     public IReadOnlyList<HeardLine> Starting(string text)
         => [.. lines.Where(line => line.Text.StartsWith(text, StringComparison.Ordinal))];
 
@@ -210,10 +212,13 @@ internal sealed class HeardOf<T> : ILogger<T>
         string text = formatter(state, exception);
 
         said.Enqueue($"{logLevel} {text}");
-        lines.Enqueue(new HeardLine(
+        HeardLine line = new(
             logLevel,
             text,
             exception,
-            state as IReadOnlyList<KeyValuePair<string, object?>> ?? []));
+            state as IReadOnlyList<KeyValuePair<string, object?>> ?? []);
+
+        lines.Enqueue(line);
+        WhenSaying?.Invoke(line);
     }
 }

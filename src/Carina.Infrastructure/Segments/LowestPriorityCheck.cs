@@ -5,18 +5,22 @@ namespace Carina.Infrastructure.Segments;
 
 public sealed class LowestPriorityCheck(LowestPriorityScheduler scheduler, ILogger<LowestPriorityCheck> logger) : BackgroundService
 {
-    public void Tell(int? lowered)
+    public void Tell(ThreadLowering lowered)
     {
-        if (lowered is not null)
+        ArgumentNullException.ThrowIfNull(lowered);
+
+        if (lowered.Nice is { } nice)
         {
-            logger.LogDebug("The thread for detection and learning runs at nice {Nice}.", lowered);
+            logger.LogDebug("The thread for detection and learning runs at nice {Nice}.", nice);
 
             return;
         }
 
         logger.LogWarning(
-            "The thread for detection and learning could not be lowered to nice {Nice}; it runs at the ordinary priority.",
-            LowestPriorityScheduler.LowestNice);
+            lowered.Cause,
+            "The thread for detection and learning could not be lowered to nice {Nice}; it runs at the ordinary priority: {Reason}",
+            LowestPriorityScheduler.LowestNice,
+            lowered.Reason);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

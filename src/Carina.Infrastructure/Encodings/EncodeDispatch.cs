@@ -142,17 +142,35 @@ public sealed class EncodeDispatch(
             {
                 unwritten = job;
 
-                logger.LogError(
-                    failure,
-                    "Job {Job} threw on attempt {Attempt} after it had ended {Status}; the ending stands and is written to the ledger.",
-                    job.Id.Wire,
-                    job.Attempt,
-                    job.Status);
-
-                return new EncodeLook(claim.Standing, job.Id, await WriteTheEndingAsync(cancellationToken));
+                return new EncodeLook(claim.Standing, job.Id, await EndedThenThrewAsync(job, failure, cancellationToken));
             }
 
             return new EncodeLook(claim.Standing, job.Id, await BrokeAsync(scope.ServiceProvider, job, failure, cancellationToken));
+        }
+    }
+
+    private async Task<EncodeJobStatus?> EndedThenThrewAsync(EncodeJob job, Exception failure, CancellationToken cancellationToken)
+    {
+        string? ledger = null;
+
+        try
+        {
+            EndingKept kept = await WriteTheEndingAsync(cancellationToken);
+            ledger = kept.Ledger;
+
+            return kept.Held;
+        }
+        finally
+        {
+            logger.LogError(
+                failure,
+                "Job {Job} threw on attempt {Attempt} after it had ended {Status}; the ledger {Ledger}.",
+                job.Id.Wire,
+                job.Attempt,
+                job.Status,
+                ledger ?? (unwritten is null
+                    ? "is no longer owed that ending, but sweeping up after the job broke off"
+                    : "has not taken that ending yet, and it is offered again at the next look"));
         }
     }
 
@@ -164,10 +182,12 @@ public sealed class EncodeDispatch(
     {
         int attempt = job.Attempt;
         EncodeRecovery recovery = job.Broke(settings.MostAttempts, failure, clock.GetUtcNow().UtcDateTime);
+        bool written = false;
 
         try
         {
             await services.GetRequiredService<IEncodeJobRepository>().SaveAsync(job, cancellationToken);
+            written = true;
 
             if (recovery is EncodeRecovery.GivenUp)
             {
@@ -176,14 +196,25 @@ public sealed class EncodeDispatch(
         }
         finally
         {
-            Told(job, attempt, recovery, failure);
+            Told(job, attempt, written ? recovery : null, failure);
         }
 
         return recovery is EncodeRecovery.PutBack ? null : job.Status;
     }
 
-    private void Told(EncodeJob job, int attempt, EncodeRecovery recovery, Exception failure)
+    private void Told(EncodeJob job, int attempt, EncodeRecovery? recovery, Exception failure)
     {
+        if (recovery is null)
+        {
+            logger.LogError(
+                failure,
+                "Job {Job} threw on attempt {Attempt}, and the ledger could not be told; it still holds the job as running, the queue waits behind it, and the next start of this process puts it back or gives it up.",
+                job.Id.Wire,
+                attempt);
+
+            return;
+        }
+
         if (recovery is EncodeRecovery.PutBack)
         {
             logger.LogWarning(
@@ -204,7 +235,7 @@ public sealed class EncodeDispatch(
             settings.MostAttempts);
     }
 
-    private async Task<EncodeJobStatus?> WriteTheEndingAsync(CancellationToken cancellationToken)
+    private async Task<EndingKept> WriteTheEndingAsync(CancellationToken cancellationToken)
     {
         EncodeJob job = unwritten ?? throw new InvalidOperationException("There is no ending waiting to be written.");
         bool written;
@@ -236,7 +267,7 @@ public sealed class EncodeDispatch(
             unwritten = null;
             triesAtTheEnding = 0;
 
-            return closed;
+            return new EndingKept(closed, "refused that ending and the row is closed without it");
         }
 
         triesAtTheEnding = 0;
@@ -244,7 +275,11 @@ public sealed class EncodeDispatch(
 
         if (!written)
         {
-            return await SweptAsync(job.Id, cancellationToken);
+            EncodeJobStatus? held = await SweptAsync(job.Id, cancellationToken);
+
+            return new EndingKept(
+                held,
+                held is null ? "no longer holds the job, so that ending is dropped" : "holds the job as another hand left it, and that stands");
         }
 
         logger.LogWarning(
@@ -256,7 +291,7 @@ public sealed class EncodeDispatch(
         await using AsyncServiceScope sweeping = scopes.CreateAsyncScope();
         await sweeping.ServiceProvider.GetRequiredService<EncodeScratchCleaner>().ClearAsync(job, cancellationToken);
 
-        return job.Status;
+        return new EndingKept(job.Status, "has that ending written to it");
     }
 
     private async Task<EncodeJobStatus?> CloseWithoutItsEndingAsync(EncodeJob ended, CancellationToken cancellationToken)
@@ -367,6 +402,8 @@ public sealed class EncodeDispatch(
             }
         }
     }
+
+    private sealed record EndingKept(EncodeJobStatus? Held, string Ledger);
 
     private void Told(EncodeRestartReport report)
     {

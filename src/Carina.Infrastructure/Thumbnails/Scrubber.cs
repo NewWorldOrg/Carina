@@ -52,8 +52,6 @@ public sealed class Scrubber(
 
         if (drawn.Picture is { } picture)
         {
-            lately.Cleared(NoFrame, id.Value);
-
             return ScrubFrame.Of(picture);
         }
 
@@ -63,7 +61,7 @@ public sealed class Scrubber(
         }
 
         logger.Log(
-            lately.IsNews(NoFrame, id.Value) ? LogLevel.Warning : LogLevel.Debug,
+            lately.IsNews(NoFrame, id.Value, $"{drawn.Fault}") ? LogLevel.Warning : LogLevel.Debug,
             "Recording {Recording} gave no frame at {At}: {Fault} ({ExitCode}). {Note}",
             id.Wire,
             at,

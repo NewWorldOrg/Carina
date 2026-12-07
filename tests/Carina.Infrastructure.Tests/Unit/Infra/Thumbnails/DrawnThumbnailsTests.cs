@@ -79,6 +79,22 @@ public sealed class DrawnThumbnailsTests : IDisposable
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Warning], heard.Lines.Select(line => line.Level));
     }
 
+    [Fact(DisplayName = "a picture that goes on being unreadable for another reason is warned about again, with what the disk refused that time")]
+    public async Task APictureThatCannotBeReadForAnotherReasonIsWarnedAboutAgain()
+    {
+        Recording recording = Illustrated();
+        File.CreateSymbolicLink(PathOf(recording), PathOf(recording));
+
+        await Thumbnails().OfAsync(recording.Id, Cancel);
+        File.Delete(PathOf(recording));
+        Directory.CreateDirectory(PathOf(recording));
+        await Thumbnails().OfAsync(recording.Id, Cancel);
+        await Thumbnails().OfAsync(recording.Id, Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Debug], heard.Lines.Select(line => line.Level));
+        Assert.NotEqual(heard.Lines[0].Thrown!.GetType(), heard.Lines[1].Thrown!.GetType());
+    }
+
     private DrawnThumbnails Thumbnails()
         => new(recordings, new ThumbnailSettings { WrittenTo = shelf.Root }, lately, heard);
 

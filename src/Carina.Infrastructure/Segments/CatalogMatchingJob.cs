@@ -102,7 +102,7 @@ public sealed class CatalogMatchingJob(
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
             logger.Log(
-                lately.IsNews(Unmatched, record.RecordingId.Value) ? LogLevel.Error : LogLevel.Debug,
+                lately.IsNews(Unmatched, record.RecordingId.Value, failure.GetType().Name) ? LogLevel.Error : LogLevel.Debug,
                 failure,
                 "Recording {Recording} could not be matched against the catalog; it keeps its place in line and is tried again, "
                 + "and the recordings behind it wait until it is matched.",

@@ -170,26 +170,46 @@ public sealed class ScrubberTests
         Assert.Equal("it complained", first.Value("Note"));
     }
 
-    [Fact(DisplayName = "a recording that gave a frame again and then gives none is warned about afresh, and a frame that is drawn or a source out of reach says nothing")]
-    public async Task ARecordingThatGaveAFrameAgainIsWarnedAboutAfresh()
+    [Fact(DisplayName = "a recording that gives a frame at some positions and none at others is warned about once, not each time a drawn frame falls in between, and a frame that is drawn or a source out of reach says nothing")]
+    public async Task ARecordingThatGivesAFrameAtSomePositionsIsWarnedAboutOnce()
     {
-        bool refuses = true;
-        var renderer = new HeldRenderer(framed: _ => refuses ? ThumbnailRender.Refused(234, "it complained") : ThumbnailRender.Drawn(Picture));
-        var outOfReach = new HeldRenderer(framed: _ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "gone"));
+        HeldRenderer renderer = new(
+            framed: asked => asked.At < TimeSpan.FromSeconds(30) ? ThumbnailRender.Refused(234, "it complained") : ThumbnailRender.Drawn(Picture));
+        HeldRenderer outOfReach = new(framed: _ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "gone"));
         Recording recording = Ended(new ServiceId(1024));
-        var lately = new TroublesToldLately(TimeProvider.System);
-        var heard = new HeardOf<Scrubber>();
-        var quiet = new HeardOf<Scrubber>();
+        TroublesToldLately lately = new(TimeProvider.System);
+        HeardOf<Scrubber> heard = new();
+        HeardOf<Scrubber> quiet = new();
 
-        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
-        refuses = false;
-        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
-        refuses = true;
-        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(10), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(40), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(20), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(50), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(15), Cancel);
         await Scrubber(outOfReach, lately, quiet, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
 
-        Assert.Equal([LogLevel.Warning, LogLevel.Warning], heard.Lines.Select(line => line.Level));
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
         Assert.Empty(quiet.Lines);
+    }
+
+    [Fact(DisplayName = "a recording that goes on giving no frame for another reason is warned about again, once for each fault")]
+    public async Task ARecordingThatGivesNoFrameForAnotherReasonIsWarnedAboutAgain()
+    {
+        ThumbnailRender gives = ThumbnailRender.Refused(234, "it complained");
+        HeldRenderer renderer = new(framed: _ => gives);
+        Recording recording = Ended(new ServiceId(1024));
+        TroublesToldLately lately = new(TimeProvider.System);
+        HeardOf<Scrubber> heard = new();
+
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        gives = ThumbnailRender.Failed(ThumbnailFault.TimedOut, "it did not answer");
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        gives = ThumbnailRender.Refused(234, "it complained");
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
+        Assert.Equal(ThumbnailFault.TimedOut, heard.Lines[1].Value("Fault"));
     }
 
     [Fact]

@@ -150,6 +150,108 @@ public sealed class EncodeDispatchTests
         Assert.Contains("the run threw InvalidOperationException", waiting.Failure!.Note, StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "a job whose run throws and whose putting back the ledger does not take is not said to wait for its next attempt or to be given up: the error says the ledger still holds it as running and what comes of that")]
+    [InlineData(3)]
+    [InlineData(1)]
+    public async Task AJobWhoseRunThrowsAndWhoseLedgerCouldNotBeToldSaysItIsStillHeldAsRunning(int mostAttempts)
+    {
+        HeldEncodeJobs held = new();
+        EncodeJob waiting = Waiting();
+        held.Jobs.Add(waiting);
+        held.WhenSaving = _ => throw new TimeoutException("the ledger did not answer");
+        HeardOf<EncodeDispatch> heard = new();
+
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => Dispatch(held, new EncodeSettings { MostAttempts = mostAttempts }, heard: heard).LookAsync(Cancel));
+
+        HeardLine threw = Assert.Single(heard.Saying(" threw on attempt "));
+        Assert.Equal(LogLevel.Error, threw.Level);
+        Assert.IsType<InvalidOperationException>(threw.Thrown);
+        Assert.Equal(waiting.Id.Wire, threw.Value("Job"));
+        Assert.Equal(1, threw.Value("Attempt"));
+        Assert.Contains("the ledger could not be told", threw.Text, StringComparison.Ordinal);
+        Assert.Contains("still holds the job as running", threw.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("waits for attempt", threw.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("is given up", threw.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a job that ended and then threw says so once as an error after its ending is written, naming the job, the attempt and how it ended")]
+    public async Task AJobThatEndedAndThenThrewSaysItsEndingIsWrittenOnceItIs()
+    {
+        HeldEncodeJobs held = new();
+        EncodeJob waiting = Waiting();
+        held.Jobs.Add(waiting);
+        HeardOf<EncodeDispatch> heard = new();
+        int writtenWhenSaid = -1;
+        heard.WhenSaying = line =>
+        {
+            if (line.Text.Contains(" after it had ended ", StringComparison.Ordinal))
+            {
+                writtenWhenSaid = held.Moves.IndexOf($"wrote the ending {waiting.Id.Wire} Failed");
+            }
+        };
+
+        await Dispatch(
+                held,
+                new EncodeSettings { MostAttempts = 3 },
+                whenRun: claimed => claimed.Fail(EncodeFailure.FfmpegExitedNonZero, "the programme exited 1", Now),
+                heard: heard)
+            .LookAsync(Cancel);
+
+        HeardLine threw = Assert.Single(heard.Saying(" after it had ended "));
+        Assert.Equal(LogLevel.Error, threw.Level);
+        Assert.IsType<InvalidOperationException>(threw.Thrown);
+        Assert.Equal(waiting.Id.Wire, threw.Value("Job"));
+        Assert.Equal(1, threw.Value("Attempt"));
+        Assert.Equal(EncodeJobStatus.Failed, threw.Value("Status"));
+        Assert.Contains("the ledger has that ending written to it", threw.Text, StringComparison.Ordinal);
+        Assert.True(writtenWhenSaid >= 0, "the line said the ending was written before the ledger had taken it");
+    }
+
+    [Fact(DisplayName = "a job that ended and then threw, whose ending the ledger does not take, says the ending is not written yet and is offered again, not that it is written")]
+    public async Task AJobThatEndedAndThenThrewSaysItsEndingIsNotWrittenWhenTheLedgerDoesNotTakeIt()
+    {
+        HeldEncodeJobs held = new();
+        EncodeJob waiting = Waiting();
+        held.Jobs.Add(waiting);
+        held.WhenWritingTheEnding = _ => throw new TimeoutException("the ledger did not answer");
+        HeardOf<EncodeDispatch> heard = new();
+
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => Dispatch(
+                    held,
+                    new EncodeSettings { MostAttempts = 3 },
+                    whenRun: claimed => claimed.Fail(EncodeFailure.FfmpegExitedNonZero, "the programme exited 1", Now),
+                    heard: heard)
+                .LookAsync(Cancel));
+
+        HeardLine threw = Assert.Single(heard.Saying(" after it had ended "));
+        Assert.Equal(LogLevel.Error, threw.Level);
+        Assert.IsType<InvalidOperationException>(threw.Thrown);
+        Assert.Contains("the ledger has not taken that ending yet, and it is offered again at the next look", threw.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("written to", threw.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a job that ended and then threw, which another hand moved in the ledger meanwhile, says the ledger's word stands")]
+    public async Task AJobThatEndedAndThenThrewSaysTheLedgersWordStandsWhenAnotherHandMovedIt()
+    {
+        HeldEncodeJobs held = new();
+        EncodeJob waiting = Waiting();
+        held.Jobs.Add(waiting);
+        held.WhenWritingTheEnding = _ => false;
+        HeardOf<EncodeDispatch> heard = new();
+
+        await Dispatch(
+                held,
+                new EncodeSettings { MostAttempts = 3 },
+                whenRun: claimed => claimed.Fail(EncodeFailure.FfmpegExitedNonZero, "the programme exited 1", Now),
+                heard: heard)
+            .LookAsync(Cancel);
+
+        HeardLine threw = Assert.Single(heard.Saying(" after it had ended "));
+        Assert.Contains("the ledger holds the job as another hand left it, and that stands", threw.Text, StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "while someone is watching, the queue says it waits once when the waiting begins and once when it is over, however many looks fall in between")]
     public async Task TheQueueSaysItWaitsOnceWhenItBeginsAndOnceWhenItIsOver()
     {

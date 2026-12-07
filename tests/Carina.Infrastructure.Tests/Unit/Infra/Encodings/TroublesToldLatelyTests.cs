@@ -42,6 +42,27 @@ public sealed class TroublesToldLatelyTests
         Assert.True(told.IsNews(Trouble, lasting));
     }
 
+    [Fact(DisplayName = "a trouble that goes on for another reason is news again, each reason once a day, and clearing the trouble forgets every reason it was told for")]
+    public void ATroubleThatGoesOnForAnotherReasonIsNewsAgain()
+    {
+        TroublesToldLately told = new(clock);
+        Guid subject = Guid.NewGuid();
+
+        Assert.True(told.IsNews(Trouble, subject, "TimeoutException"));
+        Assert.False(told.IsNews(Trouble, subject, "TimeoutException"));
+        Assert.True(told.IsNews(Trouble, subject, "InvalidOperationException"));
+        Assert.False(told.IsNews(Trouble, subject, "TimeoutException"));
+        Assert.False(told.IsNews(Trouble, subject, "InvalidOperationException"));
+
+        Assert.True(told.Cleared(Trouble, subject));
+        Assert.Equal(0, told.Held);
+        Assert.True(told.IsNews(Trouble, subject, "TimeoutException"));
+
+        clock.Turn(TroublesToldLately.ToldAgainAfter);
+
+        Assert.True(told.IsNews(Trouble, subject, "TimeoutException"));
+    }
+
     [Fact(DisplayName = "what was told of subjects that are never looked at again is forgotten after a day, so the memory does not grow without end")]
     public void WhatWasToldLongAgoIsForgotten()
     {
