@@ -450,6 +450,73 @@ public sealed class LogLineWriterJobTests
         Assert.Equal(lines, Assert.Single(machine.Lines.Writes));
     }
 
+    [Fact(DisplayName = "FR-001: asked to write what is held within a time, the writer writes it there and then and says it did, whether or not its loop is running")]
+    public void AskedToWriteWithinATimeTheWriterWritesWhatIsHeld()
+    {
+        Loop machine = new();
+        LogLine[] lines = machine.Said(LogLineBuffer.BatchSize + 3);
+
+        using LogLineWriterJob job = machine.Job();
+
+        Assert.True(job.WriteHeldWithin(Eventually.Patience));
+        Assert.Equal(lines, machine.Lines.Held);
+        Assert.Equal(0, machine.Buffer.Count);
+    }
+
+    [Fact(DisplayName = "FR-001: asked to write within a time while the database does not answer, the writer gives up when the time is over and does not throw")]
+    public void AskedToWriteWithinATimeTheWriterGivesUpWhenTheDatabaseDoesNotAnswer()
+    {
+        Loop machine = new();
+        machine.Said(3);
+        TimeSpan allowed = TimeSpan.FromMilliseconds(300);
+        long began = Environment.TickCount64;
+
+        using LogLineWriterJob job = machine.Job(new UnansweringLogLines());
+
+        Assert.False(job.WriteHeldWithin(allowed));
+        Assert.InRange(Environment.TickCount64 - began, 0, (long)Eventually.Patience.TotalMilliseconds);
+    }
+
+    [Fact(DisplayName = "FR-001: asked to write within a time while the database is away, the writer says it did not, keeps the lines and does not throw")]
+    public void AskedToWriteWithinATimeTheWriterKeepsTheLinesWhenTheDatabaseIsAway()
+    {
+        Loop machine = new();
+        machine.Lines.Refusing = true;
+        machine.Said(3);
+
+        using LogLineWriterJob job = machine.Job();
+
+        Assert.False(job.WriteHeldWithin(Eventually.Patience));
+        Assert.Equal(3, machine.Buffer.Count);
+    }
+
+    [Fact(DisplayName = "FR-001: asked to write within a time while the loop is in the middle of a write, the writer waits its turn and no line is written twice")]
+    public async Task AskedToWriteWhileTheLoopWritesTheWriterWaitsItsTurn()
+    {
+        Loop machine = new();
+        LogLine[] first = machine.Said(2);
+        OneAtATime store = new(machine.Lines);
+
+        using LogLineWriterJob job = machine.Job(store);
+        await job.StartAsync(Cancel);
+        await machine.WaitingAgain("the writer never settled into its first wait");
+        machine.Clock.Turn(Second);
+        await Eventually.Happens(() => store.Entered is 1, "the loop never began its write");
+        LogLine[] second = machine.Said(1);
+        Task<bool> asked = Task.Run(() => job.WriteHeldWithin(Eventually.Patience));
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+
+        Assert.False(asked.IsCompleted);
+
+        store.Open.SetResult();
+
+        Assert.True(await asked);
+        Assert.Equal(1, store.MostAtOnce);
+        Assert.Equal([.. first, .. second], machine.Lines.Held);
+
+        await job.StopAsync(Cancel);
+    }
+
     private static DbUpdateException RefusedByTheServer(string sqlState)
         => new(
             "The made-up store refused what it was handed.",
@@ -505,6 +572,60 @@ public sealed class LogLineWriterJobTests
         public Task Written(int writes, string what) => Eventually.Happens(() => Lines.Writes.Count >= writes, what);
 
         public Task Attempted(int attempts, string what) => Eventually.Happens(() => Lines.Attempts >= attempts, what);
+    }
+
+    private sealed class OneAtATime(HeldLogLines held) : ILogLineRepository
+    {
+        private int inside;
+
+        private int entered;
+
+        private int mostAtOnce;
+
+        public TaskCompletionSource Open { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Entered => Volatile.Read(ref entered);
+
+        public int MostAtOnce => Volatile.Read(ref mostAtOnce);
+
+        public async Task AddAsync(IReadOnlyList<LogLine> lines, CancellationToken cancellationToken)
+        {
+            int now = Interlocked.Increment(ref inside);
+
+            if (now > Volatile.Read(ref mostAtOnce))
+            {
+                Volatile.Write(ref mostAtOnce, now);
+            }
+
+            Interlocked.Increment(ref entered);
+
+            try
+            {
+                await Open.Task;
+                await held.AddAsync(lines, cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref inside);
+            }
+        }
+
+        public Task<int> ForgetWrittenBeforeAsync(DateTime before, CancellationToken cancellationToken)
+            => held.ForgetWrittenBeforeAsync(before, cancellationToken);
+
+        public Task<IReadOnlyList<LogLine>> ListAsync(
+            LogLineSelection selection,
+            long? before,
+            long? after,
+            int take,
+            CancellationToken cancellationToken)
+            => held.ListAsync(selection, before, after, take, cancellationToken);
+
+        public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.CountAsync(selection, cancellationToken);
+
+        public Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
+            => held.TallySinceAsync(since, cancellationToken);
     }
 
     private sealed class SayingLines(HeldLogLines held, ILogger saying) : ILogLineRepository

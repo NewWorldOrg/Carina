@@ -24,6 +24,8 @@ public sealed class LogLineWriterJob(
 
     private const string IntegrityConstraintViolation = "23";
 
+    private readonly SemaphoreSlim oneRound = new(1, 1);
+
     private bool refused;
 
     private bool heldBack;
@@ -55,7 +57,62 @@ public sealed class LogLineWriterJob(
         return !stoppingToken.IsCancellationRequested;
     }
 
+    public bool WriteHeldWithin(TimeSpan atMost)
+    {
+        Task<bool> writing = Task.Run(() => WriteHeldWithinAsync(atMost), CancellationToken.None);
+
+        try
+        {
+            return writing.Wait(atMost) && writing.Result;
+        }
+        catch (AggregateException)
+        {
+            return false;
+        }
+    }
+
+    public override void Dispose()
+    {
+        oneRound.Dispose();
+        base.Dispose();
+    }
+
+    private async Task<bool> WriteHeldWithinAsync(TimeSpan atMost)
+    {
+        using CancellationTokenSource over = new(atMost);
+
+        if (!await oneRound.WaitAsync(atMost, CancellationToken.None))
+        {
+            return false;
+        }
+
+        try
+        {
+            await WriteRoundAsync(over.Token);
+
+            return !heldBack;
+        }
+        finally
+        {
+            oneRound.Release();
+        }
+    }
+
     private async Task WriteHeldAsync(CancellationToken cancellationToken)
+    {
+        await oneRound.WaitAsync(CancellationToken.None);
+
+        try
+        {
+            await WriteRoundAsync(cancellationToken);
+        }
+        finally
+        {
+            oneRound.Release();
+        }
+    }
+
+    private async Task WriteRoundAsync(CancellationToken cancellationToken)
     {
         heldBack = false;
 

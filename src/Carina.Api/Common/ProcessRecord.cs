@@ -1,8 +1,18 @@
+using Carina.Infrastructure.Logs;
+
 namespace Carina.Api.Common;
 
-public sealed class ProcessRecord(ILogger<ProcessRecord> logger) : IHostedLifecycleService
+public sealed class ProcessRecord(ILogger<ProcessRecord> logger, LogLineWriterJob storedLog) : IHostedLifecycleService
 {
+    public const string EndingOnAnException = "The process is ending on an exception nothing caught.";
+
+    public const string NotInTheStoredLog = "The line above did not reach the stored log.";
+
     private int saidItIsStopping;
+
+    public TextWriter StandardError { get; init; } = Console.Error;
+
+    public TimeSpan LongestWaitForTheStoredLog { get; init; } = TimeSpan.FromSeconds(2);
 
     public static string Version { get; } = DeclaredVersion.Of(typeof(ProcessRecord).Assembly);
 
@@ -54,8 +64,16 @@ public sealed class ProcessRecord(ILogger<ProcessRecord> logger) : IHostedLifecy
     {
         ArgumentNullException.ThrowIfNull(happened);
 
-        logger.LogCritical(
-            happened.ExceptionObject as Exception,
-            "The process is ending on an exception nothing caught.");
+        if (happened.IsTerminating)
+        {
+            StandardError.WriteLine($"{EndingOnAnException}{Environment.NewLine}{happened.ExceptionObject}");
+        }
+
+        logger.LogCritical(happened.ExceptionObject as Exception, EndingOnAnException);
+
+        if (happened.IsTerminating && !storedLog.WriteHeldWithin(LongestWaitForTheStoredLog))
+        {
+            StandardError.WriteLine(NotInTheStoredLog);
+        }
     }
 }

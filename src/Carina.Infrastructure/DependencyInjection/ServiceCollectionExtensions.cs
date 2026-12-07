@@ -539,7 +539,8 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<AppEventHub>());
         services.TryAddSingleton<LogLineBuffer>();
         services.TryAddSingleton<DriverLogReadability>();
-        services.AddHostedService<LogLineWriterJob>();
+        services.TryAddSingleton<LogLineWriterJob>();
+        services.AddHostedService(provider => provider.GetRequiredService<LogLineWriterJob>());
         services.AddHostedService<BuiltInSegmentVersion>();
         services.AddHostedService<LocalAccountBootstrap>();
         services.AddHostedService<ClientSecretSealing>();
