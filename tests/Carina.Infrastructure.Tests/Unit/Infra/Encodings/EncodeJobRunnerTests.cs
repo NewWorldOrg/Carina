@@ -12,7 +12,10 @@ using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
@@ -346,6 +349,106 @@ public sealed class EncodeJobRunnerTests
         Assert.False(File.Exists(harness.ArtefactPathOf(job)));
         Assert.Equal(EncodeScratchFate.Removed, Assert.Single(harness.Scratch.Files).Fate);
         Assert.True(File.Exists(harness.SourcePathOf(recording)), "the recording is never touched");
+    }
+
+    [Fact(DisplayName = "a job that fails says so once as an error naming the job and the failure, since nothing tries it again by itself")]
+    public async Task AJobThatFailsSaysSoOnceAsAnError()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("""
+            echo "Invalid data found when processing input" >&2
+            exit 187
+            """);
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(job, Cancel);
+
+        HeardLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Equal(job.Id.Wire, failed.Value("Job"));
+        Assert.Equal(EncodeFailure.FfmpegExitedNonZero, failed.Value("Failure"));
+        Assert.Equal(job.Failure!.Note, failed.Value("Note"));
+        Assert.Empty(harness.RunnerLog.Saying(" ends "));
+    }
+
+    [Fact(DisplayName = "a programme that complained at length still fails the job saying with what code it exited, ahead of the tail of what it said")]
+    public async Task AProgrammeThatComplainedAtLengthStillSaysWithWhatCodeItExited()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("""
+            head -c 4000 /dev/zero | tr '\0' 'x' >&2
+            echo " the last thing it said" >&2
+            exit 187
+            """);
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.StartsWith("the programme exited 187: ", job.Failure!.Note, StringComparison.Ordinal);
+        Assert.EndsWith("the last thing it said", job.Failure.Note, StringComparison.Ordinal);
+        Assert.True(job.Failure.Note.Length <= EncodeNote.Longest, $"{job.Failure.Note.Length}");
+    }
+
+    [Fact(DisplayName = "an artefact that was encoded and then could not be placed fails the job with the same error line as any other failure, and nothing says the job ended well")]
+    public async Task AnArtefactThatCouldNotBePlacedFailsTheJobWithAnErrorLine()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        harness.Probe = new ScriptedProbe(new RenameVerdict(RenameStanding.WouldCrossAMount, "Invalid cross-device link"));
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Equal(EncodeJobStatus.Failed, ended);
+        HeardLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Equal(job.Id.Wire, failed.Value("Job"));
+        Assert.Equal(EncodeFailure.CapabilityUnavailable, failed.Value("Failure"));
+        Assert.Equal(job.Failure!.Note, failed.Value("Note"));
+        Assert.Empty(harness.RunnerLog.Saying(" ends "));
+    }
+
+    [Fact(DisplayName = "a job that is placed says it ended completed, and says nothing of failing")]
+    public async Task AJobThatIsPlacedSaysItEndedCompleted()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(job, Cancel);
+
+        HeardLine ended = Assert.Single(harness.RunnerLog.Saying(" ends "));
+        Assert.Equal(LogLevel.Information, ended.Level);
+        Assert.Equal(EncodeJobStatus.Completed, ended.Value("Status"));
+        Assert.Empty(harness.RunnerLog.Saying(" fails as "));
+    }
+
+    [Fact(DisplayName = "a source whose sounds the prober could not name is encoded with every sound mapped, and the job says so with what the prober said")]
+    public async Task ASourceWhoseSoundsWentUnreadIsEncodedAndTheJobSaysSo()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        harness.Heads.Reading = SourceHeadReading.Read(MeasuredHeads.Start, MeasuredHeads.Start).WithItsSoundsUnread("the prober exited 3: it could not tell");
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
+
+        HeardLine unread = Assert.Single(harness.RunnerLog.Saying("could not read which sound streams"));
+        Assert.Equal(LogLevel.Warning, unread.Level);
+        Assert.Equal(job.Id.Wire, unread.Value("Job"));
+        Assert.Equal("the prober exited 3: it could not tell", unread.Value("Note"));
+    }
+
+    [Fact(DisplayName = "a source whose sounds were named says nothing about them going unread")]
+    public async Task ASourceWhoseSoundsWereNamedSaysNothingAboutThem()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Empty(harness.RunnerLog.Saying("could not read which sound streams"));
     }
 
     [Fact(DisplayName = "a programme that ran out of room is told apart from one that refused")]
@@ -955,6 +1058,140 @@ public sealed class EncodeJobRunnerTests
         Assert.DoesNotContain(Directory.EnumerateFiles(harness.WorkDirectory), file => !file.EndsWith(EncodeFileName.ArtefactExtension, StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "a text track whose check cannot read what the artefact carries fails saying how the probe ended and what it complained of")]
+    public async Task ATextTrackWhoseCheckCannotBeReadSaysHowTheProbeEnded()
+    {
+        using var harness = new EncodeHarness();
+        string withTheTrack = harness.Room.Under("with-the-track.mp4");
+        File.WriteAllBytes(withTheTrack, Mp4WithASubtitleTrack());
+        harness.Standing($"""
+            case "$destination" in
+              *{EncodeFileName.CaptionedExtension}) cp "{withTheTrack}" "$destination" ;;
+              *) {WritesTheWorkFileAndReportsProgress} ;;
+            esac
+            """);
+        harness.Programmes = harness.Programmes with
+        {
+            Prober = StandInProgramme.Written(harness.Room.Under("prober-that-refuses.sh"), "printf 'moov atom not found\\n' >&2; exit 4"),
+        };
+        Recording recording = await CaptionedAsync(harness);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
+
+        Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
+        HeardLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+        Assert.Equal(LogLevel.Warning, track.Level);
+        Assert.Contains("what the artefact carries could not be read: the probe ended with 4", track.Only("Note"), StringComparison.Ordinal);
+        Assert.Contains("moov atom not found", track.Only("Note"), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a text track whose file cannot be written leaves the job to complete without it, and the warning carries what the disk refused")]
+    public async Task ATextTrackWhoseFileCannotBeWrittenIsAWarningThatCarriesWhatWasThrown()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        Recording recording = await CaptionedAsync(harness);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+        Directory.CreateDirectory(Path.Combine(harness.WorkDirectory, job.CaptionTrackFileName.Value));
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Equal(EncodeJobStatus.Completed, ended);
+        Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
+        HeardLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+        Assert.Equal(LogLevel.Warning, track.Level);
+        Assert.True(track.Thrown is IOException or UnauthorizedAccessException, $"{track.Thrown}");
+        Assert.Equal(job.Id.Wire, track.Value("Job"));
+        Assert.Equal(EncodeCaptionTrack.Failed, track.Value("Outcome"));
+    }
+
+    [Fact(DisplayName = "a text track that breaks for a reason that is not the disk's still leaves the job to complete without it, since the track is a step the artefact can do without, and the warning carries what was thrown")]
+    public async Task ATextTrackThatBreaksForAnotherReasonLeavesTheJobToCompleteWithoutIt()
+    {
+        using EncodeHarness harness = new();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        Recording recording = await CaptionedAsync(harness);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+        harness.Scratch.WhenRecording = scratch =>
+        {
+            if (scratch.Kind is EncodeScratchKind.Captions)
+            {
+                throw new InvalidOperationException("the ledger was asked something it cannot answer");
+            }
+        };
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Equal(EncodeJobStatus.Completed, ended);
+        Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
+        Assert.True(File.Exists(harness.ArtefactPathOf(job)), "the artefact was not placed");
+        HeardLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+        Assert.Equal(LogLevel.Warning, track.Level);
+        Assert.IsType<InvalidOperationException>(track.Thrown);
+        Assert.Equal(job.Id.Wire, track.Value("Job"));
+        Assert.Contains("putting it in ended in InvalidOperationException", track.Only("Note"), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a job another hand moved in the ledger while its text track was being put in is not written down as a track that failed: the move reaches whoever runs the job")]
+    public async Task AJobMovedWhileItsTextTrackWasPutInReachesWhoeverRunsTheJob()
+    {
+        using EncodeHarness harness = new();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        Recording recording = await CaptionedAsync(harness);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+        harness.Scratch.WhenRecording = scratch =>
+        {
+            if (scratch.Kind is EncodeScratchKind.Captions)
+            {
+                throw new EncodeJobMovedMeanwhileException(job.Id);
+            }
+        };
+
+        await Assert.ThrowsAsync<EncodeJobMovedMeanwhileException>(() => harness.Runner.RunAsync(job, Cancel));
+
+        Assert.Null(job.CaptionTrack);
+        Assert.Empty(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+    }
+
+    [Fact(DisplayName = "a job that fails still says as what and why when sweeping up after it throws, so the reason is not lost with the sweeping")]
+    public async Task AJobThatFailsStillSaysWhyWhenSweepingUpAfterItThrows()
+    {
+        using EncodeHarness harness = new();
+        harness.Standing("""
+            echo "Invalid data found when processing input" >&2
+            exit 187
+            """);
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+        harness.Scratch.WhenSettling = _ => throw new TimeoutException("the ledger did not answer");
+
+        await Assert.ThrowsAsync<TimeoutException>(() => harness.Runner.RunAsync(job, Cancel));
+
+        HeardLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Equal(job.Id.Wire, failed.Value("Job"));
+        Assert.Equal(EncodeFailure.FfmpegExitedNonZero, failed.Value("Failure"));
+        Assert.Equal(job.Failure!.Note, failed.Value("Note"));
+    }
+
+    [Fact(DisplayName = "an artefact that could not be placed still fails the job saying as what and why when sweeping up after it throws")]
+    public async Task AnArtefactThatCouldNotBePlacedStillSaysWhyWhenSweepingUpAfterItThrows()
+    {
+        using EncodeHarness harness = new();
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        harness.Probe = new ScriptedProbe(new RenameVerdict(RenameStanding.WouldCrossAMount, "Invalid cross-device link"));
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+        harness.Scratch.WhenSettling = _ => throw new TimeoutException("the ledger did not answer");
+
+        await Assert.ThrowsAsync<TimeoutException>(() => harness.Runner.RunAsync(job, Cancel));
+
+        HeardLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
+        Assert.Equal(LogLevel.Error, failed.Level);
+        Assert.Equal(EncodeFailure.CapabilityUnavailable, failed.Value("Failure"));
+        Assert.Equal(job.Failure!.Note, failed.Value("Note"));
+        Assert.Empty(harness.RunnerLog.Saying(" ends "));
+    }
+
     [Fact(DisplayName = "a stop asked for during the second try leaves the job running with what it was making again written down and both work files where they are, and starting over forgets it and writes new ones")]
     public async Task AStopDuringTheSecondTryLeavesTheJobRunningAndStartingOverForgetsIt()
     {
@@ -1050,7 +1287,7 @@ public sealed class EncodeJobRunnerTests
         calledOff = ledger;
         ledger.Cancel(harness.Clock.GetUtcNow().UtcDateTime);
         await harness.Jobs.SaveAsync(ledger, Cancel);
-        StrayFate stopped = new StrayProgrammes().Stop(second);
+        StrayFate stopped = new StrayProgrammes().Stop(second).Fate;
         await harness.Cleaner.ClearAsync(ledger, Cancel);
 
         await Assert.ThrowsAsync<EncodeJobMovedMeanwhileException>(() => running);
@@ -1288,6 +1525,21 @@ public sealed class EncodeJobRunnerTests
             new SegmentSpan(TimeSpan.Zero, TimeSpan.FromSeconds(2.5), SegmentKind.Programme, 0.9),
             new SegmentSpan(TimeSpan.FromSeconds(2.5), TimeSpan.FromSeconds(5.5), SegmentKind.Break, 0.9),
             new SegmentSpan(TimeSpan.FromSeconds(5.5), EncodeHarness.Whole, SegmentKind.Programme, 0.9));
+
+        return recording;
+    }
+
+    private static async Task<Recording> CaptionedAsync(EncodeHarness harness)
+    {
+        Recording recording = harness.Recorded();
+        CaptionRecord record = new(
+            1440,
+            1080,
+            MeasuredHeads.Start,
+            [new CaptionCue(TwoSecondsIn, null)],
+            [new CaptionLine(TwoSecondsIn, "合成字幕")]);
+        await harness.CaptionShelf.KeepAsync(recording.Id, record, Cancel);
+        recording.Caption(CaptionState.Ready, 1, EncodeHarness.Queued.AddMinutes(20));
 
         return recording;
     }

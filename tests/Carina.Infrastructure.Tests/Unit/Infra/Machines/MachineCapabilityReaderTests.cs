@@ -2,6 +2,10 @@ using System.Runtime.Versioning;
 
 using Carina.Domain.Machines;
 using Carina.Infrastructure.Machines;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Machines;
 
@@ -36,7 +40,8 @@ public sealed class MachineCapabilityReaderTests : IDisposable
                 Programme = standIns.Script($"echo . >> {counted}; {Answering}"),
                 RenderNode = standIns.Node(),
             },
-            TimeProvider.System);
+            TimeProvider.System,
+            NullLogger<MachineCapabilityReader>.Instance);
 
         MachineCapabilities[] answers = await Task.WhenAll(
             Enumerable.Range(0, 8).Select(_ => reader.ReadAsync(CancellationToken.None)));
@@ -239,7 +244,8 @@ public sealed class MachineCapabilityReaderTests : IDisposable
                 Programme = standIns.Script($"sleep 0.3; {Answering}"),
                 RenderNode = standIns.Node(),
             },
-            TimeProvider.System);
+            TimeProvider.System,
+            NullLogger<MachineCapabilityReader>.Instance);
 
         using var calledOff = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 
@@ -346,7 +352,8 @@ public sealed class MachineCapabilityReaderTests : IDisposable
                 LongestProbe = TimeSpan.FromMilliseconds(250),
                 AskAgainAfterATimeOut = TimeSpan.Zero,
             },
-            TimeProvider.System);
+            TimeProvider.System,
+            NullLogger<MachineCapabilityReader>.Instance);
 
         MachineCapabilities first = await reader.ReadAsync(CancellationToken.None);
         MachineCapabilities second = await reader.ReadAsync(CancellationToken.None);
@@ -359,6 +366,100 @@ public sealed class MachineCapabilityReaderTests : IDisposable
     [Fact]
     public void TheNodeThatIsOpenedIsTheNodeTheCommandNames()
         => Assert.Contains(MachineSettings.TheRenderNode, VaapiProbeInvocation.Arguments(MachineSettings.TheRenderNode));
+
+    [Fact(DisplayName = "a machine with a card that works says so once as information, with where the card stands and what the machine can do, however often it is asked")]
+    public async Task AMachineWithACardThatWorksSaysSoOnce()
+    {
+        var heard = new HeardOf<MachineCapabilityReader>();
+        var reader = new MachineCapabilityReader(
+            new MachineSettings { Programme = standIns.Script(Answering), RenderNode = standIns.Node() },
+            TimeProvider.System,
+            heard);
+
+        await reader.ReadAsync(CancellationToken.None);
+        await reader.ReadAsync(CancellationToken.None);
+        await reader.ReadAsync(CancellationToken.None);
+
+        HeardLine learned = Assert.Single(heard.Lines);
+        Assert.Equal(LogLevel.Information, learned.Level);
+        Assert.Equal(CardKind.Vaapi, learned.Value("Card"));
+        Assert.Equal(CardStanding.Usable, learned.Value("Standing"));
+        Assert.Contains(nameof(Faculty.EncodeH264OnTheCard), learned.Only("Faculties"), StringComparison.Ordinal);
+        Assert.Contains(nameof(Faculty.DecodeAribCaptions), learned.Only("Faculties"), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a card that refuses an H.265 frame is still a usable card told as information, and what the probe complained of is in the line")]
+    public async Task WhatACardRefusedIsInTheLine()
+    {
+        var heard = new HeardOf<MachineCapabilityReader>();
+
+        await Reading(
+            standIns.Script($"""
+                case "$*" in
+                  *-encoders*) {Listing} ;;
+                  *-decoders*) {CaptionListing} ;;
+                  *hevc_vaapi*) printf 'No usable encoding entrypoint found for profile VAProfileHEVCMain (17).\n' >&2; exit 218 ;;
+                  *) exit 0 ;;
+                esac
+                """),
+            standIns.Node(),
+            logger: heard);
+
+        HeardLine learned = Assert.Single(heard.Lines);
+        Assert.Equal(LogLevel.Information, learned.Level);
+        Assert.Contains("H.265 on the card: 218", learned.Only("Note"), StringComparison.Ordinal);
+        Assert.Contains("No usable encoding entrypoint", learned.Only("Note"), StringComparison.Ordinal);
+        Assert.DoesNotContain("AV1 on the card", learned.Only("Note"), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "no render node is told as information, since it is a machine that encodes on its processor, and a node that cannot be opened is told as a warning")]
+    public async Task NoRenderNodeIsInformationAndANodeThatCannotBeOpenedIsAWarning()
+    {
+        var none = new HeardOf<MachineCapabilityReader>();
+        var unreadable = new HeardOf<MachineCapabilityReader>();
+
+        await Reading(standIns.Script(Answering), standIns.Named("no-such-node"), logger: none);
+        await Reading(standIns.Script(Answering), standIns.Room, logger: unreadable);
+
+        HeardLine missing = Assert.Single(none.Lines);
+        Assert.Equal((LogLevel.Information, CardStanding.NodeMissing), (missing.Level, missing.Value("Standing")));
+        HeardLine closed = Assert.Single(unreadable.Lines);
+        Assert.Equal((LogLevel.Warning, CardStanding.NodeUnreadable), (closed.Level, closed.Value("Standing")));
+        Assert.NotEmpty(closed.Only("Note"));
+    }
+
+    [Fact(DisplayName = "a probe that ran out of time is told as a warning that says it is asked again, and the answer that comes when it is asked again is told once more")]
+    public async Task AProbeThatRanOutOfTimeIsAWarningAndWhatComesNextIsToldAgain()
+    {
+        string marker = standIns.Named("asked-once-and-told");
+        var heard = new HeardOf<MachineCapabilityReader>();
+        var reader = new MachineCapabilityReader(
+            new MachineSettings
+            {
+                Programme = standIns.Script($"""
+                    case "$*" in
+                      *-encoders*) {NvencListing} ;;
+                      *-decoders*) {CaptionListing} ;;
+                      *) if [ -f {marker} ]; then exit 0; fi; touch {marker}; sleep 60 & wait ;;
+                    esac
+                    """),
+                RenderNode = standIns.Named("no-such-node"),
+                Card = CardKind.Nvenc,
+                LongestProbe = TimeSpan.FromMilliseconds(250),
+                AskAgainAfterATimeOut = TimeSpan.Zero,
+            },
+            TimeProvider.System,
+            heard);
+
+        await reader.ReadAsync(CancellationToken.None);
+        await reader.ReadAsync(CancellationToken.None);
+        await reader.ReadAsync(CancellationToken.None);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], heard.Lines.Select(line => line.Level));
+        Assert.Equal(CardStanding.ProbeTimedOut, heard.Lines[0].Value("Standing"));
+        Assert.Contains("asked again later", heard.Lines[0].Text, StringComparison.Ordinal);
+        Assert.Equal(CardStanding.Usable, heard.Lines[1].Value("Standing"));
+    }
 
     private static string Answering => $"""
         case "$*" in
@@ -383,13 +484,15 @@ public sealed class MachineCapabilityReaderTests : IDisposable
                 LongestProbe = TimeSpan.FromMilliseconds(250),
                 AskAgainAfterATimeOut = pause,
             },
-            TimeProvider.System);
+            TimeProvider.System,
+            NullLogger<MachineCapabilityReader>.Instance);
 
     private static Task<MachineCapabilities> Reading(
         string programme,
         string renderNode,
         TimeSpan? longest = null,
-        CardKind card = CardKind.Vaapi)
+        CardKind card = CardKind.Vaapi,
+        ILogger<MachineCapabilityReader>? logger = null)
         => new MachineCapabilityReader(
                 new MachineSettings
                 {
@@ -398,6 +501,7 @@ public sealed class MachineCapabilityReaderTests : IDisposable
                     Card = card,
                     LongestProbe = longest ?? TimeSpan.FromSeconds(30),
                 },
-                TimeProvider.System)
+                TimeProvider.System,
+                logger ?? NullLogger<MachineCapabilityReader>.Instance)
             .ReadAsync(CancellationToken.None);
 }

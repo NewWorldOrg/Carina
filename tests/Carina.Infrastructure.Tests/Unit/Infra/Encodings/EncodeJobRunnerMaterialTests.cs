@@ -225,7 +225,7 @@ public sealed class EncodeJobRunnerMaterialTests
         using var harness = new EncodeHarness();
         var machine = new MachineSettings();
         harness.Programmes = machine;
-        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(machine, TimeProvider.System);
         harness.HeadReader = new AHeadOfItsOwn(new FfprobeSourceHead(machine, TimeProvider.System), HeadOfItsOwn);
 
@@ -294,7 +294,7 @@ public sealed class EncodeJobRunnerMaterialTests
         using var harness = new EncodeHarness();
         var machine = new MachineSettings();
         harness.Programmes = machine;
-        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(machine, TimeProvider.System);
         harness.HeadReader = new FfprobeSourceHead(machine, TimeProvider.System);
 
@@ -364,7 +364,7 @@ public sealed class EncodeJobRunnerMaterialTests
     {
         var harness = new EncodeHarness();
         harness.Programmes = new MachineSettings();
-        harness.MachineReader = new MachineCapabilityReader(harness.Programmes, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(harness.Programmes, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(harness.Programmes, TimeProvider.System);
         harness.HeadReader = new FfprobeSourceHead(harness.Programmes, TimeProvider.System);
 
@@ -515,7 +515,7 @@ public sealed class EncodeJobRunnerMaterialTests
     {
         var machine = new MachineSettings();
         harness.Programmes = machine;
-        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(machine, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(machine, TimeProvider.System);
         harness.HeadReader = new AHeadOfItsOwn(new FfprobeSourceHead(machine, TimeProvider.System), HeadOfItsOwn);
 

@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
@@ -17,6 +21,20 @@ public sealed class ReviseEncodeProfileActionTests
         rateFactor,
         quantiser = 24,
     };
+
+    [Fact(DisplayName = "changing a profile leaves one line naming it and what it now encodes to")]
+    public async Task ChangingAProfileLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+
+        await feature.PatchAsync($"/api/encoding/profiles/{profile.Id.Value}", AProfile("Viewing, finer", 18));
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeProfileService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("was changed", line.Text, StringComparison.Ordinal);
+        Assert.Equal((profile.Id.Wire, "Viewing, finer"), (line.Only("Profile"), line.Only("Label")));
+    }
 
     [Fact(DisplayName = "a profile is changed in every field at once and the list answers with what it now says")]
     public async Task AProfileIsChangedInEveryFieldAtOnce()

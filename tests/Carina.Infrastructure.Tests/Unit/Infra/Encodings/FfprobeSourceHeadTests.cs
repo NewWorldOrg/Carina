@@ -133,6 +133,40 @@ public sealed class FfprobeSourceHeadTests : IDisposable
         Assert.Equal(SourceHeadFault.TimedOut, slow.Fault);
     }
 
+    [Fact(DisplayName = "a prober that read the head and then refused to say which sounds the source carries leaves the head read, names no sound, and says with what code and what it complained of")]
+    public async Task AProberThatRefusedTheSoundsLeavesTheHeadReadAndSaysWhy()
+    {
+        SourceHeadReading reading = await Reading(standIns.Script(
+            """
+            case " $* " in
+              *" p:1064:a "*) printf 'the sounds could not be told apart\n' >&2; exit 3 ;;
+            esac
+            printf 'best_effort_timestamp_time=30499.981278\n'
+            printf 'start_time=30499.474078\n'
+            """));
+
+        Assert.True(reading.Measured, reading.Note);
+        Assert.Empty(reading.SoundsCarried);
+        Assert.Contains("exited 3", reading.SoundsUnread, StringComparison.Ordinal);
+        Assert.Contains("the sounds could not be told apart", reading.SoundsUnread, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a prober that names the sounds leaves nothing to say about them going unread")]
+    public async Task AProberThatNamesTheSoundsSaysNothingWentUnread()
+    {
+        SourceHeadReading reading = await Reading(standIns.Script(
+            """
+            case " $* " in
+              *" p:1064:a "*) printf 'index=2\nchannels=2\n'; exit 0 ;;
+            esac
+            printf 'best_effort_timestamp_time=30499.981278\n'
+            printf 'start_time=30499.474078\n'
+            """));
+
+        Assert.Equal([0], reading.SoundsCarried);
+        Assert.Null(reading.SoundsUnread);
+    }
+
     private Task<SourceHeadReading> Reading(string prober, TimeSpan? longest = null)
         => new FfprobeSourceHead(
                 new MachineSettings { Prober = prober, LongestRead = longest ?? TimeSpan.FromSeconds(30) },

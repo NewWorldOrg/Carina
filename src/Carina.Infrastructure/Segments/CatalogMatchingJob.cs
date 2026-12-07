@@ -1,5 +1,6 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Encodings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,9 +16,12 @@ public sealed class CatalogMatchingJob(
     FollowedToTheEnd followed,
     MatchedAtOnce matchedAtOnce,
     CatalogMatchingSettings settings,
+    TroublesToldLately lately,
     TimeProvider clock,
     ILogger<CatalogMatchingJob> logger) : BackgroundService
 {
+    private const string Unmatched = "catalog:unmatched";
+
     public async Task<CatalogMatchingLook> MatchFollowedAsync(RecordingId id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
@@ -30,7 +34,7 @@ public sealed class CatalogMatchingJob(
             return new CatalogMatchingLook(null, null, false);
         }
 
-        CatalogMatchingLook look = await MatchAsync(services, record, null, cancellationToken);
+        CatalogMatchingLook look = await MatchItsOwnAsync(services, record, null, cancellationToken);
 
         if (look.Marked)
         {
@@ -54,7 +58,7 @@ public sealed class CatalogMatchingJob(
 
         if (await services.GetRequiredService<ICatalogWorklist>().NextAsync(cancellationToken) is { } next)
         {
-            return await MatchAsync(services, next, verdict, cancellationToken);
+            return await MatchItsOwnAsync(services, next, verdict, cancellationToken);
         }
 
         return await services.GetRequiredService<ICatalogRepository>().NextToReestimateAsync(cancellationToken) is { } outdated
@@ -78,6 +82,33 @@ public sealed class CatalogMatchingJob(
             CatalogMatchingLook? look = await OnceAsync(LookAsync, stoppingToken);
 
             waiting = look?.Matched is null && look?.Reestimated is null ? settings.BetweenLooks : settings.AfterAMatch;
+        }
+    }
+
+    private async Task<CatalogMatchingLook> MatchItsOwnAsync(
+        IServiceProvider services,
+        LearningExtraction record,
+        SpareTimeVerdict? verdict,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            CatalogMatchingLook look = await MatchAsync(services, record, verdict, cancellationToken);
+
+            lately.Cleared(Unmatched, record.RecordingId.Value);
+
+            return look;
+        }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.Log(
+                lately.IsNews(Unmatched, record.RecordingId.Value, failure.GetType().Name) ? LogLevel.Error : LogLevel.Debug,
+                failure,
+                "Recording {Recording} could not be matched against the catalog; it keeps its place in line and is tried again, "
+                + "and the recordings behind it wait until it is matched.",
+                record.RecordingId.Wire);
+
+            return new CatalogMatchingLook(verdict, null, false);
         }
     }
 

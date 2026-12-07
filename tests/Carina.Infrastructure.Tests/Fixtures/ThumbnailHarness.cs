@@ -170,6 +170,8 @@ internal sealed record HeardLine(
 {
     public string Only(string name)
         => Assert.Single(Values, value => value.Key == name).Value?.ToString() ?? string.Empty;
+
+    public object? Value(string name) => Assert.Single(Values, value => value.Key == name).Value;
 }
 
 internal sealed class HeardOf<T> : ILogger<T>
@@ -181,6 +183,14 @@ internal sealed class HeardOf<T> : ILogger<T>
     public IReadOnlyCollection<string> Said => said;
 
     public IReadOnlyList<HeardLine> Lines => [.. lines];
+
+    public Action<HeardLine>? WhenSaying { get; set; }
+
+    public IReadOnlyList<HeardLine> Starting(string text)
+        => [.. lines.Where(line => line.Text.StartsWith(text, StringComparison.Ordinal))];
+
+    public IReadOnlyList<HeardLine> Saying(string text)
+        => [.. lines.Where(line => line.Text.Contains(text, StringComparison.Ordinal))];
 
     public IEnumerable<string> Warnings => said.Where(line => line.StartsWith("Warning ", StringComparison.Ordinal));
 
@@ -202,10 +212,13 @@ internal sealed class HeardOf<T> : ILogger<T>
         string text = formatter(state, exception);
 
         said.Enqueue($"{logLevel} {text}");
-        lines.Enqueue(new HeardLine(
+        HeardLine line = new(
             logLevel,
             text,
             exception,
-            state as IReadOnlyList<KeyValuePair<string, object?>> ?? []));
+            state as IReadOnlyList<KeyValuePair<string, object?>> ?? []);
+
+        lines.Enqueue(line);
+        WhenSaying?.Invoke(line);
     }
 }

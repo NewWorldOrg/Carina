@@ -19,7 +19,7 @@ public sealed class StrayProgrammesTests
         using Process running = start.Process!;
         RunningProgramme written = start.Began!;
 
-        StrayFate fate = new StrayProgrammes(Drift, Patience).Stop(written);
+        StrayFate fate = new StrayProgrammes(Drift, Patience).Stop(written).Fate;
 
         Assert.Equal(StrayFate.Stopped, fate);
         Assert.True(running.WaitForExit(5000), "the programme is gone");
@@ -32,7 +32,7 @@ public sealed class StrayProgrammesTests
         using Process running = start.Process!;
         var writtenAsEarlier = new RunningProgramme(running.Id, start.Began!.StartedAt.AddHours(-1));
 
-        StrayFate fate = new StrayProgrammes(Drift, Patience).Stop(writtenAsEarlier);
+        StrayFate fate = new StrayProgrammes(Drift, Patience).Stop(writtenAsEarlier).Fate;
 
         Assert.Equal(StrayFate.AnotherProgrammeHasThatId, fate);
         Assert.False(running.HasExited, "the programme that was not ours still runs");
@@ -48,7 +48,7 @@ public sealed class StrayProgrammesTests
         AnotherProgramme.GiveUpOn(ran);
         Assert.True(ran.WaitForExit(5000), "the programme is gone before it is looked for");
 
-        StrayFate fate = new StrayProgrammes(Drift, Patience).Stop(written);
+        StrayFate fate = new StrayProgrammes(Drift, Patience).Stop(written).Fate;
 
         Assert.Equal(StrayFate.AlreadyGone, fate);
     }
@@ -58,7 +58,32 @@ public sealed class StrayProgrammesTests
     {
         var written = new RunningProgramme(int.MaxValue - 7, DateTime.UtcNow);
 
-        Assert.Equal(StrayFate.AlreadyGone, new StrayProgrammes(Drift, Patience).Stop(written));
+        Assert.Equal(StrayStop.Of(StrayFate.AlreadyGone), new StrayProgrammes(Drift, Patience).Stop(written));
+    }
+
+    [Fact(DisplayName = "a programme that is still there when the patience runs out could not be stopped, and the answer says it was told to stop and outlasted the wait")]
+    public void AProgrammeThatOutlastsThePatienceSaysSo()
+    {
+        ProgrammeStart start = AnotherProgramme.Start("sleep", ["30"]);
+        using Process running = start.Process!;
+
+        StrayStop stop = new StrayProgrammes(Drift, TimeSpan.Zero).Stop(start.Began!);
+
+        Assert.True(running.WaitForExit(5000), "the programme was told to stop all the same");
+        Assert.Equal(StrayFate.CouldNotBeStopped, stop.Fate);
+        Assert.Contains("was still there 0 s later", stop.Why, StringComparison.Ordinal);
+        Assert.Null(stop.Cause);
+    }
+
+    [Fact(DisplayName = "an answer that a programme could not be stopped always says why, and the others say nothing")]
+    public void AnAnswerThatAProgrammeCouldNotBeStoppedSaysWhy()
+    {
+        var refused = new InvalidOperationException("the kernel said no");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => StrayStop.Of(StrayFate.CouldNotBeStopped));
+        Assert.Equal((StrayFate.CouldNotBeStopped, refused), (StrayStop.Refused(refused).Fate, StrayStop.Refused(refused).Cause));
+        Assert.NotEmpty(StrayStop.Refused(refused).Why);
+        Assert.Empty(StrayStop.Of(StrayFate.Stopped).Why);
     }
 
     [Fact(DisplayName = "the start time the kernel keeps for a programme reads the same, within the drift allowed, however many times it is read")]

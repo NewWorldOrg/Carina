@@ -46,7 +46,13 @@ public sealed class EncodeJobService(
         => ServiceResult<EncodeSpells>.Success(EncodeSpells.Of(
             await jobs.RecentSpellsAsync(EncodeSpells.MostLookedAt, cancellationToken)));
 
-    public async Task<ServiceResult<EncodeJobView, EncodingFailure>> QueueAsync(EncodeJobDraft draft, CancellationToken cancellationToken)
+    public Task<ServiceResult<EncodeJobView, EncodingFailure>> QueueAsync(EncodeJobDraft draft, CancellationToken cancellationToken)
+        => QueueAsync(draft, null, cancellationToken);
+
+    private async Task<ServiceResult<EncodeJobView, EncodingFailure>> QueueAsync(
+        EncodeJobDraft draft,
+        EncodeJobId? again,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(draft);
 
@@ -63,6 +69,7 @@ public sealed class EncodeJobService(
         await jobs.AddAsync(queued, cancellationToken);
 
         events.Signal(AppEventName.EncodeJobs);
+        Told(queued, again);
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
             Seen(queued, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
@@ -96,6 +103,7 @@ public sealed class EncodeJobService(
 
         ServiceResult<EncodeJobView, EncodingFailure> queued = await QueueAsync(
             new EncodeJobDraft(job.RecordingId, job.ProfileId, job.DestinationId, job.MakesItAgain),
+            id,
             cancellationToken);
 
         return queued.IsSuccess
@@ -113,6 +121,7 @@ public sealed class EncodeJobService(
         }
 
         RunningProgramme? running = job.Programme;
+        EncodeJobStatus stood = job.Status;
 
         if (job.CallOff(Now()) is EncodeCallOff.AlreadyOver)
         {
@@ -130,20 +139,63 @@ public sealed class EncodeJobService(
 
         events.Signal(AppEventName.EncodeJobs);
 
-        if (running is { } programme)
-        {
-            StrayFate fate = strays.Stop(programme);
-            logger.LogInformation(
-                "Job {Job} was called off while running as process {Process}: {Fate}.",
-                job.Id.Wire,
-                programme.ProcessId,
-                fate);
-        }
+        StrayStop? stop = running is null ? null : strays.Stop(running);
 
-        await cleaner.ClearAsync(job, cancellationToken);
+        try
+        {
+            await cleaner.ClearAsync(job, cancellationToken);
+        }
+        finally
+        {
+            Told(job, stood, running, stop);
+        }
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
             Seen(job, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
+    }
+
+    private void Told(EncodeJob queued, EncodeJobId? again)
+    {
+        if (again is null)
+        {
+            logger.LogInformation("Job {Job} was queued for recording {Recording} by request.", queued.Id.Wire, queued.RecordingId.Wire);
+
+            return;
+        }
+
+        logger.LogInformation(
+            "Job {Job} was queued for recording {Recording} by request, to run failed job {Earlier} again.",
+            queued.Id.Wire,
+            queued.RecordingId.Wire,
+            again.Wire);
+    }
+
+    private void Told(EncodeJob job, EncodeJobStatus stood, RunningProgramme? running, StrayStop? stop)
+    {
+        if (running is null || stop is null)
+        {
+            logger.LogInformation("Job {Job} was called off while {Status}.", job.Id.Wire, stood);
+
+            return;
+        }
+
+        if (stop.Fate is not StrayFate.CouldNotBeStopped)
+        {
+            logger.LogInformation(
+                "Job {Job} was called off while running as process {Process}: {Fate}.",
+                job.Id.Wire,
+                running.ProcessId,
+                stop.Fate);
+
+            return;
+        }
+
+        logger.LogError(
+            stop.Cause,
+            "Job {Job} was called off while running as process {Process}, but the process could not be stopped and is still running: {Reason}",
+            job.Id.Wire,
+            running.ProcessId,
+            stop.Why);
     }
 
     private EncodeJobView Seen(EncodeJob job, DateTime now, bool yielding)

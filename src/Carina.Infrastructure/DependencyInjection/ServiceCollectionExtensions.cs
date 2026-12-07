@@ -485,6 +485,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<UnwrittenDeliveries>();
         services.TryAddSingleton<EncodeQueueTurn>();
         services.TryAddSingleton<OutputRootDeclarations>();
+        services.TryAddSingleton<TroublesToldLately>();
         services.TryAddSingleton<IRenameProbe, DirectoryRenameProbe>();
         services.TryAddSingleton<ISourceLengthReader>(provider => new FfprobeSourceLength(
             provider.GetRequiredService<MachineSettings>(),
@@ -493,9 +494,7 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<MachineSettings>(),
             provider.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<IStrayProgrammes, StrayProgrammes>();
-        services.TryAddSingleton<IMachineCapabilityReader>(provider => new MachineCapabilityReader(
-            provider.GetRequiredService<MachineSettings>(),
-            provider.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<IMachineCapabilityReader, MachineCapabilityReader>();
         services.TryAddSingleton<ILiveEncoderSelector, LiveEncoderSelection>();
         services.TryAddSingleton<IOnTheFlyPlayer, OnTheFlyPlayer>();
         services.AddSingleton<ThumbnailJob>();
@@ -551,6 +550,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<LogoCollector>();
         services.AddHostedService<LiveStraySweep>();
         services.AddHostedService<EncodeMountCheck>();
+        services.AddHostedService<LowestPriorityCheck>();
         services.AddHostedService<EncodeDispatch>();
         services.AddHostedService<EncodeIntakeJob>();
         services.AddHostedService<NotificationIntakeJob>();

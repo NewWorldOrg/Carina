@@ -53,19 +53,41 @@ public sealed class FfmpegLearningFollower(
         }
         catch (Exception broken) when (broken is not OperationCanceledException)
         {
-            logger.LogError(broken, "Following recording {Recording} for its learning data broke off.", recording.Id.Wire);
+            await BrokeAsync(follow, broken, cancellationToken);
+        }
+    }
 
-            await FailAsync(follow, new ExtractionFailureDetail(ExtractionFailure.Other, $"the follow broke off: {broken.Message}"), cancellationToken);
+    private async Task BrokeAsync(Follow follow, Exception broken, CancellationToken cancellationToken)
+    {
+        bool written = false;
+
+        try
+        {
+            await ProgressAsync(
+                follow,
+                TimeSpan.Zero,
+                [],
+                (record, at) => record.Fail(ExtractionFailure.Other, $"the follow broke off: {broken.Message}", at),
+                cancellationToken);
+            written = true;
+        }
+        finally
+        {
+            logger.LogError(
+                broken,
+                "Following recording {Recording} for its learning data broke off; its record {Record}.",
+                follow.Recording.Id.Wire,
+                written ? "is written as failed" : "could not be written as failed");
         }
     }
 
     private async Task RunAsync(Follow follow, CancellationToken cancellationToken)
     {
-        FileStream? opened = Opened(follow.Recording.Source);
+        (FileStream? opened, Exception? closed) = Opened(follow.Recording.Source);
 
         if (opened is null)
         {
-            await SettleAsync(follow, Undecoded(FeedEnd.Unreadable), cancellationToken);
+            await SettleAsync(follow, Undecoded(new Fed(FeedEnd.Unreadable, closed)), cancellationToken);
 
             return;
         }
@@ -110,18 +132,18 @@ public sealed class FfmpegLearningFollower(
         await SettleAsync(follow, await DecodedAsync(follow, file, decoder, cancellationToken), cancellationToken);
     }
 
-    private static Decoded Undecoded(FeedEnd fed) => new(false, null, fed, 0, string.Empty);
+    private static Decoded Undecoded(Fed fed) => new(false, null, fed, 0, string.Empty);
 
-    private async Task<FeedEnd?> HeadWrittenAsync(FollowedRecording recording, CancellationToken cancellationToken)
+    private async Task<Fed?> HeadWrittenAsync(FollowedRecording recording, CancellationToken cancellationToken)
     {
         while (!recording.HasGone)
         {
             bool ended = recording.HasEnded;
-            long? written = Written(recording.Source);
+            (long? written, Exception? unread) = Written(recording.Source);
 
             if (written is null)
             {
-                return FeedEnd.Unreadable;
+                return new Fed(FeedEnd.Unreadable, unread);
             }
 
             if (ended || written >= settings.HeadBytes)
@@ -132,18 +154,18 @@ public sealed class FfmpegLearningFollower(
             await Task.Delay(settings.WhileCaughtUp, clock, cancellationToken);
         }
 
-        return FeedEnd.Gone;
+        return new Fed(FeedEnd.Gone);
     }
 
-    private static long? Written(string source)
+    private static (long? Length, Exception? Unread) Written(string source)
     {
         try
         {
-            return new FileInfo(source).Length;
+            return (new FileInfo(source).Length, null);
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return (null, unreadable);
         }
     }
 
@@ -160,15 +182,15 @@ public sealed class FfmpegLearningFollower(
         };
     }
 
-    private static FileStream? Opened(string source)
+    private static (FileStream? File, Exception? Unread) Opened(string source)
     {
         try
         {
-            return File.OpenRead(source);
+            return (File.OpenRead(source), null);
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return (null, unreadable);
         }
     }
 
@@ -177,7 +199,7 @@ public sealed class FfmpegLearningFollower(
         using CancellationTokenRegistration stopping = cancellationToken.UnsafeRegister(_ => AnotherProgramme.GiveUpOn(running), null);
         using CancellationTokenSource feedingStops = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task<string> complaining = TailAsync(running.StandardError);
-        Task<FeedEnd> feeding = FeedAsync(follow.Recording, file, running.StandardInput.BaseStream, feedingStops.Token);
+        Task<Fed> feeding = FeedAsync(follow.Recording, file, running.StandardInput.BaseStream, feedingStops.Token);
         MatroskaReader reader = new(follow.Sink);
 
         try
@@ -204,7 +226,7 @@ public sealed class FfmpegLearningFollower(
 
     private static async Task<Decoded> EndedAsync(
         Process running,
-        Task<FeedEnd> feeding,
+        Task<Fed> feeding,
         CancellationTokenSource feedingStops,
         Task<string> complaining,
         bool whole,
@@ -220,12 +242,12 @@ public sealed class FfmpegLearningFollower(
         return new Decoded(
             whole,
             refused,
-            feeding.IsCompletedSuccessfully ? feeding.Result : FeedEnd.Abandoned,
+            feeding.IsCompletedSuccessfully ? feeding.Result : new Fed(FeedEnd.Abandoned),
             running.ExitCode,
             ProgrammeNote.Of(complaining.IsCompletedSuccessfully ? complaining.Result : string.Empty, ProgrammeNote.Longest));
     }
 
-    private async Task<FeedEnd> FeedAsync(FollowedRecording recording, FileStream file, Stream input, CancellationToken cancellationToken)
+    private async Task<Fed> FeedAsync(FollowedRecording recording, FileStream file, Stream input, CancellationToken cancellationToken)
     {
         byte[] buffer = new byte[settings.ReadBytes];
         bool lastLook = false;
@@ -234,21 +256,21 @@ public sealed class FfmpegLearningFollower(
         {
             while (!recording.HasGone)
             {
-                int read = await ReadAsync(file, buffer, cancellationToken);
+                (int read, Exception? unread) = await ReadAsync(file, buffer, cancellationToken);
 
-                if (read < 0)
+                if (unread is not null)
                 {
-                    return FeedEnd.Unreadable;
+                    return new Fed(FeedEnd.Unreadable, unread);
                 }
 
                 if (read > 0 && !await WrittenAsync(input, buffer.AsMemory(0, read), cancellationToken))
                 {
-                    return FeedEnd.Abandoned;
+                    return new Fed(FeedEnd.Abandoned);
                 }
 
                 if (read is 0 && lastLook)
                 {
-                    return FeedEnd.ReadToTheEnd;
+                    return new Fed(FeedEnd.ReadToTheEnd);
                 }
 
                 lastLook = lastLook || (read is 0 && recording.HasEnded);
@@ -259,7 +281,7 @@ public sealed class FfmpegLearningFollower(
                 }
             }
 
-            return FeedEnd.Gone;
+            return new Fed(FeedEnd.Gone);
         }
         finally
         {
@@ -267,15 +289,15 @@ public sealed class FfmpegLearningFollower(
         }
     }
 
-    private static async Task<int> ReadAsync(FileStream file, byte[] buffer, CancellationToken cancellationToken)
+    private static async Task<(int Read, Exception? Unread)> ReadAsync(FileStream file, byte[] buffer, CancellationToken cancellationToken)
     {
         try
         {
-            return await file.ReadAsync(buffer, cancellationToken);
+            return (await file.ReadAsync(buffer, cancellationToken), null);
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
         {
-            return -1;
+            return (0, unreadable);
         }
     }
 
@@ -346,7 +368,7 @@ public sealed class FfmpegLearningFollower(
             return;
         }
 
-        bool whole = decoded.Whole && decoded.Fed is FeedEnd.ReadToTheEnd;
+        bool whole = decoded.Whole && decoded.Fed.End is FeedEnd.ReadToTheEnd;
         LearningDataTimeline? timeline = follow.Sink.Timeline;
         IReadOnlyList<LearningDataChunk> rest;
 
@@ -451,10 +473,11 @@ public sealed class FfmpegLearningFollower(
         }
 
         logger.LogWarning(
+            decoded.Fed.Unread,
             "The learning data of recording {Recording} was taken only partway, {Through} of it, because {Why}.",
             follow.Recording.Id.Wire,
             follow.Through,
-            decoded.Fed switch
+            decoded.Fed.End switch
             {
                 FeedEnd.Gone => "the recording went",
                 FeedEnd.Unreadable => "its file could no longer be read",
@@ -464,7 +487,9 @@ public sealed class FfmpegLearningFollower(
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 
-    private sealed record Decoded(bool Whole, Exception? Refused, FeedEnd Fed, int ExitCode, string Complained);
+    private sealed record Decoded(bool Whole, Exception? Refused, Fed Fed, int ExitCode, string Complained);
+
+    private sealed record Fed(FeedEnd End, Exception? Unread = null);
 
     private sealed record FileClock(TimeSpan Start, ExtractionFailureDetail? Failure)
     {

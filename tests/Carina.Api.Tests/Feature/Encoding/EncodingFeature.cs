@@ -32,11 +32,13 @@ internal sealed class ScriptedStrays : IStrayProgrammes
 
     public StrayFate Answer { get; set; } = StrayFate.Stopped;
 
-    public StrayFate Stop(RunningProgramme written)
+    public StrayStop? Said { get; set; }
+
+    public StrayStop Stop(RunningProgramme written)
     {
         Stopped.Add(written);
 
-        return Answer;
+        return Said ?? (Answer is StrayFate.CouldNotBeStopped ? StrayStop.Outlasted(TimeSpan.FromSeconds(10)) : StrayStop.Of(Answer));
     }
 }
 
@@ -86,6 +88,7 @@ internal sealed class EncodingFeature : IAsyncDisposable
                 services.AddSingleton<IStrayProgrammes>(Strays);
                 services.AddSingleton<Carina.Domain.Streaming.ITranscodeBudget>(Transcoders);
                 services.AddSingleton<IMachineCapabilityReader>(new AnsweredMachine(can ?? WithACard));
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         Client = Built.WithTestScheme().CreateClient();
@@ -95,6 +98,8 @@ internal sealed class EncodingFeature : IAsyncDisposable
     public WebApplicationFactory<global::Program> Built { get; }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public MovingClock Clock { get; } = new(Noon);
 

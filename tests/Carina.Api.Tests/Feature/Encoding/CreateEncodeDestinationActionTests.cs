@@ -1,13 +1,38 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
 [Trait("Category", "Feature")]
 public sealed class CreateEncodeDestinationActionTests
 {
+    [Fact(DisplayName = "defining a destination leaves one line naming it, its root and the profile it encodes with")]
+    public async Task DefiningADestinationLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+
+        (_, JsonElement body) = await feature.PostAsync("/api/encoding/destinations", new
+        {
+            label = "Shelf",
+            outputRoot = "encodes",
+            defaultProfileId = profile.Id.Value,
+        });
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeDestinationService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("was defined", line.Text, StringComparison.Ordinal);
+        Assert.Equal(
+            (body.GetProperty("data").GetProperty("id").GetGuid().ToString("N"), "Shelf", "encodes", profile.Id.Wire),
+            (line.Only("Destination"), line.Only("Label"), line.Only("Root"), line.Only("Profile")));
+    }
+
     [Fact(DisplayName = "a destination names a root out of the declared set that this process holds, and comes back on the list")]
     public async Task ADestinationNamingAHeldRootIsDefined()
     {

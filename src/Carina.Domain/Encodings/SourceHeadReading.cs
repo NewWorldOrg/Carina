@@ -21,8 +21,10 @@ public sealed record SourceHeadReading
         IReadOnlyList<int> soundsCarried,
         SourceHeadFault? fault,
         int? exitCode,
-        string note)
+        string note,
+        string? soundsUnread = null)
     {
+        SoundsUnread = soundsUnread;
         Start = start;
         FirstPicture = firstPicture;
         SoundsCarried = soundsCarried;
@@ -42,6 +44,8 @@ public sealed record SourceHeadReading
     public int? ExitCode { get; }
 
     public string Note { get; }
+
+    public string? SoundsUnread { get; }
 
     public bool Measured => Start is not null && FirstPicture is not null;
 
@@ -70,6 +74,18 @@ public sealed record SourceHeadReading
         }
 
         return new SourceHeadReading(start, firstPicture, [.. carried.Order()], null, null, string.Empty);
+    }
+
+    public SourceHeadReading WithItsSoundsUnread(string why)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(why);
+
+        if (!Measured)
+        {
+            throw new InvalidOperationException("Only a head that was read says its sounds went unread.");
+        }
+
+        return new SourceHeadReading(Start, FirstPicture, [], null, null, string.Empty, Shortened(why));
     }
 
     public static SourceHeadReading Refused(int exitCode, string note)

@@ -14,8 +14,10 @@ public sealed class ArtefactCaptionTracks(
     EncodeArtefactPlacer placer,
     EncodeScratchCleaner cleaner,
     ArtefactRewriteDomainService rewrites,
+    TroublesToldLately lately,
     ILogger<ArtefactCaptionTracks> logger) : IArtefactCaptioning
 {
+    private const string OutOfPlace = "caption-track:artefact-out-of-place";
     public async Task<ArtefactCaptioningRound> CaptionAsync(
         int atMost,
         Func<CancellationToken, Task<bool>> busy,
@@ -71,12 +73,7 @@ public sealed class ArtefactCaptionTracks(
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
-            logger.LogWarning(
-                failure,
-                "Putting the text track of captions into the artefact of job {Job} threw; the artefact is left as it was.",
-                job.Id.Wire);
-
-            return await SettleAsync(job, EncodeCaptionTrack.Failed, subject.CaptionsMadeAt, cancellationToken);
+            return await BrokeAsync(job, subject.CaptionsMadeAt, failure, cancellationToken);
         }
         finally
         {
@@ -84,17 +81,35 @@ public sealed class ArtefactCaptionTracks(
         }
     }
 
+    private async Task<EncodeCaptionTrack?> BrokeAsync(EncodeJob job, DateTime madeAt, Exception failure, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SettleAsync(job, EncodeCaptionTrack.Failed, madeAt, cancellationToken, told: true);
+        }
+        finally
+        {
+            logger.LogWarning(
+                failure,
+                "Putting the text track of captions into the artefact of job {Job} threw; the artefact is left as it was.",
+                job.Id.Wire);
+        }
+    }
+
     private async Task<EncodeCaptionTrack?> TrackAsync(EncodeJob job, DateTime madeAt, CancellationToken cancellationToken)
     {
         if (Where(job) is not { } artefact || !File.Exists(artefact.Path))
         {
-            logger.LogWarning(
+            logger.Log(
+                lately.IsNews(OutOfPlace, job.Id.Value) ? LogLevel.Warning : LogLevel.Debug,
                 "The artefact of job {Job} is not where the ledger says under output root {Root}, so no text track is put into it.",
                 job.Id.Wire,
                 job.OutputRoot.Value);
 
             return null;
         }
+
+        lately.Cleared(OutOfPlace, job.Id.Value);
 
         if (rewrites.IsLeftAlone(job) || await records.ReadAsync(job.RecordingId, cancellationToken) is not { Lines: not null } record)
         {
@@ -112,7 +127,7 @@ public sealed class ArtefactCaptionTracks(
 
         if (made.Outcome is not EncodeCaptionTrack.Added)
         {
-            return await SettleAsync(job, made.Outcome, madeAt, cancellationToken, made.Note);
+            return await SettleAsync(job, made.Outcome, madeAt, cancellationToken, made.Note, made.Cause);
         }
 
         if (!await StillAsItWasAsync(job, artefact.Path, was, cancellationToken))
@@ -150,7 +165,9 @@ public sealed class ArtefactCaptionTracks(
         EncodeCaptionTrack outcome,
         DateTime madeAt,
         CancellationToken cancellationToken,
-        string note = "")
+        string note = "",
+        Exception? cause = null,
+        bool told = false)
     {
         if (await jobs.FindAsync(job.Id, cancellationToken) is not { StandsAsTheArtefact: true } held)
         {
@@ -164,8 +181,14 @@ public sealed class ArtefactCaptionTracks(
         held.Tracked(outcome, madeAt);
         await jobs.SaveAsync(held, cancellationToken);
 
+        if (told)
+        {
+            return outcome;
+        }
+
         logger.Log(
             outcome is EncodeCaptionTrack.Failed ? LogLevel.Warning : LogLevel.Information,
+            cause,
             "The text track of captions for the artefact of job {Job} came to {Outcome}. {Note}",
             job.Id.Wire,
             outcome,

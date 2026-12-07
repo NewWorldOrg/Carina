@@ -16,7 +16,8 @@ public sealed class EncodeAutoRunService(
     IEncodeProfileRepository profiles,
     MachineSettings machine,
     IAppEventPublisher events,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<EncodeAutoRunService> logger)
 {
     public async Task<ServiceResult<EncodeAutoRunReading>> ReadAsync(CancellationToken cancellationToken)
         => ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(cancellationToken));
@@ -48,6 +49,10 @@ public sealed class EncodeAutoRunService(
         await rows.SaveAsync(EncodeAutoRun.Settled(running, cores, Now()), cancellationToken);
 
         events.Signal(AppEventName.EncodeJobs);
+        logger.LogInformation(
+            "Encoding a recording that ends without being asked was turned {Switch}; a run may take {Cores} of this machine's core(s).",
+            running ? "on" : "off",
+            cores);
 
         return ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(cancellationToken));
     }

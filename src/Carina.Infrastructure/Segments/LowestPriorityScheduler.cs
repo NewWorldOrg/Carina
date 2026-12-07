@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 
 namespace Carina.Infrastructure.Segments;
 
+public sealed record ThreadLowering(int? Nice, string Reason, Exception? Cause = null)
+{
+    public static ThreadLowering To(int nice) => new(nice, string.Empty);
+
+    public static ThreadLowering Refused(string reason, Exception? cause = null) => new(null, reason, cause);
+}
+
 public sealed class LowestPriorityScheduler : TaskScheduler, IDisposable
 {
     public const int LowestNice = 19;
@@ -11,7 +18,7 @@ public sealed class LowestPriorityScheduler : TaskScheduler, IDisposable
 
     private readonly BlockingCollection<Task> queued = [];
 
-    private readonly TaskCompletionSource<int?> lowered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<ThreadLowering> lowered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly Thread thread;
 
@@ -28,7 +35,7 @@ public sealed class LowestPriorityScheduler : TaskScheduler, IDisposable
         thread.Start();
     }
 
-    public Task<int?> Lowered => lowered.Task;
+    public Task<ThreadLowering> Lowered => lowered.Task;
 
     public long Ran => Interlocked.Read(ref ran);
 
@@ -63,20 +70,27 @@ public sealed class LowestPriorityScheduler : TaskScheduler, IDisposable
         return TryExecuteTask(task);
     }
 
-    private static int? LowerThisThread()
+    private static ThreadLowering LowerThisThread()
     {
         if (!OperatingSystem.IsLinux())
         {
-            return null;
+            return ThreadLowering.Refused("the nice value of one thread is set only on Linux, and this is not Linux");
         }
 
         try
         {
-            return SetPriority(ThisProcess, ThreadId(), LowestNice) == 0 ? LowestNice : null;
+            if (SetPriority(ThisProcess, ThreadId(), LowestNice) == 0)
+            {
+                return ThreadLowering.To(LowestNice);
+            }
+
+            int errno = Marshal.GetLastPInvokeError();
+
+            return ThreadLowering.Refused($"setpriority was refused with errno {errno} ({Marshal.GetPInvokeErrorMessage(errno)})");
         }
         catch (Exception failure) when (failure is DllNotFoundException or EntryPointNotFoundException)
         {
-            return null;
+            return ThreadLowering.Refused("setpriority could not be called in libc", failure);
         }
     }
 

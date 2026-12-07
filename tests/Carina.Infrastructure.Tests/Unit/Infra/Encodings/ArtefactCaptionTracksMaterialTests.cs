@@ -137,6 +137,7 @@ public sealed class ArtefactCaptionTracksMaterialTests
             harness.Placer,
             harness.Cleaner,
             new ArtefactRewriteDomainService(new ArtefactOpenings(TimeProvider.System), TimeProvider.System),
+            new TroublesToldLately(TimeProvider.System),
             NullLogger<ArtefactCaptionTracks>.Instance);
 
     private static IEnumerable<string> Leftovers(EncodeHarness harness)
@@ -189,7 +190,7 @@ public sealed class ArtefactCaptionTracksMaterialTests
     {
         EncodeHarness harness = new();
         harness.Programmes = new MachineSettings();
-        harness.MachineReader = new MachineCapabilityReader(harness.Programmes, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(harness.Programmes, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(harness.Programmes, TimeProvider.System);
         harness.HeadReader = new FfprobeSourceHead(harness.Programmes, TimeProvider.System);
 

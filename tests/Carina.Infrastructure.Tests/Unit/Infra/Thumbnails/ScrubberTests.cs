@@ -5,9 +5,12 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
+using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.Infrastructure.Thumbnails;
 using Carina.TestSupport;
+
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Thumbnails;
 
@@ -146,6 +149,69 @@ public sealed class ScrubberTests
         Assert.Equal(ScrubRefusal.NothingWasDrawn, frame.Refusal);
     }
 
+    [Fact(DisplayName = "a frame the programme refused to draw is warned about once with the recording, the position, the fault, the exit code and what it said, and only at debug while the same recording goes on giving none")]
+    public async Task AFrameThatWasNotDrawnIsWarnedAboutOnceWhileItGoesOn()
+    {
+        var renderer = new HeldRenderer(framed: _ => ThumbnailRender.Refused(234, "it complained"));
+        Recording recording = Ended(new ServiceId(1024));
+        var lately = new TroublesToldLately(TimeProvider.System);
+        var heard = new HeardOf<Scrubber>();
+
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(10), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(11), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(12), Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
+        HeardLine first = heard.Lines[0];
+        Assert.Equal(recording.Id.Wire, first.Value("Recording"));
+        Assert.Equal(TimeSpan.FromSeconds(10), first.Value("At"));
+        Assert.Equal(ThumbnailFault.Refused, first.Value("Fault"));
+        Assert.Equal(234, first.Value("ExitCode"));
+        Assert.Equal("it complained", first.Value("Note"));
+    }
+
+    [Fact(DisplayName = "a recording that gives a frame at some positions and none at others is warned about once, not each time a drawn frame falls in between, and a frame that is drawn or a source out of reach says nothing")]
+    public async Task ARecordingThatGivesAFrameAtSomePositionsIsWarnedAboutOnce()
+    {
+        HeldRenderer renderer = new(
+            framed: asked => asked.At < TimeSpan.FromSeconds(30) ? ThumbnailRender.Refused(234, "it complained") : ThumbnailRender.Drawn(Picture));
+        HeldRenderer outOfReach = new(framed: _ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "gone"));
+        Recording recording = Ended(new ServiceId(1024));
+        TroublesToldLately lately = new(TimeProvider.System);
+        HeardOf<Scrubber> heard = new();
+        HeardOf<Scrubber> quiet = new();
+
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(10), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(40), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(20), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(50), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(15), Cancel);
+        await Scrubber(outOfReach, lately, quiet, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
+        Assert.Empty(quiet.Lines);
+    }
+
+    [Fact(DisplayName = "a recording that goes on giving no frame for another reason is warned about again, once for each fault")]
+    public async Task ARecordingThatGivesNoFrameForAnotherReasonIsWarnedAboutAgain()
+    {
+        ThumbnailRender gives = ThumbnailRender.Refused(234, "it complained");
+        HeldRenderer renderer = new(framed: _ => gives);
+        Recording recording = Ended(new ServiceId(1024));
+        TroublesToldLately lately = new(TimeProvider.System);
+        HeardOf<Scrubber> heard = new();
+
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        gives = ThumbnailRender.Failed(ThumbnailFault.TimedOut, "it did not answer");
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        gives = ThumbnailRender.Refused(234, "it complained");
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
+        Assert.Equal(ThumbnailFault.TimedOut, heard.Lines[1].Value("Fault"));
+    }
+
     [Fact]
     public async Task APositionBeforeTheRecordingBeganIsRefused()
     {
@@ -163,6 +229,9 @@ public sealed class ScrubberTests
                 () => Scrubber(new HeldRenderer()).AtAsync(null!, TimeSpan.Zero, Cancel))).ParamName);
 
     private static Scrubber Scrubber(IThumbnailRenderer renderer, params Recording[] held)
+        => Scrubber(renderer, new TroublesToldLately(TimeProvider.System), new HeardOf<Scrubber>(), held);
+
+    private static Scrubber Scrubber(IThumbnailRenderer renderer, TroublesToldLately lately, HeardOf<Scrubber> heard, params Recording[] held)
     {
         var recordings = new HeldRecordings();
         recordings.Recordings.AddRange(held);
@@ -170,7 +239,9 @@ public sealed class ScrubberTests
         return new Scrubber(
             recordings,
             renderer,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/mounted/bulk")] });
+            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/mounted/bulk")] },
+            lately,
+            heard);
     }
 
     private static Recording Begin(ServiceId service, OutputRoot? root = null)
