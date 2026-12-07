@@ -1,8 +1,8 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging;
@@ -184,7 +184,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
         await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
 
-        WrittenLine[] missing = [.. harness.Log.Saying("is not where the ledger says")];
+        HeardLine[] missing = [.. harness.Log.Saying("is not where the ledger says")];
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], missing.Select(line => line.Level));
         Assert.All(missing, line => Assert.Equal(job.Id.Wire, line.Value("Job")));
 
@@ -210,7 +210,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Room.Free = TheArtefact.Length - 1;
         await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
 
-        WrittenLine[] told = [.. harness.Log.Lines.Where(line => line.Text.Contains("not written again yet", StringComparison.Ordinal))];
+        HeardLine[] told = [.. harness.Log.Lines.Where(line => line.Text.Contains("not written again yet", StringComparison.Ordinal))];
         Assert.Equal(
             [LogLevel.Information, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug, LogLevel.Information],
             told.Select(line => line.Level));
@@ -235,7 +235,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
 
         Assert.Equal([job.Id], round.Failed);
-        WrittenLine failed = Assert.Single(harness.Log.Saying("could not be written again"));
+        HeardLine failed = Assert.Single(harness.Log.Saying("could not be written again"));
         Assert.Equal(LogLevel.Warning, failed.Level);
         Assert.Contains("what the artefact carries could not be read: the probe ended with 4", failed.Only("Note"), StringComparison.Ordinal);
         Assert.Contains("moov atom not found", failed.Only("Note"), StringComparison.Ordinal);

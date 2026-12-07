@@ -9,14 +9,14 @@ public sealed record OidcCodeExchange(
 
 public interface IOidcGateway
 {
-    Task<OidcEndpoints?> ReachAsync(string discoveryUrl, CancellationToken cancellationToken);
+    Task<OidcAnswer<OidcEndpoints>> ReachAsync(string discoveryUrl, CancellationToken cancellationToken);
 
-    Task<string?> ExchangeAsync(
+    Task<OidcAnswer<string>> ExchangeAsync(
         OidcEndpoints endpoints,
         OidcCodeExchange exchange,
         CancellationToken cancellationToken);
 
-    Task<OidcClaims?> ReadAsync(
+    Task<OidcAnswer<OidcClaims>> ReadAsync(
         OidcEndpoints endpoints,
         string idToken,
         CancellationToken cancellationToken);

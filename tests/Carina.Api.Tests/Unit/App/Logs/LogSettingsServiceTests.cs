@@ -1,5 +1,6 @@
 using Carina.Api.Common;
 using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Logs;
 using Carina.TestSupport;
 
@@ -17,6 +18,8 @@ public sealed class LogSettingsServiceTests
     private readonly HeldLogLines lines = new();
 
     private readonly HandTurnedClock clock = new(new DateTimeOffset(Noon));
+
+    private readonly RecordedStartup log = new();
 
     [Fact(DisplayName = "FR-007: with nothing chosen the lines are read as kept without an end")]
     public async Task WithNothingChosenTheLinesAreKeptWithoutAnEnd()
@@ -76,7 +79,52 @@ public sealed class LogSettingsServiceTests
         Assert.Single(lines.Held);
     }
 
-    private LogSettingsService Service() => new(settings, new LogRetentionDomainService(settings, lines, clock));
+    [Fact(DisplayName = "FR-007: shortening how long the lines are kept is written down with the days and how many lines were forgotten")]
+    public async Task ShorteningIsWrittenDownWithTheDaysAndHowManyWereForgotten()
+    {
+        settings.Hold(30);
+        lines.Hold(Line(Noon.AddDays(-8)), Line(Noon.AddDays(-9)), Line(Noon.AddDays(-6)));
+
+        await Service().ChangeRetentionAsync(7, Cancel);
+
+        SaidLine said = Assert.Single(log.Everything);
+
+        Assert.Equal(
+            (
+                typeof(LogSettingsService).FullName,
+                Microsoft.Extensions.Logging.LogLevel.Information,
+                "Log lines are kept for 7 day(s) from now on; 2 older line(s) were forgotten.",
+                string.Empty),
+            (said.Category, said.Level, said.Text, said.Thrown));
+        Assert.Equal(("7", "2"), (said.Only("Days"), said.Only("Forgotten")));
+    }
+
+    [Fact(DisplayName = "FR-007: choosing to keep the lines without an end is written down as that")]
+    public async Task ChoosingNoEndIsWrittenDownAsThat()
+    {
+        settings.Hold(7);
+
+        await Service().ChangeRetentionAsync(null, Cancel);
+
+        SaidLine said = Assert.Single(log.Everything);
+
+        Assert.Equal(
+            (Microsoft.Extensions.Logging.LogLevel.Information, "Log lines are kept without an end from now on.", string.Empty),
+            (said.Level, said.Text, said.Thrown));
+    }
+
+    [Fact(DisplayName = "FR-007: a span that was refused is not written down as a change")]
+    public async Task ASpanThatWasRefusedIsNotWrittenDownAsAChange()
+    {
+        settings.Hold(30);
+
+        await Service().ChangeRetentionAsync(14, Cancel);
+
+        Assert.Empty(log.Everything);
+    }
+
+    private LogSettingsService Service()
+        => new(settings, new LogRetentionDomainService(settings, lines, clock), log.For<LogSettingsService>());
 
     private static LogLine Line(DateTime at)
         => LogLine.Write(at, LogSource.Api, LogLevel.Information, "Carina.Made.Up.Category", "A made-up line.", null, []);

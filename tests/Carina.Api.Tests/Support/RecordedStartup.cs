@@ -45,6 +45,9 @@ internal sealed class RecordedStartup : ILoggerProvider
         }
     }
 
+    public ILogger<T> For<T>()
+        => new Logger<T>(new LoggerFactory([this], new LoggerFilterOptions { MinLevel = LogLevel.Trace }));
+
     public ILogger CreateLogger(string categoryName) => new Line(said, categoryName);
 
     public void Dispose()

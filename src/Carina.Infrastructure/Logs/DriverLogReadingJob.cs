@@ -24,7 +24,7 @@ public sealed class DriverLogReadingJob(
             readability.Record(await scope.ServiceProvider
                 .GetRequiredService<DriverLogDomainService>()
                 .ReadAsync(cancellationToken));
-            failing = false;
+            KeptAgain();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -42,6 +42,17 @@ public sealed class DriverLogReadingJob(
             await ReadOnceAsync(stoppingToken);
         }
         while (await WaitAsync(stoppingToken));
+    }
+
+    private void KeptAgain()
+    {
+        if (!failing)
+        {
+            return;
+        }
+
+        failing = false;
+        logger.LogInformation("The driver's log lines are kept again.");
     }
 
     private void Failed(Exception failure)

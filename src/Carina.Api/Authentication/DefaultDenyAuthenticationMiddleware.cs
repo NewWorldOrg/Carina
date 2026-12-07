@@ -67,7 +67,8 @@ public sealed class DefaultDenyAuthenticationMiddleware
                 happened.Method,
                 happened.Device,
                 happened.Reason,
-                happened.Ended);
+                happened.Ended,
+                happened.Thrown);
         }
     }
 

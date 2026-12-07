@@ -5,7 +5,6 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Streaming;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
@@ -122,7 +121,7 @@ public sealed class EncodeDispatchTests
 
         await Dispatch(held, new EncodeSettings { MostAttempts = 3 }, heard: heard).LookAsync(Cancel);
 
-        WrittenLine threw = Assert.Single(heard.Saying(" threw on attempt "));
+        HeardLine threw = Assert.Single(heard.Saying(" threw on attempt "));
         Assert.Equal(LogLevel.Warning, threw.Level);
         Assert.IsType<InvalidOperationException>(threw.Thrown);
         Assert.Equal(waiting.Id.Wire, threw.Value("Job"));
@@ -141,7 +140,7 @@ public sealed class EncodeDispatchTests
 
         await Dispatch(held, new EncodeSettings { MostAttempts = 1 }, heard: heard).LookAsync(Cancel);
 
-        WrittenLine threw = Assert.Single(heard.Saying(" threw on attempt "));
+        HeardLine threw = Assert.Single(heard.Saying(" threw on attempt "));
         Assert.Equal(LogLevel.Error, threw.Level);
         Assert.IsType<InvalidOperationException>(threw.Thrown);
         Assert.Equal(waiting.Id.Wire, threw.Value("Job"));
@@ -166,7 +165,7 @@ public sealed class EncodeDispatchTests
         await dispatch.LookAsync(Cancel);
         await dispatch.LookAsync(Cancel);
 
-        WrittenLine[] kept = [.. heard.Lines.Where(line => line.Level >= LogLevel.Information)];
+        HeardLine[] kept = [.. heard.Lines.Where(line => line.Level >= LogLevel.Information)];
         Assert.Equal(2, kept.Length);
         Assert.Contains("someone watching, so the queue waits", kept[0].Text, StringComparison.Ordinal);
         Assert.Contains("no longer waits", kept[1].Text, StringComparison.Ordinal);
@@ -190,7 +189,7 @@ public sealed class EncodeDispatchTests
         await behind.LookAsync(Cancel);
 
         Assert.DoesNotContain(empty.Lines, line => line.Level >= LogLevel.Information);
-        WrittenLine waits = Assert.Single(heard.Lines, line => line.Level >= LogLevel.Information);
+        HeardLine waits = Assert.Single(heard.Lines, line => line.Level >= LogLevel.Information);
         Assert.Contains("a running job this process is not running", waits.Text, StringComparison.Ordinal);
     }
 

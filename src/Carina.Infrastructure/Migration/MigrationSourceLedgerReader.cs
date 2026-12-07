@@ -353,7 +353,7 @@ public sealed class MigrationSourceLedgerReader(IMigrationSourceConnection conne
     private static bool Flag(DbDataReader row, string column) => Whatever(row, column) is not 0;
 
     private static string Said(Exception failure)
-        => failure is DbException ? failure.GetType().Name : failure.Message;
+        => failure is DbException ? MigrationSourceFault.Named(failure) : failure.Message;
 
     private async Task<DbConnection> OpenedAsync(CancellationToken cancellationToken)
     {
@@ -366,7 +366,7 @@ public sealed class MigrationSourceLedgerReader(IMigrationSourceConnection conne
         {
             throw new MigrationSourceUnreadableException(
                 "The system being replaced could not be reached with what "
-                + $"{MigrationSourceSettings.ConnectionVariable} holds ({refused.GetType().Name}).");
+                + $"{MigrationSourceSettings.ConnectionVariable} holds ({MigrationSourceFault.Named(refused)}).");
         }
     }
 

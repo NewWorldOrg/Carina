@@ -5,7 +5,6 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Encodings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.Infrastructure.Thumbnails;
@@ -66,7 +65,7 @@ public sealed class DrawnThumbnailsTests : IDisposable
 
         Assert.Equal(DrawnThumbnailRefusal.PictureOutOfReach, drawn.Refusal);
         Assert.Equal([LogLevel.Warning, LogLevel.Debug], heard.Lines.Select(line => line.Level));
-        WrittenLine warned = heard.Lines[0];
+        HeardLine warned = heard.Lines[0];
         Assert.True(warned.Thrown is IOException or UnauthorizedAccessException, $"{warned.Thrown}");
         Assert.Equal(recording.Id.Wire, warned.Value("Recording"));
 

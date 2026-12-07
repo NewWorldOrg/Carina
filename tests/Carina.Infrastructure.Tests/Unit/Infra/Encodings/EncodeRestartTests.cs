@@ -3,7 +3,6 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -72,7 +71,7 @@ public sealed class EncodeRestartTests
 
         await Restart(held, strays, heard: heard).RecoverAsync(Cancel);
 
-        WrittenLine line = Assert.Single(heard.Saying("could not be stopped"));
+        HeardLine line = Assert.Single(heard.Saying("could not be stopped"));
         Assert.Equal(LogLevel.Error, line.Level);
         Assert.Same(refused, line.Thrown);
         Assert.Equal(job.Id.Wire, line.Value("Job"));

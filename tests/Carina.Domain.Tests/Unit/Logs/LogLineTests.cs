@@ -28,6 +28,32 @@ public sealed class LogLineTests
         Assert.Null(line.Subjects);
     }
 
+    [Fact(DisplayName = "FR-001: a line written holds no U+0000, which the database refuses, in its category, its text, its exception or the numbers it names")]
+    public void ALineWrittenHoldsNoNul()
+    {
+        LogLine line = LogLine.Write(
+            Noon,
+            LogSource.Driver,
+            LogLevel.Error,
+            "Made.Up\0Category",
+            "A made-up\0line.",
+            "A made-up\0failure",
+            [new LogSubject(LogSubjectKind.Recording, "0123\04567")]);
+
+        Assert.Equal(
+            ("Made.Up\ufffdCategory", "A made-up\ufffdline.", (string?)"A made-up\ufffdfailure"),
+            (line.Category, line.Message, line.Exception));
+        Assert.Equal([new LogSubject(LogSubjectKind.Recording, "0123\ufffd4567")], line.Subjects!);
+    }
+
+    [Fact(DisplayName = "FR-001: a line read back is what was stored, untouched")]
+    public void ALineReadBackIsWhatWasStored()
+    {
+        LogLine line = LogLine.Rehydrate(7, Noon, LogSource.Api, LogLevel.Information, "Made.Up.Category", "A made-up\0line.", null, null);
+
+        Assert.Equal("A made-up\0line.", line.Message);
+    }
+
     [Fact(DisplayName = "FR-001: a line is written at a time in UTC")]
     public void ALineIsWrittenAtATimeInUtc()
     {

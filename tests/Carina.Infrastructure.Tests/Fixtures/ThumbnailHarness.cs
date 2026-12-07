@@ -162,20 +162,32 @@ internal sealed class ThrowingRenderer : IThumbnailRenderer
         => throw new InvalidOperationException("the renderer fell over");
 }
 
+internal sealed record HeardLine(
+    LogLevel Level,
+    string Text,
+    Exception? Thrown,
+    IReadOnlyList<KeyValuePair<string, object?>> Values)
+{
+    public string Only(string name)
+        => Assert.Single(Values, value => value.Key == name).Value?.ToString() ?? string.Empty;
+
+    public object? Value(string name) => Assert.Single(Values, value => value.Key == name).Value;
+}
+
 internal sealed class HeardOf<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> said = new();
 
-    private readonly ConcurrentQueue<WrittenLine> lines = new();
+    private readonly ConcurrentQueue<HeardLine> lines = new();
 
     public IReadOnlyCollection<string> Said => said;
 
-    public IReadOnlyList<WrittenLine> Lines => [.. lines];
+    public IReadOnlyList<HeardLine> Lines => [.. lines];
 
-    public IReadOnlyList<WrittenLine> Starting(string text)
+    public IReadOnlyList<HeardLine> Starting(string text)
         => [.. lines.Where(line => line.Text.StartsWith(text, StringComparison.Ordinal))];
 
-    public IReadOnlyList<WrittenLine> Saying(string text)
+    public IReadOnlyList<HeardLine> Saying(string text)
         => [.. lines.Where(line => line.Text.Contains(text, StringComparison.Ordinal))];
 
     public IEnumerable<string> Warnings => said.Where(line => line.StartsWith("Warning ", StringComparison.Ordinal));
@@ -195,12 +207,13 @@ internal sealed class HeardOf<T> : ILogger<T>
     {
         ArgumentNullException.ThrowIfNull(formatter);
 
-        said.Enqueue($"{logLevel} {formatter(state, exception)}");
-        lines.Enqueue(new WrittenLine(
-            typeof(T).FullName ?? typeof(T).Name,
+        string text = formatter(state, exception);
+
+        said.Enqueue($"{logLevel} {text}");
+        lines.Enqueue(new HeardLine(
             logLevel,
-            formatter(state, exception),
-            state as IReadOnlyList<KeyValuePair<string, object?>> ?? [],
-            exception));
+            text,
+            exception,
+            state as IReadOnlyList<KeyValuePair<string, object?>> ?? []));
     }
 }

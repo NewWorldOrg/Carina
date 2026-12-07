@@ -51,13 +51,13 @@ public sealed class OidcDirectory(
     OidcLoginPolicy policy,
     TimeProvider clock) : IOidcDirectory
 {
-    public async Task<OidcEndpoints?> ForAsync(OidcSettings settings, CancellationToken cancellationToken)
+    public const string NothingIsConfigured = "no identity provider is configured";
+
+    public async Task<OidcAnswer<OidcEndpoints>> ForAsync(OidcSettings settings, CancellationToken cancellationToken)
     {
         if (settings?.IsConfigured is not true)
         {
-            Forget();
-
-            return null;
+            return Forgotten();
         }
 
         OidcEndpoints? held = cache.Fresh(
@@ -65,36 +65,36 @@ public sealed class OidcDirectory(
             clock.GetUtcNow().UtcDateTime,
             policy.DirectoryLifetime);
 
-        return held ?? await ProbeAsync(settings, cancellationToken);
+        return held is null ? await ProbeAsync(settings, cancellationToken) : OidcAnswer<OidcEndpoints>.Of(held);
     }
 
-    public async Task<OidcEndpoints?> ProbeAsync(OidcSettings settings, CancellationToken cancellationToken)
+    public async Task<OidcAnswer<OidcEndpoints>> ProbeAsync(OidcSettings settings, CancellationToken cancellationToken)
     {
         if (settings?.IsConfigured is not true)
         {
-            Forget();
-
-            return null;
+            return Forgotten();
         }
 
-        OidcEndpoints? reached = await gateway.ReachAsync(settings.DiscoveryUrl!, cancellationToken);
+        OidcAnswer<OidcEndpoints> asked = await gateway.ReachAsync(settings.DiscoveryUrl!, cancellationToken);
 
-        if (reached is null)
+        if (asked.Value is not { } reached)
         {
             reachability.Record(OidcReach.OutOfReach);
 
-            return null;
+            return asked;
         }
 
         cache.Hold(settings.DiscoveryUrl!, reached, clock.GetUtcNow().UtcDateTime);
         reachability.Record(OidcReach.Reachable);
 
-        return reached;
+        return asked;
     }
 
-    private void Forget()
+    private OidcAnswer<OidcEndpoints> Forgotten()
     {
         cache.Forget();
         reachability.Record(OidcReach.NotConfigured);
+
+        return OidcAnswer<OidcEndpoints>.Failed(NothingIsConfigured);
     }
 }

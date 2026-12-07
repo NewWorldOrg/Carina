@@ -10,8 +10,13 @@ public sealed class OidcConfigService(
     IOidcGateway gateway,
     IOidcReachability reachability,
     PublicOrigin origin,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<OidcConfigService> logger)
 {
+    public const string Replaced = "replaced";
+
+    public const string Kept = "kept";
+
     public const string TheProviderDidNotAnswer =
         "The discovery document could not be read, so nothing was saved. Register the redirect URI shown here "
         + "with the identity provider first, then check the discovery URL.";
@@ -63,7 +68,10 @@ public sealed class OidcConfigService(
                 return ServiceResult<OidcConfigView, OidcConfigRefusal>.Failure(refusal.Message, kind);
             }
 
-            return await SavedAsync(held, arrivedAt, cancellationToken);
+            ServiceResult<OidcConfigView, OidcConfigRefusal> cleared = await SavedAsync(held, arrivedAt, cancellationToken);
+            logger.LogInformation("The identity provider settings were cleared.");
+
+            return cleared;
         }
 
         ClientSecret? offered = Named(change.ClientSecret) is { } secret ? new ClientSecret(secret) : null;
@@ -94,8 +102,14 @@ public sealed class OidcConfigService(
             return ServiceResult<OidcConfigView, OidcConfigRefusal>.Failure(refusal.Message, kind);
         }
 
-        if (await gateway.ReachAsync(candidate.DiscoveryUrl!, cancellationToken) is null)
+        if ((await gateway.ReachAsync(candidate.DiscoveryUrl!, cancellationToken)).Fault is { } fault)
         {
+            logger.LogWarning(
+                fault.Thrown,
+                "The identity provider settings were not saved: the discovery document at {DiscoveryUrl} could not be read: {Cause}.",
+                WithoutWhatItCarries(candidate.DiscoveryUrl!),
+                fault.Said);
+
             return ServiceResult<OidcConfigView, OidcConfigRefusal>.Failure(
                 TheProviderDidNotAnswer,
                 OidcConfigRefusal.ProviderUnreachable);
@@ -104,7 +118,13 @@ public sealed class OidcConfigService(
         held.Configure(discoveryUrl, clientId, offered, now);
         held.Restrict(change.AllowedGroups, change.AllowedHostedDomains, now);
 
-        return await SavedAsync(held, arrivedAt, cancellationToken);
+        ServiceResult<OidcConfigView, OidcConfigRefusal> saved = await SavedAsync(held, arrivedAt, cancellationToken);
+        logger.LogInformation(
+            "The identity provider settings were saved: discovery URL {DiscoveryUrl}, client secret {Secret}.",
+            WithoutWhatItCarries(held.DiscoveryUrl!),
+            offered is null ? Kept : Replaced);
+
+        return saved;
     }
 
     private static OidcConfigRefusal? Refusing(string? setting)
@@ -115,6 +135,9 @@ public sealed class OidcConfigService(
             "allowedGroups" or "allowedHostedDomains" => OidcConfigRefusal.RestrictionInvalid,
             _ => null,
         };
+
+    private static string WithoutWhatItCarries(string discoveryUrl)
+        => new Uri(discoveryUrl).GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
 
     private static string? Named(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

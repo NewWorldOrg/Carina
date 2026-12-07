@@ -6,7 +6,6 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Encodings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.Infrastructure.Thumbnails;
 using Carina.TestSupport;
@@ -163,7 +162,7 @@ public sealed class ScrubberTests
         await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(12), Cancel);
 
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
-        WrittenLine first = heard.Lines[0];
+        HeardLine first = heard.Lines[0];
         Assert.Equal(recording.Id.Wire, first.Value("Recording"));
         Assert.Equal(TimeSpan.FromSeconds(10), first.Value("At"));
         Assert.Equal(ThumbnailFault.Refused, first.Value("Fault"));

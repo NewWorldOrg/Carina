@@ -24,7 +24,7 @@ public sealed class MySqlMigrationSourceConnection(MigrationSourceSettings setti
 
             throw new MigrationSourceUnreadableException(
                 "The system being replaced could not be reached with what "
-                + $"{MigrationSourceSettings.ConnectionVariable} holds ({refused.GetType().Name}).");
+                + $"{MigrationSourceSettings.ConnectionVariable} holds ({MigrationSourceFault.Named(refused)}).");
         }
     }
 }

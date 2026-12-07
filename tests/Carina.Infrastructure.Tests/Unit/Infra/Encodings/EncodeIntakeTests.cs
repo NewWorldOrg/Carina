@@ -6,13 +6,12 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Logs;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
-
 using Puppis.Contracts;
+
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 
@@ -235,7 +234,7 @@ public sealed class EncodeIntakeTests
         machine.Recorded(RecordingOutcome.Complete, Began.AddHours(1));
         await machine.Round().TakeAsync(Cancel);
 
-        WrittenLine[] unsettled = [.. machine.Log.Saying("cannot settle where an artefact goes")];
+        HeardLine[] unsettled = [.. machine.Log.Saying("cannot settle where an artefact goes")];
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug, LogLevel.Warning], unsettled.Select(line => line.Level));
         Assert.Equal([1, 1, 1, 2], unsettled.Select(line => line.Value("Waiting")));
         Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, unsettled[0].Value("Standing"));
@@ -245,7 +244,7 @@ public sealed class EncodeIntakeTests
         await machine.Round().TakeAsync(Cancel);
         await machine.Round().TakeAsync(Cancel);
 
-        WrittenLine over = Assert.Single(machine.Log.Saying("No recording waits any more"));
+        HeardLine over = Assert.Single(machine.Log.Saying("No recording waits any more"));
         Assert.Equal(LogLevel.Information, over.Level);
     }
 
@@ -270,7 +269,7 @@ public sealed class EncodeIntakeTests
 
         await machine.Round().TakeAsync(Cancel);
 
-        WrittenLine[] queued = [.. machine.Log.Saying("was queued for recording")];
+        HeardLine[] queued = [.. machine.Log.Saying("was queued for recording")];
         Assert.Equal(2, queued.Length);
         Assert.All(queued, line => Assert.Equal(LogLevel.Information, line.Level));
         Assert.Equal(

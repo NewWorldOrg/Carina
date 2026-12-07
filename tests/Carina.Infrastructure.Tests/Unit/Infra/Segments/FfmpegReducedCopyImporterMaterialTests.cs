@@ -13,7 +13,6 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Segments;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
@@ -161,7 +160,7 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
 
         Assert.Equal((LearningExtractionState.Done, LearningExtractionState.Done), (misshapen.Record.State, unread.Record.State));
         Assert.DoesNotContain(misshapen.Blocks.Concat(unread.Blocks), block => block.Kind is LearningDataKind.CaptionPresence);
-        IReadOnlyList<WrittenLine> lines = heard.Saying("so whether captions are shown is left out");
+        IReadOnlyList<HeardLine> lines = heard.Saying("so whether captions are shown is left out");
         Assert.Equal([LogLevel.Warning, LogLevel.Warning], lines.Select(line => line.Level));
         Assert.Equal((copy.Id.Wire, "are not in the shape captions are kept in"), (lines[0].Value("Recording"), lines[0].Value("Why")));
         Assert.Null(lines[0].Thrown);

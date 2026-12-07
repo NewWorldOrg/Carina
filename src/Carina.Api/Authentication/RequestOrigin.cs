@@ -28,7 +28,12 @@ public static class RequestOrigin
         return request.Headers.Origin is [string named] && string.Equals(named, Opaque, StringComparison.Ordinal);
     }
 
-    private static string Here(HttpRequest request) => $"{AsThePageSaysIt(request.Scheme)}://{request.Host.Value}";
+    public static string Here(HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        return $"{AsThePageSaysIt(request.Scheme)}://{request.Host.Value}";
+    }
 
     private static string AsThePageSaysIt(string scheme)
     {

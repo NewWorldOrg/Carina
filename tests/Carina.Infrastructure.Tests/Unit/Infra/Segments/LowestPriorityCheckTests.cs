@@ -1,5 +1,4 @@
 using Carina.Infrastructure.Segments;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 
 using Microsoft.Extensions.Logging;
@@ -18,7 +17,7 @@ public sealed class LowestPriorityCheckTests
 
         check.Tell(null);
 
-        WrittenLine warned = Assert.Single(heard.Lines);
+        HeardLine warned = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Warning, warned.Level);
         Assert.Equal(LowestPriorityScheduler.LowestNice, warned.Value("Nice"));
         Assert.Contains("runs at the ordinary priority", warned.Text, StringComparison.Ordinal);
@@ -48,7 +47,7 @@ public sealed class LowestPriorityCheckTests
         await check.ExecuteTask!;
         await check.StopAsync(CancellationToken.None);
 
-        WrittenLine told = Assert.Single(heard.Lines);
+        HeardLine told = Assert.Single(heard.Lines);
         Assert.Equal(lowered is null ? LogLevel.Warning : LogLevel.Debug, told.Level);
     }
 }

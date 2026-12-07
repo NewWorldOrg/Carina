@@ -1,5 +1,4 @@
 using Carina.Infrastructure.Encodings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 
@@ -49,7 +48,7 @@ public sealed class DirectoryRenameProbeTests
         probe.Remove(Path.Combine(room.Root, ".carina-rename-probe-gone"));
         probe.Remove(left);
 
-        WrittenLine warned = Assert.Single(heard.Lines);
+        HeardLine warned = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Warning, warned.Level);
         Assert.IsAssignableFrom<IOException>(warned.Thrown);
         Assert.Equal(left, warned.Value("Path"));

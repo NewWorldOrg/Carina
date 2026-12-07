@@ -1,7 +1,6 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
@@ -86,7 +85,7 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal((SpareTimeVerdict.Spare, null, false), (first.Verdict, first.Matched, first.Marked));
         Assert.Null(second.Matched);
         Assert.Equal([LogLevel.Error, LogLevel.Debug], heard.Saying("could not be matched").Select(line => line.Level));
-        WrittenLine line = heard.Lines[0];
+        HeardLine line = heard.Lines[0];
         Assert.Same(thrown, line.Thrown);
         Assert.Equal(stuck.Wire, line.Value("Recording"));
         Assert.True(harness.Records.Row(stuck)!.AwaitsMatching);
@@ -110,7 +109,7 @@ public sealed class CatalogMatchingJobTests
 
         Assert.Null(atOnce.Matched);
         Assert.False(toldOn);
-        WrittenLine line = Assert.Single(heard.Saying("could not be matched"));
+        HeardLine line = Assert.Single(heard.Saying("could not be matched"));
         Assert.Equal(LogLevel.Error, line.Level);
         Assert.Equal(stuck.Wire, line.Value("Recording"));
         Assert.Equal(stuck, later.Matched?.Recording);

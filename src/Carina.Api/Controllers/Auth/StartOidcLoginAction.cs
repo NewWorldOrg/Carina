@@ -20,19 +20,22 @@ public sealed class StartOidcLoginAction(OidcLoginService logins) : ControllerBa
     {
         NeverStored.Mark(Response);
 
-        ServiceResult<OidcStart, OidcRefusal> asked = await logins.StartAsync(
+        ServiceResult<OidcStart> asked = await logins.StartAsync(
             new OidcStartAttempt(
                 OidcHandshake.MarkCarriedBy(Request),
                 next,
                 OidcHandshake.ArrivedAt(Request)),
             cancellationToken);
 
-        if (asked.Data is not { } start)
+        OidcStart start = asked.Data!;
+
+        if (start.Authorize is not { } authorize || start.BrowserMark is not { } mark)
         {
             SignInHappening.Leave(
                 HttpContext,
                 SignInMoment.TheWayToTheProviderCouldNotBeOpened,
-                reason: asked.ErrorType.ToString());
+                reason: start.Reason,
+                thrown: start.Fault?.Thrown);
 
             return Redirect(LoginRedirect.AfterAFailedSignIn(next));
         }
@@ -41,9 +44,9 @@ public sealed class StartOidcLoginAction(OidcLoginService logins) : ControllerBa
 
         Response.Cookies.Append(
             OidcHandshake.MarkName,
-            start.BrowserMark,
+            mark,
             OidcHandshake.MarkCookie(Request.IsHttps, start.MarkLifetime));
 
-        return Redirect(start.Authorize.AbsoluteUri);
+        return Redirect(authorize.AbsoluteUri);
     }
 }

@@ -3,7 +3,6 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Segments;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -99,7 +98,7 @@ public sealed class ChapterRewriteJobTests : IDisposable
         await job.LookAsync(Cancel);
         await job.LookAsync(Cancel);
 
-        WrittenLine[] passedOver = [.. heard.Saying("A look at the chapters of standing artefacts read")];
+        HeardLine[] passedOver = [.. heard.Saying("A look at the chapters of standing artefacts read")];
         Assert.Equal([LogLevel.Debug, LogLevel.Debug], passedOver.Select(line => line.Level));
         Assert.All(passedOver, line => Assert.Equal(1, line.Value("PassedOver")));
 
@@ -109,7 +108,7 @@ public sealed class ChapterRewriteJobTests : IDisposable
 
         await job.LookAsync(Cancel);
 
-        WrittenLine summed = heard.Saying("A look at the chapters of standing artefacts read")[^1];
+        HeardLine summed = heard.Saying("A look at the chapters of standing artefacts read")[^1];
         Assert.Equal(LogLevel.Information, summed.Level);
         Assert.Equal(1, summed.Value("Failed"));
     }

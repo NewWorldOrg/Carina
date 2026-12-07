@@ -21,7 +21,6 @@ using Carina.Infrastructure.Events;
 
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
@@ -312,12 +311,16 @@ try
 {
     app.Run();
 }
-catch (OptionsValidationException failure)
+catch (Exception failure) when (UnusableSettings.NamedBy(failure) is { } named)
 {
-    Console.Error.WriteLine(failure.Message);
-    Console.Error.WriteLine("Nothing was served. Fix the settings above and start again.");
+    foreach (string setting in named)
+    {
+        Console.Error.WriteLine(setting);
+    }
 
-    return 78;
+    Console.Error.WriteLine(UnusableSettings.NothingWasServed);
+
+    return UnusableSettings.ExitCode;
 }
 
 return 0;

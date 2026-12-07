@@ -4,14 +4,13 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Recordings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
@@ -97,7 +96,7 @@ public sealed class OutputRootDeclarationsTests
         await declarations.ReadAsync(Cancel);
         await declarations.ReadAsync(Cancel);
 
-        WrittenLine[] shadowed = [.. log.Saying("has the name of a root the driver declares")];
+        HeardLine[] shadowed = [.. log.Saying("has the name of a root the driver declares")];
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], shadowed.Select(line => line.Level));
         Assert.All(shadowed, line => Assert.Equal("primary", line.Value("Root")));
     }
@@ -126,7 +125,7 @@ public sealed class OutputRootDeclarationsTests
         await neverClashed.ReadAsync(Cancel);
         await neverClashed.ReadAsync(Cancel);
 
-        WrittenLine over = Assert.Single(log.Saying("any more"));
+        HeardLine over = Assert.Single(log.Saying("any more"));
         Assert.Equal(LogLevel.Information, over.Level);
         Assert.DoesNotContain(quiet.Lines, line => line.Level >= LogLevel.Information);
     }

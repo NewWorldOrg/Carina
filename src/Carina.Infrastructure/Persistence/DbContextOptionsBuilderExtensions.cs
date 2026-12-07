@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 
@@ -12,5 +14,10 @@ public static class DbContextOptionsBuilderExtensions
         Action<NpgsqlDbContextOptionsBuilder>? configureNpgsql = null)
         => builder
             .UseNpgsql(connectionString, configureNpgsql)
-            .UseSnakeCaseNamingConvention();
+            .UseSnakeCaseNamingConvention()
+            .ConfigureWarnings(events => events.Log(
+                (CoreEventId.SaveChangesFailed, LogLevel.Debug),
+                (CoreEventId.QueryIterationFailed, LogLevel.Debug),
+                (RelationalEventId.CommandError, LogLevel.Debug),
+                (RelationalEventId.ConnectionError, LogLevel.Debug)));
 }

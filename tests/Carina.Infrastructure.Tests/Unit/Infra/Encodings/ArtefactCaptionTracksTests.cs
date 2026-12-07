@@ -2,7 +2,6 @@ using Carina.Domain.Captions;
 using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -134,7 +133,7 @@ public sealed class ArtefactCaptionTracksTests : IDisposable
         await Tracks().CaptionAsync(4, NotBusy, Cancel);
         await Tracks().CaptionAsync(4, NotBusy, Cancel);
 
-        WrittenLine[] missing = [.. log.Saying("is not where the ledger says")];
+        HeardLine[] missing = [.. log.Saying("is not where the ledger says")];
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], missing.Select(line => line.Level));
         Assert.All(missing, line => Assert.Equal(job.Id.Wire, line.Value("Job")));
 
@@ -173,7 +172,7 @@ public sealed class ArtefactCaptionTracksTests : IDisposable
 
         Assert.Equal(1, round.Failed);
         Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
-        WrittenLine told = Assert.Single(log.Lines, line => line.Level >= LogLevel.Warning);
+        HeardLine told = Assert.Single(log.Lines, line => line.Level >= LogLevel.Warning);
         Assert.Equal(LogLevel.Warning, told.Level);
         Assert.IsType<InvalidOperationException>(told.Thrown);
         Assert.Equal(job.Id.Wire, told.Value("Job"));

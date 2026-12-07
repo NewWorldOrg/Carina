@@ -4,6 +4,8 @@ using Carina.Infrastructure.Persistence;
 
 using Microsoft.EntityFrameworkCore;
 
+using Npgsql;
+
 namespace Carina.Db;
 
 public sealed class MigrationLock : IAsyncDisposable
@@ -12,23 +14,27 @@ public sealed class MigrationLock : IAsyncDisposable
 
     public static readonly TimeSpan WaitLimit = TimeSpan.FromMinutes(10);
 
-    private readonly CarinaDbContext context;
-    private readonly bool closeWhenDone;
+    public const string TakenOnItsOwnConnection =
+        "The migration lock is held by the connection it opens and let go by closing it, so it is not taken on a connection that is already open.";
 
-    private MigrationLock(CarinaDbContext context, bool closeWhenDone)
+    private readonly CarinaDbContext context;
+
+    private MigrationLock(CarinaDbContext context)
     {
         this.context = context;
-        this.closeWhenDone = closeWhenDone;
     }
 
     public static async Task<MigrationLock> TakeAsync(CarinaDbContext context, TextWriter error)
     {
-        bool wasClosed = context.Database.GetDbConnection().State is ConnectionState.Closed;
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(error);
 
-        if (wasClosed)
+        if (context.Database.GetDbConnection().State is not ConnectionState.Closed)
         {
-            await context.Database.OpenConnectionAsync();
+            throw new InvalidOperationException(TakenOnItsOwnConnection);
         }
+
+        await context.Database.OpenConnectionAsync();
 
         bool taken = await context
             .Database.SqlQueryRaw<bool>($"SELECT pg_try_advisory_lock({Key}) AS \"Value\"")
@@ -53,16 +59,14 @@ public sealed class MigrationLock : IAsyncDisposable
             }
         }
 
-        return new MigrationLock(context, wasClosed);
+        return new MigrationLock(context);
     }
 
     public async ValueTask DisposeAsync()
     {
-        await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_unlock({Key})");
+        NpgsqlConnection held = (NpgsqlConnection)context.Database.GetDbConnection();
 
-        if (closeWhenDone)
-        {
-            await context.Database.CloseConnectionAsync();
-        }
+        await context.Database.CloseConnectionAsync();
+        NpgsqlConnection.ClearPool(held);
     }
 }

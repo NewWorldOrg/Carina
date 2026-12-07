@@ -2,11 +2,10 @@ using System.Runtime.Versioning;
 
 using Carina.Domain.Machines;
 using Carina.Infrastructure.Machines;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Machines;
 
@@ -381,7 +380,7 @@ public sealed class MachineCapabilityReaderTests : IDisposable
         await reader.ReadAsync(CancellationToken.None);
         await reader.ReadAsync(CancellationToken.None);
 
-        WrittenLine learned = Assert.Single(heard.Lines);
+        HeardLine learned = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Information, learned.Level);
         Assert.Equal(CardKind.Vaapi, learned.Value("Card"));
         Assert.Equal(CardStanding.Usable, learned.Value("Standing"));
@@ -406,7 +405,7 @@ public sealed class MachineCapabilityReaderTests : IDisposable
             standIns.Node(),
             logger: heard);
 
-        WrittenLine learned = Assert.Single(heard.Lines);
+        HeardLine learned = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Information, learned.Level);
         Assert.Contains("H.265 on the card: 218", learned.Only("Note"), StringComparison.Ordinal);
         Assert.Contains("No usable encoding entrypoint", learned.Only("Note"), StringComparison.Ordinal);
@@ -422,9 +421,9 @@ public sealed class MachineCapabilityReaderTests : IDisposable
         await Reading(standIns.Script(Answering), standIns.Named("no-such-node"), logger: none);
         await Reading(standIns.Script(Answering), standIns.Room, logger: unreadable);
 
-        WrittenLine missing = Assert.Single(none.Lines);
+        HeardLine missing = Assert.Single(none.Lines);
         Assert.Equal((LogLevel.Information, CardStanding.NodeMissing), (missing.Level, missing.Value("Standing")));
-        WrittenLine closed = Assert.Single(unreadable.Lines);
+        HeardLine closed = Assert.Single(unreadable.Lines);
         Assert.Equal((LogLevel.Warning, CardStanding.NodeUnreadable), (closed.Level, closed.Value("Standing")));
         Assert.NotEmpty(closed.Only("Note"));
     }

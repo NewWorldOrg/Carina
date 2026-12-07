@@ -11,8 +11,8 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging;
@@ -363,7 +363,7 @@ public sealed class EncodeJobRunnerTests
 
         await harness.Runner.RunAsync(job, Cancel);
 
-        WrittenLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
+        HeardLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
         Assert.Equal(LogLevel.Error, failed.Level);
         Assert.Equal(job.Id.Wire, failed.Value("Job"));
         Assert.Equal(EncodeFailure.FfmpegExitedNonZero, failed.Value("Failure"));
@@ -400,7 +400,7 @@ public sealed class EncodeJobRunnerTests
         EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
 
         Assert.Equal(EncodeJobStatus.Failed, ended);
-        WrittenLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
+        HeardLine failed = Assert.Single(harness.RunnerLog.Saying(" fails as "));
         Assert.Equal(LogLevel.Error, failed.Level);
         Assert.Equal(job.Id.Wire, failed.Value("Job"));
         Assert.Equal(EncodeFailure.CapabilityUnavailable, failed.Value("Failure"));
@@ -417,7 +417,7 @@ public sealed class EncodeJobRunnerTests
 
         await harness.Runner.RunAsync(job, Cancel);
 
-        WrittenLine ended = Assert.Single(harness.RunnerLog.Saying(" ends "));
+        HeardLine ended = Assert.Single(harness.RunnerLog.Saying(" ends "));
         Assert.Equal(LogLevel.Information, ended.Level);
         Assert.Equal(EncodeJobStatus.Completed, ended.Value("Status"));
         Assert.Empty(harness.RunnerLog.Saying(" fails as "));
@@ -433,7 +433,7 @@ public sealed class EncodeJobRunnerTests
 
         Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
 
-        WrittenLine unread = Assert.Single(harness.RunnerLog.Saying("could not read which sound streams"));
+        HeardLine unread = Assert.Single(harness.RunnerLog.Saying("could not read which sound streams"));
         Assert.Equal(LogLevel.Warning, unread.Level);
         Assert.Equal(job.Id.Wire, unread.Value("Job"));
         Assert.Equal("the prober exited 3: it could not tell", unread.Value("Note"));
@@ -1080,7 +1080,7 @@ public sealed class EncodeJobRunnerTests
         Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
 
         Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
-        WrittenLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+        HeardLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
         Assert.Equal(LogLevel.Warning, track.Level);
         Assert.Contains("what the artefact carries could not be read: the probe ended with 4", track.Only("Note"), StringComparison.Ordinal);
         Assert.Contains("moov atom not found", track.Only("Note"), StringComparison.Ordinal);
@@ -1099,7 +1099,7 @@ public sealed class EncodeJobRunnerTests
 
         Assert.Equal(EncodeJobStatus.Completed, ended);
         Assert.Equal(EncodeCaptionTrack.Failed, job.CaptionTrack);
-        WrittenLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
+        HeardLine track = Assert.Single(harness.RunnerLog.Saying("for the text track of captions in its artefact"));
         Assert.Equal(LogLevel.Warning, track.Level);
         Assert.True(track.Thrown is IOException or UnauthorizedAccessException, $"{track.Thrown}");
         Assert.Equal(job.Id.Wire, track.Value("Job"));

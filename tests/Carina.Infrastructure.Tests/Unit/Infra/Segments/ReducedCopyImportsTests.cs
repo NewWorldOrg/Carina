@@ -1,6 +1,5 @@
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -37,7 +36,7 @@ public sealed class ReducedCopyImportsTests : IDisposable
 
         Assert.Null(await Imports().ClaimNextAsync(Cancel));
 
-        WrittenLine line = Assert.Single(heard.Saying("is not imported"));
+        HeardLine line = Assert.Single(heard.Saying("is not imported"));
         Assert.Equal(LogLevel.Warning, line.Level);
         Assert.Null(line.Thrown);
         Assert.Equal(directory, line.Value("Directory"));
@@ -52,7 +51,7 @@ public sealed class ReducedCopyImportsTests : IDisposable
 
         Assert.Null(await Imports().ClaimNextAsync(Cancel));
 
-        WrittenLine line = Assert.Single(heard.Saying("is not imported"));
+        HeardLine line = Assert.Single(heard.Saying("is not imported"));
         Assert.Equal(LogLevel.Warning, line.Level);
         Assert.IsType<InvalidDataException>(line.Thrown);
         Assert.Equal(directory, line.Value("Directory"));
@@ -77,7 +76,7 @@ public sealed class ReducedCopyImportsTests : IDisposable
 
         Assert.Equal(sound, claimed?.Directory);
         Assert.Single(read, broken);
-        WrittenLine line = Assert.Single(heard.Lines, line => line.Level >= LogLevel.Warning);
+        HeardLine line = Assert.Single(heard.Lines, line => line.Level >= LogLevel.Warning);
         Assert.Equal(LogLevel.Error, line.Level);
         Assert.Same(thrown, line.Thrown);
         Assert.Equal(broken, line.Value("Directory"));
@@ -97,7 +96,7 @@ public sealed class ReducedCopyImportsTests : IDisposable
         Assert.Null(await imports.ClaimNextAsync(Cancel));
         Assert.Null(await imports.ClaimNextAsync(Cancel));
 
-        WrittenLine line = Assert.Single(heard.Lines);
+        HeardLine line = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Warning, line.Level);
         Assert.IsType<DirectoryNotFoundException>(line.Thrown);
         Assert.Equal(nowhere, line.Value("Shelf"));

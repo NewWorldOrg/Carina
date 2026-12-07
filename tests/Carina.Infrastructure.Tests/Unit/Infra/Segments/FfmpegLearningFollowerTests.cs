@@ -3,7 +3,6 @@ using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
-using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -49,7 +48,7 @@ public sealed class FfmpegLearningFollowerTests : IDisposable
     {
         await FollowAsync();
 
-        WrittenLine line = Assert.Single(heard.Lines);
+        HeardLine line = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Warning, line.Level);
         Assert.Contains("its file could no longer be read", line.Text, StringComparison.Ordinal);
         Assert.IsType<FileNotFoundException>(line.Thrown);
@@ -65,7 +64,7 @@ public sealed class FfmpegLearningFollowerTests : IDisposable
 
         await FollowAsync();
 
-        WrittenLine line = Assert.Single(heard.Lines);
+        HeardLine line = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Error, line.Level);
         Assert.IsType<InvalidOperationException>(line.Thrown);
         Assert.Equal(recording.Id.Wire, line.Value("Recording"));
@@ -80,7 +79,7 @@ public sealed class FfmpegLearningFollowerTests : IDisposable
 
         await Assert.ThrowsAsync<InvalidOperationException>(FollowAsync);
 
-        WrittenLine line = Assert.Single(heard.Lines);
+        HeardLine line = Assert.Single(heard.Lines);
         Assert.Equal(LogLevel.Error, line.Level);
         Assert.IsType<InvalidOperationException>(line.Thrown);
         Assert.Equal("could not be written as failed", line.Value("Record"));

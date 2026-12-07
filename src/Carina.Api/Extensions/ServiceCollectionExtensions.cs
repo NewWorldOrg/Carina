@@ -1,6 +1,7 @@
 using System.Net;
 
 using Carina.Api.Authentication;
+using Carina.Api.Common;
 using Carina.Api.Events;
 using Carina.Api.Live;
 using Carina.Api.Services;
@@ -20,7 +21,9 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.AddHostedService<ProcessRecord>();
         services.AddSingleton<SignInRecord>();
+        services.AddScoped<StoredPasswordHashRemake>();
         services.AddScoped<LocalAccountService>();
         services.AddScoped<AuthSessionService>();
         services.AddScoped<OidcLoginService>();

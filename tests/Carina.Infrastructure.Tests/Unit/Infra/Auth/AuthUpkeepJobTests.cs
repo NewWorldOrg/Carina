@@ -131,10 +131,10 @@ public sealed class AuthUpkeepJobTests
 
     private sealed class NoDirectory : IOidcDirectory
     {
-        public Task<OidcEndpoints?> ForAsync(OidcSettings settings, CancellationToken cancellationToken)
-            => Task.FromResult<OidcEndpoints?>(null);
+        public Task<OidcAnswer<OidcEndpoints>> ForAsync(OidcSettings settings, CancellationToken cancellationToken)
+            => Task.FromResult(OidcAnswer<OidcEndpoints>.Failed("nothing answers here"));
 
-        public Task<OidcEndpoints?> ProbeAsync(OidcSettings settings, CancellationToken cancellationToken)
-            => Task.FromResult<OidcEndpoints?>(null);
+        public Task<OidcAnswer<OidcEndpoints>> ProbeAsync(OidcSettings settings, CancellationToken cancellationToken)
+            => Task.FromResult(OidcAnswer<OidcEndpoints>.Failed("nothing answers here"));
     }
 }

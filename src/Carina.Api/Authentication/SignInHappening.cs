@@ -7,7 +7,8 @@ public sealed record SignInHappening(
     AuthMethod? Method,
     string? Device,
     string? Reason,
-    EndedSessions? Ended)
+    EndedSessions? Ended,
+    Exception? Thrown = null)
 {
     public static void Leave(
         HttpContext context,
@@ -15,11 +16,12 @@ public sealed record SignInHappening(
         AuthMethod? method = null,
         string? device = null,
         string? reason = null,
-        EndedSessions? ended = null)
+        EndedSessions? ended = null,
+        Exception? thrown = null)
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        context.Features.Set(new SignInHappening(moment, method, device, reason, ended));
+        context.Features.Set(new SignInHappening(moment, method, device, reason, ended, thrown));
     }
 
     public static SignInHappening? LeftOn(HttpContext context)

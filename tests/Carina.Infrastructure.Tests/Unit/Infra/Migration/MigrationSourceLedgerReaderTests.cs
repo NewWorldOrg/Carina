@@ -76,7 +76,10 @@ public sealed class MigrationSourceLedgerReaderTests
     {
         source.WhenOpening = new InvalidOperationException("no");
 
-        await Assert.ThrowsAsync<MigrationSourceUnreadableException>(() => Reader().ReadAsync(Cancel));
+        MigrationSourceUnreadableException refused =
+            await Assert.ThrowsAsync<MigrationSourceUnreadableException>(() => Reader().ReadAsync(Cancel));
+
+        Assert.EndsWith(" holds (InvalidOperationException).", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
