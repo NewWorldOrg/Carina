@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Carina.Infrastructure.Encodings;
 
 public enum RenameStanding
@@ -21,7 +23,7 @@ public interface IRenameProbe
     RenameVerdict Probe(string from, string to);
 }
 
-public sealed class DirectoryRenameProbe : IRenameProbe
+public sealed class DirectoryRenameProbe(ILogger<DirectoryRenameProbe> logger) : IRenameProbe
 {
     public const int CrossDeviceLink = 18;
 
@@ -88,15 +90,19 @@ public sealed class DirectoryRenameProbe : IRenameProbe
         return new RenameVerdict(RenameStanding.WouldBeARename, string.Empty);
     }
 
-    private static void Remove(string probe)
+    public void Remove(string probe)
     {
         try
         {
             Directory.Delete(probe);
         }
-        catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+        catch (DirectoryNotFoundException)
         {
             return;
+        }
+        catch (Exception left) when (left is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(left, "The probe directory {Path} could not be removed.", probe);
         }
     }
 }

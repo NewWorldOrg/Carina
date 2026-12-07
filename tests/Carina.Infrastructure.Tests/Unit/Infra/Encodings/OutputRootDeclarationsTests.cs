@@ -10,6 +10,7 @@ using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
@@ -27,7 +28,7 @@ public sealed class OutputRootDeclarationsTests
     public async Task TheRootsThisProcessHoldsAreDeclaredAfterTheDriversMeasuredOnThisMachine()
     {
         using var shelf = new TempTree();
-        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe());
+        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance));
 
         DriverCall<IReadOnlyList<StorageRootDto>> answer = await declarations.ReadAsync(Cancel);
 
@@ -60,7 +61,7 @@ public sealed class OutputRootDeclarationsTests
     public async Task AHeldRootThatIsNotThereIsDeclaredUnmeasured()
     {
         using var shelf = new TempTree();
-        OutputRootDeclarations declarations = Declaring([Primary], shelf.Under("nowhere"), new DirectoryRenameProbe());
+        OutputRootDeclarations declarations = Declaring([Primary], shelf.Under("nowhere"), new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance));
 
         DriverCall<IReadOnlyList<StorageRootDto>> answer = await declarations.ReadAsync(Cancel);
 
@@ -74,7 +75,7 @@ public sealed class OutputRootDeclarationsTests
     {
         using var shelf = new TempTree();
         var log = new HeardOf<OutputRootDeclarations>();
-        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(), "primary", log);
+        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance), "primary", log);
 
         DriverCall<IReadOnlyList<StorageRootDto>> answer = await declarations.ReadAsync(Cancel);
 
@@ -90,7 +91,7 @@ public sealed class OutputRootDeclarationsTests
     {
         using var shelf = new TempTree();
         var log = new HeardOf<OutputRootDeclarations>();
-        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(), "primary", log);
+        OutputRootDeclarations declarations = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance), "primary", log);
 
         await declarations.ReadAsync(Cancel);
         await declarations.ReadAsync(Cancel);
@@ -111,10 +112,10 @@ public sealed class OutputRootDeclarationsTests
         var declarations = new OutputRootDeclarations(
             new StorageMonitor(driver, clock, StorageMonitorSettings.Default),
             new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), shelf.Root)] },
-            new DirectoryRenameProbe(),
+            new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance),
             log);
         var quiet = new HeardOf<OutputRootDeclarations>();
-        OutputRootDeclarations neverClashed = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(), "encodes", quiet);
+        OutputRootDeclarations neverClashed = Declaring([Primary], shelf.Root, new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance), "encodes", quiet);
 
         await declarations.ReadAsync(Cancel);
         driver.StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Reached([]);
@@ -138,7 +139,7 @@ public sealed class OutputRootDeclarationsTests
         {
             StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Unreachable("no socket at that path"),
         };
-        OutputRootDeclarations declarations = Declaring(driver, shelf.Root, new DirectoryRenameProbe(), "encodes", new HeardOf<OutputRootDeclarations>());
+        OutputRootDeclarations declarations = Declaring(driver, shelf.Root, new DirectoryRenameProbe(NullLogger<DirectoryRenameProbe>.Instance), "encodes", new HeardOf<OutputRootDeclarations>());
 
         DriverCall<IReadOnlyList<StorageRootDto>> answer = await declarations.ReadAsync(Cancel);
 

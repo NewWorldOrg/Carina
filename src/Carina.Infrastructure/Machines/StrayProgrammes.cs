@@ -18,7 +18,7 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
     {
     }
 
-    public StrayFate Stop(RunningProgramme written)
+    public StrayStop Stop(RunningProgramme written)
     {
         ArgumentNullException.ThrowIfNull(written);
 
@@ -30,7 +30,7 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
         }
         catch (ArgumentException)
         {
-            return StrayFate.AlreadyGone;
+            return StrayStop.Of(StrayFate.AlreadyGone);
         }
 
         using (found)
@@ -41,19 +41,19 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
             {
                 if (found.HasExited || IsGone(written.ProcessId))
                 {
-                    return StrayFate.AlreadyGone;
+                    return StrayStop.Of(StrayFate.AlreadyGone);
                 }
 
                 began = found.StartTime.ToUniversalTime();
             }
             catch (Exception gone) when (gone is InvalidOperationException or Win32Exception)
             {
-                return StrayFate.AlreadyGone;
+                return StrayStop.Of(StrayFate.AlreadyGone);
             }
 
             if (!written.IsTheSameAs(began, drift))
             {
-                return StrayFate.AnotherProgrammeHasThatId;
+                return StrayStop.Of(StrayFate.AnotherProgrammeHasThatId);
             }
 
             try
@@ -62,10 +62,10 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
             }
             catch (Exception refused) when (refused is InvalidOperationException or Win32Exception or NotSupportedException)
             {
-                return IsGone(written.ProcessId) ? StrayFate.AlreadyGone : StrayFate.CouldNotBeStopped;
+                return IsGone(written.ProcessId) ? StrayStop.Of(StrayFate.AlreadyGone) : StrayStop.Refused(refused);
             }
 
-            return WaitedOut(written.ProcessId) ? StrayFate.Stopped : StrayFate.CouldNotBeStopped;
+            return WaitedOut(written.ProcessId) ? StrayStop.Of(StrayFate.Stopped) : StrayStop.Outlasted(patience);
         }
     }
 

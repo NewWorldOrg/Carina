@@ -1223,7 +1223,7 @@ public sealed class EncodeJobRunnerTests
         calledOff = ledger;
         ledger.Cancel(harness.Clock.GetUtcNow().UtcDateTime);
         await harness.Jobs.SaveAsync(ledger, Cancel);
-        StrayFate stopped = new StrayProgrammes().Stop(second);
+        StrayFate stopped = new StrayProgrammes().Stop(second).Fate;
         await harness.Cleaner.ClearAsync(ledger, Cancel);
 
         await Assert.ThrowsAsync<EncodeJobMovedMeanwhileException>(() => running);

@@ -494,9 +494,7 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<MachineSettings>(),
             provider.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<IStrayProgrammes, StrayProgrammes>();
-        services.TryAddSingleton<IMachineCapabilityReader>(provider => new MachineCapabilityReader(
-            provider.GetRequiredService<MachineSettings>(),
-            provider.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<IMachineCapabilityReader, MachineCapabilityReader>();
         services.TryAddSingleton<ILiveEncoderSelector>(provider => new LiveEncoderSelection(
             provider.GetRequiredService<LiveTranscodeSettings>(),
             provider.GetRequiredService<IMachineCapabilityReader>()));
@@ -553,6 +551,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<LogoCollector>();
         services.AddHostedService<LiveStraySweep>();
         services.AddHostedService<EncodeMountCheck>();
+        services.AddHostedService<LowestPriorityCheck>();
         services.AddHostedService<EncodeDispatch>();
         services.AddHostedService<EncodeIntakeJob>();
         services.AddHostedService<NotificationIntakeJob>();

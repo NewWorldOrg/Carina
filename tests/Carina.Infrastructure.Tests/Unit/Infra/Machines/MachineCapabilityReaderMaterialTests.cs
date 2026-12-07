@@ -3,6 +3,8 @@ using System.Runtime.Versioning;
 using Carina.Domain.Machines;
 using Carina.Infrastructure.Machines;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Carina.Infrastructure.Tests.Unit.Infra.Machines;
 
 [SupportedOSPlatform("linux")]
@@ -10,7 +12,7 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Machines;
 public sealed class MachineCapabilityReaderMaterialTests
 {
     private static Task<MachineCapabilities> Reading()
-        => new MachineCapabilityReader(new MachineSettings(), TimeProvider.System).ReadAsync(CancellationToken.None);
+        => new MachineCapabilityReader(new MachineSettings(), TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance).ReadAsync(CancellationToken.None);
 
     [Fact(DisplayName = "the build the application runs encodes H.264 on the processor")]
     public async Task TheBuildTheApplicationRunsEncodesH264OnTheProcessor()

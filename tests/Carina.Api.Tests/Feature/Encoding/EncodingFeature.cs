@@ -32,11 +32,13 @@ internal sealed class ScriptedStrays : IStrayProgrammes
 
     public StrayFate Answer { get; set; } = StrayFate.Stopped;
 
-    public StrayFate Stop(RunningProgramme written)
+    public StrayStop? Said { get; set; }
+
+    public StrayStop Stop(RunningProgramme written)
     {
         Stopped.Add(written);
 
-        return Answer;
+        return Said ?? (Answer is StrayFate.CouldNotBeStopped ? StrayStop.Outlasted(TimeSpan.FromSeconds(10)) : StrayStop.Of(Answer));
     }
 }
 

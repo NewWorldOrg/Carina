@@ -132,7 +132,7 @@ public sealed class EncodeJobService(
 
         if (running is { } programme)
         {
-            StrayFate fate = strays.Stop(programme);
+            StrayFate fate = strays.Stop(programme).Fate;
             logger.LogInformation(
                 "Job {Job} was called off while running as process {Process}: {Fate}.",
                 job.Id.Wire,

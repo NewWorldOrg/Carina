@@ -190,7 +190,7 @@ public sealed class ArtefactCaptionTracksMaterialTests
     {
         EncodeHarness harness = new();
         harness.Programmes = new MachineSettings();
-        harness.MachineReader = new MachineCapabilityReader(harness.Programmes, TimeProvider.System);
+        harness.MachineReader = new MachineCapabilityReader(harness.Programmes, TimeProvider.System, NullLogger<MachineCapabilityReader>.Instance);
         harness.LengthReader = new FfprobeSourceLength(harness.Programmes, TimeProvider.System);
         harness.HeadReader = new FfprobeSourceHead(harness.Programmes, TimeProvider.System);
 

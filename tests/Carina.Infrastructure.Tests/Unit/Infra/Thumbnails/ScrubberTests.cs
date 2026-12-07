@@ -5,9 +5,13 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
+using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.Infrastructure.Thumbnails;
 using Carina.TestSupport;
+
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Thumbnails;
 
@@ -146,6 +150,49 @@ public sealed class ScrubberTests
         Assert.Equal(ScrubRefusal.NothingWasDrawn, frame.Refusal);
     }
 
+    [Fact(DisplayName = "a frame the programme refused to draw is warned about once with the recording, the position, the fault, the exit code and what it said, and only at debug while the same recording goes on giving none")]
+    public async Task AFrameThatWasNotDrawnIsWarnedAboutOnceWhileItGoesOn()
+    {
+        var renderer = new HeldRenderer(framed: _ => ThumbnailRender.Refused(234, "it complained"));
+        Recording recording = Ended(new ServiceId(1024));
+        var lately = new TroublesToldLately(TimeProvider.System);
+        var heard = new HeardOf<Scrubber>();
+
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(10), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(11), Cancel);
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.FromSeconds(12), Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], heard.Lines.Select(line => line.Level));
+        WrittenLine first = heard.Lines[0];
+        Assert.Equal(recording.Id.Wire, first.Value("Recording"));
+        Assert.Equal(TimeSpan.FromSeconds(10), first.Value("At"));
+        Assert.Equal(ThumbnailFault.Refused, first.Value("Fault"));
+        Assert.Equal(234, first.Value("ExitCode"));
+        Assert.Equal("it complained", first.Value("Note"));
+    }
+
+    [Fact(DisplayName = "a recording that gave a frame again and then gives none is warned about afresh, and a frame that is drawn or a source out of reach says nothing")]
+    public async Task ARecordingThatGaveAFrameAgainIsWarnedAboutAfresh()
+    {
+        bool refuses = true;
+        var renderer = new HeldRenderer(framed: _ => refuses ? ThumbnailRender.Refused(234, "it complained") : ThumbnailRender.Drawn(Picture));
+        var outOfReach = new HeldRenderer(framed: _ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "gone"));
+        Recording recording = Ended(new ServiceId(1024));
+        var lately = new TroublesToldLately(TimeProvider.System);
+        var heard = new HeardOf<Scrubber>();
+        var quiet = new HeardOf<Scrubber>();
+
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        refuses = false;
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        refuses = true;
+        await Scrubber(renderer, lately, heard, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+        await Scrubber(outOfReach, lately, quiet, recording).AtAsync(recording.Id, TimeSpan.Zero, Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], heard.Lines.Select(line => line.Level));
+        Assert.Empty(quiet.Lines);
+    }
+
     [Fact]
     public async Task APositionBeforeTheRecordingBeganIsRefused()
     {
@@ -163,6 +210,9 @@ public sealed class ScrubberTests
                 () => Scrubber(new HeldRenderer()).AtAsync(null!, TimeSpan.Zero, Cancel))).ParamName);
 
     private static Scrubber Scrubber(IThumbnailRenderer renderer, params Recording[] held)
+        => Scrubber(renderer, new TroublesToldLately(TimeProvider.System), new HeardOf<Scrubber>(), held);
+
+    private static Scrubber Scrubber(IThumbnailRenderer renderer, TroublesToldLately lately, HeardOf<Scrubber> heard, params Recording[] held)
     {
         var recordings = new HeldRecordings();
         recordings.Recordings.AddRange(held);
@@ -170,7 +220,9 @@ public sealed class ScrubberTests
         return new Scrubber(
             recordings,
             renderer,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/mounted/bulk")] });
+            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/mounted/bulk")] },
+            lately,
+            heard);
     }
 
     private static Recording Begin(ServiceId service, OutputRoot? root = null)
