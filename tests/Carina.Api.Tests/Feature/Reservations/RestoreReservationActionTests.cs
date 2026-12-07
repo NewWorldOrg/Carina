@@ -1,10 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Reservations;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Reservations;
 
@@ -12,6 +14,21 @@ namespace Carina.Api.Tests.Feature.Reservations;
 public sealed class RestoreReservationActionTests
 {
     private static readonly DateTime Noon = ReservationFeature.Noon;
+
+    [Fact]
+    public async Task ARestorationByHandIsWrittenWithTheReservation()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation cancelled = feature.Booked(4002, serviceId: 1032, priority: 50, state: ReservationState.Cancelled);
+
+        await feature.PostAsync($"/api/reservations/{cancelled.Id.Value}/restore");
+
+        SaidLine line = Assert.Single(feature.Heard.By<ReservationService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(cancelled.Id.Value.ToString(), line.Only("Reservation"));
+        Assert.Contains("brought back by hand", line.Text, StringComparison.Ordinal);
+    }
 
     [Fact(DisplayName = "restoring a reservation that takes the only seat names the one it took it from")]
     public async Task RestoringAReservationThatTakesTheOnlySeatNamesTheOneItTookItFrom()

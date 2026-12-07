@@ -6,6 +6,7 @@ using System.Runtime.Versioning;
 using Carina.Domain.Driver;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Driver;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
 
 using driver::Puppis.Driver.Sessions;
@@ -840,6 +841,26 @@ public sealed class DriverIpcClientTests
         Assert.Equal(DriverCallOutcome.Unreachable, call.Outcome);
         Assert.Contains(absent, Assert.Single(kept.Lines), StringComparison.Ordinal);
         Assert.DoesNotContain(absent, call.Failure!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACallThatCouldNotBeMadeHandsItsExceptionToTheCallerAndWritesOnlyForDebugging()
+    {
+        string absent = NewSocketPath();
+        WrittenLines log = new();
+        using DriverIpcClient client = ClientFor(absent, log.For<DriverIpcClient>());
+
+        DriverCall<DriverHello> call = await client.GetHealthAsync(CancellationToken.None);
+
+        Assert.Equal(DriverCallOutcome.Unreachable, call.Outcome);
+        Assert.NotNull(call.Cause);
+        Assert.Empty(log.Kept);
+
+        WrittenLine written = Assert.Single(log.At(LogLevel.Debug));
+
+        Assert.Same(call.Cause, written.Thrown);
+        Assert.Equal(absent, written.Value("Socket"));
+        Assert.Equal(call.Failure, written.Value("Reason"));
     }
 
     [Fact]

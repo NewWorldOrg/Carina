@@ -2,6 +2,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Events;
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.Logging;
 
@@ -25,8 +26,15 @@ public sealed class SupplyWatchRound(
     ISupplyStandingBoard board,
     IAppEventPublisher events,
     TimeProvider clock,
+    TroublesAlreadyTold told,
     ILogger<SupplyWatchRound> logger)
 {
+    private const string TunersNotSaid = "tuners-not-said";
+
+    private const string NothingMoreSaid = "nothing more was said";
+
+    private const string AnsweredWithoutSayingWhy = "the driver answered without saying why";
+
     public async Task<SupplyWatchPass> WatchAsync(CancellationToken cancellationToken)
     {
         DateTime now = clock.GetUtcNow().UtcDateTime;
@@ -104,11 +112,23 @@ public sealed class SupplyWatchRound(
 
         if (!asked.TryGetValue(out IReadOnlyList<TunerSnapshot>? tuners))
         {
-            logger.LogWarning(
-                "The driver would not say what tuners it holds, so this pass leaves every signal sample silence "
-                + "where the last pass that could see them left it.");
+            bool news = told.IsNews(TunersNotSaid, Guid.Empty, asked.Outcome.ToString());
+
+            logger.Log(
+                news ? LogLevel.Warning : LogLevel.Debug,
+                news ? asked.Cause : null,
+                "The driver would not say what tuners it holds ({Outcome}: {Reason}), so every signal sample "
+                + "silence stays where the last pass that could see them left it until the driver answers.",
+                asked.Outcome,
+                asked.Failure ?? asked.Problem?.Title ?? AnsweredWithoutSayingWhy);
 
             return new TunerReadings(false, [], []);
+        }
+
+        if (told.Cleared(TunersNotSaid, Guid.Empty))
+        {
+            logger.LogInformation(
+                "The driver says what tuners it holds again, so signal sample silences are watched again.");
         }
 
         return new TunerReadings(
@@ -125,9 +145,10 @@ public sealed class SupplyWatchRound(
     {
         foreach (SupplySilenceFinding finding in opening)
         {
-            await incidents.AddAsync(
-                QualityIncident.WentQuiet(QualityIncidentId.New(), finding, applied, now),
-                cancellationToken);
+            QualityIncident incident = QualityIncident.WentQuiet(QualityIncidentId.New(), finding, applied, now);
+
+            await incidents.AddAsync(incident, cancellationToken);
+            Opened(incident);
         }
 
         return opening.Count;
@@ -168,9 +189,10 @@ public sealed class SupplyWatchRound(
     {
         foreach (ThresholdBreach breach in opening)
         {
-            await incidents.AddAsync(
-                ThresholdBreachWatch.Open(QualityIncidentId.New(), breach, now),
-                cancellationToken);
+            QualityIncident incident = ThresholdBreachWatch.Open(QualityIncidentId.New(), breach, now);
+
+            await incidents.AddAsync(incident, cancellationToken);
+            Opened(incident);
         }
 
         return opening.Count;
@@ -184,9 +206,10 @@ public sealed class SupplyWatchRound(
     {
         foreach (TunerTrouble trouble in troubles)
         {
-            await incidents.AddAsync(
-                TunerTroubleWatch.Restate(QualityIncidentId.New(), trouble, now, applied),
-                cancellationToken);
+            QualityIncident incident = TunerTroubleWatch.Restate(QualityIncidentId.New(), trouble, now, applied);
+
+            await incidents.AddAsync(incident, cancellationToken);
+            Opened(incident);
         }
 
         return troubles.Count;
@@ -202,6 +225,7 @@ public sealed class SupplyWatchRound(
             incident.Resolve(now);
 
             await incidents.SaveAsync(incident, cancellationToken);
+            Cleared(incident, now);
         }
 
         return resolving.Count;
@@ -224,6 +248,62 @@ public sealed class SupplyWatchRound(
         return notified;
     }
 
+    private void Opened(QualityIncident incident)
+    {
+        string detail = incident.Silence?.ToString() ?? incident.Classification ?? NothingMoreSaid;
+
+        if (incident.Subject.Kind is QualitySubjectKind.Recording)
+        {
+            logger.LogWarning(
+                "A quality incident opened against recording {Recording}: {Breached} read {Observed} against a "
+                + "level of {Level} ({Detail}); it is told about once and clears when a later watch reads it back "
+                + "within the level.",
+                incident.Subject.Key,
+                incident.Breached,
+                incident.Observed,
+                incident.Applied.Current,
+                detail);
+
+            return;
+        }
+
+        logger.LogWarning(
+            "A quality incident opened against {SubjectKind} {Subject}: {Breached} read {Observed} against a "
+            + "level of {Level} ({Detail}); it is told about once and clears when a later watch reads it back "
+            + "within the level.",
+            incident.Subject.Kind,
+            incident.Subject.Key,
+            incident.Breached,
+            incident.Observed,
+            incident.Applied.Current,
+            detail);
+    }
+
+    private void Cleared(QualityIncident incident, DateTime now)
+    {
+        double seconds = (now - incident.DetectedAt).TotalSeconds;
+
+        if (incident.Subject.Kind is QualitySubjectKind.Recording)
+        {
+            logger.LogInformation(
+                "The quality incident against recording {Recording} ({Breached}) cleared {Seconds:0} second(s) "
+                + "after it opened.",
+                incident.Subject.Key,
+                incident.Breached,
+                seconds);
+
+            return;
+        }
+
+        logger.LogInformation(
+            "The quality incident against {SubjectKind} {Subject} ({Breached}) cleared {Seconds:0} second(s) "
+            + "after it opened.",
+            incident.Subject.Kind,
+            incident.Subject.Key,
+            incident.Breached,
+            seconds);
+    }
+
     private void Report(SupplyWatchPass pass)
     {
         if (!pass.SaysAnything)
@@ -231,7 +311,7 @@ public sealed class SupplyWatchRound(
             return;
         }
 
-        logger.LogWarning(
+        logger.LogDebug(
             "A supply watch held {Seconds}s of quiet against {Watched} supply reading(s): {Opened} went quiet, "
             + "were said by the driver to be in trouble or read beyond a level, {Notified} were told about, and "
             + "{Resolved} cleared.",

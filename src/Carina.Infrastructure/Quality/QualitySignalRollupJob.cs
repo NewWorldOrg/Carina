@@ -78,7 +78,7 @@ public sealed class QualitySignalRollupJob(
             return;
         }
 
-        logger.LogInformation(
+        logger.LogDebug(
             "A signal rollup wrote {Rolled} window(s), let go of {Samples} sample(s) that had been rolled up "
             + "and {Windows} window(s) past their retention.",
             sweep.Rolled,

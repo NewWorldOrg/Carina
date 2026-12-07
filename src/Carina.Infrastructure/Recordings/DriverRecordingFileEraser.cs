@@ -52,7 +52,7 @@ public sealed class DriverRecordingFileEraser(
         {
             bool wasThere = File.Exists(derived);
 
-            if (Unlink(shelf, derived, what) is { } left)
+            if (Unlink(id, shelf, derived, what) is { } left)
             {
                 return left;
             }
@@ -164,7 +164,7 @@ public sealed class DriverRecordingFileEraser(
             return null;
         }
 
-        logger.LogWarning(
+        logger.LogDebug(
             "Recording {Recording} was asked for by hand and output root {Root} is {Absence}, so nothing "
             + "under it is removed and the row stays in the ledger.",
             id.Wire,
@@ -174,13 +174,15 @@ public sealed class DriverRecordingFileEraser(
         return OutOfReach(root, absence);
     }
 
-    private RecordingErasure? Unlink(string shelf, string path, string what)
+    private RecordingErasure? Unlink(RecordingId id, string shelf, string path, string what)
     {
         if (!RecordingFilePlace.LiesDirectlyUnder(shelf, path))
         {
-            logger.LogWarning(
-                "The {What} resolves outside the directory it is kept in, so nothing is removed.",
-                what);
+            logger.LogDebug(
+                "The {What}, recording {Recording}, resolves outside the directory it is kept in, so nothing "
+                + "is removed.",
+                what,
+                id.Wire);
 
             return RecordingErasure.Refused(
                 ErasureFault.FileLeftBehind,
@@ -196,7 +198,12 @@ public sealed class DriverRecordingFileEraser(
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
-            logger.LogWarning(failure, "The {What} could not be removed.", what);
+            logger.LogWarning(
+                failure,
+                "The {What}, recording {Recording}, could not be removed; the recording's row stays in the "
+                + "ledger and throwing it away again tries this file again.",
+                what,
+                id.Wire);
 
             return RecordingErasure.Refused(
                 ErasureFault.FileLeftBehind,

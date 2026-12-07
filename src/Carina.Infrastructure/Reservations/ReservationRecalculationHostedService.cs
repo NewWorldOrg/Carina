@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Threading.Channels;
 
 using Carina.Domain.Reservations;
+using Carina.Domain.Rules;
+using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Rules;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -18,8 +21,13 @@ public sealed class ReservationRecalculationHostedService(
     private readonly Channel<byte> doorbell = Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
+    private const string AnAllocationPutOff = "an allocation put off";
+
+    private const string ReservationsTheRulesCouldNotMake = "reservations the rules could not make";
+
     private readonly HashSet<RecalculationTrigger> asked = [];
     private readonly Lock gate = new();
+    private readonly TroublesAlreadyTold told = new();
 
     private int running;
     private long cursor;
@@ -132,6 +140,8 @@ public sealed class ReservationRecalculationHostedService(
                 regrouped = await scope.ServiceProvider
                     .GetRequiredService<BroadcastGroupService>()
                     .ReconcileAsync(cancellationToken);
+
+                Tell(regrouped);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -163,13 +173,15 @@ public sealed class ReservationRecalculationHostedService(
 
                 cursor = applied.Revision;
 
-                logger.LogInformation(
+                logger.LogDebug(
                     "Reading {Rules} rule(s) against {Programmes} programme(s) of the guide took {Milliseconds} ms "
                     + "in a pass that reached {Reach}.",
                     applied.Rules,
                     applied.Read,
                     applied.Took.TotalMilliseconds,
                     reach);
+
+                Tell(applied);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -196,6 +208,8 @@ public sealed class ReservationRecalculationHostedService(
                 reconciled = await scope.ServiceProvider
                     .GetRequiredService<ReservationGuideService>()
                     .ReconcileAsync(cancellationToken);
+
+                Tell(reconciled);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -219,6 +233,8 @@ public sealed class ReservationRecalculationHostedService(
             recorded = await scope.ServiceProvider
                 .GetRequiredService<ReservationOutcomeService>()
                 .RecordAsync(cancellationToken);
+
+            Tell(recorded);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -241,6 +257,8 @@ public sealed class ReservationRecalculationHostedService(
             settled = await scope.ServiceProvider
                 .GetRequiredService<ReservationSchedulingService>()
                 .RecalculateAsync(cancellationToken);
+
+            Tell(settled);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -309,7 +327,7 @@ public sealed class ReservationRecalculationHostedService(
             return;
         }
 
-        logger.LogInformation(
+        logger.LogDebug(
             "A recalculation pass answering {Triggers} reached {Reach} and left the guide read to {Revision}: "
             + "{Made} reservation(s) made, {Withdrawn} withdrawn, {Followed} moved onto a broadcast that "
             + "shifted, {Cancelled} taken out because the broadcast is gone, {Recorded} written down as not "
@@ -323,10 +341,132 @@ public sealed class ReservationRecalculationHostedService(
             pass.Reconciled?.Cancelled.Count ?? 0,
             pass.Recorded?.Recorded.Count ?? 0,
             pass.Faults.Count);
+    }
 
-        foreach (RecalculationFault fault in pass.Faults)
+    private void Tell(BroadcastGroupRun regrouped)
+    {
+        foreach (ReservationId moved in regrouped.Retargeted)
         {
-            logger.LogWarning("The {Stage} stage of a recalculation pass faulted: {Fault}.", fault.Stage, fault.Fault);
+            logger.LogInformation(
+                "Reservation {Reservation} was moved onto the listing its broadcast is announced under now.",
+                moved.Value);
         }
+
+        foreach (ReservationId aside in regrouped.SteppedAside)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was cancelled because another reservation holds the same broadcast.",
+                aside.Value);
+        }
+
+        foreach (ReservationId placed in regrouped.Regrouped)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} is held with a different group of listings, as the guide groups them now.",
+                placed.Value);
+        }
+
+        foreach (Reservation beside in regrouped.Made)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was made beside a reservation of the same broadcast.",
+                beside.Id.Value);
+        }
+    }
+
+    private void Tell(RuleApplicationRun applied)
+    {
+        foreach (Rule off in applied.TurnedOff)
+        {
+            logger.LogWarning(
+                "Rule {Rule} ({Name}) was switched off because its query could not be read.",
+                off.Id.Value,
+                off.Name);
+        }
+
+        foreach (Reservation made in applied.Made)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was made by rule {Rule}.",
+                made.Id.Value,
+                made.RuleId?.Value);
+        }
+
+        foreach (Reservation revived in applied.Revived)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was brought back because its programme is announced again.",
+                revived.Id.Value);
+        }
+
+        foreach (Reservation withdrawn in applied.Withdrawn)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was withdrawn because rule {Rule} no longer takes its programme.",
+                withdrawn.Id.Value,
+                withdrawn.RuleId?.Value);
+        }
+
+        if (applied.Refused.Count > 0)
+        {
+            bool news = told.IsNews(
+                ReservationsTheRulesCouldNotMake,
+                Guid.Empty,
+                applied.Refused.Count.ToString(CultureInfo.InvariantCulture));
+
+            logger.Log(
+                news ? LogLevel.Warning : LogLevel.Debug,
+                "{Refused} reservation(s) the rules asked for were not made because the allocation could not be "
+                + "settled; nothing was written for them.",
+                applied.Refused.Count);
+        }
+    }
+
+    private void Tell(GuideRun reconciled)
+    {
+        foreach (ReservationId followed in reconciled.Followed)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was moved to where the guide announces its programme now.",
+                followed.Value);
+        }
+
+        foreach (ReservationId cancelled in reconciled.Cancelled)
+        {
+            logger.LogInformation(
+                "Reservation {Reservation} was cancelled because the guide no longer announces its programme.",
+                cancelled.Value);
+        }
+    }
+
+    private void Tell(ReservationOutcomeRun recorded)
+    {
+        foreach (ReservationOutcomeRecord missed in recorded.Recorded)
+        {
+            logger.LogWarning(
+                "Reservation {Reservation} was not recorded: {Kind}.",
+                missed.Reservation.Value,
+                missed.Kind);
+        }
+    }
+
+    private void Tell(SchedulingRun settled)
+    {
+        if (settled.Settled)
+        {
+            told.Cleared(ReservationsTheRulesCouldNotMake, Guid.Empty);
+
+            if (told.Cleared(AnAllocationPutOff, Guid.Empty))
+            {
+                logger.LogInformation("The allocation is settled again.");
+            }
+
+            return;
+        }
+
+        logger.Log(
+            told.IsNews(AnAllocationPutOff, Guid.Empty, settled.Refusal.ToString()) ? LogLevel.Warning : LogLevel.Debug,
+            "Settling the allocation was put off: {Refusal}; reservations keep the seats they had.",
+            settled.Refusal);
     }
 }

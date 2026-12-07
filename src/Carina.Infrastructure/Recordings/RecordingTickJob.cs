@@ -1,5 +1,6 @@
 using Carina.Domain.Events;
 using Carina.Domain.Reservations;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -17,6 +18,10 @@ public sealed class RecordingTickJob(
     TimeProvider clock,
     ILogger<RecordingTickJob> logger) : BackgroundService
 {
+    private const string ARefusedStart = "a start that was refused";
+
+    private readonly TroublesAlreadyTold refusals = new();
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstTick;
@@ -88,14 +93,6 @@ public sealed class RecordingTickJob(
 
     private void Report(RecordingRun run)
     {
-        foreach (RecordingFollowed followed in run.Followed)
-        {
-            logger.LogInformation(
-                "Recording {Recording} now runs until {EndsAt:O} because the programme it is recording does.",
-                followed.Id.Wire,
-                followed.EndsAt);
-        }
-
         if (run.Retried.Count > 0 || run.GaveUp.Count > 0)
         {
             logger.LogInformation(
@@ -111,26 +108,49 @@ public sealed class RecordingTickJob(
                 run.HeldBack.Count);
         }
 
+        refusals.KeepOnly(
+            ARefusedStart,
+            run.DueToStart.Concat(run.Refused.Select(refusal => refusal.Reservation)).Select(due => due.Value).ToHashSet());
+
+        foreach (RecordingRefusal refusal in run.Refused)
+        {
+            Tell(refusal);
+        }
+
         if (run.Started.Count is 0 && run.Stopped.Count is 0 && run.Refused.Count is 0)
         {
             return;
         }
 
-        logger.LogInformation(
+        logger.LogDebug(
             "A recording tick stopped {Stopped} recording(s) and started {Started}, and {Refused} reservation(s) "
             + "did not start; what the driver holds could not be confirmed either way for {Unconfirmed} of them.",
             run.Stopped.Count,
             run.Started.Count,
             run.Refused.Count,
             run.Unconfirmed.Count);
+    }
 
-        foreach (RecordingRefusal refusal in run.Refused)
+    private void Tell(RecordingRefusal refusal)
+    {
+        if (refusal.Kind is RecordingRefusalKind.StartAbandoned)
         {
-            logger.LogWarning(
-                "A reservation that was due did not start: {Kind} ({Refusal}, {Note}).",
-                refusal.Kind,
-                refusal.Refusal,
-                refusal.Note);
+            return;
         }
+
+        bool news = refusals.IsNews(
+            ARefusedStart,
+            refusal.Reservation.Value,
+            $"{refusal.Kind}|{refusal.Refusal}|{refusal.Note}");
+
+        logger.Log(
+            news ? LogLevel.Warning : LogLevel.Debug,
+            refusal.Cause,
+            "Reservation {Reservation} was due and did not start: {Kind} ({Refusal}, {Note}); later ticks try "
+            + "it again while its window is open, unless the retry rules give it up.",
+            refusal.Reservation.Value,
+            refusal.Kind,
+            refusal.Refusal,
+            refusal.Note);
     }
 }

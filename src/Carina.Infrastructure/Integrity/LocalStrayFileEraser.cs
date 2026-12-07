@@ -29,7 +29,7 @@ public sealed class LocalStrayFileEraser(
                 $"'{finding.Root.Value}' is not a place this process writes into, so nothing under it is removed.");
         }
 
-        if (PlaceUnder(room, finding.Path) is not { } full || ThroughALink(room, full))
+        if (PlaceUnder(room, finding.Path) is not { } full || ThroughALink(room, full, finding))
         {
             return StrayFileErasure.Refused(
                 StrayErasureFault.FileLeftBehind,
@@ -101,7 +101,7 @@ public sealed class LocalStrayFileEraser(
         return full.StartsWith(held + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? full : null;
     }
 
-    private static bool ThroughALink(string room, string full)
+    private bool ThroughALink(string room, string full, IntegrityFinding finding)
     {
         string held = Path.TrimEndingDirectorySeparator(Path.GetFullPath(room));
         string? current = full;
@@ -122,6 +122,13 @@ public sealed class LocalStrayFileEraser(
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
+            logger.LogWarning(
+                failure,
+                "Whether {Path} under {Root} is reached through a link could not be read, so it is treated as "
+                + "one that is and nothing is removed.",
+                finding.Path,
+                finding.Root.Value);
+
             return true;
         }
     }

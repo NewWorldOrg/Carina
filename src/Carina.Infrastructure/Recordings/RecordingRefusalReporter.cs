@@ -42,9 +42,10 @@ public sealed class RecordingRefusalReporter(
         if (await reservations.FindAsync(refusal.Reservation, cancellationToken) is not { } reservation)
         {
             logger.LogWarning(
-                "A start refused as {Fault} belongs to a reservation that is gone, so the ledger has nowhere to "
-                + "write it down.",
-                failure.Fault);
+                "A start refused as {Fault} belongs to reservation {Reservation}, which is gone, so the ledger has "
+                + "nowhere to write it down.",
+                failure.Fault,
+                refusal.Reservation.Value);
 
             return;
         }

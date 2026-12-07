@@ -364,6 +364,7 @@ internal sealed class IntegrityFeature : IAsyncDisposable
                 services.AddScoped<IRecordingLedger>(_ => Ledger);
                 services.AddScoped<IEncodeWorkLedger>(_ => Working);
                 services.AddScoped<IIntegrityCheckRepository>(_ => Checks);
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         configured = built.WithTestScheme();
@@ -374,6 +375,8 @@ internal sealed class IntegrityFeature : IAsyncDisposable
     }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public IntegrityCheckJob Sweeps => configured.Services.GetRequiredService<IntegrityCheckJob>();
 

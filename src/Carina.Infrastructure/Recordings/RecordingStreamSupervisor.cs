@@ -4,6 +4,7 @@ using Carina.Domain.DriverStatus;
 using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,20 @@ public sealed class RecordingStreamSupervisor(
 
     private const string NoSuchSession = "noSuchSession";
 
+    private const string NothingNoted = "nothing";
+
+    private const string OutOfTouchWith = "a driver that would not say what it holds";
+
+    private const string LeftWithoutAStream = "a stream that could not be opened again";
+
+    private const string NotTunable = "a service that can no longer be tuned";
+
+    private const string NotJudgedYet = "an end that could not be judged yet";
+
+    private static readonly string[] Troubles = [OutOfTouchWith, LeftWithoutAStream, NotTunable, NotJudgedYet];
+
+    private readonly TroublesAlreadyTold told = new();
+
     private enum Standing
     {
         Running = 1,
@@ -64,6 +79,8 @@ public sealed class RecordingStreamSupervisor(
         DriverObservation observation = await status.ReadAsync(cancellationToken);
         IReadOnlyList<Recording> running = await InFlightAsync(cancellationToken);
         var tally = new Tally();
+
+        ForgetAllBut(running);
 
         foreach (Recording recording in running)
         {
@@ -89,6 +106,16 @@ public sealed class RecordingStreamSupervisor(
         return tally.Read(running.Count);
     }
 
+    private void ForgetAllBut(IReadOnlyList<Recording> running)
+    {
+        HashSet<Guid> watched = running.Select(recording => recording.Id.Value).ToHashSet();
+
+        foreach (string trouble in Troubles)
+        {
+            told.KeepOnly(trouble, watched);
+        }
+    }
+
     private async Task<IReadOnlyList<Recording>> InFlightAsync(CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
@@ -108,13 +135,20 @@ public sealed class RecordingStreamSupervisor(
         DriverCall<SessionSnapshot> asked = await driver.GetSessionAsync(
             RecordingSessions.Named(recording.Id),
             cancellationToken);
-        (Standing standing, SessionSnapshot? session) = StandingOf(asked, recording, logger);
+        (Standing standing, SessionSnapshot? session) = StandingOf(asked);
 
         if (standing is Standing.Unknowable)
         {
-            OutOfTouch(recording, now, tally);
+            OutOfTouch(recording, asked, now, tally);
 
             return;
+        }
+
+        if (told.Cleared(OutOfTouchWith, recording.Id.Value))
+        {
+            logger.LogInformation(
+                "The driver says what it holds for recording {Recording} again.",
+                recording.Id.Wire);
         }
 
         if (await FreshAsync(recording.Id, cancellationToken) is not { } row)
@@ -190,7 +224,7 @@ public sealed class RecordingStreamSupervisor(
 
         tally.Settled++;
 
-        logger.LogWarning(
+        logger.LogError(
             "Recording {Recording} stopped because the disk it is written to is full, so it fails here rather than "
             + "being opened again onto a disk with no room; its file of {Bytes} byte(s) stays where it is.",
             recording.Id.Wire,
@@ -207,17 +241,40 @@ public sealed class RecordingStreamSupervisor(
         return read is { IsInFlight: true } ? read : null;
     }
 
-    private void OutOfTouch(Recording recording, DateTime now, Tally tally)
+    private void OutOfTouch(Recording recording, DriverCall<SessionSnapshot> asked, DateTime now, Tally tally)
     {
         tally.OutOfTouch++;
 
-        if (recording.IsOver(now))
+        bool over = recording.IsOver(now);
+        string reason = asked.Problem?.Title ?? asked.Failure ?? $"a session in state {asked.Value?.State}";
+        LogLevel level = told.IsNews(OutOfTouchWith, recording.Id.Value, $"{asked.Outcome}|{reason}|{over}")
+            ? LogLevel.Warning
+            : LogLevel.Debug;
+
+        if (over)
         {
-            logger.LogWarning(
-                "Recording {Recording} is over and the driver will not say whether anything is still writing it, "
-                + "so it stays in flight for recovery rather than being given an outcome nothing observed.",
-                recording.Id.Wire);
+            logger.Log(
+                level,
+                asked.Cause,
+                "Recording {Recording} is over and the driver will not say whether anything is still writing it "
+                + "({Outcome}: {Reason}), so it stays in flight for recovery rather than being given an outcome "
+                + "nothing observed.",
+                recording.Id.Wire,
+                asked.Outcome,
+                reason);
+
+            return;
         }
+
+        logger.Log(
+            level,
+            asked.Cause,
+            "The driver would not say what it holds for recording {Recording} ({Outcome}: {Reason}), which says "
+            + "nothing about whether the recording is still being written, so nothing is decided from it and the "
+            + "next watch asks again.",
+            recording.Id.Wire,
+            asked.Outcome,
+            reason);
     }
 
     private async Task StandDownAsync(
@@ -241,25 +298,13 @@ public sealed class RecordingStreamSupervisor(
         await driver.StopSessionAsync(RecordingSessions.Named(recording.Id), AlreadyEnded, cancellationToken);
     }
 
-    private static (Standing Standing, SessionSnapshot? Session) StandingOf(
-        DriverCall<SessionSnapshot> asked,
-        Recording recording,
-        ILogger logger)
+    private static (Standing Standing, SessionSnapshot? Session) StandingOf(DriverCall<SessionSnapshot> asked)
     {
         if (asked.Outcome is DriverCallOutcome.Refused)
         {
-            if (string.Equals(asked.Problem?.Title, NoSuchSession, StringComparison.Ordinal))
-            {
-                return (Standing.Ended, null);
-            }
-
-            logger.LogWarning(
-                "The driver refused to say what it holds for recording {Recording} ({Problem}), which says nothing "
-                + "about whether the recording is still being written, so nothing is decided from it.",
-                recording.Id.Wire,
-                asked.Problem?.Title);
-
-            return (Standing.Unknowable, null);
+            return string.Equals(asked.Problem?.Title, NoSuchSession, StringComparison.Ordinal)
+                ? (Standing.Ended, null)
+                : (Standing.Unknowable, null);
         }
 
         if (!asked.TryGetValue(out SessionSnapshot? session))
@@ -343,7 +388,17 @@ public sealed class RecordingStreamSupervisor(
         if (resumed)
         {
             tally.Resumed++;
+
+            WrittenAgain(recording);
         }
+    }
+
+    private void WrittenAgain(Recording recording)
+    {
+        told.Cleared(LeftWithoutAStream, recording.Id.Value);
+        told.Cleared(NotTunable, recording.Id.Value);
+
+        logger.LogInformation("Recording {Recording} is being written again.", recording.Id.Wire);
     }
 
     private async Task ReopenAsync(
@@ -395,6 +450,11 @@ public sealed class RecordingStreamSupervisor(
         if (broke)
         {
             tally.Broken++;
+
+            logger.LogWarning(
+                "Recording {Recording} lost its stream ({Fault}); it is being opened again.",
+                recording.Id.Wire,
+                fault);
         }
 
         if (await TuneOfAsync(recording, cancellationToken) is not { } tune)
@@ -403,6 +463,8 @@ public sealed class RecordingStreamSupervisor(
 
             return;
         }
+
+        DriverCall<SessionSnapshot>? refused = null;
 
         for (int attempt = 1; attempt <= settings.AttemptsAtReopening; attempt++)
         {
@@ -419,6 +481,8 @@ public sealed class RecordingStreamSupervisor(
                 return;
             }
 
+            refused = answer;
+
             if (attempt < settings.AttemptsAtReopening)
             {
                 await Task.Delay(settings.BetweenReopenings, clock, cancellationToken);
@@ -427,11 +491,19 @@ public sealed class RecordingStreamSupervisor(
 
         tally.LeftOpen++;
 
-        logger.LogWarning(
-            "Recording {Recording} has lost its stream and {Attempts} attempts to open it again were refused; "
-            + "the recording stays interrupted and is tried again.",
+        string? problem = refused?.Problem?.Title ?? refused?.Failure;
+
+        logger.Log(
+            told.IsNews(LeftWithoutAStream, recording.Id.Value, $"{refused?.Outcome}|{problem}")
+                ? LogLevel.Warning
+                : LogLevel.Debug,
+            refused?.Cause,
+            "Recording {Recording} has lost its stream and {Attempts} attempts to open it again were refused "
+            + "({Outcome}: {Problem}); the recording stays interrupted and the next watch tries again.",
             recording.Id.Wire,
-            settings.AttemptsAtReopening);
+            settings.AttemptsAtReopening,
+            refused?.Outcome,
+            problem);
     }
 
     private async Task ResumedAsync(
@@ -458,6 +530,8 @@ public sealed class RecordingStreamSupervisor(
         if (saved && resumed)
         {
             tally.Resumed++;
+
+            WrittenAgain(recording);
         }
     }
 
@@ -494,7 +568,8 @@ public sealed class RecordingStreamSupervisor(
 
         tally.Settled++;
 
-        logger.LogWarning(
+        logger.Log(
+            outcome is RecordingOutcome.Failed ? LogLevel.Error : LogLevel.Warning,
             "Recording {Recording} is over and the driver knows no session of its name, so nothing concluded it; "
             + "it ends {Outcome} against a file of {Bytes} byte(s) that stays where it is.",
             recording.Id.Wire,
@@ -518,6 +593,7 @@ public sealed class RecordingStreamSupervisor(
         long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
         QualityBands bands = await BandsAsync(now, cancellationToken);
         RecordingOutcome outcome = RecordingOutcome.Failed;
+        string faults = string.Empty;
 
         bool settled = await ApplyAsync(
             recording.Id,
@@ -536,6 +612,7 @@ public sealed class RecordingStreamSupervisor(
                 last?.LastInto(loaded, now);
                 loaded.Conclude(weighed, bitrate, bands, now);
                 outcome = loaded.Outcome ?? outcome;
+                faults = string.Join(", ", loaded.OutcomeDetail.Select(detail => detail.Fault).Distinct());
 
                 return true;
             },
@@ -549,11 +626,18 @@ public sealed class RecordingStreamSupervisor(
 
         tally.Settled++;
 
-        logger.LogInformation(
-            "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s).",
+        logger.Log(
+            outcome switch
+            {
+                RecordingOutcome.Failed => LogLevel.Error,
+                RecordingOutcome.Truncated => LogLevel.Warning,
+                _ => LogLevel.Information,
+            },
+            "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s); noted against it: {Faults}.",
             recording.Id.Wire,
             outcome,
-            weighed);
+            weighed,
+            faults.Length > 0 ? faults : NothingNoted);
     }
 
     private async Task<QualityBands> BandsAsync(DateTime now, CancellationToken cancellationToken)
@@ -571,7 +655,10 @@ public sealed class RecordingStreamSupervisor(
 
         if (resolution.Tuning is not { } tuning)
         {
-            logger.LogWarning(
+            logger.Log(
+                told.IsNews(NotTunable, recording.Id.Value, resolution.Refusal.ToString())
+                    ? LogLevel.Warning
+                    : LogLevel.Debug,
                 "Recording {Recording} is on a service this catalogue can no longer tune ({Refusal}), so there is "
                 + "no stream to put it back on.",
                 recording.Id.Wire,
@@ -592,7 +679,10 @@ public sealed class RecordingStreamSupervisor(
 
         if (rate.Bitrate is null)
         {
-            logger.LogWarning(
+            logger.Log(
+                told.IsNews(NotJudgedYet, recording.Id.Value, rate.Refusal.ToString())
+                    ? LogLevel.Warning
+                    : LogLevel.Debug,
                 "Recording {Recording} is over and the catalogue named no channel for its service ({Refusal}), "
                 + "so it is judged on a later pass.",
                 recording.Id.Wire,

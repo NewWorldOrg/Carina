@@ -7,7 +7,6 @@ using Carina.Domain.DriverStatus;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
@@ -26,8 +25,7 @@ public sealed class GetDriverStatusActionTests
             []);
         var action = new GetDriverStatusAction(new DriverStatusService(
             new StubDriverStatusReader(observation),
-            new FixedTimeProvider(ObservedAt),
-            NullLogger<DriverStatusService>.Instance));
+            new FixedTimeProvider(ObservedAt)));
 
         IActionResult response = await action.Invoke(CancellationToken.None);
 
@@ -43,20 +41,12 @@ public sealed class GetDriverStatusActionTests
     }
 
     [Fact]
-    public async Task ABrokenReaderRendersAGenuine503()
+    public async Task ABrokenReaderIsNotAnsweredForHere()
     {
         var action = new GetDriverStatusAction(new DriverStatusService(
             new ThrowingDriverStatusReader(),
-            new FixedTimeProvider(ObservedAt),
-            NullLogger<DriverStatusService>.Instance));
+            new FixedTimeProvider(ObservedAt)));
 
-        IActionResult response = await action.Invoke(CancellationToken.None);
-
-        ObjectResult faulted = Assert.IsType<ObjectResult>(response);
-        Assert.Equal(StatusCodes.Status503ServiceUnavailable, faulted.StatusCode);
-        BaseResponder<DriverStatusResponder> responder = Assert.IsType<BaseResponder<DriverStatusResponder>>(faulted.Value);
-        Assert.False(responder.Status);
-        Assert.Equal("The driver status is unavailable.", responder.Message);
-        Assert.Null(responder.Data);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => action.Invoke(CancellationToken.None));
     }
 }

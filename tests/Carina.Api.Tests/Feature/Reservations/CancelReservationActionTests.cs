@@ -1,10 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Reservations;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -14,6 +16,21 @@ namespace Carina.Api.Tests.Feature.Reservations;
 public sealed class CancelReservationActionTests
 {
     private static readonly DateTime Noon = ReservationFeature.Noon;
+
+    [Fact]
+    public async Task ACancellationByHandIsWrittenWithTheReservation()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation held = feature.Booked(4001, serviceId: 1024, priority: 50);
+
+        await feature.PostAsync($"/api/reservations/{held.Id.Value}/cancel");
+
+        SaidLine line = Assert.Single(feature.Heard.By<ReservationService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(held.Id.Value.ToString(), line.Only("Reservation"));
+        Assert.Contains("cancelled by hand", line.Text, StringComparison.Ordinal);
+    }
 
     [Fact(DisplayName = "cancelling a reservation answers with nobody displaced")]
     public async Task CancellingAReservationAnswersWithNobodyDisplaced()

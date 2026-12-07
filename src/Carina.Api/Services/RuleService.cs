@@ -38,8 +38,13 @@ public sealed class RuleService(
     RuleApplyNow applyNow,
     IRecalculationNotice notice,
     IAppEventPublisher events,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<RuleService> logger)
 {
+    private const string SwitchedOn = "on";
+
+    private const string SwitchedOff = "off";
+
     public async Task<ServiceResult<IReadOnlyList<Rule>>> ListAsync(CancellationToken cancellationToken)
         => ServiceResult<IReadOnlyList<Rule>>.Success(await rules.ListAsync(cancellationToken));
 
@@ -66,6 +71,12 @@ public sealed class RuleService(
             draft.EncodeWhenRecorded);
 
         await rules.AddAsync(written, cancellationToken);
+
+        logger.LogInformation(
+            "Rule {Rule} ({Name}) was written by hand, switched {Switch}.",
+            written.Id.Value,
+            written.Name,
+            written.Enabled ? SwitchedOn : SwitchedOff);
 
         events.Signal(AppEventName.Rules);
 
@@ -99,6 +110,8 @@ public sealed class RuleService(
 
         await rules.SaveAsync(rule, cancellationToken);
 
+        logger.LogInformation("Rule {Rule} ({Name}) was rewritten by hand.", rule.Id.Value, rule.Name);
+
         events.Signal(AppEventName.Rules);
         notice.Nudge(RecalculationTrigger.RulesChanged);
 
@@ -130,6 +143,14 @@ public sealed class RuleService(
             ? []
             : await applying.DroppedAsync(id, cancellationToken);
 
+        logger.LogInformation(
+            "Rule {Rule} ({Name}) was switched {Switch} by hand; {Withdrawn} reservation(s) it had made were "
+            + "withdrawn.",
+            rule.Id.Value,
+            rule.Name,
+            enabled ? SwitchedOn : SwitchedOff,
+            withdrawn.Count);
+
         events.Signal(AppEventName.Rules);
         notice.Nudge(RecalculationTrigger.RulesChanged);
 
@@ -144,6 +165,14 @@ public sealed class RuleService(
         {
             return Missing<RuleRetirement>(id);
         }
+
+        logger.LogInformation(
+            "Rule {Rule} ({Name}) was deleted by hand; {Withdrawn} reservation(s) it had made were withdrawn "
+            + "and {Swept} more were taken away with it.",
+            retired.Rule.Id.Value,
+            retired.Rule.Name,
+            retired.Withdrawn.Count,
+            retired.Swept.Count);
 
         events.Signal(AppEventName.Rules);
         notice.Nudge(RecalculationTrigger.RulesChanged);

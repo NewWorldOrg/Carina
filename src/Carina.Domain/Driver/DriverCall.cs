@@ -17,12 +17,14 @@ public sealed class DriverCall<T>
         DriverCallOutcome outcome,
         T? value,
         DriverProblem? problem,
-        string? failure)
+        string? failure,
+        Exception? cause)
     {
         Outcome = outcome;
         Value = value;
         Problem = problem;
         Failure = failure;
+        Cause = cause;
     }
 
     public DriverCallOutcome Outcome { get; }
@@ -33,6 +35,8 @@ public sealed class DriverCall<T>
 
     public string? Failure { get; }
 
+    public Exception? Cause { get; }
+
     public bool TryGetValue([NotNullWhen(true)] out T? value)
     {
         value = Value;
@@ -41,19 +45,19 @@ public sealed class DriverCall<T>
     }
 
     public static DriverCall<T> Reached(T? value)
-        => new(DriverCallOutcome.Reached, value, null, null);
+        => new(DriverCallOutcome.Reached, value, null, null, null);
 
     public static DriverCall<T> Refused(DriverProblem problem)
     {
         ArgumentNullException.ThrowIfNull(problem);
 
-        return new DriverCall<T>(DriverCallOutcome.Refused, default, problem, null);
+        return new DriverCall<T>(DriverCallOutcome.Refused, default, problem, null, null);
     }
 
-    public static DriverCall<T> Unreachable(string failure)
+    public static DriverCall<T> Unreachable(string failure, Exception? cause = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(failure);
 
-        return new DriverCall<T>(DriverCallOutcome.Unreachable, default, null, failure);
+        return new DriverCall<T>(DriverCallOutcome.Unreachable, default, null, failure, cause);
     }
 }

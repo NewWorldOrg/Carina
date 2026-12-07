@@ -2,10 +2,12 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
 using Puppis.Contracts;
@@ -17,6 +19,23 @@ public sealed class DeleteReservationActionTests
 {
     private const string ReservationIdTextDescription =
         "A reservation is named by a UUID, and never by one that is all zeroes.";
+
+    [Fact]
+    public async Task AReservationThrownAwayByHandIsWrittenWithItsIdentifierAndARefusedOneIsNot()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation cancelled = feature.Booked(4001, state: ReservationState.Cancelled);
+        Reservation standing = feature.Booked(4002, serviceId: 1032);
+
+        await feature.DeleteAsync($"/api/reservations/{cancelled.Id.Value}");
+        await feature.DeleteAsync($"/api/reservations/{standing.Id.Value}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<ReservationService>());
+
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal(cancelled.Id.Value.ToString(), line.Only("Reservation"));
+        Assert.Contains("thrown away by hand", line.Text, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task AReservationThatWasCancelledIsThrownAwayAndIsGoneFromTheLedger()

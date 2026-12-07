@@ -7,6 +7,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Carina.Api.Common;
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.DriverStatus;
 using Carina.TestSupport;
@@ -119,20 +121,27 @@ public sealed class GetDriverStatusActionTests : IDisposable
     }
 
     [Fact]
-    public async Task ABrokenReaderIsAGenuine503()
+    public async Task ABrokenReaderIsAnsweredByTheBoundaryOfTheRequestWhichWritesItDownOnceWithTheRoute()
     {
-        using HttpClient client = ClientReading(new ThrowingDriverStatusReader());
+        using var heard = new RecordedStartup();
+        using HttpClient client = ClientReading(new ThrowingDriverStatusReader(), heard);
 
         using HttpResponseMessage response = await client.GetAsync("/api/driver/status");
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
 
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
         Assert.False(body.RootElement.GetProperty("status").GetBoolean());
-        Assert.Equal(
-            "The driver status is unavailable.",
-            body.RootElement.GetProperty("message").GetString());
+        Assert.Equal(UnhandledFailureMiddleware.Message, body.RootElement.GetProperty("message").GetString());
+
+        SaidLine line = Assert.Single(heard.By<UnhandledFailureMiddleware>());
+
+        Assert.Empty(heard.By<DriverStatusService>());
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Equal("GET", line.Only("Method"));
+        Assert.Equal("/api/driver/status", line.Only("Route"));
+        Assert.Contains("The monitor is broken.", line.Thrown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -428,7 +437,7 @@ public sealed class GetDriverStatusActionTests : IDisposable
         Assert.Contains(connection, spellings);
     }
 
-    private HttpClient ClientReading(IDriverStatusReader? reader)
+    private HttpClient ClientReading(IDriverStatusReader? reader, RecordedStartup? heard = null)
     {
         WebApplicationFactory<global::Program> reading = factory.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services =>
@@ -442,6 +451,11 @@ public sealed class GetDriverStatusActionTests : IDisposable
                 if (reader is not null)
                 {
                     services.AddSingleton(reader);
+                }
+
+                if (heard is not null)
+                {
+                    services.AddSingleton<ILoggerProvider>(heard);
                 }
             }));
 
