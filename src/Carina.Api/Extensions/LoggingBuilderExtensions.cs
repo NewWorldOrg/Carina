@@ -26,6 +26,7 @@ public static class LoggingBuilderExtensions
         "Microsoft.AspNetCore.Routing.EndpointMiddleware",
         "Microsoft.AspNetCore.Mvc.Infrastructure",
         "Microsoft.EntityFrameworkCore.Database.Command",
+        "Microsoft.AspNetCore.Cors.Infrastructure.CorsMiddleware",
     ];
 
     private static readonly IReadOnlyList<string> CategoriesKeptToWarnings =

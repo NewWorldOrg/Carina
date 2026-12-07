@@ -387,6 +387,46 @@ public sealed class ThumbnailJobTests
     }
 
     [Fact]
+    public async Task APassThatReadARecordingSaysSoAtInformation()
+    {
+        HeldWorklist worklist = new HeldWorklist().Holding(Subject(RecordingOutcome.Complete));
+        HeardOf<ThumbnailJob> heard = new();
+        using ThumbnailJob job = Job(worklist, new HeldRenderer(), clock: new HurriedClock(), heard: heard);
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Eventually.Happens(
+            () => heard.Said.Any(said => said.Contains("A thumbnail pass read", StringComparison.Ordinal)),
+            "the loop never said what a pass read");
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
+
+        Assert.Contains(
+            heard.Said,
+            said => said.StartsWith("Information A thumbnail pass read 1 recording(s)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APassThatFoundNothingToReadSaysSoBelowInformation()
+    {
+        HeldWorklist worklist = new();
+        HeardOf<ThumbnailJob> heard = new();
+        using ThumbnailJob job = Job(worklist, new HeldRenderer(), clock: new HurriedClock(), heard: heard);
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Eventually.Happens(
+            () => heard.Said.Any(said => said.Contains("A thumbnail pass read", StringComparison.Ordinal)),
+            "the loop never said what a pass read");
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
+
+        Assert.All(
+            heard.Said.Where(said => said.Contains("A thumbnail pass read", StringComparison.Ordinal)),
+            said => Assert.StartsWith("Debug A thumbnail pass read 0 recording(s)", said, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AskingForAPictureAgainDrawsItThereAndThen()
     {
         ThumbnailSubject subject = Subject(RecordingOutcome.Truncated);

@@ -39,11 +39,12 @@ public sealed class LoggingBuilderExtensionsTests
         Assert.True(logger.IsEnabled(LogLevel.Trace));
     }
 
-    [Theory(DisplayName = "FR-003: the lines of every endpoint called, every action run and every SQL command below a warning are kept out, whatever level is configured")]
+    [Theory(DisplayName = "FR-003: the lines of every endpoint called, every action run, every SQL command and every request with no CORS policy below a warning are kept out, whatever level is configured")]
     [InlineData("Microsoft.AspNetCore.Routing.EndpointMiddleware")]
     [InlineData("Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker")]
     [InlineData("Microsoft.AspNetCore.Mvc.Infrastructure.ObjectResultExecutor")]
     [InlineData("Microsoft.EntityFrameworkCore.Database.Command")]
+    [InlineData("Microsoft.AspNetCore.Cors.Infrastructure.CorsMiddleware")]
     public void TheLinesWithNothingToReadBelowAWarningAreKeptOut(string category)
     {
         using ServiceProvider provider = TurnedUpToItsFinest();

@@ -199,7 +199,8 @@ public sealed class ThumbnailJob(
             }
         }
 
-        logger.LogInformation(
+        logger.Log(
+            awaiting.Count == 0 && outOfReach == 0 ? LogLevel.Debug : LogLevel.Information,
             "A thumbnail pass read {Read} recording(s): {Drawn} drawn, {Skipped} skipped, {Failed} failed, "
             + "{OutOfReach} left unread under a root out of reach.",
             awaiting.Count,
