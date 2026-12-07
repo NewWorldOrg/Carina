@@ -1,14 +1,34 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
 [Trait("Category", "Feature")]
 public sealed class RemoveEncodeDestinationActionTests
 {
+    [Fact(DisplayName = "taking a destination away leaves one line naming it and whether it was deleted or retired")]
+    public async Task TakingADestinationAwayLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination leaving = feature.Placed(profile);
+        feature.Placed(profile);
+        feature.Completed(feature.Recorded(), profile, leaving);
+
+        await feature.DeleteAsync($"/api/encoding/destinations/{leaving.Id.Value}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeDestinationService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Equal((leaving.Id.Wire, nameof(EncodeRemoval.Retired)), (line.Only("Destination"), line.Only("Removal")));
+    }
+
     [Fact(DisplayName = "a retired destination takes no new job")]
     public async Task ARetiredDestinationTakesNoNewJob()
     {

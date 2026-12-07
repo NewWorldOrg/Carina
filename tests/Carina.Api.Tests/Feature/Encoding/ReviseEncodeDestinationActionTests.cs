@@ -1,13 +1,37 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
+
+using Microsoft.Extensions.Logging;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
 [Trait("Category", "Feature")]
 public sealed class ReviseEncodeDestinationActionTests
 {
+    [Fact(DisplayName = "changing a destination leaves one line naming it and what it now says, and a refusal leaves none")]
+    public async Task ChangingADestinationLeavesALine()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+
+        await feature.PatchAsync(
+            $"/api/encoding/destinations/{destination.Id.Value}",
+            new { label = "Another shelf", outputRoot = "encodes", defaultProfileId = profile.Id.Value });
+        await feature.PatchAsync(
+            $"/api/encoding/destinations/{destination.Id.Value}",
+            new { label = "Nowhere", outputRoot = "no-such-root", defaultProfileId = profile.Id.Value });
+
+        SaidLine line = Assert.Single(feature.Heard.By<EncodeDestinationService>());
+        Assert.Equal(LogLevel.Information, line.Level);
+        Assert.Contains("was changed", line.Text, StringComparison.Ordinal);
+        Assert.Equal((destination.Id.Wire, "Another shelf", "encodes"), (line.Only("Destination"), line.Only("Label"), line.Only("Root")));
+    }
+
     [Fact(DisplayName = "a destination a waiting job names does not move")]
     public async Task ADestinationAWaitingJobNamesDoesNotMove()
     {

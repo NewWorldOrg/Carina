@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
 namespace Carina.Api.Tests.Feature.Segments;
@@ -12,6 +15,22 @@ namespace Carina.Api.Tests.Feature.Segments;
 [Trait("Category", "Feature")]
 public sealed class PatchSegmentVersionActionTests
 {
+    [Fact(DisplayName = "choosing a version by hand, and leaving the choice to learning again, each leave one line naming the version in use; a number no version has leaves none")]
+    public async Task ChoosingAVersionLeavesALine()
+    {
+        await using var feature = new SegmentVersionFeature();
+
+        await feature.PatchAsync("""{"number":2}""");
+        await feature.PatchAsync("""{"number":9}""");
+        await feature.PatchAsync("""{"byHand":false}""");
+
+        IReadOnlyList<SaidLine> lines = feature.Heard.By<SegmentVersionService>();
+        Assert.Equal([LogLevel.Information, LogLevel.Information], lines.Select(line => line.Level));
+        Assert.Contains("chosen by hand", lines[0].Text, StringComparison.Ordinal);
+        Assert.Contains("left to learning", lines[1].Text, StringComparison.Ordinal);
+        Assert.Equal(("2", "2"), (lines[0].Only("Version"), lines[1].Only("Version")));
+    }
+
     [Fact(DisplayName = "BR-CS-003: choosing a version by its number puts it in use chosen by hand, takes the one before out of use, and answers it as the status does")]
     public async Task ChoosingAVersionByItsNumberPutsItInUse()
     {

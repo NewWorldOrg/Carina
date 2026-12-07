@@ -7,7 +7,8 @@ namespace Carina.Api.Services;
 public sealed class SegmentSettingsService(
     ISegmentSettingsRepository rows,
     IAtomicWrite writes,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<SegmentSettingsService> logger)
 {
     private const string SkipThresholdExpected =
         "skipThreshold: expected how likely a stretch is before a button offers to skip it, from 0.50 to 0.99.";
@@ -22,6 +23,7 @@ public sealed class SegmentSettingsService(
             return ServiceResult<SegmentSettingsStanding>.Failure(SkipThresholdExpected);
         }
 
+        bool written = false;
         SegmentSettingsStanding changed = await writes.AllOrNothingAsync(
             async token =>
             {
@@ -31,14 +33,24 @@ public sealed class SegmentSettingsService(
 
                 if (standing.Set(threshold, clock.GetUtcNow().UtcDateTime) is not { } set)
                 {
+                    written = false;
+
                     return standing;
                 }
 
                 await rows.SaveAsync(set, token);
+                written = true;
 
                 return SegmentSettingsStanding.Over(set);
             },
             cancellationToken);
+
+        if (written)
+        {
+            logger.LogInformation(
+                "How likely a stretch is before a button offers to skip it was set to {Threshold} by request.",
+                changed.SkipThreshold);
+        }
 
         return ServiceResult<SegmentSettingsStanding>.Success(changed);
     }

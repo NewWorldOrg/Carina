@@ -10,7 +10,10 @@ public enum SegmentVersionFailure
     NoSuchVersion = 3,
 }
 
-public sealed class SegmentVersionService(ISegmentModelVersionRepository versions, TimeProvider clock)
+public sealed class SegmentVersionService(
+    ISegmentModelVersionRepository versions,
+    TimeProvider clock,
+    ILogger<SegmentVersionService> logger)
 {
     public async Task<ServiceResult<SegmentModelVersion, SegmentVersionFailure>> ChooseAsync(
         int? number,
@@ -25,11 +28,25 @@ public sealed class SegmentVersionService(ISegmentModelVersionRepository version
                 SegmentVersionFailure.Unreadable);
         }
 
-        return await versions.ChangeAsync(change, clock.GetUtcNow().UtcDateTime, cancellationToken) is { } active
-            ? ServiceResult<SegmentModelVersion, SegmentVersionFailure>.Success(active)
-            : ServiceResult<SegmentModelVersion, SegmentVersionFailure>.Failure(
+        if (await versions.ChangeAsync(change, clock.GetUtcNow().UtcDateTime, cancellationToken) is not { } active)
+        {
+            return ServiceResult<SegmentModelVersion, SegmentVersionFailure>.Failure(
                 "No version of the model has that number.",
                 SegmentVersionFailure.NoSuchVersion);
+        }
+
+        if (change.ByHand)
+        {
+            logger.LogInformation("Version {Version} of the model was chosen by hand and is in use.", active.Number);
+        }
+        else
+        {
+            logger.LogInformation(
+                "The choice of the model's version was left to learning again by request; version {Version} stays in use.",
+                active.Number);
+        }
+
+        return ServiceResult<SegmentModelVersion, SegmentVersionFailure>.Success(active);
     }
 
     private static SegmentVersionChange? Change(int? number, bool? byHand)

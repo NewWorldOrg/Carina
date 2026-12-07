@@ -31,6 +31,7 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
             services.AddSingleton<IAtomicWrite, UnguardedWrites>();
+            services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
         }));
 
         Client = Built.WithTestScheme().CreateClient();
@@ -40,6 +41,8 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
     public WebApplicationFactory<global::Program> Built { get; }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public MovingClock Clock { get; } = new(Noon);
 

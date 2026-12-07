@@ -14,7 +14,8 @@ public sealed class EncodeDestinationService(
     EncodeDefinitionDomainService definitions,
     OutputRootDeclarations declared,
     EncodePlaces places,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<EncodeDestinationService> logger)
 {
     public async Task<ServiceResult<IReadOnlyList<EncodeDestination>>> ListAsync(CancellationToken cancellationToken)
         => ServiceResult<IReadOnlyList<EncodeDestination>>.Success(await destinations.ListAsync(cancellationToken));
@@ -45,6 +46,7 @@ public sealed class EncodeDestinationService(
             clock.GetUtcNow().UtcDateTime);
 
         await destinations.AddAsync(destination, cancellationToken);
+        Told("defined", destination);
 
         return ServiceResult<EncodeDestination, EncodingFailure>.Success(destination);
     }
@@ -88,6 +90,7 @@ public sealed class EncodeDestinationService(
 
         destination.Revise(new EncodeLabel(draft.Label!), new OutputRoot(draft.OutputRoot!), draft.DefaultProfileId!);
         await destinations.SaveAsync(destination, cancellationToken);
+        Told("changed", destination);
 
         return ServiceResult<EncodeDestination, EncodingFailure>.Success(destination);
     }
@@ -110,12 +113,12 @@ public sealed class EncodeDestinationService(
             case EncodeDefinitionFate.Deleted:
                 await destinations.RemoveAsync(destination, cancellationToken);
 
-                return Gone(new EncodeDefinitionRemoved(destination.Id.Value, EncodeRemoval.Deleted, null));
+                return Gone(destination, new EncodeDefinitionRemoved(destination.Id.Value, EncodeRemoval.Deleted, null));
 
             case EncodeDefinitionFate.Retired:
                 await destinations.SaveAsync(destination, cancellationToken);
 
-                return Gone(new EncodeDefinitionRemoved(destination.Id.Value, EncodeRemoval.Retired, destination.RetiredAt));
+                return Gone(destination, new EncodeDefinitionRemoved(destination.Id.Value, EncodeRemoval.Retired, destination.RetiredAt));
 
             default:
                 return Refused<EncodeDefinitionRemoved>(destination, removal);
@@ -158,8 +161,25 @@ public sealed class EncodeDestinationService(
             [.. defined.Where(profile => !profile.IsRetired).Select(profile => profile.Id)]));
     }
 
-    private static ServiceResult<EncodeDefinitionRemoved, EncodingFailure> Gone(EncodeDefinitionRemoved removed)
-        => ServiceResult<EncodeDefinitionRemoved, EncodingFailure>.Success(removed);
+    private ServiceResult<EncodeDefinitionRemoved, EncodingFailure> Gone(EncodeDestination destination, EncodeDefinitionRemoved removed)
+    {
+        logger.LogInformation(
+            "Encode destination {Destination} ({Label}) was taken away by request: {Removal}.",
+            destination.Id.Wire,
+            destination.Label.Value,
+            removed.Removal);
+
+        return ServiceResult<EncodeDefinitionRemoved, EncodingFailure>.Success(removed);
+    }
+
+    private void Told(string what, EncodeDestination destination)
+        => logger.LogInformation(
+            "Encode destination {Destination} was {What} by request as {Label}: output root {Root}, encoding with profile {Profile} unless another is asked for.",
+            destination.Id.Wire,
+            what,
+            destination.Label.Value,
+            destination.OutputRoot.Value,
+            destination.DefaultProfileId.Wire);
 
     private static ServiceResult<T, EncodingFailure> Missing<T>(EncodeDestinationId id)
         => Failure<T>($"No destination {id.Wire} is defined.", EncodingFailure.NoSuchDestination);

@@ -88,6 +88,7 @@ internal sealed class EncodingFeature : IAsyncDisposable
                 services.AddSingleton<IStrayProgrammes>(Strays);
                 services.AddSingleton<Carina.Domain.Streaming.ITranscodeBudget>(Transcoders);
                 services.AddSingleton<IMachineCapabilityReader>(new AnsweredMachine(can ?? WithACard));
+                services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
         Client = Built.WithTestScheme().CreateClient();
@@ -97,6 +98,8 @@ internal sealed class EncodingFeature : IAsyncDisposable
     public WebApplicationFactory<global::Program> Built { get; }
 
     public HttpClient Client { get; }
+
+    public RecordedStartup Heard { get; } = new();
 
     public MovingClock Clock { get; } = new(Noon);
 
