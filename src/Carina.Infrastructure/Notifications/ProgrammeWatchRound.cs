@@ -60,8 +60,9 @@ public sealed class ProgrammeWatchRound(
         foreach (FailedLook gone in failed.KeepOnly(Looks, still))
         {
             logger.LogWarning(
-                "The programme asked to be told of in row {Watch} is no longer followed, after {Failures} failed look(s); "
-                + "what it would have told of may not have been told.",
+                gone.Last,
+                "The programme asked to be told of in row {Watch} is no longer followed, after {Failures} failed look(s), the "
+                + "last of them with what is attached; what it would have told of may not have been told.",
                 gone.Source,
                 gone.Failures);
         }
@@ -93,15 +94,15 @@ public sealed class ProgrammeWatchRound(
         }
         catch (Exception failure)
         {
-            int failures = failed.Failed(Looks, Watched, watch.Id.Value);
+            FailedLookCount count = failed.Failed(Looks, Watched, watch.Id.Value, failure);
 
             logger.Log(
-                failures is 1 ? LogLevel.Error : LogLevel.Debug,
+                count.IsNews ? LogLevel.Error : LogLevel.Debug,
                 failure,
                 "The programme asked to be told of in row {Watch} could not be turned; the others of this look are unaffected. "
                 + "That is failed look {Failures} of it, and it is looked at again.",
                 watch.Id.Value,
-                failures);
+                count.Failures);
 
             return null;
         }

@@ -53,8 +53,9 @@ public sealed class NotificationIntakeRound(
         foreach (FailedLook gone in failed.KeepOnly(Looks, still))
         {
             logger.LogWarning(
-                "A {Kind} notice from row {Source} was never taken: it failed {Failures} look(s) and is no longer among what "
-                + "a look finds.",
+                gone.Last,
+                "A {Kind} notice from row {Source} was never taken: it failed {Failures} look(s), the last of them with what "
+                + "is attached, and is no longer among what a look finds.",
                 gone.Kind,
                 gone.Source,
                 gone.Failures);
@@ -93,16 +94,16 @@ public sealed class NotificationIntakeRound(
         }
         catch (Exception failure)
         {
-            int failures = failed.Failed(Looks, happening.Kind.ToString(), happening.SourceId);
+            FailedLookCount count = failed.Failed(Looks, happening.Kind.ToString(), happening.SourceId, failure);
 
             logger.Log(
-                failures is 1 ? LogLevel.Error : LogLevel.Debug,
+                count.IsNews ? LogLevel.Error : LogLevel.Debug,
                 failure,
                 "A {Kind} notice from row {Source} could not be taken; the others of this look are unaffected. "
                 + "That is failed look {Failures} of it, and it is looked at again.",
                 happening.Kind,
                 happening.SourceId,
-                failures);
+                count.Failures);
 
             return null;
         }
