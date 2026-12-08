@@ -1,5 +1,6 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -26,6 +27,8 @@ public sealed class ChapterRewriteJob(
     TimeProvider clock,
     ILogger<ChapterRewriteJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A look at the chapters of standing artefacts");
+
     private readonly Lock gate = new();
 
     private readonly Dictionary<EncodeJobId, DateTime> failedAt = [];
@@ -64,17 +67,9 @@ public sealed class ChapterRewriteJob(
         {
             waiting = settings.BetweenLooks;
 
-            try
-            {
-                await LookAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => LookAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A look at the chapters of standing artefacts failed; the next one is unaffected.");
             }
         }
     }

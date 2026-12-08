@@ -425,6 +425,49 @@ public sealed class ReservationRecalculationHostedServiceTests
         Assert.Same(thrown, line.Thrown);
     }
 
+    [Fact(DisplayName = "the rules stage that throws names the revision the guide is read from again")]
+    public async Task TheRulesStageThatThrowsNamesTheRevisionTheGuideIsReadFromAgain()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        world.Guide(Broadcast(1, "made-up walking", revision: 7));
+
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        await world.Passing();
+        world.Programmes.Throws = new InvalidOperationException("the guide would not answer");
+        world.Recalculating.Nudge(RecalculationTrigger.ProgrammesChanged);
+        await world.Passing();
+
+        WrittenLine failed = Assert.Single(
+            log.Starting("Reading the rules against the guide"),
+            line => line.Level is LogLevel.Error);
+
+        Assert.Equal(7L, failed.Value("Revision"));
+        Assert.Contains("the guide is read from 7 again", failed.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a stage that goes on throwing the same way is one error, then debug, and the pass in which it works again says so once")]
+    public async Task AStageThatGoesOnThrowingTheSameWayIsOneErrorAndItsReturnOneLine()
+    {
+        WrittenLines log = new();
+        using World world = World.Of(log: log);
+        world.Programmes.Throws = new InvalidOperationException("the guide would not answer");
+
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        await world.Passing();
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        await world.Passing();
+        world.Programmes.Throws = null;
+        world.Recalculating.Nudge(RecalculationTrigger.AppStarted);
+        await world.Passing();
+
+        WrittenLine[] rules = [.. log.Starting("Reading the rules against the guide")];
+
+        Assert.Equal([LogLevel.Error, LogLevel.Debug, LogLevel.Information], rules.Select(line => line.Level));
+        Assert.Contains("so the guide is read from 0 again", rules[0].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(log.Kept, line => line.Text.Contains("unaffected", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "a reservation moved onto the primary of its moved broadcast is written down by its id")]
     public async Task AReservationMovedOntoThePrimaryOfItsMovedBroadcastIsWrittenDown()
     {

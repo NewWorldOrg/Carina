@@ -51,6 +51,15 @@ public sealed class CollectionRound(
 {
     public const string VisitTrouble = "guide-visit";
 
+    public const string WalkTrouble = "guide-walk";
+
+    public const string WalkStops =
+        "The driver could not be reached to start a guide visit of {NetworkId}-{TransportStreamId} ({Detail}); "
+        + "this walk stops here, the streams after it wait for the next sweep, and this is not written again "
+        + "until the driver starts a visit.";
+
+    public const string WalksGoOn = "The driver starts guide visits again.";
+
     public async Task<RoundResult> WalkAsync(
         IReadOnlyList<BroadcastStream> streams,
         CancellationToken interruption,
@@ -142,6 +151,8 @@ public sealed class CollectionRound(
                 return new Pass(counted, TheWalkIsOver: true);
             }
 
+            TellIfTheDriverStartsVisitsAgain(visit);
+
             if (visit.WorthWaitingOut)
             {
                 turnedAway.Add(new TurnedAway(stream, visit, clock.GetElapsedTime(began)));
@@ -160,7 +171,7 @@ public sealed class CollectionRound(
                 Tell(stream, visit);
             }
 
-            if (visit.Ending is VisitEnding.WritingRanOutOfTime)
+            if (visit.Ending is VisitEnding.WritingRanOutOfTime or VisitEnding.DriverUnreachable)
             {
                 return new Pass(counted, TheWalkIsOver: true);
             }
@@ -184,8 +195,39 @@ public sealed class CollectionRound(
     private static bool CameBackShort(VisitOutcome outcome)
         => outcome is VisitOutcome.Incomplete or VisitOutcome.NoLock or VisitOutcome.NoBytes;
 
+    private void TellIfTheDriverStartsVisitsAgain(VisitResult visit)
+    {
+        if (visit.Ending is VisitEnding.DriverUnreachable || visit.Thrown is not null)
+        {
+            return;
+        }
+
+        if (told.Cleared(WalkTrouble, Guid.Empty))
+        {
+            logger.LogInformation(WalksGoOn);
+        }
+    }
+
+    private void TellTheWalkStops(BroadcastStream stream, VisitResult visit)
+        => logger.Log(
+            told.IsNews(WalkTrouble, Guid.Empty, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause))
+                ? LogLevel.Warning
+                : LogLevel.Debug,
+            visit.Cause,
+            WalkStops,
+            stream.NetworkId.Value,
+            stream.TransportStreamId.Value,
+            Clause.WithoutFullStop(visit.Detail ?? "the driver gave no reason"));
+
     private void Tell(BroadcastStream stream, VisitResult visit)
     {
+        if (visit.Ending is VisitEnding.DriverUnreachable)
+        {
+            TellTheWalkStops(stream, visit);
+
+            return;
+        }
+
         Guid subject = StreamSubject.Of(stream.NetworkId, stream.TransportStreamId);
 
         if (Gathers(visit.Outcome))
@@ -214,7 +256,7 @@ public sealed class CollectionRound(
         }
 
         bool endsTheWalk = visit.Ending is VisitEnding.WritingRanOutOfTime;
-        string reason = visit.Detail ?? "the visit gave no reason";
+        string reason = Clause.WithoutFullStop(visit.Detail ?? "the visit gave no reason");
         string detail = endsTheWalk
             ? $"{reason}, so the rest of this walk is given up and the next sweep starts over"
             : reason;

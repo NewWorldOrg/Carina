@@ -13,6 +13,8 @@ namespace Carina.TestSupport;
 
 public sealed class FakeDriver : IAsyncDisposable
 {
+    private static readonly TimeSpan HeadersReachTheCaller = TimeSpan.FromMilliseconds(100);
+
     private readonly WebApplication app;
     private readonly List<Channel<string>> listeners = [];
     private readonly Dictionary<string, int> requests = new(StringComparer.Ordinal);
@@ -78,6 +80,8 @@ public sealed class FakeDriver : IAsyncDisposable
     public bool TruncateHealth { get; set; }
 
     public bool DropEventFeed { get; set; }
+
+    public bool BreakEventFeed { get; set; }
 
     public SemaphoreSlim StreamAbortGate { get; } = new(0);
 
@@ -423,6 +427,12 @@ public sealed class FakeDriver : IAsyncDisposable
             context.Response.ContentType = "text/event-stream";
             await context.Response.StartAsync(context.RequestAborted);
             await context.Response.Body.FlushAsync(context.RequestAborted);
+
+            if (BreakEventFeed)
+            {
+                await Task.Delay(HeadersReachTheCaller, CancellationToken.None);
+                context.Abort();
+            }
 
             return;
         }

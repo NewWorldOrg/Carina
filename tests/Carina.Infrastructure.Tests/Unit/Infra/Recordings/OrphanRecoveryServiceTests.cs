@@ -1,4 +1,5 @@
 using Carina.Domain.Channels;
+using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
@@ -523,6 +524,103 @@ public sealed class OrphanRecoveryServiceTests
 
         Assert.Equal(RecordingFault.DriverReplaced, opened.Fault);
         Assert.Equal(Now.AddSeconds(-112), opened.OccurredAt);
+    }
+
+    [Fact]
+    public async Task ARecordingTheDriverCouldNotBeReachedForSaysSoWithWhatWasThrownAndStaysInterrupted()
+    {
+        StreamLedger ledger = new();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        ledger.Hold(running);
+        IOException thrown = new("the socket was not there");
+        WrittenLines log = new();
+
+        await Recovery(
+                ledger,
+                new WatchedDriver
+                {
+                    WhenStarted = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", thrown),
+                },
+                new WatchClock(Now),
+                logger: log.For<OrphanRecoveryService>())
+            .RecoverAsync(Hello(), [], Cancel);
+
+        WrittenLine refused = Assert.Single(log.At(LogLevel.Warning));
+
+        Assert.Same(thrown, refused.Thrown);
+        Assert.Equal(running.Id.Wire, refused.Only("Recording"));
+        Assert.Equal(nameof(DriverCallOutcome.Unreachable), refused.Only("Outcome"));
+        Assert.Equal("the driver did not answer", refused.Only("Reason"));
+        Assert.True(ledger.Read(running.Id).IsInterrupted);
+    }
+
+    [Fact]
+    public async Task ARecordingThatCarriesOnIsAWarningThatSaysFromWhenUntilWhenNothingWasWrittenToItsFile()
+    {
+        StreamLedger ledger = new();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        ledger.Hold(running);
+        WrittenLines log = new();
+
+        await Recovery(
+                ledger,
+                new WatchedDriver { WhenStarted = Live(running, Now) },
+                new WatchClock(Now),
+                new WeighedFiles { Weighs = 900_000_000, LastWritten = Now.AddSeconds(-81) },
+                logger: log.For<OrphanRecoveryService>())
+            .RecoverAsync(Hello(), [], Cancel);
+
+        WrittenLine carried = Assert.Single(log.At(LogLevel.Warning));
+
+        Assert.Equal(running.Id.Wire, carried.Only("Recording"));
+        Assert.Equal(Now.AddSeconds(-81), carried.Value("From"));
+        Assert.Equal(Now, carried.Value("Until"));
+        Assert.Equal(81d, carried.Value("Seconds"));
+        Assert.Contains("81 second(s)", carried.Text, StringComparison.Ordinal);
+        Assert.Contains("carries on into the file it already has", carried.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARecordingThatCarriesOnPastAFileWhoseLastWriteCouldNotBeReadDoesNotMakeUpHowLongItWasSilent()
+    {
+        StreamLedger ledger = new();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        ledger.Hold(running);
+        WrittenLines log = new();
+
+        await Recovery(
+                ledger,
+                new WatchedDriver { WhenStarted = Live(running, Now) },
+                new WatchClock(Now),
+                new WeighedFiles { Weighs = 900_000_000, LastWritten = null },
+                logger: log.For<OrphanRecoveryService>())
+            .RecoverAsync(Hello(), [], Cancel);
+
+        WrittenLine carried = Assert.Single(log.At(LogLevel.Warning));
+
+        Assert.Equal(Now, carried.Value("Until"));
+        Assert.DoesNotContain(carried.Values, value => value.Key is "From" or "Seconds");
+        Assert.Contains("is not known", carried.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheSummaryOfWhatRecoveryDidStaysInformation()
+    {
+        StreamLedger ledger = new();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        ledger.Hold(running);
+        WrittenLines log = new();
+
+        await Recovery(
+                ledger,
+                new WatchedDriver { WhenStarted = Live(running, Now) },
+                new WatchClock(Now),
+                logger: log.For<OrphanRecoveryService>())
+            .ReadoptAsync(Hello(), [], Cancel);
+
+        WrittenLine summary = Assert.Single(log.At(LogLevel.Information));
+
+        Assert.StartsWith("Of 1 recording(s) the ledger still called running", summary.Text, StringComparison.Ordinal);
     }
 
     private static SessionSnapshot Writing(Recording recording)

@@ -3,6 +3,7 @@ using System.Threading.Channels;
 
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Rules;
 
@@ -18,6 +19,38 @@ public sealed class ReservationRecalculationHostedService(
     TimeProvider clock,
     ILogger<ReservationRecalculationHostedService> logger) : BackgroundService, IRecalculationNotice, IRecalculationPass
 {
+    private readonly JobRounds rounds = new(logger, clock, "A recalculation pass");
+
+    private readonly JobRounds groupsStage = new(
+        logger,
+        clock,
+        "Holding the reservations against the relayed and moved broadcasts",
+        "they stay on the listings they had");
+
+    private readonly JobRounds rulesStage = new(
+        logger,
+        clock,
+        "Reading the rules against the guide",
+        "the guide is read from {Revision} again next time, and what already stands is still settled on the tuners");
+
+    private readonly JobRounds guideStage = new(
+        logger,
+        clock,
+        "Holding the reservations still ahead against the guide",
+        "they keep the windows they already had");
+
+    private readonly JobRounds outcomesStage = new(
+        logger,
+        clock,
+        "Writing down what became of the reservations whose windows have closed",
+        "they are read again, and what is settled on the tuners is not held up by it");
+
+    private readonly JobRounds schedulingStage = new(
+        logger,
+        clock,
+        "Settling the allocation",
+        "the tuners keep what was settled before");
+
     private readonly Channel<byte> doorbell = Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
@@ -103,17 +136,9 @@ public sealed class ReservationRecalculationHostedService(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                Told(await RunAsync(stoppingToken));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => Told(await RunAsync(stoppingToken)), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A recalculation pass failed; the next one is unaffected.");
             }
 
             if (!await WaitAsync(settings.BetweenReconciliations, stoppingToken))
@@ -142,6 +167,7 @@ public sealed class ReservationRecalculationHostedService(
                     .ReconcileAsync(cancellationToken);
 
                 Tell(regrouped);
+                groupsStage.Passed();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -150,11 +176,7 @@ public sealed class ReservationRecalculationHostedService(
             catch (Exception failure)
             {
                 faults.Add(new RecalculationFault(RecalculationStage.Groups, failure.GetType().Name));
-
-                logger.LogError(
-                    failure,
-                    "Holding the reservations against the relayed and moved broadcasts failed; they stay on the "
-                    + "listings they had and the next pass reads the groups again.");
+                groupsStage.Failed(failure);
             }
         }
 
@@ -182,6 +204,7 @@ public sealed class ReservationRecalculationHostedService(
                     reach);
 
                 Tell(applied);
+                rulesStage.Passed();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -190,12 +213,7 @@ public sealed class ReservationRecalculationHostedService(
             catch (Exception failure)
             {
                 faults.Add(new RecalculationFault(RecalculationStage.Rules, failure.GetType().Name));
-
-                logger.LogError(
-                    failure,
-                    "Reading the rules against the guide failed, so the guide is read from {Revision} again next "
-                    + "time; what already stands is still settled on the tuners below.",
-                    cursor);
+                rulesStage.Failed(failure, cursor);
             }
         }
 
@@ -210,6 +228,7 @@ public sealed class ReservationRecalculationHostedService(
                     .ReconcileAsync(cancellationToken);
 
                 Tell(reconciled);
+                guideStage.Passed();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -218,11 +237,7 @@ public sealed class ReservationRecalculationHostedService(
             catch (Exception failure)
             {
                 faults.Add(new RecalculationFault(RecalculationStage.Guide, failure.GetType().Name));
-
-                logger.LogError(
-                    failure,
-                    "Holding the reservations still ahead against the guide failed; they keep the windows they "
-                    + "already had and the next pass reads the guide again.");
+                guideStage.Failed(failure);
             }
         }
 
@@ -235,6 +250,7 @@ public sealed class ReservationRecalculationHostedService(
                 .RecordAsync(cancellationToken);
 
             Tell(recorded);
+            outcomesStage.Passed();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -243,11 +259,7 @@ public sealed class ReservationRecalculationHostedService(
         catch (Exception failure)
         {
             faults.Add(new RecalculationFault(RecalculationStage.Outcomes, failure.GetType().Name));
-
-            logger.LogError(
-                failure,
-                "Writing down what became of the reservations whose windows have closed failed; what is settled "
-                + "below is unaffected and the next pass reads them again.");
+            outcomesStage.Failed(failure);
         }
 
         SchedulingRun? settled = null;
@@ -259,6 +271,7 @@ public sealed class ReservationRecalculationHostedService(
                 .RecalculateAsync(cancellationToken);
 
             Tell(settled);
+            schedulingStage.Passed();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -267,8 +280,7 @@ public sealed class ReservationRecalculationHostedService(
         catch (Exception failure)
         {
             faults.Add(new RecalculationFault(RecalculationStage.Scheduling, failure.GetType().Name));
-
-            logger.LogError(failure, "Settling the allocation failed; the next pass is unaffected.");
+            schedulingStage.Failed(failure);
         }
 
         return RecalculationPass.Of(answering, reach, cursor, applied, reconciled, recorded, settled, faults, regrouped);

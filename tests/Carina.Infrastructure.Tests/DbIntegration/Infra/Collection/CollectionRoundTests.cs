@@ -197,38 +197,73 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
         Assert.Equal(2, walked.Visited);
     }
 
-    [Fact(DisplayName = "a visit the driver could not be reached for is counted as broken off and said as a warning with what went wrong")]
-    public async Task AVisitTheDriverCouldNotBeReachedForIsSaidAsAWarningWithWhatWentWrong()
+    [Fact(DisplayName = "a visit the driver could not be reached to start stops the walk there with one warning that carries what was thrown, and the streams behind it are not visited")]
+    public async Task AVisitTheDriverCouldNotBeReachedToStartStopsTheWalkThere()
     {
         int network = NextNetwork();
         var unreachable = new HttpRequestException("the connection was refused");
-        var driver = new ScriptedDriverClient { UnreachableFrom = "the driver did not answer", UnreachableCause = unreachable };
+        ScriptedDriverClient driver = new()
+        {
+            UnreachableFrom = "The driver did not answer within 5 seconds.",
+            UnreachableCause = unreachable,
+        };
         var lines = new WrittenLines();
 
         driver.Script(TuningParameters.Terrestrial(22), ChannelScript.NoLock());
         driver.Script(TuningParameters.Terrestrial(24), Carrying(network, 2));
+        driver.Script(TuningParameters.Terrestrial(26), Carrying(network, 3));
 
         await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
         await using AsyncServiceScope scope = container.CreateAsyncScope();
 
         RoundResult walked = await Round(scope).WalkAsync(
-            [Stream(network, 1, 22), Stream(network, 2, 24)],
+            [Stream(network, 1, 22), Stream(network, 2, 24), Stream(network, 3, 26)],
             Cancel, Cancel);
 
         Assert.Equal(new RoundResult(2, 0, 1) { Interrupted = 1 }, walked);
+        Assert.Equal([TuningParameters.Terrestrial(22), TuningParameters.Terrestrial(24)], driver.Started);
 
-        WrittenLine[] said = [.. lines.Starting("Visiting ")];
+        WrittenLine visited = Assert.Single(lines.Starting("Visiting "));
+        WrittenLine stops = Assert.Single(lines.Starting("The driver could not be reached to start a guide visit"));
 
-        Assert.Equal(2, said.Length);
-        Assert.All(said, line => Assert.Equal(LogLevel.Warning, line.Level));
-        Assert.Equal(network, said[0].Value("NetworkId"));
-        Assert.Equal(1, said[0].Value("TransportStreamId"));
-        Assert.Equal(VisitOutcome.NoLock, said[0].Value("Outcome"));
-        Assert.Null(said[0].Thrown);
-        Assert.Equal(2, said[1].Value("TransportStreamId"));
-        Assert.Equal(VisitOutcome.Interrupted, said[1].Value("Outcome"));
-        Assert.Equal("the driver did not answer", said[1].Value("Detail"));
-        Assert.Same(unreachable, said[1].Thrown);
+        Assert.Equal((LogLevel.Warning, 1), (visited.Level, visited.Value("TransportStreamId")));
+        Assert.Equal(LogLevel.Warning, stops.Level);
+        Assert.Same(unreachable, stops.Thrown);
+        Assert.Equal(network, stops.Value("NetworkId"));
+        Assert.Equal(2, stops.Value("TransportStreamId"));
+        Assert.Equal("The driver did not answer within 5 seconds", stops.Value("Detail"));
+        Assert.DoesNotContain("..", stops.Text, StringComparison.Ordinal);
+        Assert.Contains("this walk stops here", stops.Text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "walks the driver cannot be reached for are one warning and then debug, and the first visit the driver starts again is one line")]
+    public async Task WalksTheDriverCannotBeReachedForAreOneWarningAndTheirEndOneLine()
+    {
+        int network = NextNetwork();
+        ScriptedDriverClient driver = new();
+        WrittenLines lines = new();
+        BroadcastStream[] offered = [Stream(network, 1, 22)];
+
+        driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));
+
+        await using ServiceProvider container = Container(driver, logger: lines.For<CollectionRound>());
+
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        driver.UnreachableFrom = "the driver did not answer";
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        driver.UnreachableFrom = null;
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+        await WalkedInAScopeOfItsOwnAsync(container, offered);
+
+        Assert.Equal(
+            [LogLevel.Warning, LogLevel.Debug],
+            lines.Starting("The driver could not be reached to start a guide visit").Select(line => line.Level));
+
+        WrittenLine back = Assert.Single(lines.Saying(CollectionRound.WalksGoOn));
+
+        Assert.Equal(LogLevel.Information, back.Level);
+        Assert.Empty(lines.Starting("Visiting "));
     }
 
     [Fact(DisplayName = "a stream that keeps coming back the same way is said once, and that it gives a guide again is said only after that")]
@@ -268,7 +303,6 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
     public async Task AStreamBrokenOffForAnotherReasonThanBeforeIsAWarningAnew()
     {
         int network = NextNetwork();
-        var unreachable = new HttpRequestException("the connection was refused");
         var driver = new ScriptedDriverClient();
         var lines = new WrittenLines();
         BroadcastStream[] offered = [Stream(network, 1, 22)];
@@ -280,8 +314,7 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
         await WalkedInAScopeOfItsOwnAsync(container, offered);
         await WalkedInAScopeOfItsOwnAsync(container, offered);
 
-        driver.UnreachableFrom = "the driver did not answer";
-        driver.UnreachableCause = unreachable;
+        driver.Script(TuningParameters.Terrestrial(22), ChannelScript.NoLock());
 
         await WalkedInAScopeOfItsOwnAsync(container, offered);
         await WalkedInAScopeOfItsOwnAsync(container, offered);
@@ -289,9 +322,11 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
         WrittenLine[] said = [.. lines.Starting("Visiting ")];
 
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug], said.Select(line => line.Level));
-        Assert.All(said, line => Assert.Equal(VisitOutcome.Interrupted, line.Value("Outcome")));
+        Assert.Equal(
+            [VisitOutcome.Interrupted, VisitOutcome.Interrupted, VisitOutcome.NoLock, VisitOutcome.NoLock],
+            said.Select(line => line.Value("Outcome")));
         Assert.IsType<IOException>(said[0].Thrown);
-        Assert.Same(unreachable, said[2].Thrown);
+        Assert.Null(said[2].Thrown);
     }
 
     [Fact(DisplayName = "a visit that came back short is still said, with its stream and why, when writing it down throws")]

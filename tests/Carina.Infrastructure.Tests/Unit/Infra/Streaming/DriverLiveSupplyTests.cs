@@ -435,6 +435,44 @@ public sealed class DriverLiveSupplyTests
         Assert.Equal(LiveSupplyEnd.DriverLost, (await EndedAsync(opened)).Why);
     }
 
+    [Fact(DisplayName = "a stop that cannot reach the driver after the stream was lost to that driver is kept to debug")]
+    public async Task AStopThatCannotReachTheDriverAfterTheStreamWasLostToItIsKeptToDebug()
+    {
+        IOException cause = new("the socket was not there.");
+        LiveSupplyStart lost = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        driver.Unreachable = true;
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+        await EndedAsync(lost);
+        await lost.Stream!.DisposeAsync();
+
+        WrittenLine afterTheLoss = Assert.Single(
+            written.Kept.Concat(written.At(LogLevel.Debug)),
+            line => line.Text.StartsWith("The driver could not be reached to stop the live session", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Debug, afterTheLoss.Level);
+        Assert.Same(cause, afterTheLoss.Thrown);
+    }
+
+    [Fact(DisplayName = "a stop that cannot reach the driver when the viewer lets go of a flowing stream is a warning with what was thrown")]
+    public async Task AStopThatCannotReachTheDriverWhenTheViewerLetsGoIsAWarning()
+    {
+        IOException cause = new("the socket was not there.");
+        LiveSupplyStart flowing = await Supply().OpenAsync(Network, Service, null, CancellationToken.None);
+
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+        await flowing.Stream!.DisposeAsync();
+
+        WrittenLine letGo = Assert.Single(
+            written.Kept,
+            line => line.Text.StartsWith("The driver could not be reached to stop the live session", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Warning, letGo.Level);
+        Assert.Same(cause, letGo.Thrown);
+    }
+
     [Fact]
     public async Task AStreamThatEndsWithTheDriverGoneButLastSeenDrainingIsDraining()
     {
@@ -691,8 +729,11 @@ public sealed class DriverLiveSupplyTests
 
         WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
 
-        Assert.StartsWith("The driver could not be asked what holds its tuners", told.Text, StringComparison.Ordinal);
+        Assert.StartsWith("The driver could not be asked what holds its", told.Text, StringComparison.Ordinal);
         Assert.Same(cause, told.Thrown);
+        Assert.Equal(
+            (Network.Value, Service.Value, TunerKind.Terrestrial),
+            (told.Value("NetworkId"), told.Value("ServiceId"), told.Value("Kind")));
     }
 
     [Fact]

@@ -13,7 +13,7 @@ public enum ErasureFault
 
 public sealed record RecordingErasure
 {
-    private RecordingErasure(ErasureFault? fault, string? note, int filesRemoved, int? filesLeft)
+    private RecordingErasure(ErasureFault? fault, string? note, int filesRemoved, int? filesLeft, Exception? cause)
     {
         if (fault is { } named && !Enum.IsDefined(named))
         {
@@ -54,6 +54,7 @@ public sealed record RecordingErasure
         Note = note;
         FilesRemoved = filesRemoved;
         FilesLeft = filesLeft;
+        Cause = cause;
     }
 
     public ErasureFault? Fault { get; }
@@ -64,17 +65,19 @@ public sealed record RecordingErasure
 
     public int? FilesLeft { get; }
 
+    public Exception? Cause { get; }
+
     public bool EverythingIsGone => Fault is null;
 
     public bool LeftFilesBehind => Fault is ErasureFault.FileLeftBehind;
 
-    public static RecordingErasure Erased(int filesRemoved) => new(null, null, filesRemoved, null);
+    public static RecordingErasure Erased(int filesRemoved) => new(null, null, filesRemoved, null, null);
 
-    public static RecordingErasure Refused(ErasureFault fault, string note, int? filesLeft = null)
+    public static RecordingErasure Refused(ErasureFault fault, string note, int? filesLeft = null, Exception? cause = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(note);
 
-        return new RecordingErasure(fault, note, 0, filesLeft);
+        return new RecordingErasure(fault, note, 0, filesLeft, cause);
     }
 }
 

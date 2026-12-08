@@ -25,6 +25,19 @@ public sealed class ProgrammeNoteTests
     public void ASlashInTheMiddleOfSomethingIsNotAPath(string said)
         => Assert.Equal(said, ProgrammeNote.Of(said, ProgrammeNote.Longest));
 
+    [Theory(DisplayName = "an ending cut to fit starts at a word and says it was cut, and one that fits is kept whole")]
+    [InlineData("maybe incorrect parameters such as bit_rate, rate, width or height. Error while filtering", 40, "…width or height. Error while filtering")]
+    [InlineData("parameters such as rate, width or height.", 22, "…width or height.")]
+    [InlineData("Error while filtering", 40, "Error while filtering")]
+    [InlineData("abcdefghij", 5, "…ghij")]
+    public void AnEndingCutToFitStartsAtAWord(string said, int longest, string kept)
+    {
+        string ending = ProgrammeNote.EndingFromAWord(said, longest);
+
+        Assert.Equal(kept, ending);
+        Assert.True(ending.Length <= longest);
+    }
+
     [Fact]
     public void TheTailIsWhatIsKeptBecauseThatIsWhereTheFailureIs()
     {

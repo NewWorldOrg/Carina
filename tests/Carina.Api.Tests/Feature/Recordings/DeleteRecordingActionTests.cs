@@ -68,6 +68,27 @@ public sealed class DeleteRecordingActionTests
     }
 
     [Fact]
+    public async Task ADeletionTheDriverCouldNotBeReachedForCarriesWhatWasThrownOnItsWarning()
+    {
+        await using RecordingFeature feature = new();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        IOException thrown = new("the socket was not there");
+        feature.Eraser.Answer = RecordingErasure.Refused(
+            ErasureFault.DriverUnreachable,
+            "the driver did not answer",
+            cause: thrown);
+
+        await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        SaidLine line = Assert.Single(feature.Heard.By<RecordingService>());
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Contains(thrown.Message, line.Thrown, StringComparison.Ordinal);
+        Assert.Contains(nameof(IOException), line.Thrown, StringComparison.Ordinal);
+        Assert.Equal(nameof(ErasureFault.DriverUnreachable), line.Only("Fault"));
+    }
+
+    [Fact]
     public async Task ADeletionThatWentThroughWritesNoWarningOfItsOwn()
     {
         await using var feature = new RecordingFeature();

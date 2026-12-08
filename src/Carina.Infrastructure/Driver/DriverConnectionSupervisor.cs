@@ -336,10 +336,9 @@ public sealed class DriverConnectionSupervisor(
     private void FeedEnded(TimeSpan held, Exception? broke)
     {
         bool brief = held < settings.MinimumFeedDwell;
-        LogLevel level = broke is null ? LogLevel.Information : LogLevel.Warning;
 
         logger.Log(
-            brief && briefFeedTold ? LogLevel.Debug : level,
+            brief && briefFeedTold ? LogLevel.Debug : LogLevel.Information,
             broke,
             "The driver's event feed ended after {Seconds:0.0} second(s); the driver is asked whether it still "
             + "answers and the feed is opened again.",

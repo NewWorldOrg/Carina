@@ -29,7 +29,7 @@ public sealed class DriverStrayFileEraser(
 
         if (!storage.TryGetValue(out IReadOnlyList<StorageRootDto>? declared))
         {
-            return StrayFileErasure.Refused(FaultIn(storage), Describe(storage));
+            return StrayFileErasure.Refused(FaultIn(storage), Describe(storage), cause: storage.Cause);
         }
 
         RootListing listing = await survey.ListAsync(finding.Root, cancellationToken);
@@ -74,7 +74,7 @@ public sealed class DriverStrayFileEraser(
 
         if (!call.TryGetValue(out StrayFileErasedDto? erased))
         {
-            return StrayFileErasure.Refused(FaultIn(call), Describe(call));
+            return StrayFileErasure.Refused(FaultIn(call), Describe(call), cause: call.Cause);
         }
 
         logger.LogInformation(

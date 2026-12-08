@@ -72,6 +72,8 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public TaskCompletionSource? StopHeld { get; set; }
 
+    public DriverCall<SessionSnapshot>? StopAnswer { get; set; }
+
     public IReadOnlyList<SessionId> Live
     {
         get
@@ -246,7 +248,7 @@ public sealed class ScriptedDriverClient : IDriverClient
 
         return StopHeld is { } held
             ? AnsweredOnceLetGoAsync(held)
-            : Task.FromResult(DriverCall<SessionSnapshot>.Reached(null));
+            : Task.FromResult(StopAnswer ?? DriverCall<SessionSnapshot>.Reached(null));
     }
 
     private static async Task<DriverCall<SessionSnapshot>> AnsweredOnceLetGoAsync(TaskCompletionSource held)
@@ -289,12 +291,15 @@ public sealed class ScriptedDriverClient : IDriverClient
 
     public List<string> RiddenAs { get; } = [];
 
+    public DriverCall<IReadOnlyList<SessionSnapshot>>? ActiveSessionsAnswer { get; set; }
+
     public Task<DriverCall<IReadOnlyList<SessionSnapshot>>> GetActiveSessionsAsync(
         CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            return Task.FromResult(DriverCall<IReadOnlyList<SessionSnapshot>>.Reached([.. Open]));
+            return Task.FromResult(
+                ActiveSessionsAnswer ?? DriverCall<IReadOnlyList<SessionSnapshot>>.Reached([.. Open]));
         }
     }
 

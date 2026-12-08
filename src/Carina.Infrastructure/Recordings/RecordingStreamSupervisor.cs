@@ -60,7 +60,9 @@ public sealed class RecordingStreamSupervisor(
 
     private const string NotJudgedYet = "an end that could not be judged yet";
 
-    private static readonly string[] Troubles = [OutOfTouchWith, LeftWithoutAStream, NotTunable, NotJudgedYet];
+    private const string NotStoodDown = "a session that could not be asked to stop";
+
+    private static readonly string[] Troubles = [OutOfTouchWith, LeftWithoutAStream, NotTunable, NotJudgedYet, NotStoodDown];
 
     private readonly TroublesAlreadyTold told = new();
 
@@ -295,7 +297,28 @@ public sealed class RecordingStreamSupervisor(
             + "session is asked to stop rather than being counted into a recording that is over.",
             recording.Id.Wire);
 
-        await driver.StopSessionAsync(RecordingSessions.Named(recording.Id), AlreadyEnded, cancellationToken);
+        DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(
+            RecordingSessions.Named(recording.Id),
+            AlreadyEnded,
+            cancellationToken);
+
+        if (stopped.Outcome is DriverCallOutcome.Reached)
+        {
+            told.Cleared(NotStoodDown, recording.Id.Value);
+
+            return;
+        }
+
+        string reason = stopped.Problem?.Title ?? stopped.Failure ?? "the driver answered without saying why";
+
+        logger.Log(
+            told.IsNews(NotStoodDown, recording.Id.Value, $"{stopped.Outcome}|{reason}") ? LogLevel.Warning : LogLevel.Debug,
+            stopped.Cause,
+            "The session still writing recording {Recording}, which has ended on this side, could not be asked to "
+            + "stop ({Outcome}: {Reason}); the next watch asks again.",
+            recording.Id.Wire,
+            stopped.Outcome,
+            reason);
     }
 
     private static (Standing Standing, SessionSnapshot? Session) StandingOf(DriverCall<SessionSnapshot> asked)
@@ -594,6 +617,9 @@ public sealed class RecordingStreamSupervisor(
         QualityBands bands = await BandsAsync(now, cancellationToken);
         RecordingOutcome outcome = RecordingOutcome.Failed;
         string faults = string.Empty;
+        string breaks = string.Empty;
+        int gaps = 0;
+        double missedSeconds = 0;
 
         bool settled = await ApplyAsync(
             recording.Id,
@@ -613,6 +639,9 @@ public sealed class RecordingStreamSupervisor(
                 loaded.Conclude(weighed, bitrate, bands, now);
                 outcome = loaded.Outcome ?? outcome;
                 faults = string.Join(", ", loaded.OutcomeDetail.Select(detail => detail.Fault).Distinct());
+                breaks = string.Join(", ", loaded.Interruptions.Select(interruption => interruption.Fault).Distinct());
+                gaps = loaded.Gaps.Count;
+                missedSeconds = Math.Round(TimeSpan.FromMilliseconds(loaded.MissedMs).TotalSeconds, 1);
 
                 return true;
             },
@@ -633,10 +662,13 @@ public sealed class RecordingStreamSupervisor(
                 RecordingOutcome.Truncated => LogLevel.Warning,
                 _ => LogLevel.Information,
             },
-            "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s); noted against it: {Faults}.",
+            "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s) with {Gaps} gap(s) of {MissedSeconds} second(s) in all; broken off by: {Breaks}; noted against it: {Faults}.",
             recording.Id.Wire,
             outcome,
             weighed,
+            gaps,
+            missedSeconds,
+            breaks.Length > 0 ? breaks : NothingNoted,
             faults.Length > 0 ? faults : NothingNoted);
     }
 

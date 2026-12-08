@@ -169,6 +169,8 @@ internal sealed class WatchedDriver : IDriverClient
 
     public DriverCall<SessionSnapshot>? WhenStarted { get; set; }
 
+    public DriverCall<SessionSnapshot>? WhenStopped { get; set; }
+
     public Exception? ThrowingWhenAsked { get; set; }
 
     public List<SessionId> Asked { get; } = [];
@@ -255,7 +257,7 @@ internal sealed class WatchedDriver : IDriverClient
         Stopped.Add(sessionId);
         StopReasons.Add(reason);
 
-        return Task.FromResult(DriverCall<SessionSnapshot>.Reached(
+        return Task.FromResult(WhenStopped ?? DriverCall<SessionSnapshot>.Reached(
             new SessionSnapshot(
                 sessionId,
                 SessionPurpose.Recording,

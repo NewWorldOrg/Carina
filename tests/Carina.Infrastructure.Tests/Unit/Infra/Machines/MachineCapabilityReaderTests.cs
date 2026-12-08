@@ -412,6 +412,33 @@ public sealed class MachineCapabilityReaderTests : IDisposable
         Assert.DoesNotContain("AV1 on the card", learned.Only("Note"), StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "what a probe complained of that is longer than the line keeps is cut at the start of a word and marked as cut")]
+    public async Task WhatAProbeComplainedOfIsCutAtTheStartOfAWord()
+    {
+        HeardOf<MachineCapabilityReader> heard = new();
+
+        await Reading(
+            standIns.Script($"""
+                case "$*" in
+                  *-encoders*) {Listing} ;;
+                  *-decoders*) {CaptionListing} ;;
+                  *av1_vaapi*) printf 'Error initializing output stream 0:0 -- Error while opening encoder for output stream #0:0 - maybe incorrect parameters such as bit_rate, rate, width or height\nError while filtering: Invalid argument\nConversion failed at once!\n' >&2; exit 218 ;;
+                  *) exit 0 ;;
+                esac
+                """),
+            standIns.Node(),
+            logger: heard);
+
+        string note = Assert.Single(heard.Lines).Only("Note");
+
+        Assert.EndsWith(
+            "AV1 on the card: 218, …0:0 -- Error while opening encoder for output stream #0:0 - maybe incorrect "
+            + "parameters such as bit_rate, rate, width or height\nError while filtering: Invalid argument\n"
+            + "Conversion failed at once!",
+            note,
+            StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "no render node is told as information, since it is a machine that encodes on its processor, and a node that cannot be opened is told as a warning")]
     public async Task NoRenderNodeIsInformationAndANodeThatCannotBeOpenedIsAWarning()
     {

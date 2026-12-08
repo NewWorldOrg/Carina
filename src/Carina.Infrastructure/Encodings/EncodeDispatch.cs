@@ -1,5 +1,6 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -19,6 +20,8 @@ public sealed class EncodeDispatch(
     TimeProvider clock,
     ILogger<EncodeDispatch> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A look at the encode queue");
+
     public const int MostTriesAtAnEnding = 3;
 
     private EncodeJob? unwritten;
@@ -26,6 +29,8 @@ public sealed class EncodeDispatch(
     private int triesAtTheEnding;
 
     private EncodeClaimStanding? waitsOn;
+
+    private bool recovered;
 
     public async Task<EncodeRestartReport> RecoverAsync(CancellationToken cancellationToken)
     {
@@ -361,7 +366,6 @@ public sealed class EncodeDispatch(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        bool recovered = false;
         TimeSpan waiting = settings.BeforeFirstLook;
 
         while (!stoppingToken.IsCancellationRequested)
@@ -377,33 +381,32 @@ public sealed class EncodeDispatch(
 
             waiting = settings.BetweenLooks;
 
-            try
-            {
-                if (!recovered)
-                {
-                    Told(await RecoverAsync(stoppingToken));
-                    recovered = true;
-                }
+            EncodeLook? look = null;
 
-                EncodeLook look = await LookAsync(stoppingToken);
-
-                if (look.Standing is EncodeClaimStanding.Claimed or EncodeClaimStanding.TakenMeanwhile)
-                {
-                    waiting = TimeSpan.Zero;
-                }
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => look = await RecoveredThenLookAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
             }
-            catch (Exception failure)
+
+            if (look?.Standing is EncodeClaimStanding.Claimed or EncodeClaimStanding.TakenMeanwhile)
             {
-                logger.LogError(failure, "A look at the encode queue failed; the next one is unaffected.");
+                waiting = TimeSpan.Zero;
             }
         }
     }
 
     private sealed record EndingKept(EncodeJobStatus? Held, string Ledger);
+
+    private async Task<EncodeLook> RecoveredThenLookAsync(CancellationToken stoppingToken)
+    {
+        if (!recovered)
+        {
+            Told(await RecoverAsync(stoppingToken));
+            recovered = true;
+        }
+
+        return await LookAsync(stoppingToken);
+    }
 
     private void Told(EncodeRestartReport report)
     {

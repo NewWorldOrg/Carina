@@ -1398,7 +1398,6 @@ namespace Carina.Db.Migrations
                 {
                     b.Property<int>("Id")
                         .HasColumnType("integer")
-                        .HasDefaultValue(1)
                         .HasColumnName("id");
 
                     b.Property<string>("DriverBootId")

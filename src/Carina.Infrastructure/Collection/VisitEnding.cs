@@ -21,4 +21,6 @@ public enum VisitEnding
     LockLost = 8,
 
     WritingRanOutOfTime = 9,
+
+    DriverUnreachable = 10,
 }

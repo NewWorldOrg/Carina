@@ -4,6 +4,7 @@ using Carina.Domain.Events;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Captions;
+using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -25,6 +26,8 @@ public sealed class DataBroadcastJob(
     TimeProvider clock,
     ILogger<DataBroadcastJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A data broadcast pass");
+
     private readonly LostOutputRoots lostRoots = new();
 
     private DataBroadcastPass? lastTold;
@@ -77,17 +80,9 @@ public sealed class DataBroadcastJob(
 
             waiting = settings.BetweenPasses;
 
-            try
-            {
-                await RunAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => RunAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A data broadcast pass failed; the next one is unaffected.");
             }
         }
     }

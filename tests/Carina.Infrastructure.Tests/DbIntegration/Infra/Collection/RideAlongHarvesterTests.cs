@@ -222,6 +222,51 @@ public sealed class RideAlongHarvesterTests(RepositoryDatabase database)
         Assert.Equal(DriverCallOutcome.Unreachable, refused.Value("Outcome"));
     }
 
+    [Fact]
+    public async Task ADriverThatDoesNotSayWhichSessionsItHoldsIsOneWarningWithWhatWasThrownUntilItAnswersAgain()
+    {
+        IOException thrown = new("the socket was not there");
+        ScriptedDriverClient driver = new()
+        {
+            ActiveSessionsAnswer = DriverCall<IReadOnlyList<SessionSnapshot>>.Unreachable(
+                "the driver did not answer",
+                thrown),
+        };
+        WrittenLines lines = new();
+
+        await using ServiceProvider provider = Provider(driver, log: lines);
+        RideAlongHarvester harvester = HarvesterIn(provider);
+        using CancellationTokenSource stopping = new();
+
+        await harvester.StartAsync(stopping.Token);
+        await HeardAsync(lines, "did not say which sessions it holds");
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancel);
+
+        driver.ActiveSessionsAnswer = null;
+
+        await HeardAsync(lines, "says again which sessions it holds");
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancel);
+        await stopping.CancelAsync();
+        await harvester.StopAsync(Cancel);
+
+        WrittenLine silent = Assert.Single(lines.Saying("did not say which sessions it holds"));
+
+        Assert.Equal(LogLevel.Warning, silent.Level);
+        Assert.Same(thrown, silent.Thrown);
+        Assert.Equal(DriverCallOutcome.Unreachable, silent.Value("Outcome"));
+        Assert.Equal("the driver did not answer", silent.Only("Reason"));
+        Assert.Equal(LogLevel.Information, Assert.Single(lines.Saying("says again which sessions it holds")).Level);
+        Assert.Empty(lines.At(LogLevel.Error));
+    }
+
+    private static async Task HeardAsync(WrittenLines lines, string saying)
+    {
+        for (int attempt = 0; attempt < 200 && lines.Saying(saying).Count == 0; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25), Cancel);
+        }
+    }
+
     private static RideAlongHarvester HarvesterIn(ServiceProvider provider)
         => provider.GetServices<IHostedService>().OfType<RideAlongHarvester>().Single();
 

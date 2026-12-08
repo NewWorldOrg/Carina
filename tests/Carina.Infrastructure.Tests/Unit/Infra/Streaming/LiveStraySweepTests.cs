@@ -157,6 +157,34 @@ public sealed class LiveStraySweepTests
         Assert.Same(cause, told.Thrown);
     }
 
+    [Fact(DisplayName = "a stray the driver keeps holding is two warnings on the sweep that first finds it and debug on the sweeps after, and is warned of anew once it is gone and back")]
+    public async Task AStrayTheDriverKeepsHoldingIsWarnedOfOnTheFirstSweepOnly()
+    {
+        IOException cause = new("the socket was not there.");
+        SessionId stray = Held("live-left-behind");
+        LiveStraySweep sweep = Sweep();
+
+        driver.RefusingEveryStop = true;
+        driver.UnreachableBecause = cause;
+
+        await sweep.SweepAsync(CancellationToken.None);
+        await sweep.SweepAsync(CancellationToken.None);
+
+        Assert.Equal(
+            [LogLevel.Warning, LogLevel.Warning, LogLevel.Debug, LogLevel.Debug],
+            written.At(LogLevel.Debug, LogLevel.Warning).Select(line => line.Level));
+        Assert.All(written.At(LogLevel.Debug, LogLevel.Warning), line => Assert.Equal(stray.Value, line.Value("SessionId")));
+
+        SessionSnapshot held = Assert.Single(driver.Active);
+
+        driver.Active.Clear();
+        await sweep.SweepAsync(CancellationToken.None);
+        driver.Active.Add(held);
+        await sweep.SweepAsync(CancellationToken.None);
+
+        Assert.Equal(4, written.At(LogLevel.Warning).Count);
+    }
+
     [Fact]
     public async Task AStrayTheDriverStoppedLeavesNoLineSayingItCouldNotBe()
     {

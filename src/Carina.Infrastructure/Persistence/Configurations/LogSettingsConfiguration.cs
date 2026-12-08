@@ -29,7 +29,6 @@ public sealed class LogSettingsConfiguration : IEntityTypeConfiguration<LogSetti
 
         builder.Property(settings => settings.Id)
             .HasColumnName("id")
-            .HasDefaultValue(LogSettings.TheOnlyRow)
             .ValueGeneratedNever();
 
         builder.Property(settings => settings.RetentionDays);

@@ -181,6 +181,32 @@ public sealed class DriverStrayFileEraserTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatWasThrownOnTheWayToTheDriverComesBackWithTheRefusal()
+    {
+        Holding("leftover.tmp");
+        IOException thrown = new("the socket went away");
+        driver.StrayAnswer = DriverCall<StrayFileErasedDto>.Unreachable("the driver did not answer", thrown);
+
+        StrayFileErasure refused = await Eraser().EraseAsync(Found("leftover.tmp"), Cancel);
+
+        Assert.Equal(StrayErasureFault.DriverUnreachable, refused.Fault);
+        Assert.Same(thrown, refused.Cause);
+    }
+
+    [Fact]
+    public async Task WhatWasThrownWhileTheDeclarationWasAskedForComesBackWithTheRefusal()
+    {
+        Holding("leftover.tmp");
+        IOException thrown = new("the socket was not there");
+        driver.Declaring = DriverCall<IReadOnlyList<StorageRootDto>>.Unreachable("the driver did not answer", thrown);
+
+        StrayFileErasure refused = await Eraser().EraseAsync(Found("leftover.tmp"), Cancel);
+
+        Assert.Equal(StrayErasureFault.DriverUnreachable, refused.Fault);
+        Assert.Same(thrown, refused.Cause);
+    }
+
+    [Fact]
     public async Task AFileTheDriverTookOffTheDiskIsWrittenWithItsPathAndItsRoot()
     {
         var log = new WrittenLines();

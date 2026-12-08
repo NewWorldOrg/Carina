@@ -5,6 +5,9 @@ using Carina.Broadcast.Tables;
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
+using Carina.Infrastructure.Driver;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -38,7 +41,8 @@ public sealed class StreamVisitor(
     IDriverClient driver,
     ProgrammeWriter writer,
     CollectionSettings settings,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<StreamVisitor> logger)
 {
     public async Task<VisitResult> VisitAsync(
         TuningParameters tuning,
@@ -67,16 +71,19 @@ public sealed class StreamVisitor(
                 Said(start, "the driver described no session"))
             {
                 WorthWaitingOut = SessionRefusalReading.IsWorthWaitingOut(start.Problem),
-                Ending = VisitEnding.SessionRefused,
+                Ending = start.Outcome is DriverCallOutcome.Unreachable
+                    ? VisitEnding.DriverUnreachable
+                    : VisitEnding.SessionRefused,
                 Cause = start.Cause,
             };
         }
 
+        VisitResult? visit = null;
+
         try
         {
-            if (session.State is SessionState.Failed)
-            {
-                return new VisitResult(
+            visit = session.State is SessionState.Failed
+                ? new VisitResult(
                     SessionRefusalReading.TuneFailureIn(session) switch
                     {
                         TuneFailureKind.NoData => VisitOutcome.NoBytes,
@@ -86,14 +93,24 @@ public sealed class StreamVisitor(
                     session.FailureCause ?? session.FirstFault ?? "the driver could not tune this channel")
                 {
                     Ending = VisitEnding.TuneFailed,
-                };
-            }
+                }
+                : await ReadAsync(session.SessionId, abort);
 
-            return await ReadAsync(session.SessionId, abort);
+            return visit;
         }
         finally
         {
-            await driver.StopSessionAsync(session.SessionId, "the visit is over", CancellationToken.None);
+            DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(
+                session.SessionId,
+                "the visit is over",
+                CancellationToken.None);
+
+            SessionStopTelling.TellIfNotReached(
+                logger,
+                stopped,
+                "guide",
+                session.SessionId,
+                visit?.Ending is VisitEnding.StreamBroke);
         }
     }
 

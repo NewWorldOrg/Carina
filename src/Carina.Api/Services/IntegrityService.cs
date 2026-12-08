@@ -131,6 +131,7 @@ public sealed class IntegrityService(
         if (erasure.Fault is { } fault)
         {
             logger.LogWarning(
+                erasure.Cause,
                 "'{Path}' under output root '{Root}', which finding {FindingId} names, could not be thrown away "
                 + "({Fault}: {Note}); the finding stays listed.",
                 finding.Path,

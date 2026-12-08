@@ -18,6 +18,8 @@ public sealed class UnhandledFailureMiddlewareTests
 {
     private readonly RecordedStartup heard = new();
 
+    private readonly HandTurnedClock clock = new();
+
     [Fact]
     public async Task ARequestThatFailedIsAnsweredWithTheUsualEnvelope()
     {
@@ -134,11 +136,11 @@ public sealed class UnhandledFailureMiddlewareTests
         SaidLine again = Said()[1];
 
         Assert.Equal(
-            ("GET /api/made-up/{id} answers again after 3 answer(s) of 500 or above.", string.Empty),
+            ("GET /api/made-up/{id} answers again after 3 answer(s) of 500 or above, 2 of them not written down.", string.Empty),
             (again.Text, again.Thrown));
         Assert.Equal(
-            ("GET", "/api/made-up/{id}", "3"),
-            (again.Only("Method"), again.Only("Route"), again.Only("Failed")));
+            ("GET", "/api/made-up/{id}", "3", "2"),
+            (again.Only("Method"), again.Only("Route"), again.Only("Failed"), again.Only("NotWrittenDown")));
 
         status = StatusCodes.Status503ServiceUnavailable;
         await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
@@ -217,7 +219,7 @@ public sealed class UnhandledFailureMiddlewareTests
 
         Assert.Equal(
             [
-                (LogLevel.Information, "GET /api/made-up/0 answers again after 1 answer(s) of 500 or above."),
+                (LogLevel.Information, "GET /api/made-up/0 answers again after 1 answer(s) of 500 or above, 0 of them not written down."),
                 (LogLevel.Warning, "GET /api/made-up/one-too-many answered 503; it is not written down again until this route answers below 500."),
             ],
             Said().Skip(UnhandledFailureMiddleware.MostRoutesRemembered).Select(line => (line.Level, line.Text)));
@@ -226,17 +228,201 @@ public sealed class UnhandledFailureMiddlewareTests
     [Fact(DisplayName = "a request that failed without an answer of its own is the error alone, not also a warning for the 500 written for it")]
     public async Task ARequestThatFailedWithoutAnAnswerIsTheErrorAlone()
     {
+        InvalidOperationException failure = new("no answer of its own");
+
+        await Middleware(_ => throw failure).InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        SaidLine said = Assert.Single(Said());
+
+        Assert.Equal(
+            (LogLevel.Error, "GET /api/made-up/{id} ended without an answer of its own; a failure of the same kind on this route is not written down again until the route answers below 500.", failure.ToString()),
+            (said.Level, said.Text, said.Thrown));
+        Assert.Equal(("GET", "/api/made-up/{id}"), (said.Only("Method"), said.Only("Route")));
+    }
+
+    [Fact(DisplayName = "requests that go on failing the same way on one route are one error and then debug with the exception, so a store that is away while a screen asks is one error for each route")]
+    public async Task RequestsThatGoOnFailingTheSameWayOnOneRouteAreOneError()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(_ => throw new InvalidOperationException("the store is away"));
+
+        for (int asked = 0; asked < 200; asked++)
+        {
+            DefaultHttpContext context = Routed("GET", "/api/made-up/{id}");
+
+            await middleware.InvokeAsync(context);
+
+            Assert.Equal(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+        }
+
+        Assert.Equal(
+            [LogLevel.Error, .. Enumerable.Repeat(LogLevel.Debug, 199)],
+            Levels());
+
+        SaidLine again = Said()[^1];
+
+        Assert.Equal(
+            "GET /api/made-up/{id} ended without an answer of its own again, the same way as before.",
+            again.Text);
+        Assert.Contains("the store is away", again.Thrown, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "a failure of another kind on a route that is already failing is an error of its own, and so is the same kind on another route")]
+    public async Task AFailureOfAnotherKindOrOnAnotherRouteIsAnErrorOfItsOwn()
+    {
+        Exception thrown = new InvalidOperationException("made up");
+        UnhandledFailureMiddleware middleware = Middleware(_ => throw thrown);
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        thrown = new InvalidOperationException("made up", new IOException("made up"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up"));
+        await middleware.InvokeAsync(Routed("POST", "/api/made-up/{id}"));
+
+        Assert.Equal(
+            [LogLevel.Error, LogLevel.Error, LogLevel.Debug, LogLevel.Error, LogLevel.Error],
+            Levels());
+    }
+
+    [Fact(DisplayName = "when a route that threw next answers below 500, one information says it answers again, how many answers failed and how many of them were not written down, and a later failure is an error again")]
+    public async Task WhenARouteThatThrewAnswersAgainOneInformationSaysHowManyWereNotWrittenDown()
+    {
         bool fails = true;
         UnhandledFailureMiddleware middleware = Middleware(_ => fails
             ? throw new InvalidOperationException("no answer of its own")
             : Task.CompletedTask);
 
-        await middleware.InvokeAsync(Context());
-        await middleware.InvokeAsync(Context());
-        fails = false;
-        await middleware.InvokeAsync(Context());
+        for (int asked = 0; asked < 6; asked++)
+        {
+            await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        }
 
-        Assert.Equal([LogLevel.Error, LogLevel.Error], Levels());
+        fails = false;
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        SaidLine again = Assert.Single(Said(), line => line.Level is LogLevel.Information);
+
+        Assert.Equal(
+            ("GET /api/made-up/{id} answers again after 6 answer(s) of 500 or above, 5 of them not written down.", string.Empty),
+            (again.Text, again.Thrown));
+        Assert.Equal(LogLevel.Information, Levels()[^1]);
+
+        fails = true;
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal(LogLevel.Error, Levels()[^1]);
+    }
+
+    [Fact(DisplayName = "a failure without an answer that goes on on a route is an error again once a day, with how many and for how long, so that it is still in the log after the first error is gone")]
+    public async Task AFailureThatGoesOnOnARouteIsAnErrorAgainOnceADay()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(_ => throw new InvalidOperationException("made up"));
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(12));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(12));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(1));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal([LogLevel.Error, LogLevel.Debug, LogLevel.Error, LogLevel.Debug], Levels());
+        SaidLine again = Said()[2];
+        Assert.Equal(
+            "GET /api/made-up/{id} has ended without an answer of its own the same way for 86400 second(s), 3 "
+            + "time(s) now; it is written down again in a day if it goes on.",
+            again.Text);
+        Assert.NotEqual(string.Empty, again.Thrown);
+    }
+
+    [Fact(DisplayName = "an answer of 500 or above that goes on on a route is a warning again once a day, with how many and for how long")]
+    public async Task AnAnswerOfFiveHundredThatGoesOnIsAWarningAgainOnceADay()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(Answering(StatusCodes.Status503ServiceUnavailable));
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(23));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(1));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], Levels());
+        Assert.Equal(
+            "GET /api/made-up/{id} has answered 503 for 86400 second(s), 3 answer(s) of 500 or above now; it is "
+            + "written down again in a day if it goes on.",
+            Said()[1].Text);
+    }
+
+    [Fact(DisplayName = "an answer of 500 or above the request gave for itself and a failure without an answer on the same route are counted together when the route answers again")]
+    public async Task AnAnswerOfFiveHundredAndAFailureOnTheSameRouteAreCountedTogether()
+    {
+        Func<HttpContext, Task> next = _ => throw new InvalidOperationException("made up");
+        UnhandledFailureMiddleware middleware = Middleware(context => next(context));
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        next = Answering(StatusCodes.Status503ServiceUnavailable).Invoke;
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        next = Answering(StatusCodes.Status200OK).Invoke;
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal([LogLevel.Error, LogLevel.Warning, LogLevel.Information], Levels());
+        Assert.Equal(("3", "1"), (Said()[^1].Only("Failed"), Said()[^1].Only("NotWrittenDown")));
+    }
+
+    [Fact(DisplayName = "a failure on a route past the bound of what is remembered is an error every time, because no exception is to be lost to the bound")]
+    public async Task AFailureOnARoutePastTheBoundIsAnErrorEveryTime()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(_ => throw new InvalidOperationException("made up"));
+
+        for (int route = 0; route < UnhandledFailureMiddleware.MostRoutesRemembered; route++)
+        {
+            await middleware.InvokeAsync(Routed("GET", $"/api/made-up/{route}"));
+        }
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/one-too-many"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/one-too-many"));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/0"));
+
+        Assert.Equal(
+            [LogLevel.Error, LogLevel.Error, LogLevel.Debug],
+            Levels().Skip(UnhandledFailureMiddleware.MostRoutesRemembered));
+    }
+
+    [Fact(DisplayName = "no more kinds of failure are remembered for a route than the bound; past it the memory of that route starts over and a new kind is still an error")]
+    public async Task NoMoreKindsAreRememberedForARouteThanTheBound()
+    {
+        Exception[] kinds =
+        [
+            new InvalidOperationException("made up"),
+            new IOException("made up"),
+            new TimeoutException("made up"),
+            new FormatException("made up"),
+            new NotSupportedException("made up"),
+            new ArgumentException("made up"),
+            new InvalidCastException("made up"),
+            new ArithmeticException("made up"),
+            new KeyNotFoundException("made up"),
+        ];
+        Exception thrown = kinds[0];
+        UnhandledFailureMiddleware middleware = Middleware(_ => throw thrown);
+
+        Assert.Equal(FailingRoutes.MostKindsRememberedForARoute + 1, kinds.Length);
+
+        foreach (Exception kind in kinds)
+        {
+            thrown = kind;
+            await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        }
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        thrown = kinds[0];
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal(
+            [.. Enumerable.Repeat(LogLevel.Error, kinds.Length), LogLevel.Debug, LogLevel.Error],
+            Levels());
     }
 
     [Fact]
@@ -336,7 +522,7 @@ public sealed class UnhandledFailureMiddlewareTests
     private IReadOnlyList<LogLevel> Levels() => [.. Said().Select(line => line.Level)];
 
     private UnhandledFailureMiddleware Middleware(RequestDelegate next)
-        => new(next, heard.For<UnhandledFailureMiddleware>());
+        => new(next, heard.For<UnhandledFailureMiddleware>(), clock);
 
     private sealed class ClosableConnection : IHttpRequestLifetimeFeature
     {

@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -18,6 +19,8 @@ public sealed class ThumbnailJob(
     TimeProvider clock,
     ILogger<ThumbnailJob> logger) : BackgroundService, IThumbnailRemaker
 {
+    private readonly JobRounds rounds = new(logger, clock, "A thumbnail pass");
+
     public const string Extension = ".jpg";
 
     private readonly SemaphoreSlim oneAtATime = new(1, 1);
@@ -132,17 +135,9 @@ public sealed class ThumbnailJob(
 
             waiting = settings.BetweenPasses;
 
-            try
-            {
-                Told(await RunAsync(stoppingToken));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => Told(await RunAsync(stoppingToken)), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A thumbnail pass failed; the next one is unaffected.");
             }
         }
     }

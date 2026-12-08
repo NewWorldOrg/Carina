@@ -6,6 +6,8 @@ public static class ProgrammeNote
 {
     public const string InsteadOfAPath = "…";
 
+    public const string InsteadOfACut = "…";
+
     public const int Longest = 1000;
 
     public static string Of(string said, int longest)
@@ -16,6 +18,23 @@ public static class ProgrammeNote
         string kept = WithoutPaths(said).Trim();
 
         return kept.Length <= longest ? kept : kept[^longest..];
+    }
+
+    public static string EndingFromAWord(string said, int longest)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(longest, 2);
+
+        string kept = Of(said, int.MaxValue);
+
+        if (kept.Length <= longest)
+        {
+            return kept;
+        }
+
+        string tail = kept[^(longest - 1)..];
+        int space = char.IsWhiteSpace(kept[^longest]) ? -1 : tail.IndexOfAny([' ', '\n', '\t']);
+
+        return $"{InsteadOfACut}{tail[(space + 1)..].TrimStart()}";
     }
 
     private static string WithoutPaths(string said)

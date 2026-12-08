@@ -189,7 +189,8 @@ public sealed class DriverTransportStream : ILiveTransportStream
 
         if (stopped is { Outcome: DriverCallOutcome.Unreachable })
         {
-            logger.LogWarning(
+            logger.Log(
+                Ending?.Why is LiveSupplyEnd.DriverLost ? LogLevel.Debug : LogLevel.Warning,
                 stopped.Cause,
                 "The driver could not be reached to stop the live session {SessionId} ({Failure}); "
                 + "the sweep for stray sessions lets it go.",

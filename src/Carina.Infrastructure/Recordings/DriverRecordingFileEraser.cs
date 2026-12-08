@@ -43,7 +43,8 @@ public sealed class DriverRecordingFileEraser(
             return RecordingErasure.Refused(
                 fault,
                 Describe(call),
-                fault is ErasureFault.FileLeftBehind ? 1 + DerivedStillThere(id) : null);
+                fault is ErasureFault.FileLeftBehind ? 1 + DerivedStillThere(id) : null,
+                call.Cause);
         }
 
         int removed = erased.FileRemoved ? 1 : 0;
@@ -150,7 +151,7 @@ public sealed class DriverRecordingFileEraser(
 
         if (!call.TryGetValue(out IReadOnlyList<StorageRootDto>? declared))
         {
-            return RecordingErasure.Refused(FaultIn(call), Describe(call));
+            return RecordingErasure.Refused(FaultIn(call), Describe(call), cause: call.Cause);
         }
 
         RootListing listing = await survey.ListAsync(root, cancellationToken);

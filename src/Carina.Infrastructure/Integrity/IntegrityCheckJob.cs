@@ -1,5 +1,6 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,6 +16,8 @@ public sealed class IntegrityCheckJob(
     TimeProvider clock,
     ILogger<IntegrityCheckJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A ledger check");
+
     private readonly Lock gate = new();
 
     private IntegrityCheckId? running;
@@ -82,17 +85,9 @@ public sealed class IntegrityCheckJob(
 
             waiting = settings.BetweenSweeps;
 
-            try
-            {
-                await RunAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => RunAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A ledger check failed; the next one is unaffected.");
             }
         }
     }

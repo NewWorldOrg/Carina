@@ -1,6 +1,7 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -20,6 +21,8 @@ public sealed class CatalogMatchingJob(
     TimeProvider clock,
     ILogger<CatalogMatchingJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A matching against the catalog");
+
     private const string Unmatched = "catalog:unmatched";
 
     public async Task<CatalogMatchingLook> MatchFollowedAsync(RecordingId id, CancellationToken cancellationToken)
@@ -158,24 +161,19 @@ public sealed class CatalogMatchingJob(
 
     private async Task<CatalogMatchingLook?> OnceAsync(Func<CancellationToken, Task<CatalogMatchingLook>> matching, CancellationToken stoppingToken)
     {
-        try
-        {
-            CatalogMatchingLook look = await matching(stoppingToken);
+        CatalogMatchingLook? look = null;
 
-            Told(look);
+        await rounds.RunAsync(
+            async () =>
+            {
+                CatalogMatchingLook looked = await matching(stoppingToken);
 
-            return look;
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "A matching against the catalog failed; the next one is unaffected.");
+                Told(looked);
+                look = looked;
+            },
+            stoppingToken);
 
-            return null;
-        }
+        return look;
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;

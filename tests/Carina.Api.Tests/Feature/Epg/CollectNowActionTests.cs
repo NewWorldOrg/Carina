@@ -3,9 +3,12 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 
 using Carina.Api.Events;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -172,6 +175,56 @@ public sealed class CollectNowActionTests
         Assert.Equal(JsonValueKind.Null, visited.GetProperty("lastCompletedAt").ValueKind);
         Assert.Equal(1, visited.GetProperty("consecutiveIncomplete").GetInt32());
         Assert.NotEqual(JsonValueKind.Null, visited.GetProperty("notBefore").ValueKind);
+    }
+
+    [Fact(DisplayName = "a collection the driver could not be reached for stops at that stream, says it once, and its summary tells what was tried, what came of it and what was not tried")]
+    public async Task ACollectionTheDriverCouldNotBeReachedForStopsAndSaysWhatWasNotTried()
+    {
+        TuningParameters second = TuningParameters.Terrestrial(24);
+        TuningParameters third = TuningParameters.Terrestrial(26);
+        ScriptedDriverClient driver = new()
+        {
+            UnreachableFrom = "The driver did not answer within 5 seconds.",
+            UnreachableCause = new IOException("the made-up socket was not there"),
+        };
+
+        driver.Script(CollectedGuide.Channel, ChannelScript.NoLock());
+
+        await using EpgFeature feature = new(
+            [
+                CollectedGuide.OnAir(),
+                new BroadcastStream(
+                    new NetworkId(CollectedGuide.Network + 1),
+                    new TransportStreamId(CollectedGuide.Stream + 1),
+                    second,
+                    [new ServiceId(CollectedGuide.SecondTelevision)]),
+                new BroadcastStream(
+                    new NetworkId(CollectedGuide.Network + 2),
+                    new TransportStreamId(CollectedGuide.Stream + 2),
+                    third,
+                    [new ServiceId(CollectedGuide.SecondTelevision)]),
+            ],
+            driver,
+            new CollectionSettings { LongestVisit = TimeSpan.FromMilliseconds(300) },
+            clock: new WoundClock(CollectedGuide.Airs));
+
+        await CollectedGuide.CollectAsync(feature);
+
+        SaidLine stops = Assert.Single(
+            feature.Heard.Everything,
+            line => line.Text.StartsWith("The driver could not be reached to start a guide visit", StringComparison.Ordinal));
+        SaidLine summary = Assert.Single(
+            feature.Heard.Everything,
+            line => line.Text.StartsWith("Boost ", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Warning, stops.Level);
+        Assert.Contains("the made-up socket was not there", stops.Thrown, StringComparison.Ordinal);
+        Assert.Equal(LogLevel.Information, summary.Level);
+        Assert.Equal(
+            ("2", "3", "0", "1", "1", "0", "1"),
+            (summary.Only("Visited"), summary.Only("Asked"), summary.Only("Gathered"), summary.Only("Short"),
+                summary.Only("Interrupted"), summary.Only("TurnedAway"), summary.Only("NotTried")));
+        Assert.Equal([CollectedGuide.Channel, second], driver.Started);
     }
 
     [Fact]

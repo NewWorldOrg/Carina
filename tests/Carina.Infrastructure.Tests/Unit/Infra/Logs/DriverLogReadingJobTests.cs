@@ -151,6 +151,34 @@ public sealed class DriverLogReadingJobTests
         Assert.Empty(heard.Lines);
     }
 
+    [Fact(DisplayName = "a driver that does not hand over its lines is one warning with what was thrown, kept to debug while it stays away, and one line when it hands them over again")]
+    public async Task ADriverThatDoesNotHandOverItsLinesIsOneWarningAndOneLineWhenItDoesAgain()
+    {
+        IOException thrown = new("the made-up socket was not there");
+        driver.LogsAnswer = (after, _) => Answer(after + 1);
+        using DriverLogReadingJob job = Job(lines);
+
+        await job.ReadOnceAsync(Cancel);
+        driver.LogsAnswer = (_, _) => DriverCall<DriverLogsDto>.Unreachable("The made-up driver went away.", thrown);
+        await job.ReadOnceAsync(Cancel);
+        await job.ReadOnceAsync(Cancel);
+        driver.LogsAnswer = (after, _) => Answer(after + 1);
+        await job.ReadOnceAsync(Cancel);
+        await job.ReadOnceAsync(Cancel);
+
+        Assert.Equal(
+            [
+                Microsoft.Extensions.Logging.LogLevel.Warning,
+                Microsoft.Extensions.Logging.LogLevel.Debug,
+                Microsoft.Extensions.Logging.LogLevel.Information,
+            ],
+            heard.Lines.Select(line => line.Level));
+        Assert.Same(thrown, heard.Lines[0].Thrown);
+        Assert.Equal(DriverCallOutcome.Unreachable, heard.Lines[0].Value("Outcome"));
+        Assert.Equal("The made-up driver went away.", heard.Lines[0].Only("Reason"));
+        Assert.Equal("The driver hands over its log lines again.", heard.Lines[2].Text);
+    }
+
     private DriverLogReadingJob Job(ILogLineRepository repository)
     {
         ServiceCollection services = new();

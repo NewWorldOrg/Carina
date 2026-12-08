@@ -6,6 +6,7 @@ using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
@@ -1426,6 +1427,58 @@ public sealed class RecordingStreamSupervisorTests
     }
 
     [Fact]
+    public async Task ASessionThatCouldNotBeAskedToStopIsAWarningOnceWithWhatWasThrownAndThenQuietUntilItChanges()
+    {
+        Recording recording = InFlight();
+        recording.Wrote(TimeSpan.FromMinutes(30));
+        recording.Abort(Airs.AddMinutes(9));
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        IOException thrown = new("the socket was not there");
+        WatchedDriver driver = new()
+        {
+            WhenStopped = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", thrown),
+        };
+        driver.Holding[RecordingSessions.Named(recording.Id)] =
+            Live(recording, Airs, new SessionCounters(Packets: 1000, Drops: 3, CcMeasured: true));
+        HeardOf<RecordingStreamSupervisor> heard = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            driver,
+            new WatchClock(Airs.AddMinutes(10)),
+            logger: heard);
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        IReadOnlyList<HeardLine> lines = heard.Saying("could not be asked to stop");
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug], lines.Select(line => line.Level));
+        Assert.Same(thrown, lines[0].Thrown);
+        Assert.Equal(recording.Id.Wire, lines[0].Only("Recording"));
+        Assert.Equal(nameof(DriverCallOutcome.Unreachable), lines[0].Only("Outcome"));
+        Assert.Equal("the driver did not answer", lines[0].Only("Reason"));
+    }
+
+    [Fact]
+    public async Task ASessionThatWasAskedToStopSaysNothingAboutNotBeingAsked()
+    {
+        Recording recording = InFlight();
+        recording.Wrote(TimeSpan.FromMinutes(30));
+        recording.Abort(Airs.AddMinutes(9));
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        WatchedDriver driver = new();
+        driver.Holding[RecordingSessions.Named(recording.Id)] =
+            Live(recording, Airs, new SessionCounters(Packets: 1000, Drops: 3, CcMeasured: true));
+        HeardOf<RecordingStreamSupervisor> heard = new();
+
+        await Supervisor(ledger, driver, new WatchClock(Airs.AddMinutes(10)), logger: heard).WatchAsync(Cancel);
+
+        Assert.Empty(heard.Saying("could not be asked to stop"));
+    }
+
+    [Fact]
     public async Task ARecordingThatIsAlreadyDrainingIsNotAskedToStopAgain()
     {
         Recording recording = InFlight();
@@ -1781,6 +1834,55 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal(outcome, ended.Value("Outcome"));
         Assert.Equal(weighs, ended.Value("Bytes"));
         Assert.Contains(noted, ended.Only("Faults"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheEndOfARecordingNamesTheBreaksItHadAndHowLongTheFileWentWithout()
+    {
+        Recording recording = Ready(TimeSpan.FromSeconds(1710), asked: false);
+        recording.Interrupt(RecordingFault.DriverLost, Airs.AddMinutes(10));
+        recording.Resume(Airs.AddMinutes(11).AddSeconds(30));
+        recording.Missed(new RecordingGap(Airs.AddMinutes(10), Airs.AddMinutes(11).AddSeconds(30)));
+        recording.Abort(Airs.AddMinutes(30));
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                Concluded(recording),
+                new WatchClock(Ended),
+                new WeighedFiles { Weighs = 3_200_000_000 },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine ended = Assert.Single(log.Kept);
+
+        Assert.Equal(1, ended.Value("Gaps"));
+        Assert.Equal(90.0, ended.Value("MissedSeconds"));
+        Assert.Equal("DriverLost", ended.Value("Breaks"));
+    }
+
+    [Fact]
+    public async Task TheEndOfARecordingWithoutABreakSaysItHadNone()
+    {
+        Recording recording = Ready(TimeSpan.FromSeconds(1800), asked: true);
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                Concluded(recording),
+                new WatchClock(Ended),
+                new WeighedFiles { Weighs = 3_400_000_000 },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine ended = Assert.Single(log.Kept);
+
+        Assert.Equal(0, ended.Value("Gaps"));
+        Assert.Equal("nothing", ended.Value("Breaks"));
     }
 
     [Fact]

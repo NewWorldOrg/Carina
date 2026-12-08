@@ -20,9 +20,13 @@ public sealed class RideAlongHarvester(
     TimeProvider clock,
     ILogger<RideAlongHarvester> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A look for sessions to ride along with");
+
     private readonly ConcurrentDictionary<SessionId, Task> riding = [];
 
     private readonly ConcurrentDictionary<SessionId, byte> ridden = [];
+
+    private int unanswered;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -33,17 +37,9 @@ public sealed class RideAlongHarvester(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                await JoinWhatIsOpenAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => JoinWhatIsOpenAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogWarning(failure, "Looking for sessions to ride along with failed; it retries.");
             }
 
             try
@@ -65,7 +61,15 @@ public sealed class RideAlongHarvester(
 
         if (!open.TryGetValue(out IReadOnlyList<SessionSnapshot>? sessions))
         {
+            TellTheSessionsWereNotSaid(open);
+
             return;
+        }
+
+        if (Interlocked.Exchange(ref unanswered, 0) is 1)
+        {
+            logger.LogInformation(
+                "The driver says again which sessions it holds, and the guide is taken along with the ones that carry it.");
         }
 
         ForgetSessionsThatHaveEnded(sessions);
@@ -93,6 +97,21 @@ public sealed class RideAlongHarvester(
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
         }
+    }
+
+    private void TellTheSessionsWereNotSaid(DriverCall<IReadOnlyList<SessionSnapshot>> asked)
+    {
+        if (Interlocked.Exchange(ref unanswered, 1) is 1)
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            asked.Cause,
+            "The driver did not say which sessions it holds ({Outcome}: {Reason}), so the guide is taken along with "
+            + "no session; this is not written again until it answers.",
+            asked.Outcome,
+            asked.Problem?.Title ?? asked.Failure ?? "it answered without saying why");
     }
 
     private void ForgetSessionsThatHaveEnded(IReadOnlyList<SessionSnapshot> open)
