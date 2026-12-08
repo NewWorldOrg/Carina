@@ -2087,9 +2087,10 @@ public sealed class LiveSessionManagerTests
     [Fact]
     public async Task ATranscoderThatFindsNothingEvenLookingFurtherIsNotRaisedAgainForThat()
     {
-        transcoders.FindsNothingOnAnyProbe = true;
-
         await using ILiveViewing viewing = await Joined(EveryFrame);
+
+        transcoders.FindsNothingOnAnyProbe = true;
+        transcoders.Raised[0].RefuseForWantOfWhatTheServiceCarries();
 
         await Assert.ThrowsAsync<LiveSourceBrokeException>(() => viewing.Frames.Completion.WaitAsync(Eventually.Patience));
 
