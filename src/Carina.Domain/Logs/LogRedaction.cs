@@ -20,6 +20,8 @@ public sealed partial class LogRedaction
 
     private const string HostAfter = @"(?![A-Za-z0-9-]|\.[A-Za-z0-9])";
 
+    private const string AfterNoNumber = @"(?<![0-9][ \t])";
+
     private const int LongestExtension = 10;
 
     private const string PathBefore = @"(?<![\w.~/-])";
@@ -38,6 +40,10 @@ public sealed partial class LogRedaction
 
     private readonly Regex? hosts;
 
+    private readonly Regex? labels;
+
+    private readonly Regex? labelsInAnyCase;
+
     private readonly Regex? places;
 
     public LogRedaction(IEnumerable<string> titles, IEnumerable<string> hosts, IEnumerable<string> places)
@@ -47,7 +53,11 @@ public sealed partial class LogRedaction
         ArgumentNullException.ThrowIfNull(places);
 
         this.titles = Alternation(titles.Where(title => !string.IsNullOrWhiteSpace(title)), RegexOptions.None, string.Empty, string.Empty);
-        this.hosts = Alternation(hosts.Where(IsNamedHost), RegexOptions.IgnoreCase, HostBefore, HostAfter);
+        string[] named = [.. hosts.Where(IsNamedHost)];
+        this.hosts = Alternation(named.Where(host => host.Contains('.', StringComparison.Ordinal)), RegexOptions.IgnoreCase, HostBefore, HostAfter);
+        string[] labelled = [.. named.Where(host => !host.Contains('.', StringComparison.Ordinal))];
+        this.labels = Alternation(labelled, RegexOptions.None, HostBefore, HostAfter);
+        this.labelsInAnyCase = Alternation(labelled, RegexOptions.IgnoreCase, HostBefore + AfterNoNumber, HostAfter);
         this.places = Alternation(
             places.Select(place => place.Trim().TrimEnd('/')).Where(place => place.Length > 1 && place.StartsWith('/')),
             RegexOptions.None,
@@ -62,6 +72,8 @@ public sealed partial class LogRedaction
         string redacted = titles?.Replace(text, found => Mark(TitleKind, found.Value)) ?? text;
         redacted = UrlHost().Replace(redacted, UrlHosted);
         redacted = hosts?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
+        redacted = labels?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
+        redacted = labelsInAnyCase?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
         redacted = Address().Replace(redacted, Addressed);
         string placed = redacted;
         redacted = places?.Replace(placed, found => Pathed(found, placed)) ?? redacted;
@@ -152,7 +164,7 @@ public sealed partial class LogRedaction
     }
 
     [GeneratedRegex(
-        @"(?<head>\b[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/\s]+@)?)(?<host>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)",
+        @"(?<head>\b[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/\s]+@)?)(?!unix:/)(?<host>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)",
         RegexOptions.CultureInvariant,
         5000)]
     private static partial Regex UrlHost();
