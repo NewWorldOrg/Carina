@@ -70,7 +70,7 @@ public sealed class DeleteRecordingActionTests
     [Fact]
     public async Task ADeletionTheDriverCouldNotBeReachedForCarriesWhatWasThrownOnItsWarning()
     {
-        await using var feature = new RecordingFeature();
+        await using RecordingFeature feature = new();
         Recording held = EndedAfterTwentyMinutes(feature);
         IOException thrown = new("the socket was not there");
         feature.Eraser.Answer = RecordingErasure.Refused(

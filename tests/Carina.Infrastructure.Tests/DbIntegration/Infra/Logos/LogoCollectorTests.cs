@@ -330,8 +330,8 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         int network = BroadcastIds.NextNetwork();
         await SeedAsync(network, SomeServiceId, SilentServiceId);
         ScriptedDriverClient driver = Airing(network, transports: 3);
-        var lines = new WrittenLines();
-        var unreachable = new HttpRequestException("the connection was refused");
+        WrittenLines lines = new();
+        HttpRequestException unreachable = new("the connection was refused");
         IReadOnlyList<BroadcastStream> transports = Streams(network, 3);
 
         driver.UnreachableFrom = "The driver did not answer within 5 seconds.";

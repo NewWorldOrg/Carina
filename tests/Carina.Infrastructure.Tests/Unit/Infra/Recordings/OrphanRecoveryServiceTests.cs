@@ -529,7 +529,7 @@ public sealed class OrphanRecoveryServiceTests
     [Fact]
     public async Task ARecordingTheDriverCouldNotBeReachedForSaysSoWithWhatWasThrownAndStaysInterrupted()
     {
-        var ledger = new StreamLedger();
+        StreamLedger ledger = new();
         Recording running = InFlight(Airs, Airs.AddMinutes(30));
         ledger.Hold(running);
         IOException thrown = new("the socket was not there");
@@ -557,7 +557,7 @@ public sealed class OrphanRecoveryServiceTests
     [Fact]
     public async Task ARecordingThatCarriesOnIsAWarningThatSaysFromWhenUntilWhenNothingWasWrittenToItsFile()
     {
-        var ledger = new StreamLedger();
+        StreamLedger ledger = new();
         Recording running = InFlight(Airs, Airs.AddMinutes(30));
         ledger.Hold(running);
         WrittenLines log = new();
@@ -583,7 +583,7 @@ public sealed class OrphanRecoveryServiceTests
     [Fact]
     public async Task ARecordingThatCarriesOnPastAFileWhoseLastWriteCouldNotBeReadDoesNotMakeUpHowLongItWasSilent()
     {
-        var ledger = new StreamLedger();
+        StreamLedger ledger = new();
         Recording running = InFlight(Airs, Airs.AddMinutes(30));
         ledger.Hold(running);
         WrittenLines log = new();
@@ -606,7 +606,7 @@ public sealed class OrphanRecoveryServiceTests
     [Fact]
     public async Task TheSummaryOfWhatRecoveryDidStaysInformation()
     {
-        var ledger = new StreamLedger();
+        StreamLedger ledger = new();
         Recording running = InFlight(Airs, Airs.AddMinutes(30));
         ledger.Hold(running);
         WrittenLines log = new();

@@ -34,7 +34,7 @@ public sealed class LogoVisitorTests
     public async Task ASmallPictureThatArrivesFirstGivesWayToTheLargeOneBehindIt()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -89,7 +89,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitStopsOnceEveryLogoHasComeInEveryPictureTypeTheStandardDefines()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -104,7 +104,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitReadsPastThePictureWithTheHighestTypeNumberBecauseALargerOneFollowsIt()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -128,7 +128,7 @@ public sealed class LogoVisitorTests
             Picture(APictureTypeInTheMiddle, 72, 36),
         ]);
         var clock = new HandTurnedClock();
-        var visitor = new LogoVisitor(Driver(air), Settings, clock, NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, clock, NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -146,7 +146,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitCutShortAfterOnlyTheSmallPictureStillKeepsIt()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
         using var interrupting = new CancellationTokenSource();
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), interrupting.Token);
@@ -164,7 +164,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitTakenAwayPartWayThroughIsCarriedOverRatherThanCountedAsFinished()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
         using var interrupting = new CancellationTokenSource();
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), interrupting.Token);
@@ -183,7 +183,7 @@ public sealed class LogoVisitorTests
     {
         PacedStream air = OnTheAir([TheLinks(), Picture(ASmallPictureType, 36, 24)]);
         var clock = new HandTurnedClock();
-        var visitor = new LogoVisitor(Driver(air), Settings, clock, NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(Driver(air), Settings, clock, NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -204,7 +204,7 @@ public sealed class LogoVisitorTests
         {
             Refusal = new DriverProblem(SessionRefusalTitles.DeviceUnavailable, ["The tuner is switched off."]),
         });
-        var visitor = new LogoVisitor(driver, Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
+        LogoVisitor visitor = new(driver, Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         LogoVisitResult visit = await visitor.VisitAsync(Transport(), CancellationToken.None);
 

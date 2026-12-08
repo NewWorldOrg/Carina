@@ -202,7 +202,7 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
     {
         int network = NextNetwork();
         var unreachable = new HttpRequestException("the connection was refused");
-        var driver = new ScriptedDriverClient
+        ScriptedDriverClient driver = new()
         {
             UnreachableFrom = "The driver did not answer within 5 seconds.",
             UnreachableCause = unreachable,
@@ -240,8 +240,8 @@ public sealed class CollectionRoundTests(RepositoryDatabase database)
     public async Task WalksTheDriverCannotBeReachedForAreOneWarningAndTheirEndOneLine()
     {
         int network = NextNetwork();
-        var driver = new ScriptedDriverClient();
-        var lines = new WrittenLines();
+        ScriptedDriverClient driver = new();
+        WrittenLines lines = new();
         BroadcastStream[] offered = [Stream(network, 1, 22)];
 
         driver.Script(TuningParameters.Terrestrial(22), Carrying(network, 1));

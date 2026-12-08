@@ -415,7 +415,7 @@ public sealed class MachineCapabilityReaderTests : IDisposable
     [Fact(DisplayName = "what a probe complained of that is longer than the line keeps is cut at the start of a word and marked as cut")]
     public async Task WhatAProbeComplainedOfIsCutAtTheStartOfAWord()
     {
-        var heard = new HeardOf<MachineCapabilityReader>();
+        HeardOf<MachineCapabilityReader> heard = new();
 
         await Reading(
             standIns.Script($"""

@@ -226,17 +226,17 @@ public sealed class RideAlongHarvesterTests(RepositoryDatabase database)
     public async Task ADriverThatDoesNotSayWhichSessionsItHoldsIsOneWarningWithWhatWasThrownUntilItAnswersAgain()
     {
         IOException thrown = new("the socket was not there");
-        var driver = new ScriptedDriverClient
+        ScriptedDriverClient driver = new()
         {
             ActiveSessionsAnswer = DriverCall<IReadOnlyList<SessionSnapshot>>.Unreachable(
                 "the driver did not answer",
                 thrown),
         };
-        var lines = new WrittenLines();
+        WrittenLines lines = new();
 
         await using ServiceProvider provider = Provider(driver, log: lines);
         RideAlongHarvester harvester = HarvesterIn(provider);
-        using var stopping = new CancellationTokenSource();
+        using CancellationTokenSource stopping = new();
 
         await harvester.StartAsync(stopping.Token);
         await HeardAsync(lines, "did not say which sessions it holds");

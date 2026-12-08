@@ -834,7 +834,7 @@ public sealed class DriverConnectionSupervisorTests
         await using FakeDriver driver = await FakeDriver.StartAsync(socketPath, FakeDriver.HelloFor("instance-a"));
         driver.DropEventFeed = true;
         driver.BreakEventFeed = true;
-        var clock = new HurriedClock();
+        HurriedClock clock = new();
         WrittenLines log = new();
         await using Harness harness = await Harness.StartAsync(socketPath, clock: clock, log: log);
 

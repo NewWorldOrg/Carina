@@ -182,7 +182,7 @@ public sealed class CollectNowActionTests
     {
         TuningParameters second = TuningParameters.Terrestrial(24);
         TuningParameters third = TuningParameters.Terrestrial(26);
-        var driver = new ScriptedDriverClient
+        ScriptedDriverClient driver = new()
         {
             UnreachableFrom = "The driver did not answer within 5 seconds.",
             UnreachableCause = new IOException("the made-up socket was not there"),
@@ -190,7 +190,7 @@ public sealed class CollectNowActionTests
 
         driver.Script(CollectedGuide.Channel, ChannelScript.NoLock());
 
-        await using var feature = new EpgFeature(
+        await using EpgFeature feature = new(
             [
                 CollectedGuide.OnAir(),
                 new BroadcastStream(

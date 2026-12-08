@@ -157,8 +157,8 @@ public sealed class SignalSampleRoundTests
     [Fact]
     public async Task ADriverThatCannotBeReachedIsAWarningOnceWithWhatWasThrownAndInformationWhenItAnswersAgain()
     {
-        var log = new WrittenLines();
-        var told = new TroublesAlreadyTold();
+        WrittenLines log = new();
+        TroublesAlreadyTold told = new();
         IOException thrown = new("the socket is not there");
         SamplingDriverStandIn answering = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
         SamplingDriverStandIn silent = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
@@ -187,7 +187,7 @@ public sealed class SignalSampleRoundTests
     [Fact]
     public async Task ATunerListThatDidNotArriveIsSaidAsTheReasonNoSampleIsTaken()
     {
-        var log = new WrittenLines();
+        WrittenLines log = new();
         SamplingDriverStandIn silent = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
         silent.Tuners = DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable("the driver did not answer");
 
@@ -203,8 +203,8 @@ public sealed class SignalSampleRoundTests
     [Fact]
     public async Task ASessionListThatDidNotArriveIsSaidAsTheReasonNothingASessionMeasuredIsWrittenDown()
     {
-        var log = new WrittenLines();
-        var told = new TroublesAlreadyTold();
+        WrittenLines log = new();
+        TroublesAlreadyTold told = new();
         SamplingDriverStandIn silent = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
         silent.Sessions = DriverCall<IReadOnlyList<SessionSnapshot>>.Unreachable("the session list did not arrive");
 
@@ -222,8 +222,8 @@ public sealed class SignalSampleRoundTests
     [Fact]
     public async Task ADriverThatAnswersEveryRoundSaysNothingAboutAnsweringAgain()
     {
-        var log = new WrittenLines();
-        var told = new TroublesAlreadyTold();
+        WrittenLines log = new();
+        TroublesAlreadyTold told = new();
         SamplingDriverStandIn answering = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
 
         await Round(new HeldQualitySignalSamples(), answering, log: log, told: told).TakeAsync(Cancel);

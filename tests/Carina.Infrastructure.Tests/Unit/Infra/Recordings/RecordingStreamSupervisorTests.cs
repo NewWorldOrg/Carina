@@ -1432,10 +1432,10 @@ public sealed class RecordingStreamSupervisorTests
         Recording recording = InFlight();
         recording.Wrote(TimeSpan.FromMinutes(30));
         recording.Abort(Airs.AddMinutes(9));
-        var ledger = new StreamLedger();
+        StreamLedger ledger = new();
         ledger.Hold(recording);
         IOException thrown = new("the socket was not there");
-        var driver = new WatchedDriver
+        WatchedDriver driver = new()
         {
             WhenStopped = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", thrown),
         };
@@ -1466,9 +1466,9 @@ public sealed class RecordingStreamSupervisorTests
         Recording recording = InFlight();
         recording.Wrote(TimeSpan.FromMinutes(30));
         recording.Abort(Airs.AddMinutes(9));
-        var ledger = new StreamLedger();
+        StreamLedger ledger = new();
         ledger.Hold(recording);
-        var driver = new WatchedDriver();
+        WatchedDriver driver = new();
         driver.Holding[RecordingSessions.Named(recording.Id)] =
             Live(recording, Airs, new SessionCounters(Packets: 1000, Drops: 3, CcMeasured: true));
         HeardOf<RecordingStreamSupervisor> heard = new();
