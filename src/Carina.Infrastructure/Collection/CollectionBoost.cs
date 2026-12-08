@@ -99,10 +99,17 @@ public sealed class CollectionBoost(
                 .WalkAsync(asked, CancellationToken.None, deadline.Token, hurried: true);
 
             logger.LogInformation(
-                "Boost {BoostId} visited {Visited} of {Asked} stream(s).",
+                "Boost {BoostId} tried {Visited} of {Asked} stream(s): {Gathered} gave a guide, {Short} came back "
+                + "short, {Interrupted} broke off or could not be started, {TurnedAway} found every tuner busy and "
+                + "{NotTried} were not tried.",
                 boostId,
                 walked.Visited,
-                asked.Count);
+                asked.Count,
+                walked.Gathered,
+                walked.CameBackShort,
+                walked.Interrupted,
+                walked.TurnedAway,
+                Math.Max(0, asked.Count - walked.Visited - walked.TurnedAway));
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {

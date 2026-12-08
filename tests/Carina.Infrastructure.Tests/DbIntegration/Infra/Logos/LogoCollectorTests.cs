@@ -300,7 +300,6 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         await SeedAsync(network, SomeServiceId, SilentServiceId);
         var driver = new ScriptedDriverClient();
         var lines = new WrittenLines();
-        var unreachable = new HttpRequestException("the connection was refused");
         BroadcastStream transport = Streams(network, 1)[0];
 
         driver.Script(Tuned(27), new ChannelScript { Paced = PacedStream.Torn });
@@ -310,8 +309,7 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         await WalkedAsync(provider, transport);
         await WalkedAsync(provider, transport);
 
-        driver.UnreachableFrom = "the driver did not answer";
-        driver.UnreachableCause = unreachable;
+        driver.Script(Tuned(27), ChannelScript.NoLock() with { State = SessionState.Failed });
 
         await WalkedAsync(provider, transport);
         await WalkedAsync(provider, transport);
@@ -319,9 +317,43 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         WrittenLine[] swept = [.. lines.Starting("A logo sweep of")];
 
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug], swept.Select(line => line.Level));
-        Assert.All(swept, line => Assert.Equal(LogoVisitOutcome.Interrupted, line.Value("Outcome")));
+        Assert.Equal(
+            [LogoVisitOutcome.Interrupted, LogoVisitOutcome.Interrupted, LogoVisitOutcome.NoLock, LogoVisitOutcome.NoLock],
+            swept.Select(line => line.Value("Outcome")));
         Assert.IsType<IOException>(swept[0].Thrown);
-        Assert.Same(unreachable, swept[2].Thrown);
+        Assert.Null(swept[2].Thrown);
+    }
+
+    [Fact(DisplayName = "a logo visit the driver could not be reached to start stops the sweep there with one warning that carries what was thrown, and the sweep after the driver starts a visit again says so once")]
+    public async Task ALogoVisitTheDriverCouldNotBeReachedToStartStopsTheSweepThere()
+    {
+        int network = BroadcastIds.NextNetwork();
+        await SeedAsync(network, SomeServiceId, SilentServiceId);
+        ScriptedDriverClient driver = Airing(network, transports: 3);
+        var lines = new WrittenLines();
+        var unreachable = new HttpRequestException("the connection was refused");
+        IReadOnlyList<BroadcastStream> transports = Streams(network, 3);
+
+        driver.UnreachableFrom = "The driver did not answer within 5 seconds.";
+        driver.UnreachableCause = unreachable;
+
+        await using ServiceProvider provider = Provider(network, driver, transports: 3, log: lines);
+
+        LogoRoundResult walked = await SweptAsync(provider, transports);
+        await SweptAsync(provider, transports);
+        driver.UnreachableFrom = null;
+        await SweptAsync(provider, transports);
+
+        WrittenLine[] stops = [.. lines.Starting("The driver could not be reached to start a logo visit")];
+
+        Assert.Equal(new LogoRoundResult(2, 1), walked);
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug], stops.Select(line => line.Level));
+        Assert.Same(unreachable, stops[0].Thrown);
+        Assert.Equal(SomeTransportStreamId + 1, stops[0].Value("TransportStreamId"));
+        Assert.Equal("The driver did not answer within 5 seconds", stops[0].Value("Reason"));
+        Assert.Contains("this logo sweep stops here", stops[0].Text, StringComparison.Ordinal);
+        Assert.Equal(LogLevel.Information, Assert.Single(lines.Saying(LogoRound.WalksGoOn)).Level);
+        Assert.DoesNotContain(lines.Starting("A logo sweep of"), line => line.Level >= LogLevel.Warning);
     }
 
     [Fact(DisplayName = "a logo sweep that fails is one error with the exception")]
@@ -341,6 +373,13 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
 
         Assert.Equal(LogLevel.Error, failed.Level);
         Assert.IsType<InvalidOperationException>(failed.Thrown);
+    }
+
+    private static async Task<LogoRoundResult> SweptAsync(ServiceProvider provider, IReadOnlyList<BroadcastStream> due)
+    {
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<LogoRound>().WalkAsync(due, Cancel, Cancel);
     }
 
     private static async Task WalkedAsync(ServiceProvider provider, BroadcastStream transport)

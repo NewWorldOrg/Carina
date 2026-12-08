@@ -19,6 +19,15 @@ public sealed class LogoRound(
 {
     public const string VisitTrouble = "logo-visit";
 
+    public const string WalkTrouble = "logo-walk";
+
+    public const string WalkStops =
+        "The driver could not be reached to start a logo visit of {NetworkId}-{TransportStreamId} ({Reason}); "
+        + "this logo sweep stops here, the transports after it wait for the next sweep, and this is not written "
+        + "again until the driver starts a visit.";
+
+    public const string WalksGoOn = "The driver starts logo visits again.";
+
     public async Task<LogoRoundResult> WalkAsync(
         IReadOnlyList<BroadcastStream> due,
         CancellationToken interruption,
@@ -52,6 +61,8 @@ public sealed class LogoRound(
 
             LogoVisitResult visit = await VisitAsync(transport, walking.Token, abort);
 
+            TellIfTheDriverStartsVisitsAgain(visit);
+
             if (visit.WorthWaitingOut)
             {
                 logger.LogInformation("Every tuner stayed busy; the logo sweep waits for the next round.");
@@ -62,6 +73,11 @@ public sealed class LogoRound(
             await KeepAsync(transport, visit, abort);
 
             visited++;
+
+            if (visit.Ending is VisitEnding.DriverUnreachable)
+            {
+                break;
+            }
         }
 
         return new LogoRoundResult(visited, due.Count - visited);
@@ -96,6 +112,13 @@ public sealed class LogoRound(
             clock.GetUtcNow().UtcDateTime,
             abort);
 
+        if (visit.Ending is VisitEnding.DriverUnreachable)
+        {
+            TellTheSweepStops(transport, visit);
+
+            return;
+        }
+
         Guid subject = StreamSubject.Of(transport.NetworkId, transport.TransportStreamId);
 
         if (visit.Outcome is LogoVisitOutcome.NoLock or LogoVisitOutcome.Interrupted)
@@ -110,7 +133,7 @@ public sealed class LogoRound(
                 transport.NetworkId.Value,
                 transport.TransportStreamId.Value,
                 visit.Outcome,
-                visit.Reason ?? "the visit gave no reason",
+                Clause.WithoutFullStop(visit.Reason ?? "the visit gave no reason"),
                 written.Pictures,
                 visit.Outcome is LogoVisitOutcome.Interrupted ? settings.BetweenSweeps : settings.BeforeRetrying);
 
@@ -128,4 +151,28 @@ public sealed class LogoRound(
             written.Stations,
             written.NoPicture);
     }
+
+    private void TellIfTheDriverStartsVisitsAgain(LogoVisitResult visit)
+    {
+        if (visit.Ending is VisitEnding.DriverUnreachable or VisitEnding.CalledOff)
+        {
+            return;
+        }
+
+        if (told.Cleared(WalkTrouble, Guid.Empty))
+        {
+            logger.LogInformation(WalksGoOn);
+        }
+    }
+
+    private void TellTheSweepStops(BroadcastStream transport, LogoVisitResult visit)
+        => logger.Log(
+            told.IsNews(WalkTrouble, Guid.Empty, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause))
+                ? LogLevel.Warning
+                : LogLevel.Debug,
+            visit.Cause,
+            WalkStops,
+            transport.NetworkId.Value,
+            transport.TransportStreamId.Value,
+            Clause.WithoutFullStop(visit.Reason ?? "the driver gave no reason"));
 }

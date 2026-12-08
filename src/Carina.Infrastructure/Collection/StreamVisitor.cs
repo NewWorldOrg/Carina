@@ -71,7 +71,9 @@ public sealed class StreamVisitor(
                 Said(start, "the driver described no session"))
             {
                 WorthWaitingOut = SessionRefusalReading.IsWorthWaitingOut(start.Problem),
-                Ending = VisitEnding.SessionRefused,
+                Ending = start.Outcome is DriverCallOutcome.Unreachable
+                    ? VisitEnding.DriverUnreachable
+                    : VisitEnding.SessionRefused,
                 Cause = start.Cause,
             };
         }

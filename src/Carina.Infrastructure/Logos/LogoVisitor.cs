@@ -60,7 +60,7 @@ public sealed class LogoVisitor(
         {
             return LogoVisitResult.NothingCameOfIt(
                 Refused(start.Problem),
-                VisitEnding.SessionRefused,
+                start.Outcome is DriverCallOutcome.Unreachable ? VisitEnding.DriverUnreachable : VisitEnding.SessionRefused,
                 Said(start, "the driver described no session"),
                 start.Cause) with
             {
