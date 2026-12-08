@@ -617,6 +617,9 @@ public sealed class RecordingStreamSupervisor(
         QualityBands bands = await BandsAsync(now, cancellationToken);
         RecordingOutcome outcome = RecordingOutcome.Failed;
         string faults = string.Empty;
+        string breaks = string.Empty;
+        int gaps = 0;
+        double missedSeconds = 0;
 
         bool settled = await ApplyAsync(
             recording.Id,
@@ -636,6 +639,9 @@ public sealed class RecordingStreamSupervisor(
                 loaded.Conclude(weighed, bitrate, bands, now);
                 outcome = loaded.Outcome ?? outcome;
                 faults = string.Join(", ", loaded.OutcomeDetail.Select(detail => detail.Fault).Distinct());
+                breaks = string.Join(", ", loaded.Interruptions.Select(interruption => interruption.Fault).Distinct());
+                gaps = loaded.Gaps.Count;
+                missedSeconds = Math.Round(loaded.MissedMs / 1000.0, 1);
 
                 return true;
             },
@@ -656,10 +662,13 @@ public sealed class RecordingStreamSupervisor(
                 RecordingOutcome.Truncated => LogLevel.Warning,
                 _ => LogLevel.Information,
             },
-            "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s); noted against it: {Faults}.",
+            "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s) with {Gaps} gap(s) of {MissedSeconds} second(s) in all; broken off by: {Breaks}; noted against it: {Faults}.",
             recording.Id.Wire,
             outcome,
             weighed,
+            gaps,
+            missedSeconds,
+            breaks.Length > 0 ? breaks : NothingNoted,
             faults.Length > 0 ? faults : NothingNoted);
     }
 

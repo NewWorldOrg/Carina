@@ -1837,6 +1837,55 @@ public sealed class RecordingStreamSupervisorTests
     }
 
     [Fact]
+    public async Task TheEndOfARecordingNamesTheBreaksItHadAndHowLongTheFileWentWithout()
+    {
+        Recording recording = Ready(TimeSpan.FromSeconds(1710), asked: false);
+        recording.Interrupt(RecordingFault.DriverLost, Airs.AddMinutes(10));
+        recording.Resume(Airs.AddMinutes(11).AddSeconds(30));
+        recording.Missed(new RecordingGap(Airs.AddMinutes(10), Airs.AddMinutes(11).AddSeconds(30)));
+        recording.Abort(Airs.AddMinutes(30));
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                Concluded(recording),
+                new WatchClock(Ended),
+                new WeighedFiles { Weighs = 3_200_000_000 },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine ended = Assert.Single(log.Kept);
+
+        Assert.Equal(1, ended.Value("Gaps"));
+        Assert.Equal(90.0, ended.Value("MissedSeconds"));
+        Assert.Equal("DriverLost", ended.Value("Breaks"));
+    }
+
+    [Fact]
+    public async Task TheEndOfARecordingWithoutABreakSaysItHadNone()
+    {
+        Recording recording = Ready(TimeSpan.FromSeconds(1800), asked: true);
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        WrittenLines log = new();
+
+        await Supervisor(
+                ledger,
+                Concluded(recording),
+                new WatchClock(Ended),
+                new WeighedFiles { Weighs = 3_400_000_000 },
+                logger: log.For<RecordingStreamSupervisor>())
+            .WatchAsync(Cancel);
+
+        WrittenLine ended = Assert.Single(log.Kept);
+
+        Assert.Equal(0, ended.Value("Gaps"));
+        Assert.Equal("nothing", ended.Value("Breaks"));
+    }
+
+    [Fact]
     public async Task ARecordingThatFailsOnAFullDiskIsWrittenAsAnError()
     {
         Recording recording = InFlight();
