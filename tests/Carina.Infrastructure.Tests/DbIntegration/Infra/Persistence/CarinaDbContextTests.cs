@@ -6,6 +6,8 @@ using Carina.Infrastructure.Tests.Auth;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -75,6 +77,26 @@ public sealed class CarinaDbContextTests(RepositoryDatabase database)
 
         Assert.Contains((LogLevel.Debug, RelationalEventId.ConnectionError.Id), heard.OfTheFramework);
         Assert.DoesNotContain(heard.OfTheFramework, said => said.Level >= LogLevel.Error);
+    }
+
+    [Fact(DisplayName = "no key of the model carries a constant default value, so the framework has nothing to warn of when it builds the model at start-up")]
+    public async Task NoKeyOfTheModelCarriesAConstantDefaultValue()
+    {
+        await using ServiceProvider container = database.Infrastructure();
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        CarinaDbContext context = scope.ServiceProvider.GetRequiredService<CarinaDbContext>();
+
+        string[] defaulted =
+        [
+            .. context.GetService<IDesignTimeModel>().Model.GetEntityTypes()
+                .SelectMany(entity => entity.GetKeys().SelectMany(key => key.Properties))
+                .Where(property => property.FindAnnotation(RelationalAnnotationNames.DefaultValue)?.Value is not null)
+                .Select(property => $"{property.DeclaringType.ClrType.Name}.{property.Name}")
+                .Distinct()
+                .Order(StringComparer.Ordinal),
+        ];
+
+        Assert.Empty(defaulted);
     }
 
     private static void Listen(IServiceCollection services, Heard heard)
