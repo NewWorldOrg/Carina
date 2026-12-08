@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 using Carina.Domain.Base;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Persistence;
@@ -18,11 +16,7 @@ namespace Carina.Infrastructure.Tests.DbIntegration.Domain.Programmes;
 public sealed class ProgrammeSearchRepositoryScaleTests(ProgrammeSearchScale scale, ITestOutputHelper output)
     : IClassFixture<ProgrammeSearchScale>
 {
-    private static readonly TimeSpan BudgetOnAWarmCache = TimeSpan.FromSeconds(1);
-
     private static readonly CancellationToken Cancel = CancellationToken.None;
-
-    private const int MeasuredRuns = 3;
 
     private const long MostBlocksForOnePage = 2_000;
 
@@ -170,29 +164,6 @@ public sealed class ProgrammeSearchRepositoryScaleTests(ProgrammeSearchScale sca
             $"{shape} read {counting.SharedBlocks} shared blocks to count, wanted between 1 and "
             + $"{MostBlocksForOneCount}. Counting from the heap instead of the covering index costs about "
             + "sixty thousand; zero means the plan was never measured at all.");
-
-        var runs = new List<TimeSpan>();
-
-        for (int run = 0; run < MeasuredRuns; run++)
-        {
-            long started = Stopwatch.GetTimestamp();
-            found = await searches.SearchAsync(looking, ProgrammeSearchScale.Anchor, Cancel);
-            runs.Add(Stopwatch.GetElapsedTime(started));
-        }
-
-        output.WriteLine($"--- {shape}: {ProgrammeSearchScale.ArchivedRows} archived + "
-            + $"{ProgrammeSearchScale.HotRows} hot, total {found.Total}. The wall clock below moves three to "
-            + "five times with the page cache; the block counts above do not, which is why they are the gate ---");
-
-        foreach (TimeSpan took in runs)
-        {
-            output.WriteLine($"{took.TotalMilliseconds:F1} ms");
-        }
-
-        Assert.All(runs, took => Assert.True(
-            took < BudgetOnAWarmCache,
-            $"{shape} answered in {took.TotalMilliseconds:F1} ms, over the "
-            + $"{BudgetOnAWarmCache.TotalMilliseconds:F0} ms budget on a warm cache."));
 
         return new Measured(found, counting, paging);
     }
