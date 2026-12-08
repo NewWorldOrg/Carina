@@ -70,16 +70,85 @@ public sealed class EncodeDispatchTests
         Assert.Null(look.Ended);
     }
 
-    [Fact(DisplayName = "while the ledger holds a running job, a look starts nothing and says another is running")]
-    public async Task WhileTheLedgerHoldsARunningJobALookStartsNothing()
+    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running while this process runs none is put back at a look with its attempt counted and a warning saying why, and the job behind it is claimed")]
+    public async Task AJobHeldAsRunningWhileThisProcessRunsNoneIsPutBackAtALook()
     {
-        var held = new HeldEncodeJobs();
-        held.Jobs.AddRange([Running(attempt: 1), Waiting()]);
+        HeldEncodeJobs held = new();
+        EncodeJob left = Running(attempt: 1);
+        EncodeJob behind = Waiting();
+        held.Jobs.AddRange([left, behind]);
+        HeardOf<EncodeRestart> restart = new();
 
-        EncodeLook look = await Dispatch(held, new EncodeSettings()).LookAsync(Cancel);
+        EncodeLook look = await Dispatch(held, new EncodeSettings { MostAttempts = 3 }, restartHeard: restart).LookAsync(Cancel);
 
-        Assert.Equal(EncodeClaimStanding.AnotherIsRunning, look.Standing);
-        Assert.Single(held.Jobs, job => job.Status is EncodeJobStatus.Running);
+        Assert.Equal(EncodeClaimStanding.Claimed, look.Standing);
+        Assert.Equal(behind.Id, look.Job);
+        Assert.Equal((EncodeJobStatus.Queued, 2, Now), (left.Status, left.Attempt, left.QueuedAt));
+        HeardLine line = Assert.Single(restart.Saying("stood as running in the ledger"));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(left.Id.Wire, line.Value("Job"));
+        Assert.Equal(1, line.Value("Attempt"));
+        Assert.Equal(2, line.Value("Next"));
+        Assert.Contains("while this process ran no job", line.Text, StringComparison.Ordinal);
+        Assert.Equal($"saved {left.Id.Wire} Queued", held.Moves[0]);
+    }
+
+    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running on its last attempt while this process runs none is given up at a look with a warning, as timed out")]
+    public async Task AJobHeldAsRunningOnItsLastAttemptIsGivenUpAtALook()
+    {
+        HeldEncodeJobs held = new();
+        EncodeJob left = Running(attempt: 3);
+        held.Jobs.Add(left);
+        HeardOf<EncodeRestart> restart = new();
+        SilentEvents events = new();
+
+        EncodeLook look = await Dispatch(held, new EncodeSettings { MostAttempts = 3 }, events: events, restartHeard: restart).LookAsync(Cancel);
+
+        Assert.Equal(EncodeClaimStanding.NothingWaiting, look.Standing);
+        Assert.Equal(EncodeJobStatus.Failed, left.Status);
+        Assert.Equal(EncodeFailure.TimedOut, left.Failure!.Failure);
+        Assert.Contains("while the process ran no job", left.Failure.Note, StringComparison.Ordinal);
+        HeardLine line = Assert.Single(restart.Saying("stood as running in the ledger"));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(left.Id.Wire, line.Value("Job"));
+        Assert.Equal(3, line.Value("Attempt"));
+        Assert.Equal(3, line.Value("Attempts"));
+        Assert.Contains("given up", line.Text, StringComparison.Ordinal);
+        Assert.Equal([AppEventName.EncodeJobs], events.Signalled);
+    }
+
+    [Fact(DisplayName = "BR-ED2-011: a job whose run threw and whose putting back the ledger did not take is put back at the next look, not at the next start, and the queue goes on behind it")]
+    public async Task AJobWhosePuttingBackTheLedgerDidNotTakeIsPutBackAtTheNextLook()
+    {
+        HeldEncodeJobs held = new() { KeepsItsOwnRows = true };
+        EncodeJob stuck = Waiting();
+        EncodeJob behind = Waiting();
+        held.Jobs.AddRange([stuck, behind]);
+        bool ledgerIsAway = true;
+        held.WhenSaving = _ =>
+        {
+            if (ledgerIsAway)
+            {
+                ledgerIsAway = false;
+
+                throw new TimeoutException("the ledger did not answer");
+            }
+        };
+        HeardOf<EncodeRestart> restart = new();
+        EncodeDispatch dispatch = Dispatch(held, new EncodeSettings { MostAttempts = 3 }, restartHeard: restart);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => dispatch.LookAsync(Cancel));
+        EncodeJobStatus leftAs = held.Jobs.Single(job => job.Id.Equals(stuck.Id)).Status;
+        EncodeLook next = await dispatch.LookAsync(Cancel);
+
+        Assert.Equal(EncodeJobStatus.Running, leftAs);
+        Assert.Equal(EncodeClaimStanding.Claimed, next.Standing);
+        Assert.Equal(behind.Id, next.Job);
+        EncodeJob putBack = held.Jobs.Single(job => job.Id.Equals(stuck.Id));
+        Assert.Equal((EncodeJobStatus.Queued, 2), (putBack.Status, putBack.Attempt));
+        HeardLine line = Assert.Single(restart.Saying("stood as running in the ledger"));
+        Assert.Equal(stuck.Id.Wire, line.Value("Job"));
+        Assert.Equal(1, line.Value("Attempt"));
     }
 
     [Fact(DisplayName = "a job whose run throws is put back in the queue with its attempt counted, so it never sits as running with nobody running it")]
@@ -275,13 +344,13 @@ public sealed class EncodeDispatchTests
         Assert.All(kept, line => Assert.Equal(LogLevel.Information, line.Level));
     }
 
-    [Fact(DisplayName = "a queue that never waited says nothing about waiting, and one held back by a running job this process does not run says so once")]
+    [Fact(DisplayName = "a queue that never waited says nothing about waiting, and one held back by a job another process claimed meanwhile says so once")]
     public async Task AQueueThatNeverWaitedSaysNothingAndOneHeldBackByARunningJobSaysSoOnce()
     {
         var empty = new HeardOf<EncodeDispatch>();
         EncodeDispatch idle = Dispatch(new HeldEncodeJobs(), new EncodeSettings(), heard: empty);
-        var held = new HeldEncodeJobs();
-        held.Jobs.AddRange([Running(attempt: 1), Waiting()]);
+        HeldEncodeJobs held = new() { AnotherIsRunningElsewhere = true };
+        held.Jobs.Add(Waiting());
         var heard = new HeardOf<EncodeDispatch>();
         EncodeDispatch behind = Dispatch(held, new EncodeSettings(), heard: heard);
 
@@ -873,7 +942,8 @@ public sealed class EncodeDispatchTests
         SilentEvents? events = null,
         ITranscodeBudget? viewers = null,
         bool cardIsUsable = true,
-        HeardOf<EncodeDispatch>? heard = null)
+        HeardOf<EncodeDispatch>? heard = null,
+        HeardOf<EncodeRestart>? restartHeard = null)
     {
         var clock = new HandTurnedClock(new DateTimeOffset(Now));
         var services = new ServiceCollection();
@@ -892,7 +962,7 @@ public sealed class EncodeDispatchTests
                 NullLogger<EncodeArtefactSuccession>.Instance),
             settings,
             clock,
-            NullLogger<EncodeRestart>.Instance));
+            restartHeard is null ? NullLogger<EncodeRestart>.Instance : restartHeard));
         services.AddScoped(_ => new EncodeScratchCleaner(
             scratch ?? new HeldEncodeScratch(),
             new EncodePlaces(new IntegritySettings(), settings),

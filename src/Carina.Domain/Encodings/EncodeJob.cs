@@ -556,6 +556,12 @@ public sealed class EncodeJob
             $"the job was found running when the process came up, on attempt {Attempt} of the {mostAttempts} it gets, so it is not tried again",
             at);
 
+    public EncodeRecovery Abandoned(int mostAttempts, DateTime at)
+        => PickedUpAgain(
+            mostAttempts,
+            $"the ledger held the job as running while the process ran no job, on attempt {Attempt} of the {mostAttempts} it gets, so it is not tried again",
+            at);
+
     public EncodeRecovery Broke(int mostAttempts, Exception thrown, DateTime at)
     {
         ArgumentNullException.ThrowIfNull(thrown);

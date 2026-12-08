@@ -18,6 +18,8 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
 
     public bool KeepsItsOwnRows { get; set; }
 
+    public bool AnotherIsRunningElsewhere { get; set; }
+
     public EncodeJob? HandedOut { get; private set; }
 
     public Task<EncodeJob?> FindAsync(EncodeJobId id, CancellationToken cancellationToken)
@@ -117,7 +119,7 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
 
     public Task<EncodeClaim> ClaimNextAsync(DateTime at, CancellationToken cancellationToken)
     {
-        if (Jobs.Any(job => job.Status is EncodeJobStatus.Running))
+        if (AnotherIsRunningElsewhere || Jobs.Any(job => job.Status is EncodeJobStatus.Running))
         {
             Moves.Add("claim refused: another is running");
 

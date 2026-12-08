@@ -30,18 +30,14 @@ public sealed class EncodeRestart(
 
         foreach (EncodeJob job in found)
         {
-            if (job.Programme is { } left)
-            {
-                StrayStop stop = strays.Stop(left);
-                Told(job, left, stop);
-                stopped += stop.Fate is StrayFate.Stopped ? 1 : 0;
-                spared += stop.Fate is StrayFate.AnotherProgrammeHasThatId ? 1 : 0;
-            }
+            StrayFate? fate = StopWhatItLeftRunning(job);
+            stopped += fate is StrayFate.Stopped ? 1 : 0;
+            spared += fate is StrayFate.AnotherProgrammeHasThatId ? 1 : 0;
 
             int attemptItWasOn = job.Attempt;
             EncodeRecovery recovery = job.Recover(settings.MostAttempts, clock.GetUtcNow().UtcDateTime);
 
-            await jobs.SaveAsync(job, cancellationToken);
+            await SettleAsync(job, recovery, cancellationToken);
 
             if (recovery is EncodeRecovery.PutBack)
             {
@@ -55,7 +51,6 @@ public sealed class EncodeRestart(
             else
             {
                 givenUp++;
-                await cleaner.ClearAsync(job, cancellationToken);
                 logger.LogWarning(
                     "Job {Job} was running when this process last stopped, on the last of its {Attempts} attempts, and is given up as {Failure}.",
                     job.Id.Wire,
@@ -67,6 +62,71 @@ public sealed class EncodeRestart(
         await SettleTheMadeAgainAsync(cancellationToken);
 
         return new EncodeRestartReport(putBack, givenUp, stopped, spared);
+    }
+
+    public async Task<int> PutBackAbandonedAsync(CancellationToken cancellationToken)
+    {
+        IReadOnlyList<EncodeJob> found = await jobs.ListRunningAsync(cancellationToken);
+
+        foreach (EncodeJob job in found)
+        {
+            StopWhatItLeftRunning(job);
+
+            int attemptItWasOn = job.Attempt;
+            EncodeRecovery recovery = job.Abandoned(settings.MostAttempts, clock.GetUtcNow().UtcDateTime);
+
+            await SettleAsync(job, recovery, cancellationToken);
+            ToldAbandoned(job, attemptItWasOn, recovery);
+        }
+
+        return found.Count;
+    }
+
+    private StrayFate? StopWhatItLeftRunning(EncodeJob job)
+    {
+        if (job.Programme is not { } left)
+        {
+            return null;
+        }
+
+        StrayStop stop = strays.Stop(left);
+        Told(job, left, stop);
+
+        return stop.Fate;
+    }
+
+    private async Task SettleAsync(EncodeJob job, EncodeRecovery recovery, CancellationToken cancellationToken)
+    {
+        await jobs.SaveAsync(job, cancellationToken);
+
+        if (recovery is EncodeRecovery.GivenUp)
+        {
+            await cleaner.ClearAsync(job, cancellationToken);
+        }
+    }
+
+    private void ToldAbandoned(EncodeJob job, int attemptItWasOn, EncodeRecovery recovery)
+    {
+        if (recovery is EncodeRecovery.PutBack)
+        {
+            logger.LogWarning(
+                "Job {Job} stood as running in the ledger on attempt {Attempt} while this process ran no job, as a run that broke off "
+                + "without the ledger being told leaves it; the attempt is discarded and it waits for attempt {Next}. Its work file is left "
+                + "where it is.",
+                job.Id.Wire,
+                attemptItWasOn,
+                job.Attempt);
+
+            return;
+        }
+
+        logger.LogWarning(
+            "Job {Job} stood as running in the ledger on attempt {Attempt} while this process ran no job, as a run that broke off "
+            + "without the ledger being told leaves it; it was the last of its {Attempts} attempts and it is given up as {Failure}.",
+            job.Id.Wire,
+            attemptItWasOn,
+            settings.MostAttempts,
+            job.Failure!.Failure);
     }
 
     private async Task SettleTheMadeAgainAsync(CancellationToken cancellationToken)

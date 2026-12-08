@@ -57,10 +57,49 @@ public sealed class EncodeRestartTests(RepositoryDatabase database) : IAsyncLife
         Assert.Equal(becomes, (await Jobs(reading).FindAsync(written.Id, Cancel))!.Status);
     }
 
+    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running while this process runs none is put back by a look, so the ledger no longer refuses to claim the next job as another running")]
+    public async Task AJobHeldAsRunningIsPutBackSoTheNextClaimIsNotRefused()
+    {
+        using EncodeHarness harness = new();
+        (_, EncodeJob written) = await LedgerAsync(harness, EncodeJob.FirstAttempt, LeftBehind);
+        (_, EncodeJob waiting) = await LedgerAsync(harness, EncodeJob.FirstAttempt, running: false);
+
+        await using ServiceProvider standingIn = database.Infrastructure(replace =>
+        {
+            harness.StandIn(replace);
+            replace.AddSingleton<IStrayProgrammes>(new ScriptedStrays());
+            replace.AddSingleton(new EncodeSettings { MostAttempts = 3 });
+        });
+
+        EncodeClaimStanding before;
+        int putBack;
+
+        await using (AsyncServiceScope looking = standingIn.CreateAsyncScope())
+        {
+            before = (await Jobs(looking).ClaimNextAsync(EncodeHarness.Started.AddMinutes(1), Cancel)).Standing;
+        }
+
+        await using (AsyncServiceScope looking = standingIn.CreateAsyncScope())
+        {
+            putBack = await looking.ServiceProvider.GetRequiredService<EncodeRestart>().PutBackAbandonedAsync(Cancel);
+        }
+
+        await using AsyncServiceScope claiming = container.CreateAsyncScope();
+        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(harness.Clock.GetUtcNow().UtcDateTime.AddMinutes(1), Cancel);
+        EncodeJob putBackJob = (await Jobs(claiming).FindAsync(written.Id, Cancel))!;
+
+        Assert.Equal(EncodeClaimStanding.AnotherIsRunning, before);
+        Assert.Equal(1, putBack);
+        Assert.Equal(EncodeClaimStanding.Claimed, claim.Standing);
+        Assert.Equal(waiting.Id, claim.Job!.Id);
+        Assert.Equal((EncodeJobStatus.Queued, 2), (putBackJob.Status, putBackJob.Attempt));
+    }
+
     private async Task<(Recording Recording, EncodeJob Job)> LedgerAsync(
         EncodeHarness harness,
         int attempt = EncodeJob.FirstAttempt,
-        RunningProgramme? programme = null)
+        RunningProgramme? programme = null,
+        bool running = true)
     {
         Recording recording = harness.Recorded();
         EncodeProfile profile = harness.Defined();
@@ -76,10 +115,10 @@ public sealed class EncodeRestartTests(RepositoryDatabase database) : IAsyncLife
             profile.Id,
             destination.Id,
             EncodeHarness.Encodes,
-            EncodeJobStatus.Running,
+            running ? EncodeJobStatus.Running : EncodeJobStatus.Queued,
             attempt,
             EncodeHarness.Queued,
-            EncodeHarness.Started,
+            running ? EncodeHarness.Started : null,
             null,
             null,
             null,
