@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 
+using Carina.Domain.Base;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Domain.Playback;
@@ -95,7 +96,7 @@ public sealed class FfprobeArtefactCodecs(
         {
             return ArtefactCodecReading.Unread(string.Create(
                 CultureInfo.InvariantCulture,
-                $"the programme exited {said.ExitCode}: {said.Complained}"));
+                $"the programme exited {ProgrammeExit.Of(said.ExitCode)}: {said.Complained}"));
         }
 
         FfprobeRecord? track = FfprobeRecords.From(said.Said)

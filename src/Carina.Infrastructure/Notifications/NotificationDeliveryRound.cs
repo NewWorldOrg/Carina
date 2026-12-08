@@ -287,7 +287,8 @@ public sealed class NotificationDeliveryRound(
 
         if (answer.Failure is { } failure)
         {
-            logger.LogWarning(
+            logger.Log(
+                row.Delivery.State is NotificationDeliveryState.GivenUp ? LogLevel.Error : LogLevel.Warning,
                 "A {Kind} notice from row {Source} did not reach {Target} destination {Destination} on attempt {Attempt}: "
                 + "{Failure} (status {Status}, obstacle {Obstacle}, thrown {Thrown}). Delivery {Delivery} is now {State}.",
                 row.Notice.Kind,
