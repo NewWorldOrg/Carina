@@ -212,6 +212,27 @@ public sealed class JobRoundsTests
         Assert.Equal([LogLevel.Error, LogLevel.Debug], heard.Lines.Select(line => line.Level));
     }
 
+    [Fact(DisplayName = "a stage that catches its own failure to note it hands the failure here and is told the same way as a round, with what it leaves meanwhile")]
+    public void AStageThatCatchesItsOwnFailureIsToldTheSameWay()
+    {
+        JobRounds stage = new(heard, clock, Round, "what was there stays as it was");
+        InvalidOperationException failure = new("the store is away");
+
+        stage.Failed(failure);
+        stage.Failed(new InvalidOperationException("the store is still away"));
+        stage.Passed();
+
+        Assert.Equal(
+            [LogLevel.Error, LogLevel.Debug, LogLevel.Information],
+            heard.Lines.Select(line => line.Level));
+        Assert.Equal(
+            "A made-up pass failed, so what was there stays as it was; the next one tries again, and a failure of the "
+            + "same kind is not written down again until one passes.",
+            heard.Lines[0].Text);
+        Assert.Same(failure, heard.Lines[0].Thrown);
+        Assert.Equal("what was there stays as it was", heard.Lines[0].Only("Meanwhile"));
+    }
+
     [Fact(DisplayName = "every background job of the infrastructure ends its rounds through this, except the ones listed here, which tell their own trouble when it changes or run no rounds")]
     public void EveryBackgroundJobEndsItsRoundsThroughThis()
     {

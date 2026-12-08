@@ -11,13 +11,17 @@ public enum RoundEnd
     Stopped = 2,
 }
 
-public sealed class JobRounds(ILogger logger, TimeProvider clock, string round)
+public sealed class JobRounds(ILogger logger, TimeProvider clock, string round, string? meanwhile = null)
 {
     public const int MostKindsRemembered = 8;
 
     public const string FailedAnew =
         "{Round} failed; the next one tries again, and a failure of the same kind is not written down again "
         + "until one passes.";
+
+    public const string FailedAnewMeanwhile =
+        "{Round} failed, so {Meanwhile}; the next one tries again, and a failure of the same kind is not written "
+        + "down again until one passes.";
 
     public const string FailedTheSameWay =
         "{Round} failed the same way again, {Failed} in a row now; the next one tries again.";
@@ -57,8 +61,10 @@ public sealed class JobRounds(ILogger logger, TimeProvider clock, string round)
         return RoundEnd.Passed;
     }
 
-    private void Failed(Exception failure)
+    public void Failed(Exception failure)
     {
+        ArgumentNullException.ThrowIfNull(failure);
+
         string kind = FailureKind.Of(failure);
         bool news;
         int inARow;
@@ -81,6 +87,13 @@ public sealed class JobRounds(ILogger logger, TimeProvider clock, string round)
             news = told.Add(kind);
         }
 
+        if (news && meanwhile is { } alongside)
+        {
+            logger.LogError(failure, FailedAnewMeanwhile, round, alongside);
+
+            return;
+        }
+
         if (news)
         {
             logger.LogError(failure, FailedAnew, round);
@@ -91,7 +104,7 @@ public sealed class JobRounds(ILogger logger, TimeProvider clock, string round)
         logger.LogDebug(failure, FailedTheSameWay, round, inARow);
     }
 
-    private void Passed()
+    public void Passed()
     {
         int after;
         TimeSpan over;
