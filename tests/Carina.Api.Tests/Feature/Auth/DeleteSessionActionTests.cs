@@ -209,8 +209,8 @@ public sealed class DeleteSessionActionTests
         Assert.Empty(Written());
     }
 
-    [Fact(DisplayName = "BR-AU-020: nothing that ending a session or changing the password carries is in any line: not either password, a cookie, a handle, a name or the address")]
-    public async Task BrAu020NothingThatEndingASessionOrChangingThePasswordCarriesIsInAnyLine()
+    [Fact(DisplayName = "BR-AU-020: every line of ending a session or changing the password names the address it came from, and nothing it carries: not either password, a cookie, a handle or a name")]
+    public async Task BrAu020EveryLineOfEndingASessionOrChangingThePasswordNamesTheAddressItCameFromAndNothingItCarries()
     {
         await using AuthProbe probe = Probe().WithAnAccount();
         AuthSession sitting = probe.Sitting(Desk);
@@ -242,7 +242,8 @@ public sealed class DeleteSessionActionTests
             sitting.Handle.Value,
             phone.Handle.Value,
             tablet.Handle.Value);
-        NothingSays(Written(), FirstCredentials.Username, ProviderSubject, ProviderName, Caller);
+        NothingSays(Written(), FirstCredentials.Username, ProviderSubject, ProviderName);
+        Assert.All(Written(), said => Assert.Equal(Caller, said.Only("Address")));
     }
 
     private static Task<HttpResponseMessage> EndingAsync(AuthProbe probe, SessionHandle handle)
