@@ -42,6 +42,8 @@ public sealed partial class LogRedaction
 
     private readonly Regex? labels;
 
+    private readonly Regex? labelsInAnyCase;
+
     private readonly Regex? places;
 
     public LogRedaction(IEnumerable<string> titles, IEnumerable<string> hosts, IEnumerable<string> places)
@@ -53,7 +55,9 @@ public sealed partial class LogRedaction
         this.titles = Alternation(titles.Where(title => !string.IsNullOrWhiteSpace(title)), RegexOptions.None, string.Empty, string.Empty);
         string[] named = [.. hosts.Where(IsNamedHost)];
         this.hosts = Alternation(named.Where(host => host.Contains('.', StringComparison.Ordinal)), RegexOptions.IgnoreCase, HostBefore, HostAfter);
-        this.labels = Alternation(named.Where(host => !host.Contains('.', StringComparison.Ordinal)), RegexOptions.IgnoreCase, HostBefore + AfterNoNumber, HostAfter);
+        string[] labelled = [.. named.Where(host => !host.Contains('.', StringComparison.Ordinal))];
+        this.labels = Alternation(labelled, RegexOptions.None, HostBefore, HostAfter);
+        this.labelsInAnyCase = Alternation(labelled, RegexOptions.IgnoreCase, HostBefore + AfterNoNumber, HostAfter);
         this.places = Alternation(
             places.Select(place => place.Trim().TrimEnd('/')).Where(place => place.Length > 1 && place.StartsWith('/')),
             RegexOptions.None,
@@ -69,6 +73,7 @@ public sealed partial class LogRedaction
         redacted = UrlHost().Replace(redacted, UrlHosted);
         redacted = hosts?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
         redacted = labels?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
+        redacted = labelsInAnyCase?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
         redacted = Address().Replace(redacted, Addressed);
         string placed = redacted;
         redacted = places?.Replace(placed, found => Pathed(found, placed)) ?? redacted;
