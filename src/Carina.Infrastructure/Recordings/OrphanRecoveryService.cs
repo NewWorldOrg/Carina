@@ -164,7 +164,7 @@ public sealed class OrphanRecoveryService(
             recording.FileName,
             cancellationToken);
 
-        await ApplyAsync(
+        bool openedHere = await ApplyAsync(
             recording.Id,
             loaded => RecordingResumption.OpenABreak(
                 loaded,
@@ -192,24 +192,56 @@ public sealed class OrphanRecoveryService(
         }
 
         DateTime at = clock.GetUtcNow().UtcDateTime;
+        Interruption? closed = null;
 
-        await ApplyAsync(
+        bool kept = await ApplyAsync(
             recording.Id,
             loaded =>
             {
                 loaded.Adopt(reopened.DeviceId);
-                RecordingResumption.CloseAnyOpenBreak(loaded, at);
+                closed = RecordingResumption.CloseAnyOpenBreak(loaded, at) ? loaded.Interruptions[^1] : null;
 
                 return true;
             },
             cancellationToken);
 
         tally.Resumed++;
+        TellItCarriesOn(recording, kept ? closed : null, lastWritten is not null || !openedHere);
+    }
 
-        logger.LogInformation(
-            "Recording {Recording} was left running by a driver that is gone and carries on into the file it "
-            + "already has.",
-            recording.Id.Wire);
+    private void TellItCarriesOn(Recording recording, Interruption? closed, bool whenTheWritingStoppedIsKnown)
+    {
+        if (closed is not { ResumedAt: { } until })
+        {
+            logger.LogWarning(
+                "Recording {Recording} was left running by a driver that is gone and carries on into the file it "
+                + "already has; this pass did not close a break in it, so how long nothing was written to the "
+                + "file is not said here.",
+                recording.Id.Wire);
+
+            return;
+        }
+
+        if (!whenTheWritingStoppedIsKnown)
+        {
+            logger.LogWarning(
+                "Recording {Recording} was left running by a driver that is gone and carries on into the file it "
+                + "already has from {Until:O}; when the file was last written could not be read, so how long "
+                + "nothing was written to it is not known.",
+                recording.Id.Wire,
+                until);
+
+            return;
+        }
+
+        logger.LogWarning(
+            "Recording {Recording} was left running by a driver that is gone: nothing was written to its file "
+            + "from {From:O} until {Until:O}, {Seconds:0} second(s), and it carries on into the file it already "
+            + "has.",
+            recording.Id.Wire,
+            closed.OccurredAt,
+            until,
+            (until - closed.OccurredAt).TotalSeconds);
     }
 
     private void WhyItWasNotOpened(Recording recording, DriverCall<SessionSnapshot> answer)
@@ -228,11 +260,12 @@ public sealed class OrphanRecoveryService(
         }
 
         logger.LogWarning(
+            answer.Cause,
             "Recording {Recording} is still on the air and the driver would not take it up again "
-            + "({Outcome}, {Problem}); it stays interrupted and its file is untouched.",
+            + "({Outcome}: {Reason}); it stays interrupted and its file is untouched.",
             recording.Id.Wire,
             answer.Outcome,
-            answer.Problem?.Title);
+            answer.Problem?.Title ?? answer.Failure ?? "the driver described no session");
     }
 
     private void LeaveForTheWatch(Recording recording)

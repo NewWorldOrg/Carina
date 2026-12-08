@@ -1,5 +1,6 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -17,6 +18,8 @@ public sealed class SegmentDetectionJob(
     TimeProvider clock,
     ILogger<SegmentDetectionJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A detection of segments");
+
     private readonly Lock gate = new();
 
     private readonly HashSet<RecordingId> passedOver = [];
@@ -127,24 +130,19 @@ public sealed class SegmentDetectionJob(
 
     private async Task<SegmentDetectionLook?> OnceAsync(Func<CancellationToken, Task<SegmentDetectionLook>> detecting, CancellationToken stoppingToken)
     {
-        try
-        {
-            SegmentDetectionLook look = await detecting(stoppingToken);
+        SegmentDetectionLook? look = null;
 
-            Told(look);
+        await rounds.RunAsync(
+            async () =>
+            {
+                SegmentDetectionLook looked = await detecting(stoppingToken);
 
-            return look;
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "A detection of segments failed; the next one is unaffected.");
+                Told(looked);
+                look = looked;
+            },
+            stoppingToken);
 
-            return null;
-        }
+        return look;
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;

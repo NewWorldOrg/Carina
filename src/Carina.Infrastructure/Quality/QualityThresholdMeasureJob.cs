@@ -1,4 +1,5 @@
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,8 @@ public sealed class QualityThresholdMeasureJob(
     TimeProvider clock,
     ILogger<QualityThresholdMeasureJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A measure of the signal levels");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstThresholdMeasure;
@@ -29,17 +32,9 @@ public sealed class QualityThresholdMeasureJob(
 
             waiting = settings.BetweenThresholdMeasures;
 
-            try
-            {
-                await MeasureAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => MeasureAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "Measuring the signal levels failed; the next measure is unaffected.");
             }
         }
     }

@@ -1,4 +1,5 @@
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,10 @@ public sealed class QualitySignalRollupJob(
     TimeProvider clock,
     ILogger<QualitySignalRollupJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A signal rollup");
+
+    private readonly JobRounds scores = new(logger, clock, "Writing back what each candidate channel measured");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstRollup;
@@ -29,30 +34,14 @@ public sealed class QualitySignalRollupJob(
 
             waiting = settings.BetweenRollups;
 
-            try
-            {
-                Report(await SweepAsync(stoppingToken));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => Report(await SweepAsync(stoppingToken)), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A signal rollup failed; the next one is unaffected.");
             }
 
-            try
-            {
-                Report(await ScoreAsync(stoppingToken));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await scores.RunAsync(async () => Report(await ScoreAsync(stoppingToken)), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "Writing back what each candidate channel measured failed; the next round is unaffected.");
             }
         }
     }

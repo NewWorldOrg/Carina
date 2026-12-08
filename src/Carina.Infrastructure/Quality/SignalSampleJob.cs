@@ -1,4 +1,5 @@
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,8 @@ public sealed class SignalSampleJob(
     TimeProvider clock,
     ILogger<SignalSampleJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A round of signal sampling");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstSample;
@@ -29,17 +32,9 @@ public sealed class SignalSampleJob(
 
             waiting = settings.BetweenSamples;
 
-            try
-            {
-                await TakeAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => TakeAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A round of signal sampling failed; the next one is unaffected.");
             }
         }
     }

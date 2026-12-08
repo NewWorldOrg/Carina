@@ -1,5 +1,6 @@
 using Carina.Domain.Driver;
 using Carina.Domain.Streaming;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -15,6 +16,8 @@ public sealed class LiveStraySweep(
     TimeProvider clock,
     ILogger<LiveStraySweep> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A sweep for stray live sessions");
+
     public const string LetGoBecause = "no viewer in this app is behind this session";
 
     private int unanswered;
@@ -36,17 +39,9 @@ public sealed class LiveStraySweep(
 
             waiting = settings.BetweenSweeps;
 
-            try
-            {
-                await SweepAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => SweepAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A sweep for stray live sessions failed; the next one is unaffected.");
             }
         }
     }

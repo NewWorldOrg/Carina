@@ -151,7 +151,85 @@ public sealed class SignalSampleRoundTests
         await Round(new HeldQualitySignalSamples(), silent, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
         await Round(new HeldQualitySignalSamples(), driver, new HeldStreams([]), log: log, told: told).TakeAsync(Cancel);
 
-        Assert.Single(log.Kept);
+        Assert.Single(log.Kept, line => line.Values.Any(value => value.Key == "Unnamed"));
+    }
+
+    [Fact]
+    public async Task ADriverThatCannotBeReachedIsAWarningOnceWithWhatWasThrownAndInformationWhenItAnswersAgain()
+    {
+        var log = new WrittenLines();
+        var told = new TroublesAlreadyTold();
+        IOException thrown = new("the socket is not there");
+        SamplingDriverStandIn answering = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+        SamplingDriverStandIn silent = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+        silent.Greeting = DriverCall<DriverHello>.Unreachable("the driver did not answer", thrown);
+
+        await Round(new HeldQualitySignalSamples(), silent, log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), silent, log: log, told: told).TakeAsync(Cancel);
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Same(thrown, line.Thrown);
+        Assert.Equal("which instance it is", line.Only("What"));
+        Assert.Equal(nameof(DriverCallOutcome.Unreachable), line.Only("Outcome"));
+        Assert.Equal("the driver did not answer", line.Only("Reason"));
+        Assert.Contains("no signal sample is taken", line.Text, StringComparison.Ordinal);
+        Assert.Single(log.At(LogLevel.Debug));
+
+        await Round(new HeldQualitySignalSamples(), answering, log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), answering, log: log, told: told).TakeAsync(Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], log.Kept.Select(kept => kept.Level));
+        Assert.Contains("says what it holds again", log.Kept[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATunerListThatDidNotArriveIsSaidAsTheReasonNoSampleIsTaken()
+    {
+        var log = new WrittenLines();
+        SamplingDriverStandIn silent = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+        silent.Tuners = DriverCall<IReadOnlyList<TunerSnapshot>>.Unreachable("the driver did not answer");
+
+        await Round(new HeldQualitySignalSamples(), silent, log: log).TakeAsync(Cancel);
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal("what tuners it holds", line.Only("What"));
+        Assert.Equal("no signal sample is taken", line.Only("Consequence"));
+    }
+
+    [Fact]
+    public async Task ASessionListThatDidNotArriveIsSaidAsTheReasonNothingASessionMeasuredIsWrittenDown()
+    {
+        var log = new WrittenLines();
+        var told = new TroublesAlreadyTold();
+        SamplingDriverStandIn silent = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+        silent.Sessions = DriverCall<IReadOnlyList<SessionSnapshot>>.Unreachable("the session list did not arrive");
+
+        await Round(new HeldQualitySignalSamples(), silent, log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), silent, log: log, told: told).TakeAsync(Cancel);
+
+        WrittenLine line = Assert.Single(log.Kept);
+
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal("which sessions it holds", line.Only("What"));
+        Assert.Equal("what each session measured is not written down", line.Only("Consequence"));
+        Assert.Equal("the session list did not arrive", line.Only("Reason"));
+    }
+
+    [Fact]
+    public async Task ADriverThatAnswersEveryRoundSaysNothingAboutAnsweringAgain()
+    {
+        var log = new WrittenLines();
+        var told = new TroublesAlreadyTold();
+        SamplingDriverStandIn answering = Counting(Session("live-1", SessionPurpose.Live, Counted(9000, 12, 3)));
+
+        await Round(new HeldQualitySignalSamples(), answering, log: log, told: told).TakeAsync(Cancel);
+        await Round(new HeldQualitySignalSamples(), answering, log: log, told: told).TakeAsync(Cancel);
+
+        Assert.Empty(log.Kept);
     }
 
     [Fact(DisplayName = "what a session that is not a recording counted is kept under that session")]

@@ -3,6 +3,9 @@ using System.Buffers;
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Driver;
+
+using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
@@ -29,7 +32,11 @@ public sealed record LogoVisitResult(
     public Exception? Cause { get; init; }
 }
 
-public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings, TimeProvider clock)
+public sealed class LogoVisitor(
+    IDriverClient driver,
+    LogoSweepSettings settings,
+    TimeProvider clock,
+    ILogger<LogoVisitor> logger)
 {
     private const int ReadBufferSize = 188 * 348;
 
@@ -61,18 +68,32 @@ public sealed class LogoVisitor(IDriverClient driver, LogoSweepSettings settings
             };
         }
 
+        LogoVisitResult? visit = null;
+
         try
         {
-            return session.State is SessionState.Failed
+            visit = session.State is SessionState.Failed
                 ? LogoVisitResult.NothingCameOfIt(
                     LogoVisitOutcome.NoLock,
                     VisitEnding.TuneFailed,
                     session.FailureCause ?? session.FirstFault ?? "the driver could not tune this channel")
                 : await ReadAsync(stream, session.SessionId, abort);
+
+            return visit;
         }
         finally
         {
-            await driver.StopSessionAsync(session.SessionId, "the logo sweep moves on", CancellationToken.None);
+            DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(
+                session.SessionId,
+                "the logo sweep moves on",
+                CancellationToken.None);
+
+            SessionStopTelling.TellIfNotReached(
+                logger,
+                stopped,
+                "logo",
+                session.SessionId,
+                visit?.Ending is VisitEnding.StreamBroke);
         }
     }
 

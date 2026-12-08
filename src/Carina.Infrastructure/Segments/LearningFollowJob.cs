@@ -3,6 +3,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Driver;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -28,6 +29,8 @@ public sealed class LearningFollowJob(
     TimeProvider clock,
     ILogger<LearningFollowJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A look for recordings to follow for their learning data");
+
     public const int MostRecoveredAtOnce = 1000;
 
     private readonly Dictionary<RecordingId, Follow> follows = [];
@@ -83,18 +86,7 @@ public sealed class LearningFollowJob(
 
     private async Task LookOnceAsync(CancellationToken stoppingToken)
     {
-        try
-        {
-            Told(await LookAsync(stoppingToken));
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "A look for recordings to follow for their learning data failed; the next one is unaffected.");
-        }
+        await rounds.RunAsync(async () => Told(await LookAsync(stoppingToken)), stoppingToken);
     }
 
     private async Task<int> RecoverAsync(LearningExtractionRecoveryDomainService recovery, CancellationToken cancellationToken)

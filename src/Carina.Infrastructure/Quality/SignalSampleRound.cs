@@ -22,6 +22,10 @@ public sealed class SignalSampleRound(
 {
     private const string SessionsNothingNames = "sessions-no-candidate-names";
 
+    private const string DriverDidNotSay = "signal-sample-driver-did-not-say";
+
+    private const string AnsweredWithoutSayingWhy = "it answered without saying why";
+
     private static readonly SignalSampleTaking NothingTaken = new(0, 0, 0, 0, 0);
 
     public async Task<SignalSampleTaking> TakeAsync(CancellationToken cancellationToken)
@@ -30,6 +34,8 @@ public sealed class SignalSampleRound(
 
         if (!greeting.TryGetValue(out DriverHello? hello) || string.IsNullOrEmpty(hello.InstanceId))
         {
+            TellItWasNotSaid(greeting, "which instance it is", "no signal sample is taken", "it named no instance");
+
             return NothingTaken;
         }
 
@@ -37,6 +43,8 @@ public sealed class SignalSampleRound(
 
         if (!asked.TryGetValue(out IReadOnlyList<TunerSnapshot>? tuners))
         {
+            TellItWasNotSaid(asked, "what tuners it holds", "no signal sample is taken", AnsweredWithoutSayingWhy);
+
             return NothingTaken;
         }
 
@@ -91,8 +99,39 @@ public sealed class SignalSampleRound(
     {
         DriverCall<IReadOnlyList<SessionSnapshot>> listed = await driver.GetActiveSessionsAsync(cancellationToken);
 
-        return listed.TryGetValue(out IReadOnlyList<SessionSnapshot>? sessions)
-            ? await measuring.MeasureAsync(hello, sessions, sources, at, cancellationToken)
-            : new QualitySessionTally(0, 0);
+        if (!listed.TryGetValue(out IReadOnlyList<SessionSnapshot>? sessions))
+        {
+            TellItWasNotSaid(
+                listed,
+                "which sessions it holds",
+                "what each session measured is not written down",
+                AnsweredWithoutSayingWhy);
+
+            return new QualitySessionTally(0, 0);
+        }
+
+        if (told.Cleared(DriverDidNotSay, Guid.Empty))
+        {
+            logger.LogInformation(
+                "The driver says what it holds again, so signal samples are taken and what each session measured is "
+                + "written down again.");
+        }
+
+        return await measuring.MeasureAsync(hello, sessions, sources, at, cancellationToken);
+    }
+
+    private void TellItWasNotSaid<T>(DriverCall<T> asked, string what, string consequence, string otherwise)
+    {
+        bool news = told.IsNews(DriverDidNotSay, Guid.Empty, $"{what}|{asked.Outcome}");
+
+        logger.Log(
+            news ? LogLevel.Warning : LogLevel.Debug,
+            asked.Cause,
+            "The driver did not say {What} ({Outcome}: {Reason}), so {Consequence} until it answers; this is said "
+            + "again when what it did not say changes.",
+            what,
+            asked.Outcome,
+            asked.Failure ?? asked.Problem?.Title ?? otherwise,
+            consequence);
     }
 }

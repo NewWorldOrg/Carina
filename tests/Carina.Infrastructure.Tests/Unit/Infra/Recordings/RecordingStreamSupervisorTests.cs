@@ -6,6 +6,7 @@ using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Recordings;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
@@ -1423,6 +1424,58 @@ public sealed class RecordingStreamSupervisorTests
 
         Assert.Equal(1, second.Settled);
         Assert.Equal(RecordingOutcome.Complete, ledger.Read(recording.Id).Outcome);
+    }
+
+    [Fact]
+    public async Task ASessionThatCouldNotBeAskedToStopIsAWarningOnceWithWhatWasThrownAndThenQuietUntilItChanges()
+    {
+        Recording recording = InFlight();
+        recording.Wrote(TimeSpan.FromMinutes(30));
+        recording.Abort(Airs.AddMinutes(9));
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        IOException thrown = new("the socket was not there");
+        var driver = new WatchedDriver
+        {
+            WhenStopped = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", thrown),
+        };
+        driver.Holding[RecordingSessions.Named(recording.Id)] =
+            Live(recording, Airs, new SessionCounters(Packets: 1000, Drops: 3, CcMeasured: true));
+        HeardOf<RecordingStreamSupervisor> heard = new();
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            driver,
+            new WatchClock(Airs.AddMinutes(10)),
+            logger: heard);
+
+        await supervisor.WatchAsync(Cancel);
+        await supervisor.WatchAsync(Cancel);
+
+        IReadOnlyList<HeardLine> lines = heard.Saying("could not be asked to stop");
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug], lines.Select(line => line.Level));
+        Assert.Same(thrown, lines[0].Thrown);
+        Assert.Equal(recording.Id.Wire, lines[0].Only("Recording"));
+        Assert.Equal(nameof(DriverCallOutcome.Unreachable), lines[0].Only("Outcome"));
+        Assert.Equal("the driver did not answer", lines[0].Only("Reason"));
+    }
+
+    [Fact]
+    public async Task ASessionThatWasAskedToStopSaysNothingAboutNotBeingAsked()
+    {
+        Recording recording = InFlight();
+        recording.Wrote(TimeSpan.FromMinutes(30));
+        recording.Abort(Airs.AddMinutes(9));
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] =
+            Live(recording, Airs, new SessionCounters(Packets: 1000, Drops: 3, CcMeasured: true));
+        HeardOf<RecordingStreamSupervisor> heard = new();
+
+        await Supervisor(ledger, driver, new WatchClock(Airs.AddMinutes(10)), logger: heard).WatchAsync(Cancel);
+
+        Assert.Empty(heard.Saying("could not be asked to stop"));
     }
 
     [Fact]

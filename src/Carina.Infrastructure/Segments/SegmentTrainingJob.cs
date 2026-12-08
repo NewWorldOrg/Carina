@@ -1,4 +1,5 @@
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,6 +32,8 @@ public sealed class SegmentTrainingJob(
     TimeProvider clock,
     ILogger<SegmentTrainingJob> logger) : BackgroundService
 {
+    private readonly JobRounds looks = new(logger, clock, "The day's round of learning");
+
     public async Task<SegmentTrainingLook> LookAsync(CancellationToken cancellationToken)
     {
         await using AsyncServiceScope holding = scopes.CreateAsyncScope();
@@ -196,17 +199,7 @@ public sealed class SegmentTrainingJob(
 
     private async Task OnceAsync(CancellationToken stoppingToken)
     {
-        try
-        {
-            await LookAsync(stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "The day's round of learning failed; the round of the next day is unaffected.");
-        }
+        await looks.RunAsync(() => LookAsync(stoppingToken), stoppingToken);
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;

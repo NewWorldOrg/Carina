@@ -4,6 +4,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Scans;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Driver;
 
 using Microsoft.Extensions.Logging;
 
@@ -49,24 +50,35 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
             return StreamProbe.DriverUnreachable("The driver accepted the scan session but described none.");
         }
 
+        StreamProbe? probed = null;
+
         try
         {
-            if (session.State is SessionState.Failed)
-            {
-                return StreamProbe.Attempted(
+            probed = session.State is SessionState.Failed
+                ? StreamProbe.Attempted(
                     SessionRefusalReading.TuneFailureIn(session) switch
                     {
                         TuneFailureKind.NoData => ScanAttemptOutcome.LockedWithoutData,
                         _ => ScanAttemptOutcome.NoLock,
                     },
-                    session.FailureCause ?? session.FirstFault ?? "The driver could not tune this channel.");
-            }
+                    session.FailureCause ?? session.FirstFault ?? "The driver could not tune this channel.")
+                : await ReadAsync(tuning, session.SessionId, deadline, abort);
 
-            return await ReadAsync(tuning, session.SessionId, deadline, abort);
+            return probed;
         }
         finally
         {
-            await driver.StopSessionAsync(session.SessionId, "the walk moves on", CancellationToken.None);
+            DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(
+                session.SessionId,
+                "the walk moves on",
+                CancellationToken.None);
+
+            SessionStopTelling.TellIfNotReached(
+                logger,
+                stopped,
+                "scan",
+                session.SessionId,
+                probed?.Verdict is ProbeVerdict.DriverUnreachable);
         }
     }
 
@@ -111,7 +123,7 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
 
         await using (stream)
         {
-            await HarvestAsync(stream, harvest, deadline, abort);
+            await HarvestAsync(sessionId, stream, harvest, deadline, abort);
         }
 
         (SignalMeasurement? measurement, bool lostLock) = await MeasureAsync(sessionId, abort);
@@ -130,6 +142,7 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
     }
 
     private async Task HarvestAsync(
+        SessionId sessionId,
         Stream stream,
         TableHarvest harvest,
         CancellationToken deadline,
@@ -155,8 +168,14 @@ public sealed class TunedStreamProbe(IDriverClient driver, ScanSettings settings
         catch (OperationCanceledException) when (!abort.IsCancellationRequested)
         {
         }
-        catch (IOException)
+        catch (IOException broke)
         {
+            logger.LogWarning(
+                broke,
+                "The stream of scan session {SessionId} broke off while it was read; the attempt is judged on the "
+                + "{Bytes} byte(s) that arrived before that.",
+                sessionId.Value,
+                harvest.Bytes);
         }
         finally
         {

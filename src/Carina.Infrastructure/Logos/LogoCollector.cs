@@ -1,6 +1,7 @@
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,8 @@ public sealed class LogoCollector(
     TimeProvider clock,
     ILogger<LogoCollector> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A logo sweep");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!settings.Collects)
@@ -25,17 +28,9 @@ public sealed class LogoCollector(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                await SweepAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => SweepAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A logo sweep failed; the next one is unaffected.");
             }
 
             try

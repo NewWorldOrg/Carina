@@ -1,4 +1,5 @@
 using Carina.Domain.Logs;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -11,30 +12,12 @@ public sealed class LogRetentionJob(
     TimeProvider clock,
     ILogger<LogRetentionJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "Forgetting the log lines older than the days they are kept");
+
     public static TimeSpan BetweenRounds { get; } = TimeSpan.FromHours(1);
 
     public async Task ForgetOnceAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-            int forgotten = await scope.ServiceProvider
-                .GetRequiredService<LogRetentionDomainService>()
-                .ForgetExpiredAsync(cancellationToken);
-
-            if (forgotten > 0)
-            {
-                logger.LogInformation("{Forgotten} log line(s) older than the days they are kept were forgotten.", forgotten);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "Log lines older than the days they are kept could not be forgotten; the next round is unaffected.");
-        }
-    }
+        => await rounds.RunAsync(() => ForgetAsync(cancellationToken), cancellationToken);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -43,6 +26,19 @@ public sealed class LogRetentionJob(
             await ForgetOnceAsync(stoppingToken);
         }
         while (await WaitAsync(stoppingToken));
+    }
+
+    private async Task ForgetAsync(CancellationToken cancellationToken)
+    {
+        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+        int forgotten = await scope.ServiceProvider
+            .GetRequiredService<LogRetentionDomainService>()
+            .ForgetExpiredAsync(cancellationToken);
+
+        if (forgotten > 0)
+        {
+            logger.LogInformation("{Forgotten} log line(s) older than the days they are kept were forgotten.", forgotten);
+        }
     }
 
     private async Task<bool> WaitAsync(CancellationToken stoppingToken)

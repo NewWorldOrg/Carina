@@ -261,6 +261,30 @@ public sealed class DriverRecordingFileEraserTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatWasThrownOnTheWayToTheDriverComesBackWithTheRefusal()
+    {
+        IOException thrown = new("the socket was not there");
+        driver.Answer = DriverCall<RecordingErasedDto>.Unreachable("the driver did not answer", thrown);
+
+        RecordingErasure refused = await Eraser().EraseAsync(RecordingId.New(), Primary, Cancel);
+
+        Assert.Equal(ErasureFault.DriverUnreachable, refused.Fault);
+        Assert.Same(thrown, refused.Cause);
+    }
+
+    [Fact]
+    public async Task WhatWasThrownWhileTheDeclarationWasAskedForComesBackWithTheRefusal()
+    {
+        IOException thrown = new("the socket was not there");
+        driver.Declaring = DriverCall<IReadOnlyList<StorageRootDto>>.Unreachable("the driver did not answer", thrown);
+
+        RecordingErasure refused = await Eraser().EraseAsync(RecordingId.New(), Primary, Cancel);
+
+        Assert.Equal(ErasureFault.DriverUnreachable, refused.Fault);
+        Assert.Same(thrown, refused.Cause);
+    }
+
+    [Fact]
     public async Task ADriverTooOldToThrowARecordingAwayLeavesThePictureWhereItIs()
     {
         RecordingId id = RecordingId.New();

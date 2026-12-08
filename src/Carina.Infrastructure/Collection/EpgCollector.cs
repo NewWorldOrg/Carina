@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Carina.Domain.Channels;
 using Carina.Domain.Driver;
 using Carina.Domain.Programmes;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -19,6 +20,8 @@ public sealed class EpgCollector(
     TimeProvider clock,
     ILogger<EpgCollector> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A collection sweep");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         Channel<bool> tunersMoved = Channel.CreateBounded<bool>(
@@ -33,17 +36,9 @@ public sealed class EpgCollector(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                await SweepAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => SweepAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A collection sweep failed; the next one is unaffected.");
             }
 
             try

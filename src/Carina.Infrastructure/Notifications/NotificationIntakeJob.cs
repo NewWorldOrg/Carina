@@ -1,4 +1,5 @@
 using Carina.Domain.Notifications;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,10 @@ public sealed class NotificationIntakeJob(
     TimeProvider clock,
     ILogger<NotificationIntakeJob> logger) : BackgroundService
 {
+    private readonly JobRounds happenings = new(logger, clock, "A look for what to give notice of");
+
+    private readonly JobRounds programmes = new(logger, clock, "A look for programmes that were asked to be told of");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstLook;
@@ -29,36 +34,26 @@ public sealed class NotificationIntakeJob(
 
             waiting = settings.BetweenLooks;
 
-            await LookAsync(
-                provider => provider.GetRequiredService<NotificationIntakeRound>().TakeAsync(stoppingToken),
+            await happenings.RunAsync(
+                () => LookAsync(provider => provider.GetRequiredService<NotificationIntakeRound>().TakeAsync(stoppingToken)),
                 stoppingToken);
-            await LookAsync(
-                provider => provider.GetRequiredService<ProgrammeWatchRound>().TakeAsync(stoppingToken),
+            await programmes.RunAsync(
+                () => LookAsync(provider => provider.GetRequiredService<ProgrammeWatchRound>().TakeAsync(stoppingToken)),
                 stoppingToken);
         }
     }
 
-    private async Task LookAsync(Func<IServiceProvider, Task<NotificationIntake>> take, CancellationToken stoppingToken)
+    private async Task LookAsync(Func<IServiceProvider, Task<NotificationIntake>> take)
     {
-        try
-        {
-            await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-            NotificationIntake took = await take(scope.ServiceProvider);
+        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+        NotificationIntake took = await take(scope.ServiceProvider);
 
-            if (took.Taken > 0)
-            {
-                logger.LogInformation(
-                    "Took {Taken} notice(s) and queued {Queued} delivery(ies).",
-                    took.Taken,
-                    took.Queued);
-            }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        if (took.Taken > 0)
         {
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "A look for what to give notice of failed; the next one is unaffected.");
+            logger.LogInformation(
+                "Took {Taken} notice(s) and queued {Queued} delivery(ies).",
+                took.Taken,
+                took.Queued);
         }
     }
 }

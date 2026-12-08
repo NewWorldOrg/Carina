@@ -1,4 +1,5 @@
 using Carina.Domain.Auth;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -13,6 +14,8 @@ public sealed class AuthUpkeepJob(
     TimeProvider clock,
     ILogger<AuthUpkeepJob> logger) : BackgroundService
 {
+    private readonly JobRounds forgetting = new(logger, clock, "Forgetting the sessions that had ended");
+
     private bool saidTheProviderIsOutOfReach;
 
     public static TimeSpan BetweenRounds { get; } = TimeSpan.FromMinutes(5);
@@ -153,18 +156,8 @@ public sealed class AuthUpkeepJob(
 
     private async Task ForgottenAsync(IServiceProvider serving, CancellationToken stoppingToken)
     {
-        try
-        {
-            await ForgetEndedSessionsAsync(
-                serving.GetRequiredService<IAuthSessionRepository>(),
-                stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception failure)
-        {
-            logger.LogError(failure, "Sessions that had ended could not be forgotten; the next round is unaffected.");
-        }
+        await forgetting.RunAsync(
+            () => ForgetEndedSessionsAsync(serving.GetRequiredService<IAuthSessionRepository>(), stoppingToken),
+            stoppingToken);
     }
 }

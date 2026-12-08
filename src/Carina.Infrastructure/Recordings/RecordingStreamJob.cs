@@ -1,6 +1,7 @@
 using Carina.Domain.Driver;
 using Carina.Domain.Events;
 using Carina.Infrastructure.Driver;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,8 @@ public sealed class RecordingStreamJob(
     TimeProvider clock,
     ILogger<RecordingStreamJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A recording watch");
+
     private readonly SignalledWait wait = new(clock);
 
     private DateTimeOffset? countsToldAt;
@@ -38,17 +41,9 @@ public sealed class RecordingStreamJob(
 
             waiting = settings.BetweenWatches;
 
-            try
-            {
-                Report(Told(await supervisor.WatchAsync(stoppingToken)));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => Report(Told(await supervisor.WatchAsync(stoppingToken))), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A recording watch failed; the next one is unaffected.");
             }
         }
     }

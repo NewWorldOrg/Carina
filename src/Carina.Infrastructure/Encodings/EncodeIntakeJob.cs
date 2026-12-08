@@ -1,4 +1,5 @@
 using Carina.Domain.Encodings;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,8 @@ public sealed class EncodeIntakeJob(
     TimeProvider clock,
     ILogger<EncodeIntakeJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A look for recordings to encode");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         bool told = false;
@@ -30,27 +33,22 @@ public sealed class EncodeIntakeJob(
 
             waiting = settings.BetweenLooks;
 
-            try
-            {
-                EncodeIntake took = await TakeAsync(stoppingToken);
-
-                if (!took.Automatically && !told)
-                {
-                    logger.LogInformation(
-                        "A recording that ends is not being queued for encoding, because the auto-run is turned off.");
-                }
-
-                told = !took.Automatically;
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => told = Told(await TakeAsync(stoppingToken), told), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
             }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A look for recordings to encode failed; the next one is unaffected.");
-            }
         }
+    }
+
+    private bool Told(EncodeIntake took, bool alreadyTold)
+    {
+        if (!took.Automatically && !alreadyTold)
+        {
+            logger.LogInformation(
+                "A recording that ends is not being queued for encoding, because the auto-run is turned off.");
+        }
+
+        return !took.Automatically;
     }
 
     private async Task<EncodeIntake> TakeAsync(CancellationToken cancellationToken)

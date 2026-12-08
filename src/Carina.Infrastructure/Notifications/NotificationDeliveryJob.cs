@@ -1,4 +1,5 @@
 using Carina.Domain.Notifications;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,8 @@ public sealed class NotificationDeliveryJob(
     TimeProvider clock,
     ILogger<NotificationDeliveryJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A pass over the notices that wait");
+
     private DateTime? purgedAt;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -31,17 +34,9 @@ public sealed class NotificationDeliveryJob(
 
             waiting = settings.BetweenRounds;
 
-            try
-            {
-                await PassAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => PassAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A pass over the notices that wait failed; the next one is unaffected.");
             }
         }
     }

@@ -5,6 +5,8 @@ using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 
+using Heard = Microsoft.Extensions.Logging.LogLevel;
+
 namespace Carina.Infrastructure.Tests.Unit.Infra.Logs;
 
 [Trait("Category", "Unit")]
@@ -76,7 +78,17 @@ public sealed class LogRetentionJobTests
         await Eventually.Happens(() => lines.Held.Count is 0, "the job never forgot after the failure");
         await job.StopAsync(Cancel);
 
-        Assert.Single(heard.Said, said => said.StartsWith("Error ", StringComparison.Ordinal));
+        HeardLine failed = Assert.Single(heard.Lines, line => line.Level is Heard.Error);
+        HeardLine again = Assert.Single(heard.Lines, line => line.Text.Contains("passed again", StringComparison.Ordinal));
+
+        Assert.Equal(
+            "Forgetting the log lines older than the days they are kept failed; the next one tries again, and a failure "
+            + "of the same kind is not written down again until one passes.",
+            failed.Text);
+        Assert.IsType<InvalidOperationException>(failed.Thrown);
+        Assert.Equal(
+            (Heard.Information, "Forgetting the log lines older than the days they are kept passed again after 1 failed one(s) over 3600 second(s)."),
+            (again.Level, again.Text));
     }
 
     private LogRetentionJob Job() => Job(lines);

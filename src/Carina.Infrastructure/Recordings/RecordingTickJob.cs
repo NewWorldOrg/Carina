@@ -1,5 +1,6 @@
 using Carina.Domain.Events;
 using Carina.Domain.Reservations;
+using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,8 @@ public sealed class RecordingTickJob(
     TimeProvider clock,
     ILogger<RecordingTickJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A recording tick");
+
     private const string ARefusedStart = "a start that was refused";
 
     private readonly TroublesAlreadyTold refusals = new();
@@ -39,17 +42,9 @@ public sealed class RecordingTickJob(
 
             waiting = settings.BetweenTicks;
 
-            try
-            {
-                Report(Asked(await TickAsync(stoppingToken)));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => Report(Asked(await TickAsync(stoppingToken))), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A recording tick failed; the next one is unaffected.");
             }
         }
     }

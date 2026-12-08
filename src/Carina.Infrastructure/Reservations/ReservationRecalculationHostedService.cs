@@ -3,6 +3,7 @@ using System.Threading.Channels;
 
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
+using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Logs;
 using Carina.Infrastructure.Rules;
 
@@ -18,6 +19,8 @@ public sealed class ReservationRecalculationHostedService(
     TimeProvider clock,
     ILogger<ReservationRecalculationHostedService> logger) : BackgroundService, IRecalculationNotice, IRecalculationPass
 {
+    private readonly JobRounds rounds = new(logger, clock, "A recalculation pass");
+
     private readonly Channel<byte> doorbell = Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
@@ -103,17 +106,9 @@ public sealed class ReservationRecalculationHostedService(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                Told(await RunAsync(stoppingToken));
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(async () => Told(await RunAsync(stoppingToken)), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A recalculation pass failed; the next one is unaffected.");
             }
 
             if (!await WaitAsync(settings.BetweenReconciliations, stoppingToken))

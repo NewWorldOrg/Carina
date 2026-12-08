@@ -1,4 +1,5 @@
 using Carina.Api.Responder;
+using Carina.Infrastructure.Hosting;
 
 namespace Carina.Api.Common;
 
@@ -10,6 +11,13 @@ public sealed class UnhandledFailureMiddleware(
         "The request failed before it could answer for itself. The app log names the failure.";
 
     public const int MostRoutesRemembered = 256;
+
+    public const string EndedWithoutAnAnswer =
+        "{Method} {Route} ended without an answer of its own; a failure of the same kind on this route is not "
+        + "written down again until the route answers below 500.";
+
+    public const string EndedWithoutAnAnswerAgain =
+        "{Method} {Route} ended without an answer of its own again, the same way as before.";
 
     private readonly FailingRoutes failing = new(MostRoutesRemembered);
 
@@ -39,16 +47,26 @@ public sealed class UnhandledFailureMiddleware(
         }
         catch (Exception failure)
         {
-            logger.LogError(
-                failure,
-                "{Method} {Route} ended without an answer of its own.",
-                context.Request.Method,
-                RouteShape.Of(context));
+            string method = context.Request.Method;
+            string route = RouteShape.Of(context);
+            bool anew = failing.ThrowsAnew(method, route, FailureKind.Of(failure));
 
-            context.Response.Clear();
-            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            try
+            {
+                context.Response.Clear();
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
 
-            await context.Response.WriteAsJsonAsync(BaseResponder<object>.Error(Message));
+                await context.Response.WriteAsJsonAsync(BaseResponder<object>.Error(Message));
+            }
+            finally
+            {
+                logger.Log(
+                    anew ? LogLevel.Error : LogLevel.Debug,
+                    failure,
+                    anew ? EndedWithoutAnAnswer : EndedWithoutAnAnswerAgain,
+                    method,
+                    route);
+            }
 
             return;
         }
@@ -97,9 +115,11 @@ public sealed class UnhandledFailureMiddleware(
         }
 
         logger.LogInformation(
-            "{Method} {Route} answers again after {Failed} answer(s) of 500 or above.",
+            "{Method} {Route} answers again after {Failed} answer(s) of 500 or above, {NotWrittenDown} of them not "
+            + "written down.",
             method,
             route,
-            failed);
+            failed.Answers,
+            failed.NotWrittenDown);
     }
 }

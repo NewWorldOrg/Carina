@@ -1,4 +1,5 @@
 using Carina.Domain.Quality;
+using Carina.Infrastructure.Hosting;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,8 @@ public sealed class SupplyWatchJob(
     TimeProvider clock,
     ILogger<SupplyWatchJob> logger) : BackgroundService
 {
+    private readonly JobRounds rounds = new(logger, clock, "A supply watch");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan waiting = settings.BeforeFirstRollup;
@@ -29,17 +32,9 @@ public sealed class SupplyWatchJob(
 
             waiting = settings.BetweenRollups;
 
-            try
-            {
-                await WatchAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            if (await rounds.RunAsync(() => WatchAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
-            }
-            catch (Exception failure)
-            {
-                logger.LogError(failure, "A supply watch failed; the next one is unaffected.");
             }
         }
     }

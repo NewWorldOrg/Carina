@@ -27,8 +27,15 @@ public sealed class DriverLogDomainService(
         DriverLogPosition position = LogSettings.DriverPositionOver(await settings.ReadAsync(cancellationToken));
         int read = 0;
 
-        while (await AskAsync(position, cancellationToken) is { } answer)
+        while (true)
         {
+            DriverCall<DriverLogsDto> asked = await AskAsync(position, cancellationToken);
+
+            if (!asked.TryGetValue(out DriverLogsDto? answer))
+            {
+                return DriverLogReading.NotHandedOver(asked);
+            }
+
             DriverLogPosition kept = await KeepAsync(position, answer, cancellationToken);
             read += answer.Lines.Count;
 
@@ -39,8 +46,6 @@ public sealed class DriverLogDomainService(
 
             position = kept;
         }
-
-        return DriverLogReading.Unreadable;
     }
 
     public static LogLevel LevelOf(DriverLogLevel level)
@@ -60,23 +65,18 @@ public sealed class DriverLogDomainService(
             && observation.Hello?.Supports(DriverCapabilities.Logs) is true;
     }
 
-    private async Task<DriverLogsDto?> AskAsync(DriverLogPosition position, CancellationToken cancellationToken)
+    private async Task<DriverCall<DriverLogsDto>> AskAsync(DriverLogPosition position, CancellationToken cancellationToken)
     {
         DriverCall<DriverLogsDto> asked = await driver.GetLogsAsync(position.Seq, Limit, cancellationToken);
 
         if (!asked.TryGetValue(out DriverLogsDto? answer))
         {
-            return null;
+            return asked;
         }
 
-        if (position.Seq is 0 || position.ReadUpTo(answer.BootId) is not 0)
-        {
-            return answer;
-        }
-
-        DriverCall<DriverLogsDto> fromTheStart = await driver.GetLogsAsync(0, Limit, cancellationToken);
-
-        return fromTheStart.TryGetValue(out DriverLogsDto? restarted) ? restarted : null;
+        return position.Seq is 0 || position.ReadUpTo(answer.BootId) is not 0
+            ? asked
+            : await driver.GetLogsAsync(0, Limit, cancellationToken);
     }
 
     private async Task<DriverLogPosition> KeepAsync(

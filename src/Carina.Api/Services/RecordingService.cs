@@ -408,6 +408,7 @@ public sealed class RecordingService(
         if (erasure.Fault is { } fault)
         {
             logger.LogWarning(
+                erasure.Cause,
                 "Recording {Recording} could not be thrown away ({Fault}: {Note}); its row stays in the ledger.",
                 id.Wire,
                 fault,

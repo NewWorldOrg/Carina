@@ -17,7 +17,7 @@ public enum StrayErasureFault
 
 public sealed record StrayFileErasure
 {
-    private StrayFileErasure(StrayErasureFault? fault, string? note, StrayFileChange? change, bool fileRemoved)
+    private StrayFileErasure(StrayErasureFault? fault, string? note, StrayFileChange? change, bool fileRemoved, Exception? cause)
     {
         if (fault is { } named && !Enum.IsDefined(named))
         {
@@ -42,6 +42,7 @@ public sealed record StrayFileErasure
         Note = note;
         Change = change;
         FileRemoved = fileRemoved;
+        Cause = cause;
     }
 
     public StrayErasureFault? Fault { get; }
@@ -52,13 +53,19 @@ public sealed record StrayFileErasure
 
     public bool FileRemoved { get; }
 
-    public static StrayFileErasure Erased(bool fileRemoved) => new(null, null, null, fileRemoved);
+    public Exception? Cause { get; }
 
-    public static StrayFileErasure Refused(StrayErasureFault fault, string note, StrayFileChange? change = null)
+    public static StrayFileErasure Erased(bool fileRemoved) => new(null, null, null, fileRemoved, null);
+
+    public static StrayFileErasure Refused(
+        StrayErasureFault fault,
+        string note,
+        StrayFileChange? change = null,
+        Exception? cause = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(note);
 
-        return new StrayFileErasure(fault, note, change, false);
+        return new StrayFileErasure(fault, note, change, false, cause);
     }
 }
 

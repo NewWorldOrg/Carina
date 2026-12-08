@@ -7,6 +7,7 @@ using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Api.Tests.Unit.App.Integrity;
@@ -57,6 +58,44 @@ public sealed class IntegrityServiceTests
         Assert.Equal(ThrownAt, finding.ThrownAwayAt);
     }
 
+    [Fact]
+    public async Task AFileTheDriverCouldNotBeReachedForIsAWarningThatCarriesWhatWasThrown()
+    {
+        IntegrityCheckId checkId = IntegrityCheckId.New();
+        IntegrityCheck check = IntegrityCheck.Rehydrate(checkId, NoticedAt, NoticedAt, 0, 0, 0, 0, 0, 0, 0);
+        IntegrityFinding finding = IntegrityFinding.NoLedgerRow(
+            checkId,
+            Root,
+            "stray.m2ts",
+            100,
+            NoticedAt,
+            LastWrittenAt);
+        IOException thrown = new("the socket was not there");
+        RecordedStartup heard = new();
+        using IntegrityCheckJob sweeps = Sweeps();
+
+        IntegrityService service = new(
+            sweeps,
+            new ThrowsWhenTheCallerHasGivenUp(check, finding),
+            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces()),
+            new EraserThatCouldNotReachTheDriver(thrown),
+            new FindingDisposals(),
+            new IntegritySettings(),
+            new FixedTimeProvider(ThrownAt),
+            heard.For<IntegrityService>());
+
+        ServiceResult<FindingThrownAway, FindingDisposalFailure> result =
+            await service.ThrowAwayAsync(finding.Id, CancellationToken.None);
+
+        SaidLine line = Assert.Single(heard.By<IntegrityService>(LogLevel.Warning));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(thrown.Message, line.Thrown, StringComparison.Ordinal);
+        Assert.Contains(nameof(IOException), line.Thrown, StringComparison.Ordinal);
+        Assert.Equal(nameof(StrayErasureFault.DriverUnreachable), line.Only("Fault"));
+        Assert.Equal("the driver did not answer", line.Only("Note"));
+    }
+
     private static IntegrityCheckJob Sweeps()
     {
         IServiceScopeFactory scopes = new ServiceCollection().BuildServiceProvider()
@@ -105,6 +144,15 @@ public sealed class IntegrityServiceTests
     {
         public Task<IReadOnlyList<DeclaredFile>> ListAsync(CancellationToken cancellationToken)
             => Task.FromResult<IReadOnlyList<DeclaredFile>>([]);
+    }
+
+    private sealed class EraserThatCouldNotReachTheDriver(Exception thrown) : IStrayFileEraser
+    {
+        public Task<StrayFileErasure> EraseAsync(IntegrityFinding finding, CancellationToken cancellationToken)
+            => Task.FromResult(StrayFileErasure.Refused(
+                StrayErasureFault.DriverUnreachable,
+                "the driver did not answer",
+                cause: thrown));
     }
 
     private sealed class EraserThatCancelsTheCaller(CancellationTokenSource caller) : IStrayFileEraser

@@ -2,8 +2,13 @@ using Carina.Broadcast.Sections;
 using Carina.Broadcast.Tables;
 using Carina.BroadcastTestSupport;
 using Carina.Domain.Channels;
+using Carina.Domain.Driver;
 using Carina.Infrastructure.Logos;
+using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using Puppis.Contracts;
 
@@ -29,7 +34,7 @@ public sealed class LogoVisitorTests
     public async Task ASmallPictureThatArrivesFirstGivesWayToTheLargeOneBehindIt()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock());
+        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -42,10 +47,49 @@ public sealed class LogoVisitorTests
     }
 
     [Fact]
+    public async Task AVisitWhoseSessionTheDriverCouldNotBeReachedToStopSaysWhichSessionStaysWithTheDriver()
+    {
+        PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
+        ScriptedDriverClient driver = Driver(air);
+        IOException thrown = new("the socket was not there");
+        driver.StopAnswer = DriverCall<SessionSnapshot>.Unreachable("the driver did not answer", thrown);
+        HeardOf<LogoVisitor> heard = new();
+        LogoVisitor visitor = new(driver, Settings, new HandTurnedClock(), heard);
+
+        Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
+
+        air.Allow(7);
+
+        LogoVisitResult visit = await visiting;
+        HeardLine line = Assert.Single(heard.Lines);
+
+        Assert.Equal(LogoVisitOutcome.Collected, visit.Outcome);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Same(thrown, line.Thrown);
+        Assert.Equal("logo", line.Only("Purpose"));
+        Assert.Equal(Assert.Single(driver.Stopped).Value, line.Only("SessionId"));
+    }
+
+    [Fact]
+    public async Task AVisitWhoseSessionWasStoppedSaysNothingOfItsOwn()
+    {
+        PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
+        HeardOf<LogoVisitor> heard = new();
+        LogoVisitor visitor = new(Driver(air), Settings, new HandTurnedClock(), heard);
+
+        Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
+
+        air.Allow(7);
+        await visiting;
+
+        Assert.Empty(heard.Lines);
+    }
+
+    [Fact]
     public async Task AVisitStopsOnceEveryLogoHasComeInEveryPictureTypeTheStandardDefines()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock());
+        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -60,7 +104,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitReadsPastThePictureWithTheHighestTypeNumberBecauseALargerOneFollowsIt()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock());
+        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -84,7 +128,7 @@ public sealed class LogoVisitorTests
             Picture(APictureTypeInTheMiddle, 72, 36),
         ]);
         var clock = new HandTurnedClock();
-        var visitor = new LogoVisitor(Driver(air), Settings, clock);
+        var visitor = new LogoVisitor(Driver(air), Settings, clock, NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -102,7 +146,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitCutShortAfterOnlyTheSmallPictureStillKeepsIt()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock());
+        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
         using var interrupting = new CancellationTokenSource();
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), interrupting.Token);
@@ -120,7 +164,7 @@ public sealed class LogoVisitorTests
     public async Task AVisitTakenAwayPartWayThroughIsCarriedOverRatherThanCountedAsFinished()
     {
         PacedStream air = OnTheAir([TheLinks(), .. EveryPictureAsItComesOffTheAir()]);
-        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock());
+        var visitor = new LogoVisitor(Driver(air), Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
         using var interrupting = new CancellationTokenSource();
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), interrupting.Token);
@@ -139,7 +183,7 @@ public sealed class LogoVisitorTests
     {
         PacedStream air = OnTheAir([TheLinks(), Picture(ASmallPictureType, 36, 24)]);
         var clock = new HandTurnedClock();
-        var visitor = new LogoVisitor(Driver(air), Settings, clock);
+        var visitor = new LogoVisitor(Driver(air), Settings, clock, NullLogger<LogoVisitor>.Instance);
 
         Task<LogoVisitResult> visiting = visitor.VisitAsync(Transport(), CancellationToken.None);
 
@@ -160,7 +204,7 @@ public sealed class LogoVisitorTests
         {
             Refusal = new DriverProblem(SessionRefusalTitles.DeviceUnavailable, ["The tuner is switched off."]),
         });
-        var visitor = new LogoVisitor(driver, Settings, new HandTurnedClock());
+        var visitor = new LogoVisitor(driver, Settings, new HandTurnedClock(), NullLogger<LogoVisitor>.Instance);
 
         LogoVisitResult visit = await visitor.VisitAsync(Transport(), CancellationToken.None);
 
