@@ -12,7 +12,6 @@ public class CarinaDbContext(DbContextOptions<CarinaDbContext> options) : DbCont
         BroadcastText.Declare(modelBuilder);
         StoredOrder.Declare(modelBuilder);
         StoredBytes.Declare(modelBuilder);
-        StoredText.Declare(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(CarinaDbContext).Assembly);
     }
 

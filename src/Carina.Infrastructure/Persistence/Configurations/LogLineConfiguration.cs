@@ -22,6 +22,8 @@ public sealed class LogLineConfiguration : IEntityTypeConfiguration<LogLine>
 
     public const string SubjectsIndexName = "ix_log_line_subjects";
 
+    public const string IndentBytes = "IndentBytes";
+
     public void Configure(EntityTypeBuilder<LogLine> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -64,6 +66,10 @@ public sealed class LogLineConfiguration : IEntityTypeConfiguration<LogLine>
             .HasColumnName("subjects")
             .HasColumnType("jsonb");
 
+        builder.Property<long>(IndentBytes)
+            .HasColumnName("indent_bytes")
+            .HasComputedColumnSql(IndentBytesSql(), stored: true);
+
         builder.HasIndex(line => line.Id)
             .IsDescending()
             .HasDatabaseName(NewestIndexName);
@@ -80,6 +86,19 @@ public sealed class LogLineConfiguration : IEntityTypeConfiguration<LogLine>
             .HasMethod("gin")
             .HasDatabaseName(SubjectsIndexName);
     }
+
+    private static string IndentBytesSql()
+        => $"{LogExportSize.Indent} * {BreaksIn("message")} + CASE WHEN exception IS NULL THEN 0 ELSE {LogExportSize.Indent} * ({BreaksIn("exception")} + 1) + 1 END";
+
+    private static string BreaksIn(string column)
+    {
+        string unified = $"replace({column}, {Characters(LogExportSize.WindowsNewline)}, {Characters(LogExportSize.Newline)})";
+
+        return $"(length({unified}) - length(translate({unified}, {Characters(LogExportSize.LineBreaks)}, '')))";
+    }
+
+    private static string Characters(string text)
+        => string.Join(" || ", text.Select(character => $"chr({(int)character})"));
 
     private static ValueComparer<IReadOnlyList<LogSubject>?> Compared()
         => new(

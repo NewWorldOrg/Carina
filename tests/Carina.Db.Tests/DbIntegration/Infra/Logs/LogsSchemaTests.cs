@@ -11,14 +11,17 @@ public sealed class LogsSchemaTests(MigratedScratchDatabase database)
 {
     private const string Written = "timestamptz '2031-03-04 12:00:00+00'";
 
-    [Fact(DisplayName = "FR-001: the migrated line table holds the number, when it was written, the source, the level, the category, the text, the exception and the subjects")]
+    [Fact(DisplayName = "FR-001: the migrated line table holds the number, when it was written, the source, the level, the category, the text, the exception, the subjects, and the bytes the indents of its later lines add, worked out as it is written")]
     public async Task TheMigratedLineTableHoldsItsColumns()
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
 
         Assert.Equal(
-            "category:text:NO exception:text:YES id:bigint:NO level:text:NO message:text:NO source:text:NO subjects:jsonb:YES written_at:timestamp with time zone:NO",
+            "category:text:NO exception:text:YES id:bigint:NO indent_bytes:bigint:NO level:text:NO message:text:NO source:text:NO subjects:jsonb:YES written_at:timestamp with time zone:NO",
             await ScalarAsync(connection, $"SELECT string_agg(column_name::text || ':' || data_type || ':' || is_nullable, ' ' ORDER BY column_name) FROM information_schema.columns WHERE table_name = '{LogLineConfiguration.TableName}'"));
+        Assert.Equal(
+            "ALWAYS",
+            await ScalarAsync(connection, $"SELECT is_generated FROM information_schema.columns WHERE table_name = '{LogLineConfiguration.TableName}' AND column_name = 'indent_bytes'"));
         Assert.Equal(
             "YES BY DEFAULT",
             await ScalarAsync(connection, $"SELECT is_identity || ' ' || identity_generation FROM information_schema.columns WHERE table_name = '{LogLineConfiguration.TableName}' AND column_name = 'id'"));

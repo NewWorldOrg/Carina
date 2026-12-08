@@ -1343,6 +1343,12 @@ namespace Carina.Db.Migrations
                         .HasColumnType("text")
                         .HasColumnName("exception");
 
+                    b.Property<long>("IndentBytes")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("bigint")
+                        .HasColumnName("indent_bytes")
+                        .HasComputedColumnSql("4 * (length(replace(message, chr(13) || chr(10), chr(10))) - length(translate(replace(message, chr(13) || chr(10), chr(10)), chr(10) || chr(13) || chr(12) || chr(133) || chr(8232) || chr(8233), ''))) + CASE WHEN exception IS NULL THEN 0 ELSE 4 * ((length(replace(exception, chr(13) || chr(10), chr(10))) - length(translate(replace(exception, chr(13) || chr(10), chr(10)), chr(10) || chr(13) || chr(12) || chr(133) || chr(8232) || chr(8233), ''))) + 1) + 1 END", true);
+
                     b.Property<string>("Level")
                         .IsRequired()
                         .HasColumnType("text")
