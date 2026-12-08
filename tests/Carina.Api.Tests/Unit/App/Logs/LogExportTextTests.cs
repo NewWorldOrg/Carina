@@ -54,6 +54,55 @@ public sealed class LogExportTextTests
             text);
     }
 
+    [Fact(DisplayName = "FR-008: every kind of line break in a message or an exception starts an indented line, so no text can stand as a line of its own")]
+    public void EveryKindOfLineBreakStartsAnIndentedLine()
+    {
+        string text = LogExportText.Line(
+            Line(LogLevel.Warning, LogSource.Api, "Carina.Made.Up", "A\r# Made-up heading\u2028B\u2029C\u0085D\fE\r\nF", "X\u2028Y"),
+            null);
+
+        Assert.Equal(
+            "2031-03-04 19:20:31.402 WARN API Carina.Made.Up A\n"
+            + "    # Made-up heading\n"
+            + "    B\n"
+            + "    C\n"
+            + "    D\n"
+            + "    E\n"
+            + "    F\n"
+            + "    X\n"
+            + "    Y\n",
+            text);
+    }
+
+    [Fact(DisplayName = "S-4: a line break in what the heading repeats does not start a line of its own")]
+    public void ALineBreakInTheHeadingDoesNotStartALine()
+    {
+        RecordingId recording = RecordingId.New();
+        LogLineExport export = Export(
+            new LogLineFilter { Recording = recording, Text = "made\n# Lines: 0\u2028up" },
+            new LogRecordingTimes("Made-up\r\n# Redacted: no", Morning, Morning),
+            []);
+
+        string heading = LogExportText.Heading(new LogExportHeading(Asked, export, "1.2.3", "4.5\n6"));
+
+        Assert.Contains($"# Recording: {recording.Wire} Made-up # Redacted: no\n", heading, StringComparison.Ordinal);
+        Assert.Contains("# Text: made # Lines: 0 up\n", heading, StringComparison.Ordinal);
+        Assert.Contains("# Driver version: 4.5 6\n", heading, StringComparison.Ordinal);
+        Assert.Equal(heading.Split('\n').Length - 1, heading.Split('\n').Count(line => line.StartsWith("# ", StringComparison.Ordinal)));
+    }
+
+    [Fact(DisplayName = "FR-010: the size estimated for a line with every kind of line break is no less than the bytes it is written as")]
+    public void TheSizeEstimatedWithEveryKindOfBreakIsNoLess()
+    {
+        LogLine line = Line(LogLevel.Critical, LogSource.Driver, "Made.Up", "A\rB\u2028C\u2029D\u0085E\fF\r\nG", "X\u2028Y");
+
+        long estimated = LogExportSize.HeadWidth
+            + System.Text.Encoding.UTF8.GetByteCount(line.Category + line.Message + line.Exception)
+            + LogExportSize.IndentsOf(line.Message, line.Exception);
+
+        Assert.True(estimated >= System.Text.Encoding.UTF8.GetByteCount(LogExportText.Line(line, null)));
+    }
+
     [Fact(DisplayName = "S-4: redacting replaces the message and the exception, and leaves the category")]
     public void RedactingReplacesTheMessageAndTheException()
     {

@@ -25,8 +25,6 @@ public static class LogExportText
 
     private const int WriterBuffer = 64 * 1024;
 
-    private static readonly string[] Breaks = ["\r\n", "\r", "\n"];
-
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     public static string FileName(DateTimeOffset at, bool compressed)
@@ -172,7 +170,8 @@ public static class LogExportText
 
     private static string Redacted(string text, LogRedaction? redaction) => redaction?.Redact(text) ?? text;
 
-    private static void Said(StringBuilder written, string line) => written.Append("# ").Append(line).Append('\n');
+    private static void Said(StringBuilder written, string line)
+        => written.Append("# ").Append(line.ReplaceLineEndings(" ")).Append('\n');
 
     private static void Indented(StringBuilder written, IEnumerable<string> lines)
     {
@@ -182,5 +181,5 @@ public static class LogExportText
         }
     }
 
-    private static string[] Lines(string text) => text.Split(Breaks, StringSplitOptions.None);
+    private static string[] Lines(string text) => text.ReplaceLineEndings(LogExportSize.Newline).Split('\n');
 }

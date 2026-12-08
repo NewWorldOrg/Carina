@@ -275,9 +275,24 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         await using AsyncServiceScope reading = container.CreateAsyncScope();
 
         Assert.Equal(
-            new LogLineMeasure(2, 7 + 14 + 36 + 7 + 4 + 4 + (2 * 4) + 4 + 1, last, Noon, Noon.AddSeconds(4)),
+            new LogLineMeasure(2, 7 + 14 + 36 + 7 + 4 + 4 + 4 + 4 + 1, last, Noon, Noon.AddSeconds(4)),
             await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Warning] }, Cancel));
         Assert.Equal(LogLineMeasure.None, await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Critical] }, Cancel));
+    }
+
+    [Fact(DisplayName = "FR-010: every kind of line break is measured for the indent it is written with, as the lines are counted in memory")]
+    public async Task EveryKindOfLineBreakIsMeasured()
+    {
+        await ClearAsync();
+        LogLine broken = LogLine.Write(Noon, LogSource.Api, LogLevel.Critical, "Made.Up", "A\rB\u2028C\u2029D\u0085E\fF\r\nG", "X\u2028Y", []);
+        await AddAsync(broken);
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        LogLineMeasure measured = await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Critical] }, Cancel);
+
+        Assert.Equal(
+            System.Text.Encoding.UTF8.GetByteCount(broken.Category + broken.Message + broken.Exception) + LogExportSize.IndentsOf(broken.Message, broken.Exception),
+            measured.Bytes);
     }
 
     [Fact(DisplayName = "S-4: the subjects the lines chosen name are each read once")]

@@ -43,14 +43,23 @@ public sealed class LogRedactionTests
         Assert.Equal(Said, Redaction().Redact(Said));
     }
 
-    [Fact(DisplayName = "S-4: four-part versions are not taken for addresses, as when an assembly cannot be loaded")]
-    public void FourPartVersionsAreNotTakenForAddresses()
+    [Fact(DisplayName = "S-4: the version in an assembly's name is not taken for an address, as when an assembly cannot be loaded")]
+    public void TheVersionInAnAssemblysNameIsNotTakenForAnAddress()
     {
         const string Said = "System.IO.FileNotFoundException: Could not load file or assembly 'Made.Up, Version=10.0.0.0, Culture=neutral, PublicKeyToken=null'."
-            + " The system cannot find the file specified. Made.Up version 1.2.3.4, v2.0.0.1, Version: 3.0.0.0.";
+            + " The system cannot find the file specified.";
 
         Assert.Equal(Said, Redaction().Redact(Said));
-        Assert.Equal("Version=10.0.0.0 asked from <ip-1>.", Redaction().Redact("Version=10.0.0.0 asked from 192.0.2.1."));
+    }
+
+    [Fact(DisplayName = "S-4: an address said beside the word version is still replaced, unless it stands as an assembly's version")]
+    public void AnAddressBesideTheWordVersionIsStillReplaced()
+    {
+        LogRedaction redaction = Redaction();
+
+        Assert.Equal(
+            "client version: <ip-1>, Version=<ip-2> from <ip-3>, version <ip-4>, VERSION=<ip-5>, Culture=neutral.",
+            redaction.Redact("client version: 192.0.2.5, Version=192.0.2.6 from 192.0.2.7, version 192.0.2.8, VERSION=192.0.2.9, Culture=neutral."));
     }
 
     [Fact(DisplayName = "S-4: the host of a URL is replaced, and an address in a URL takes an address mark")]

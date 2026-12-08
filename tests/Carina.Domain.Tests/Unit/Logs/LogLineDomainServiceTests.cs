@@ -298,6 +298,14 @@ public sealed class LogLineDomainServiceTests
             size);
     }
 
+    [Fact(DisplayName = "FR-010: every kind of line break counts an indent, a carriage return and line feed together as one")]
+    public void EveryKindOfLineBreakCountsAnIndent()
+    {
+        Assert.Equal(
+            (4 * 6) + (4 * 2) + 1,
+            LogExportSize.IndentsOf("A\rB\u2028C\u2029D\u0085E\fF\r\nG", "X\u2028Y"));
+    }
+
     [Theory(DisplayName = "FR-008: above the first limit the export is compressed, and above the second it is refused")]
     [InlineData(99, false, false)]
     [InlineData(100, false, false)]

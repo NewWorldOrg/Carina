@@ -96,10 +96,13 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
                 chosen.Sum(line => (long)StoredBytes.Of(line.Category)
                     + StoredBytes.Of(line.Message)
                     + StoredBytes.Of(line.Exception ?? string.Empty)
-                    + (LogExportSize.Indent * (StoredBytes.Of(line.Message) - StoredBytes.Of(line.Message.Replace("\n", string.Empty).Replace("\r", string.Empty))))
+                    + (LogExportSize.Indent * (line.Message.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline).Length
+                        - StoredText.Translate(line.Message.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline), LogExportSize.LineBreaks, string.Empty).Length))
                     + (line.Exception == null
                         ? 0
-                        : (LogExportSize.Indent * (StoredBytes.Of(line.Exception) - StoredBytes.Of(line.Exception.Replace("\n", string.Empty).Replace("\r", string.Empty)) + 1)) + 1)),
+                        : (LogExportSize.Indent * (line.Exception.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline).Length
+                            - StoredText.Translate(line.Exception.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline), LogExportSize.LineBreaks, string.Empty).Length
+                            + 1)) + 1)),
                 chosen.Max(line => line.Id),
                 chosen.Min(line => (DateTime?)line.WrittenAt),
                 chosen.Max(line => (DateTime?)line.WrittenAt)))
