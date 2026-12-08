@@ -152,7 +152,12 @@ public sealed class HeldLogLines : ILogLineRepository
 
             return Task.FromResult(chosen.Length is 0
                 ? LogLineMeasure.None
-                : new LogLineMeasure(chosen.LongLength, chosen.Sum(Bytes), chosen.Max(line => line.Id)));
+                : new LogLineMeasure(
+                    chosen.LongLength,
+                    chosen.Sum(Bytes),
+                    chosen.Max(line => line.Id),
+                    chosen.Min(line => line.WrittenAt),
+                    chosen.Max(line => line.WrittenAt)));
         }
     }
 
@@ -191,9 +196,14 @@ public sealed class HeldLogLines : ILogLineRepository
                     || line.Category.Contains(text, StringComparison.OrdinalIgnoreCase))
                 .Where(line => selection.From is not { } from || line.WrittenAt >= from)
                 .Where(line => selection.To is not { } to || line.WrittenAt <= to)
-                .Where(line => selection.Within is not { } windows || windows.Any(window => window.Holds(line.WrittenAt)))
+                .Where(line => IsWithinOrNaming(line, selection))
                 .Where(line => selection.UpTo is not { } last || line.Id <= last),
         ];
+
+    private static bool IsWithinOrNaming(LogLine line, LogLineSelection selection)
+        => (selection.Within is null && selection.Naming is null)
+            || (selection.Within ?? []).Any(window => window.Holds(line.WrittenAt))
+            || (selection.Naming ?? []).Any(subject => line.Subjects?.Contains(subject) is true);
 
     private static long Bytes(LogLine line)
         => Encoding.UTF8.GetByteCount(line.Category)

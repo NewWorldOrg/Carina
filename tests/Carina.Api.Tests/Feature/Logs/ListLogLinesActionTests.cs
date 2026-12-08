@@ -99,7 +99,7 @@ public sealed class ListLogLinesActionTests
         Assert.Equal([1L], Ids(texts).Ids);
     }
 
-    [Fact(DisplayName = "S-1: a recording chooses the lines of both services written in its times and while its encode jobs ran, whatever they name")]
+    [Fact(DisplayName = "FR-004: a recording chooses the lines of both services written in its times and while its encode jobs ran, and the lines outside them that name it or its jobs")]
     public async Task ARecordingChoosesTheLinesOfBothServicesInItsTimes()
     {
         await using LogsFeature feature = new();
@@ -114,11 +114,13 @@ public sealed class ListLogLinesActionTests
             Line(2, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(1)),
             Line(3, LogLevel.Information, at: LogsFeature.Noon.AddMinutes(4), subjects: [new LogSubject(LogSubjectKind.Recording, recording.Wire)]),
             Line(4, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(5)),
-            Line(5, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(10).AddSeconds(30)));
+            Line(5, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(10).AddSeconds(30)),
+            Line(6, LogLevel.Information, at: LogsFeature.Noon.AddMinutes(30), subjects: [new LogSubject(LogSubjectKind.EncodeJob, job.Id.Wire)]),
+            Line(7, LogLevel.Information, at: LogsFeature.Noon.AddMinutes(40), subjects: [new LogSubject(LogSubjectKind.Recording, RecordingId.New().Wire)]));
 
         (_, JsonElement body) = await feature.GetAsync($"/api/logs?recording={recording.Wire}");
 
-        Assert.Equal([5L, 3L, 2L], Ids(body).Ids);
+        Assert.Equal([6L, 5L, 3L, 2L, 1L], Ids(body).Ids);
     }
 
     [Fact(DisplayName = "FR-004: a period of ISO 8601 moments chooses the lines written within it, either end left open")]

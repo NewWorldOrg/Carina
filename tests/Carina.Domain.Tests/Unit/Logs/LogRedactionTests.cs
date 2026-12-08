@@ -56,24 +56,33 @@ public sealed class LogRedactionTests
     [Fact(DisplayName = "S-4: the host names the configuration names are replaced wherever they stand, whatever their case")]
     public void TheConfiguredHostNamesAreReplaced()
     {
-        LogRedaction redaction = new([], ["db.example.test", "tv.example.test", "localhost", "192.0.2.40", "/run/postgresql"]);
+        LogRedaction redaction = new([], ["db.example.test", "tv.example.test", "localhost", "192.0.2.40", "/run/postgresql"], []);
 
         Assert.Equal(
             "Could not reach <host-1>:5432; <host-2> answered; <host-1> is <host-1>; db.example.testing and mydb.example.test stay.",
             redaction.Redact("Could not reach db.example.test:5432; tv.example.test answered; DB.EXAMPLE.TEST is db.example.test; db.example.testing and mydb.example.test stay."));
     }
 
-    [Fact(DisplayName = "S-4: paths of two levels or more are replaced and keep their extension")]
-    public void PathsAreReplacedAndKeepTheirExtension()
+    [Fact(DisplayName = "S-4: paths in the storage places the configuration names and under /home/ are replaced and keep their extension")]
+    public void StoragePathsAreReplacedAndKeepTheirExtension()
     {
-        LogRedaction redaction = Redaction();
+        LogRedaction redaction = new([], [], ["/srv/made-up-recordings", "/media/made-up/encodes/"]);
 
         Assert.Equal(
             "Wrote <path-1>.ts, then <path-2>.ts, then <path-1>.ts again, into <path-3>.",
-            redaction.Redact("Wrote /srv/made/up/one.ts, then /srv/made/up/two.ts, then /srv/made/up/one.ts again, into /srv/made."));
+            redaction.Redact("Wrote /srv/made-up-recordings/one.ts, then /srv/made-up-recordings/two.ts, then /srv/made-up-recordings/one.ts again, into /srv/made-up-recordings."));
         Assert.Equal(
-            "at Made.Up.Run() in <path-4>.cs:line 42 and <path-5>: no such file",
-            redaction.Redact("at Made.Up.Run() in /src/Made/Up.cs:line 42 and /dev/dri/renderD128: no such file"));
+            "Encoded <path-4>.mp4 and copied <path-5>.m2ts.",
+            redaction.Redact("Encoded /media/made-up/encodes/a/b.mp4 and copied /home/someone/clip.m2ts."));
+    }
+
+    [Fact(DisplayName = "S-4: API routes, devices, the sources of a stack trace and paths outside the storage places are kept")]
+    public void RoutesDevicesSourcesAndOtherPathsAreKept()
+    {
+        const string Said = "GET /api/logs/export?redact=true opened /dev/dri/renderD128 and ran /usr/bin/ffmpeg on /srv/made-up-recordingsx/one.ts and /homeless/one.ts"
+            + " at Made.Up.Run() in /src/Made/Up.cs:line 42 and in /home/builder/Made/Up.cs:line 7";
+
+        Assert.Equal(Said, new LogRedaction([], [], ["/srv/made-up-recordings"]).Redact(Said));
     }
 
     [Fact(DisplayName = "S-4: a single level, a relative path and a media type are kept")]
@@ -87,7 +96,7 @@ public sealed class LogRedactionTests
     [Fact(DisplayName = "S-4: programme titles are replaced as written, the longer title first, each with its own mark")]
     public void ProgrammeTitlesAreReplaced()
     {
-        LogRedaction redaction = new(["Made-up Show", "Made-up Show Special", "Made-up Show", " "], []);
+        LogRedaction redaction = new(["Made-up Show", "Made-up Show Special", "Made-up Show", " "], [], []);
 
         Assert.Equal(
             "Recorded <title-1> and <title-2>; <title-1> again.",
@@ -97,11 +106,11 @@ public sealed class LogRedactionTests
     [Fact(DisplayName = "S-4: a title in a path is hidden with the path, and the marks of a kind are numbered across the whole file")]
     public void ATitleInAPathIsHiddenWithThePath()
     {
-        LogRedaction redaction = new(["Made-up Show"], []);
+        LogRedaction redaction = new(["Made-up Show"], [], ["/srv/made"]);
 
         Assert.Equal("Wrote <path-1>/<title-1>.ts.", redaction.Redact("Wrote /srv/made/Made-up Show.ts."));
         Assert.Equal("<title-1> from <ip-1>.", redaction.Redact("Made-up Show from 2001:db8::9."));
     }
 
-    private static LogRedaction Redaction() => new([], []);
+    private static LogRedaction Redaction() => new([], [], []);
 }

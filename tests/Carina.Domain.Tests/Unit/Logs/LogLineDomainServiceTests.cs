@@ -141,14 +141,40 @@ public sealed class LogLineDomainServiceTests
         Assert.Equal([1L], page.Lines.Select(line => line.Line.Id));
     }
 
-    [Fact(DisplayName = "FR-004: a recording the ledger does not hold chooses no line")]
-    public async Task ARecordingTheLedgerDoesNotHoldChoosesNoLine()
+    [Fact(DisplayName = "FR-004: a recording also chooses the lines outside its times that name it or one of its encode jobs, and not those naming another")]
+    public async Task ARecordingAlsoChoosesTheLinesThatNameIt()
     {
-        lines.Hold(Line(1));
+        RecordingId recording = RecordingId.New();
+        recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", Noon, Noon.AddMinutes(30));
+        EncodeJob queued = Queued(recording);
+        jobs.Jobs.Add(queued);
+        lines.Hold(
+            Line(1, at: Noon.AddHours(-2), subjects: [new LogSubject(LogSubjectKind.EncodeJob, queued.Id.Wire)]),
+            Line(2, at: Noon.AddMinutes(10), source: LogSource.Driver),
+            Line(3, at: Noon.AddHours(5), subjects: [new LogSubject(LogSubjectKind.Recording, recording.Wire)]),
+            Line(4, at: Noon.AddHours(5), subjects: [new LogSubject(LogSubjectKind.Recording, RecordingId.New().Wire)]),
+            Line(5, at: Noon.AddHours(6)));
+        clock.Turn(TimeSpan.FromHours(7));
+        LogLineFilter chosen = new() { Recording = recording };
 
-        LogLinePage page = await Service().ListAsync(Ask(new LogLineFilter { Recording = RecordingId.New() }), Cancel);
+        LogLinePage page = await Service().ListAsync(Ask(chosen), Cancel);
+        LogExportSize size = await Service().SizeAsync(chosen, LogExportLimits.Default, Cancel);
+        LogLineExport export = await Service().ExportAsync(chosen, LogExportLimits.Default, null, Cancel);
 
-        Assert.Empty(page.Lines);
+        Assert.Equal([3L, 2L, 1L], page.Lines.Select(line => line.Line.Id));
+        Assert.Equal(3, size.Lines);
+        Assert.Equal([1L, 2L, 3L], (await export.Lines.ToListAsync()).Select(line => line.Id));
+    }
+
+    [Fact(DisplayName = "FR-004: a recording the ledger no longer holds chooses only the lines that name it")]
+    public async Task ARecordingTheLedgerDoesNotHoldChoosesTheLinesThatNameIt()
+    {
+        RecordingId gone = RecordingId.New();
+        lines.Hold(Line(1), Line(2, subjects: [new LogSubject(LogSubjectKind.Recording, gone.Wire)]));
+
+        LogLinePage page = await Service().ListAsync(Ask(new LogLineFilter { Recording = gone }), Cancel);
+
+        Assert.Equal([2L], page.Lines.Select(line => line.Line.Id));
     }
 
     [Fact(DisplayName = "FR-004: a period chooses the lines written from its start to its end, and a recording narrows it further")]
@@ -302,10 +328,39 @@ public sealed class LogLineDomainServiceTests
             LogLine.Rehydrate(1, Noon.AddSeconds(1), LogSource.Api, LineLevel.Information, "Made.Up", "Named Show, Encoded Show, Recorded Show and Earlier Show at db.example.test.", null,
                 [new LogSubject(LogSubjectKind.Recording, named.Wire), new LogSubject(LogSubjectKind.EncodeJob, job.Wire)]));
 
-        LogLineExport export = await Service().ExportAsync(new LogLineFilter { From = Noon }, LogExportLimits.Default, ["db.example.test"], Cancel);
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter { From = Noon }, LogExportLimits.Default, new LogRedactionTargets(["db.example.test"], []), Cancel);
 
         Assert.Equal(
             "<title-1>, <title-2>, <title-3> and Earlier Show at <host-1>.",
+            export.Redaction!.Redact(Assert.Single(await export.Lines.ToListAsync()).Message));
+    }
+
+    [Fact(DisplayName = "S-4: redacting the export of a recording hides the programmes recorded when a line naming it outside its times was written")]
+    public async Task RedactingHidesTheProgrammesRecordedAroundALineThatNamesTheRecording()
+    {
+        RecordingId recording = RecordingId.New();
+        recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", Noon, Noon.AddMinutes(30));
+        recordings.Recordings[RecordingId.New()] = new LogRecordingTimes("Later Show", Noon.AddHours(5), Noon.AddHours(6));
+        lines.Hold(LogLine.Rehydrate(1, Noon.AddHours(5).AddMinutes(1), LogSource.Api, LineLevel.Information, "Made.Up", "Made-up Programme was removed while Later Show was written.", null,
+            [new LogSubject(LogSubjectKind.Recording, recording.Wire)]));
+        clock.Turn(TimeSpan.FromHours(7));
+
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter { Recording = recording }, LogExportLimits.Default, new LogRedactionTargets([], []), Cancel);
+
+        Assert.Equal(
+            "<title-1> was removed while <title-2> was written.",
+            export.Redaction!.Redact(Assert.Single(await export.Lines.ToListAsync()).Message));
+    }
+
+    [Fact(DisplayName = "S-4: redacting hides the paths in the storage places handed in")]
+    public async Task RedactingHidesThePathsInTheStoragePlaces()
+    {
+        lines.Hold(LogLine.Rehydrate(1, Noon, LogSource.Api, LineLevel.Information, "Made.Up", "Wrote /srv/made-up/one.ts and read /srv/other/two.ts.", null, null));
+
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter(), LogExportLimits.Default, new LogRedactionTargets([], ["/srv/made-up"]), Cancel);
+
+        Assert.Equal(
+            "Wrote <path-1>.ts and read /srv/other/two.ts.",
             export.Redaction!.Redact(Assert.Single(await export.Lines.ToListAsync()).Message));
     }
 

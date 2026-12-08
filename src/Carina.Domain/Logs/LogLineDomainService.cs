@@ -39,7 +39,7 @@ public sealed class LogLineDomainService(
     public async Task<LogLineExport> ExportAsync(
         LogLineFilter filter,
         LogExportLimits limits,
-        IReadOnlyCollection<string>? hostsWhenRedacting,
+        LogRedactionTargets? redacting,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
@@ -54,9 +54,9 @@ public sealed class LogLineDomainService(
             return new LogLineExport(size, filter, chosen.Recording, chosen.Windows, null, AsyncEnumerable.Empty<LogLine>());
         }
 
-        LogRedaction? redaction = hostsWhenRedacting is null
+        LogRedaction? redaction = redacting is null
             ? null
-            : new LogRedaction(measure.Lines is 0 ? [] : await TitlesAsync(held, cancellationToken), hostsWhenRedacting);
+            : new LogRedaction(await TitlesAsync(held, measure, chosen.Recording, cancellationToken), redacting.Hosts, redacting.Places);
 
         return new LogLineExport(
             size,
@@ -84,18 +84,20 @@ public sealed class LogLineDomainService(
         }
 
         LogRecordingTimes? times = await recordings.FindAsync(recording, cancellationToken);
-        IReadOnlyList<LogWindow> windows = times is null ? [] : await WindowsAsync(recording, times, cancellationToken);
+        IReadOnlyList<EncodeJob> made = await jobs.ListForRecordingAsync(recording, cancellationToken);
+        IReadOnlyList<LogWindow> windows = times is null ? [] : WindowsOf(times, made);
+        IReadOnlyList<LogSubject> naming =
+        [
+            new LogSubject(LogSubjectKind.Recording, recording.Wire),
+            .. made.Select(job => new LogSubject(LogSubjectKind.EncodeJob, job.Id.Wire)),
+        ];
 
-        return new LogLineChoice(selection with { Within = windows }, times, windows);
+        return new LogLineChoice(selection with { Within = windows, Naming = naming }, times, windows);
     }
 
-    private async Task<IReadOnlyList<LogWindow>> WindowsAsync(
-        RecordingId recording,
-        LogRecordingTimes times,
-        CancellationToken cancellationToken)
+    private IReadOnlyList<LogWindow> WindowsOf(LogRecordingTimes times, IReadOnlyList<EncodeJob> made)
     {
         DateTime now = clock.GetUtcNow().UtcDateTime;
-        IReadOnlyList<EncodeJob> made = await jobs.ListForRecordingAsync(recording, cancellationToken);
 
         return
         [
@@ -106,30 +108,32 @@ public sealed class LogLineDomainService(
         ];
     }
 
-    private async Task<IReadOnlyList<string>> TitlesAsync(LogLineSelection held, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> TitlesAsync(
+        LogLineSelection held,
+        LogLineMeasure measure,
+        LogRecordingTimes? chosen,
+        CancellationToken cancellationToken)
     {
+        IEnumerable<string> asked = chosen is null ? [] : [chosen.Name];
+
+        if (measure.Lines is 0)
+        {
+            return [.. asked];
+        }
+
         LogSubjectLabels named = await LabelsAsync(await lines.SubjectsAsync(held, cancellationToken), cancellationToken);
-        IReadOnlyList<string> recorded = await recordings.NamesBetweenAsync(EarliestOf(held), LatestOf(held), cancellationToken);
+        IReadOnlyList<string> recorded = await recordings.NamesBetweenAsync(measure.Earliest, measure.Latest, cancellationToken);
 
         return
         [
-            .. named.Recordings.Values
+            .. asked
+                .Concat(named.Recordings.Values)
                 .Concat(named.EncodeJobs.Values.Select(job => job.Name).OfType<string>())
                 .Concat(named.Reservations.Values)
                 .Concat(recorded)
                 .Distinct(StringComparer.Ordinal),
         ];
     }
-
-    private static DateTime? EarliestOf(LogLineSelection held)
-        => held.Within is { Count: > 0 } windows ? Later(held.From, windows.Min(window => window.From)) : held.From;
-
-    private static DateTime? LatestOf(LogLineSelection held)
-        => held.Within is { Count: > 0 } windows ? Earlier(held.To, windows.Max(window => window.To)) : held.To;
-
-    private static DateTime Later(DateTime? bound, DateTime at) => bound is { } given && given > at ? given : at;
-
-    private static DateTime Earlier(DateTime? bound, DateTime at) => bound is { } given && given < at ? given : at;
 
     private async Task<IReadOnlyList<LabelledLogLine>> LabelledAsync(IReadOnlyList<LogLine> page, CancellationToken cancellationToken)
     {

@@ -12,15 +12,13 @@ public sealed record LogSummaryRead(long Errors, long Warnings, bool DriverReada
 
 public sealed record LogExportStart(string FileName, string MediaType, Func<Stream, CancellationToken, Task> WriteAsync);
 
-public sealed record LogExportHosts(IReadOnlyList<string> Names);
-
 public sealed class LogLineService(
     LogLineDomainService lines,
     ILogLineRepository repository,
     DriverLogReadability readability,
     IDriverStatusReader driver,
     LogExportLimits limits,
-    LogExportHosts hosts,
+    LogRedactionTargets targets,
     TimeProvider clock)
 {
     public static readonly TimeSpan Summarised = TimeSpan.FromHours(24);
@@ -41,7 +39,7 @@ public sealed class LogLineService(
         CancellationToken cancellationToken)
     {
         DateTimeOffset at = clock.GetUtcNow();
-        LogLineExport export = await lines.ExportAsync(filter, limits, redact ? hosts.Names : null, cancellationToken);
+        LogLineExport export = await lines.ExportAsync(filter, limits, redact ? targets : null, cancellationToken);
 
         if (export.Size.TooLarge)
         {

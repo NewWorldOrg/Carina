@@ -3,9 +3,15 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Common;
+using Carina.Domain.Captions;
 using Carina.Domain.DriverStatus;
+using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
 using Carina.Domain.Logs;
 using Carina.Domain.Recordings;
+using Carina.Domain.Thumbnails;
+
+using Microsoft.Extensions.DependencyInjection;
 
 using Puppis.Contracts;
 
@@ -71,7 +77,7 @@ public sealed class ExportLogLinesActionTests
         Assert.Contains("# Driver version: unknown, the driver did not say", Heading(await response.Content.ReadAsStringAsync()));
     }
 
-    [Fact(DisplayName = "S-4: the export of a recording holds the driver's lines of its times, and says which recording and which times")]
+    [Fact(DisplayName = "S-4: the export of a recording holds the driver's lines of its times and the lines after them that name it, and says which recording and which times")]
     public async Task TheExportOfARecordingHoldsTheDriversLines()
     {
         await using LogsFeature feature = new();
@@ -79,27 +85,31 @@ public sealed class ExportLogLinesActionTests
         feature.Recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", LogsFeature.Noon.AddMinutes(-30), LogsFeature.Noon.AddMinutes(-10));
         feature.Lines.Hold(
             Line(1, LogLevel.Information, LogSource.Driver, "Tuned in.", at: -1800),
-            Line(2, LogLevel.Information, LogSource.Driver, "Later.", at: -500));
+            Line(2, LogLevel.Information, LogSource.Driver, "Later.", at: -500),
+            LogLine.Rehydrate(3, LogsFeature.Noon.AddSeconds(-400), LogSource.Api, LogLevel.Information, "Carina.Made.Up", "Removed.", null, [new LogSubject(LogSubjectKind.Recording, recording.Wire)]));
 
         using HttpResponseMessage response = await GetAsync(feature, $"/api/logs/export?recording={recording.Wire}");
         string text = await response.Content.ReadAsStringAsync();
 
         Assert.Contains($"# Recording: {recording.Wire} Made-up Programme", Heading(text));
         Assert.Contains("#   lines written from 2031-03-04 20:29:00.000 +09:00 to 2031-03-04 20:51:00.000 +09:00", Heading(text));
-        Assert.Equal("2031-03-04 20:30:00.000 INFO driver Carina.Made.Up Tuned in.\n", Body(text));
+        Assert.Equal(
+            "2031-03-04 20:30:00.000 INFO driver Carina.Made.Up Tuned in.\n"
+            + "2031-03-04 20:53:20.000 INFO API Carina.Made.Up Removed.\n",
+            Body(text));
     }
 
-    [Fact(DisplayName = "S-4: redacting replaces addresses, hosts, paths and titles with marks, keeps the recording's id, and says it is not complete")]
+    [Fact(DisplayName = "S-4: redacting replaces addresses, hosts, paths in the storage places and titles with marks, keeps the recording's id, and says it is not complete")]
     public async Task RedactingReplacesWithMarks()
     {
-        await using LogsFeature feature = new();
+        await using LogsFeature feature = new(services => services.AddSingleton(new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("shelf"), "/srv/made")] }));
         RecordingId recording = RecordingId.New();
         feature.Recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", LogsFeature.Noon.AddMinutes(-30), LogsFeature.Noon);
         feature.Lines.Hold(Line(
             1,
             LogLevel.Information,
             LogSource.Api,
-            $"Made-up Programme of {recording.Wire} went to /srv/made/up.ts for 192.0.2.50 and 2001:db8::50 via https://hooks.example.org/x.",
+            $"Made-up Programme of {recording.Wire} went to /srv/made/up.ts by /api/logs/export for 192.0.2.50 and 2001:db8::50 via https://hooks.example.org/x.",
             at: -60));
 
         using HttpResponseMessage response = await GetAsync(feature, $"/api/logs/export?recording={recording.Wire}&redact=true");
@@ -108,8 +118,32 @@ public sealed class ExportLogLinesActionTests
         Assert.Contains($"# Recording: {recording.Wire} <title-1>", Heading(text));
         Assert.Contains(Heading(text), line => line.StartsWith("# Redacted: yes.", StringComparison.Ordinal) && line.EndsWith("read the file through before you publish it.", StringComparison.Ordinal));
         Assert.Equal(
-            $"2031-03-04 20:59:00.000 INFO API Carina.Made.Up <title-1> of {recording.Wire} went to <path-1>.ts for <ip-1> and <ip-2> via https://<host-1>/x.\n",
+            $"2031-03-04 20:59:00.000 INFO API Carina.Made.Up <title-1> of {recording.Wire} went to <path-1>.ts by /api/logs/export for <ip-1> and <ip-2> via https://<host-1>/x.\n",
             Body(text));
+    }
+
+    [Fact(DisplayName = "S-4: the storage places hidden are those of the recordings, the encodes, the encoder's work, the thumbnails and the captions")]
+    public async Task TheStoragePlacesHiddenAreThoseTheSettingsName()
+    {
+        await using LogsFeature feature = new(services =>
+        {
+            services.AddSingleton(new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), "/srv/made-up/recorded")] });
+            services.AddSingleton(new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("shelf"), "/srv/made-up/encoded")], WorkedIn = "/srv/made-up/work" });
+            services.AddSingleton(new ThumbnailSettings { WrittenTo = "/srv/made-up/thumbs" });
+            services.AddSingleton(new CaptionSettings { WrittenTo = "/srv/made-up/captions" });
+        });
+        feature.Lines.Hold(Line(
+            1,
+            LogLevel.Information,
+            LogSource.Api,
+            "/srv/made-up/recorded/a.ts /srv/made-up/encoded/b.mp4 /srv/made-up/work/c.tmp /srv/made-up/thumbs/d.jpg /srv/made-up/captions/e.captions /srv/made-up/other/f.ts",
+            at: 1));
+
+        using HttpResponseMessage response = await GetAsync(feature, "/api/logs/export?redact=true");
+
+        Assert.Equal(
+            "2031-03-04 21:00:01.000 INFO API Carina.Made.Up <path-1>.ts <path-2>.mp4 <path-3>.tmp <path-4>.jpg <path-5>.captions /srv/made-up/other/f.ts\n",
+            Body(await response.Content.ReadAsStringAsync()));
     }
 
     [Fact(DisplayName = "S-4: above the size for compressing, the file comes as .log.gz and holds the same text")]

@@ -57,7 +57,7 @@ public sealed class LogExportTextTests
     [Fact(DisplayName = "S-4: redacting replaces the message and the exception, and leaves the category")]
     public void RedactingReplacesTheMessageAndTheException()
     {
-        LogRedaction redaction = new([], []);
+        LogRedaction redaction = new([], [], ["/srv/made"]);
 
         string text = LogExportText.Line(
             Line(LogLevel.Error, LogSource.Api, "Carina.Made.Up", "From 192.0.2.60.", "System.IO.IOException: /srv/made/up.ts"),

@@ -211,6 +211,35 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         Assert.Equal(["at 2", "at 1"], await MessagesAsync(new LogLineSelection { UpTo = ids[1] }));
     }
 
+    [Fact(DisplayName = "FR-004: lines are chosen by any window of a recording or by naming any subject given, and the other choices still narrow them")]
+    public async Task LinesAreChosenByWindowsOrByNaming()
+    {
+        const string Other = "00000000000000000000000000000001";
+        await ClearAsync();
+        await AddAsync(
+            Said("names the recording", at: Noon.AddSeconds(1), subjects: [new LogSubject(LogSubjectKind.Recording, Recording)]),
+            Said("names nothing", at: Noon.AddSeconds(2)),
+            Said("names the job and another", at: Noon.AddSeconds(3), subjects: [new LogSubject(LogSubjectKind.Reservation, Other), new LogSubject(LogSubjectKind.EncodeJob, Job)]),
+            Said("names another recording", at: Noon.AddSeconds(5), subjects: [new LogSubject(LogSubjectKind.Recording, Other)]),
+            Said("within", LogSource.Driver, at: Noon.AddSeconds(7)),
+            Said("names the job but is a warning", level: LogLevel.Warning, at: Noon.AddSeconds(8), subjects: [new LogSubject(LogSubjectKind.EncodeJob, Job)]));
+        LogLineSelection chosen = new()
+        {
+            Levels = [LogLevel.Information],
+            Within = [new LogWindow(Noon.AddSeconds(6), Noon.AddSeconds(7))],
+            Naming = [new LogSubject(LogSubjectKind.Recording, Recording), new LogSubject(LogSubjectKind.EncodeJob, Job)],
+        };
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        LogLineMeasure measured = await Lines(reading).MeasureAsync(chosen, Cancel);
+
+        Assert.Equal(["within", "names the job and another", "names the recording"], await MessagesAsync(chosen));
+        Assert.Equal(["within", "names the job and another"], await MessagesAsync(chosen with { From = Noon.AddSeconds(2) }));
+        Assert.Equal(["names the recording"], await MessagesAsync(chosen with { Within = [], Naming = [new LogSubject(LogSubjectKind.Recording, Recording)] }));
+        Assert.Empty(await MessagesAsync(chosen with { Within = [], Naming = [] }));
+        Assert.Equal((3L, Noon.AddSeconds(1), Noon.AddSeconds(7)), (measured.Lines, measured.Earliest, measured.Latest));
+    }
+
     [Fact(DisplayName = "FR-008: an export reads the lines chosen oldest first by the time they were said, then in the order they were written")]
     public async Task AnExportReadsTheLinesOldestFirst()
     {
@@ -233,20 +262,20 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         Assert.Equal(["driver, first", "api, second", "driver, also second", "api, third"], read);
     }
 
-    [Fact(DisplayName = "FR-010: the lines chosen are measured as their count, the UTF-8 bytes of their category, message and exception, and the last of them")]
+    [Fact(DisplayName = "FR-010: the lines chosen are measured as their count, the UTF-8 bytes of their category, message and exception, the last of them, and when the first and the last were written")]
     public async Task TheLinesChosenAreMeasured()
     {
         await ClearAsync();
         await AddAsync(
             LogLine.Write(Noon, LogSource.Api, LogLevel.Warning, "Made.Up", "Écrit.", "System.Exception: x", []),
             Said("not chosen"),
-            LogLine.Write(Noon, LogSource.Driver, LogLevel.Warning, "Made.Up", "line", null, []));
+            LogLine.Write(Noon.AddSeconds(4), LogSource.Driver, LogLevel.Warning, "Made.Up", "line", null, []));
         long last = (await HeldAsync())[^1].Id;
 
         await using AsyncServiceScope reading = container.CreateAsyncScope();
 
         Assert.Equal(
-            new LogLineMeasure(2, 7 + 7 + 19 + 7 + 4, last),
+            new LogLineMeasure(2, 7 + 7 + 19 + 7 + 4, last, Noon, Noon.AddSeconds(4)),
             await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Warning] }, Cancel));
         Assert.Equal(LogLineMeasure.None, await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Critical] }, Cancel));
     }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Domain.Logs;
+using Carina.Domain.Recordings;
 
 namespace Carina.Api.Tests.Feature.Logs;
 
@@ -23,6 +24,22 @@ public sealed class GetLogExportSizeActionTests
         Assert.Equal(
             """{"lines":2,"bytes":123,"compressed":false,"tooLarge":false}""",
             body.GetProperty("data").GetRawText());
+    }
+
+    [Fact(DisplayName = "FR-004, FR-010: the size of a recording's export counts the lines of its times and the lines outside them that name it")]
+    public async Task TheSizeOfARecordingsExportCountsTheLinesThatNameIt()
+    {
+        await using LogsFeature feature = new();
+        RecordingId recording = RecordingId.New();
+        feature.Recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", LogsFeature.Noon.AddMinutes(-30), LogsFeature.Noon.AddMinutes(-20));
+        feature.Lines.Hold(
+            Line(1, LogLevel.Information, "Within.", LogsFeature.Noon.AddMinutes(-25)),
+            Line(2, LogLevel.Information, "Outside.", LogsFeature.Noon.AddMinutes(-5)),
+            Line(3, LogLevel.Information, "Removed.", LogsFeature.Noon.AddMinutes(-4), [new LogSubject(LogSubjectKind.Recording, recording.Wire)]));
+
+        (_, JsonElement body) = await feature.GetAsync($"/api/logs/export/size?recording={recording.Wire}");
+
+        Assert.Equal(2, body.GetProperty("data").GetProperty("lines").GetInt64());
     }
 
     [Theory(DisplayName = "FR-010: the size says whether the export would be compressed and whether it would be refused")]
@@ -56,6 +73,6 @@ public sealed class GetLogExportSizeActionTests
         Assert.False(body.GetProperty("status").GetBoolean());
     }
 
-    private static LogLine Line(long id, LogLevel level, string message)
-        => LogLine.Rehydrate(id, LogsFeature.Noon.AddSeconds(id), LogSource.Api, level, "Carina.Made.Up", message, null, null);
+    private static LogLine Line(long id, LogLevel level, string message, DateTime? at = null, IReadOnlyList<LogSubject>? subjects = null)
+        => LogLine.Rehydrate(id, at ?? LogsFeature.Noon.AddSeconds(id), LogSource.Api, level, "Carina.Made.Up", message, null, subjects);
 }

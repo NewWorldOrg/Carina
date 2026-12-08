@@ -22,6 +22,10 @@ public sealed partial class LogRedaction
 
     private const int LongestExtension = 10;
 
+    private const string Homes = "/home/";
+
+    private const string SourceLine = ":line ";
+
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
     private readonly Dictionary<(string Kind, string Value), string> given = [];
@@ -32,13 +36,23 @@ public sealed partial class LogRedaction
 
     private readonly Regex? hosts;
 
-    public LogRedaction(IEnumerable<string> titles, IEnumerable<string> hosts)
+    private readonly string[] places;
+
+    public LogRedaction(IEnumerable<string> titles, IEnumerable<string> hosts, IEnumerable<string> places)
     {
         ArgumentNullException.ThrowIfNull(titles);
         ArgumentNullException.ThrowIfNull(hosts);
+        ArgumentNullException.ThrowIfNull(places);
 
         this.titles = Alternation(titles.Where(title => !string.IsNullOrWhiteSpace(title)), RegexOptions.None, string.Empty, string.Empty);
         this.hosts = Alternation(hosts.Where(IsNamedHost), RegexOptions.IgnoreCase, HostBefore, HostAfter);
+        this.places =
+        [
+            .. places
+                .Select(place => place.Trim().TrimEnd('/'))
+                .Where(place => place.Length > 1 && place.StartsWith('/'))
+                .Distinct(StringComparer.Ordinal),
+        ];
     }
 
     public string Redact(string text)
@@ -50,7 +64,7 @@ public sealed partial class LogRedaction
         redacted = hosts?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
         redacted = Address().Replace(redacted, Addressed);
 
-        return Path().Replace(redacted, Pathed);
+        return Path().Replace(redacted, found => Pathed(found, redacted));
     }
 
     private static bool IsNamedHost(string host)
@@ -98,12 +112,19 @@ public sealed partial class LogRedaction
         return IPAddress.IsLoopback(plain) ? found.Value : Mark(AddressKind, plain.ToString());
     }
 
-    private string Pathed(Match found)
+    private string Pathed(Match found, string text)
     {
         string path = found.Value.TrimEnd('.');
+        bool source = text.AsSpan(found.Index + found.Length).StartsWith(SourceLine, StringComparison.Ordinal);
 
-        return Mark(PathKind, path) + ExtensionOf(path) + found.Value[path.Length..];
+        return source || !IsStored(path)
+            ? found.Value
+            : Mark(PathKind, path) + ExtensionOf(path) + found.Value[path.Length..];
     }
+
+    private bool IsStored(string path)
+        => path.StartsWith(Homes, StringComparison.Ordinal)
+            || places.Any(place => path == place || path.StartsWith(place + "/", StringComparison.Ordinal));
 
     private static string ExtensionOf(string path)
     {
@@ -145,7 +166,7 @@ public sealed partial class LogRedaction
     private static partial Regex Address();
 
     [GeneratedRegex(
-        @"(?<![\w.~/-])/(?:[^\s/""'`<>|:;,()\[\]{}]+/)+[^\s/""'`<>|:;,()\[\]{}]+",
+        @"(?<![\w.~/-])/(?:[^\s/""'`<>|:;,()\[\]{}]+/)*[^\s/""'`<>|:;,()\[\]{}]+",
         RegexOptions.CultureInvariant,
         5000)]
     private static partial Regex Path();

@@ -52,14 +52,14 @@ public sealed class LogLineServiceTests
         Assert.EndsWith("# Redacted: no\n2031-03-04 21:00:00.000 WARN API Carina.Made.Up line 1\n", await WrittenAsync(start), StringComparison.Ordinal);
     }
 
-    [Fact(DisplayName = "S-4: redacting hides the hosts of the database and of the public origin")]
-    public async Task RedactingHidesTheConfiguredHosts()
+    [Fact(DisplayName = "S-4: redacting hides the hosts of the database and of the public origin, and the paths in the storage places")]
+    public async Task RedactingHidesTheConfiguredHostsAndPlaces()
     {
-        lines.Hold(LogLine.Rehydrate(1, Noon, LogSource.Api, LogLevel.Warning, "Carina.Made.Up", "db.example.test and tv.example.test", null, null));
+        lines.Hold(LogLine.Rehydrate(1, Noon, LogSource.Api, LogLevel.Warning, "Carina.Made.Up", "db.example.test and tv.example.test wrote /srv/made-up/one.ts", null, null));
 
         LogExportStart start = (await Service().ExportAsync(new LogLineFilter(), true, Cancel)).Data!;
 
-        Assert.EndsWith("Carina.Made.Up <host-1> and <host-2>\n", await WrittenAsync(start), StringComparison.Ordinal);
+        Assert.EndsWith("Carina.Made.Up <host-1> and <host-2> wrote <path-1>.ts\n", await WrittenAsync(start), StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "S-4: an export above the limit for refusing is refused, saying to narrow the period")]
@@ -88,7 +88,7 @@ public sealed class LogLineServiceTests
             readability,
             new HeldDriverObservation(),
             limits ?? LogExportLimits.Default,
-            new LogExportHosts(["db.example.test", "tv.example.test"]),
+            new LogRedactionTargets(["db.example.test", "tv.example.test"], ["/srv/made-up"]),
             clock);
 
     private static LogLine Line(long id, LogLevel level, DateTime at)

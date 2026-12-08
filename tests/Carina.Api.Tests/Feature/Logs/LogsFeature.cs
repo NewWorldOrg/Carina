@@ -23,7 +23,7 @@ internal sealed class LogsFeature : IAsyncDisposable
 
     private readonly TestingWebApplicationFactory factory = new();
 
-    public LogsFeature()
+    public LogsFeature(Action<IServiceCollection>? arranged = null)
     {
         Built = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -38,6 +38,7 @@ internal sealed class LogsFeature : IAsyncDisposable
             services.AddSingleton(_ => Limits);
             services.RemoveAll<DriverLogReadability>();
             services.AddSingleton(Readability);
+            arranged?.Invoke(services);
         }));
 
         Client = Built.WithTestScheme().CreateClient();

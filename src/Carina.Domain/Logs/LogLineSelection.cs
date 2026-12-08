@@ -16,5 +16,7 @@ public sealed record LogLineSelection
 
     public IReadOnlyList<LogWindow>? Within { get; init; }
 
+    public IReadOnlyList<LogSubject>? Naming { get; init; }
+
     public long? UpTo { get; init; }
 }

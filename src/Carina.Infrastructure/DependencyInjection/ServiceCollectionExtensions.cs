@@ -468,6 +468,14 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<EncodeSettings>(provider =>
             provider.GetRequiredService<IOptions<EncodingOptions>>().Value.Read());
         services.TryAddSingleton<EncodePlaces>();
+        services.TryAddSingleton(provider => LogStoragePlaces.Of(
+        [
+            .. provider.GetRequiredService<IntegritySettings>().OutputRoots.Select(root => root.Path),
+            .. provider.GetRequiredService<EncodeSettings>().OutputRoots.Select(root => root.Path),
+            provider.GetRequiredService<EncodeSettings>().WorkedIn,
+            provider.GetRequiredService<ThumbnailSettings>().WrittenTo,
+            provider.GetRequiredService<CaptionSettings>().WrittenTo,
+        ]));
         services.TryAddSingleton<IEncodeArtefactWeigher, LocalEncodeArtefactWeigher>();
         services.TryAddSingleton(new NotificationIntakeSettings());
         services.TryAddSingleton(NoticeLinkBase.None);

@@ -1,10 +1,14 @@
-using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 
 using Carina.Domain.Library;
 using Carina.Domain.Logs;
+using Carina.Infrastructure.Persistence.Configurations;
 
 using Microsoft.EntityFrameworkCore;
+
+using Npgsql;
+
+using NpgsqlTypes;
 
 namespace Carina.Infrastructure.Persistence.Repositories;
 
@@ -92,7 +96,9 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
                 chosen.Sum(line => (long)StoredBytes.Of(line.Category)
                     + StoredBytes.Of(line.Message)
                     + StoredBytes.Of(line.Exception ?? string.Empty)),
-                chosen.Max(line => line.Id)))
+                chosen.Max(line => line.Id),
+                chosen.Min(line => (DateTime?)line.WrittenAt),
+                chosen.Max(line => (DateTime?)line.WrittenAt)))
             .SingleOrDefaultAsync(cancellationToken);
 
         return measured ?? LogLineMeasure.None;
@@ -128,7 +134,9 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
 
     private IQueryable<LogLine> Selected(LogLineSelection selection)
     {
-        IQueryable<LogLine> query = context.Set<LogLine>().AsNoTracking();
+        IQueryable<LogLine> query = selection.Within is null && selection.Naming is null
+            ? context.Set<LogLine>().AsNoTracking()
+            : WithinOrNaming(selection.Within ?? [], selection.Naming ?? []).AsNoTracking();
 
         if (selection.Source is { } source)
         {
@@ -163,26 +171,32 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
             query = query.Where(line => line.WrittenAt <= to);
         }
 
-        if (selection.Within is { } windows)
-        {
-            query = query.Where(WrittenWithin(windows));
-        }
-
         return selection.UpTo is { } last ? query.Where(line => line.Id <= last) : query;
     }
 
-    private static Expression<Func<LogLine, bool>> WrittenWithin(IReadOnlyList<LogWindow> windows)
+    private IQueryable<LogLine> WithinOrNaming(IReadOnlyList<LogWindow> windows, IReadOnlyList<LogSubject> naming)
     {
-        ParameterExpression line = Expression.Parameter(typeof(LogLine), "line");
-        MemberExpression writtenAt = Expression.Property(line, nameof(LogLine.WrittenAt));
-        Expression within = windows
-            .Select(window => (Expression)Expression.AndAlso(
-                Expression.GreaterThanOrEqual(writtenAt, Expression.Constant(window.From)),
-                Expression.LessThanOrEqual(writtenAt, Expression.Constant(window.To))))
-            .DefaultIfEmpty(Expression.Constant(false))
-            .Aggregate(Expression.OrElse);
+        NpgsqlParameter[] given =
+        [
+            .. windows.SelectMany((window, index) => new[]
+            {
+                new NpgsqlParameter($"from{index}", NpgsqlDbType.TimestampTz) { Value = window.From },
+                new NpgsqlParameter($"to{index}", NpgsqlDbType.TimestampTz) { Value = window.To },
+            }),
+            .. naming.Select((subject, index) => new NpgsqlParameter($"subject{index}", NpgsqlDbType.Jsonb)
+            {
+                Value = LogVocabulary.Written([subject]),
+            }),
+        ];
+        string[] kept =
+        [
+            .. windows.Select((_, index) => $"(written_at >= @from{index} AND written_at <= @to{index})"),
+            .. naming.Select((_, index) => $"subjects @> @subject{index}"),
+        ];
+        string sql = $"SELECT * FROM {LogLineConfiguration.TableName} WHERE "
+            + (kept.Length is 0 ? "false" : string.Join(" OR ", kept));
 
-        return Expression.Lambda<Func<LogLine, bool>>(within, line);
+        return context.Set<LogLine>().FromSqlRaw(sql, [.. given]);
     }
 
     private static LogLine Unnumbered(LogLine line)
