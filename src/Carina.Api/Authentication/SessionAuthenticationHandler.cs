@@ -37,6 +37,8 @@ public sealed class SessionAuthenticationHandler(
             return OpenedNothing(session);
         }
 
+        DateTime usedBefore = session.LastUsedAt;
+
         if (!session.Touch(now, policy))
         {
             return Opened(session);
@@ -47,7 +49,7 @@ public sealed class SessionAuthenticationHandler(
             return OpenedNothing(null);
         }
 
-        record.Write(Context, SignInMoment.TheSessionWasUsed, session.Method, session.DeviceLabel);
+        record.WriteTheSessionWasUsed(Context, session, usedBefore);
 
         return Opened(session);
     }

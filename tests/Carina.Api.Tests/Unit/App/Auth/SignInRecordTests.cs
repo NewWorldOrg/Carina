@@ -103,6 +103,22 @@ public sealed class SignInRecordTests
         Assert.Contains("agent node", said, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "BR-AU-020: requests side by side that move the same session on from the same last use are one line, and the next move is a line of its own")]
+    public void BrAu020RequestsThatMoveTheSameSessionOnAreOneLine()
+    {
+        SignInRecord record = Record();
+        AuthSession session = AuthSession.Start(SessionId.Issue(), new Subject("someone"), "someone", AuthMethod.Local, Tablet, Founded.AddHours(1));
+        AuthSession another = AuthSession.Start(SessionId.Issue(), new Subject("someone"), "someone", AuthMethod.Local, Tablet, Founded.AddHours(1));
+
+        record.WriteTheSessionWasUsed(Asking("GET", "/api/auth/me", "api/auth/me", Tablet), session, Founded);
+        record.WriteTheSessionWasUsed(Asking("GET", "/api/recordings", "api/recordings", Tablet), session, Founded);
+        record.WriteTheSessionWasUsed(Asking("GET", "/api/auth/me", "api/auth/me", Tablet), another, Founded);
+        record.WriteTheSessionWasUsed(Asking("GET", "/api/auth/me", "api/auth/me", Tablet), session, Founded.AddHours(1));
+
+        Assert.Equal(3, logger.Lines.Count);
+        Assert.All(logger.Lines, line => Assert.Contains(nameof(SignInMoment.TheSessionWasUsed), line.Said, StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "BR-AU-020: an agent cannot forge a second line, and a long one is cut")]
     public void BrAu020AnAgentCannotForgeASecondLineAndALongOneIsCut()
     {

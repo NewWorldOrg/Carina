@@ -36,11 +36,27 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
 
     public const int MostAgentsRemembered = 256;
 
+    public const int MostSessionsRemembered = 256;
+
     public static readonly TimeSpan Quiet = TimeSpan.FromMinutes(1);
 
     private readonly Dictionary<(SignInMoment Moment, string Agent), DateTime> lastSaid = [];
 
+    private readonly Dictionary<SessionHandle, DateTime> usesTold = [];
+
     private readonly Lock turn = new();
+
+    public void WriteTheSessionWasUsed(HttpContext context, AuthSession session, DateTime usedBefore)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        if (!IsTheFirstToMoveIt(session.Handle, usedBefore))
+        {
+            return;
+        }
+
+        Write(context, SignInMoment.TheSessionWasUsed, session.Method, session.DeviceLabel);
+    }
 
     public void Write(
         HttpContext context,
@@ -82,6 +98,26 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
             Plain(reason, LongestRoute),
             Plain(request.Headers[FetchSite].ToString(), LongestWord),
             agent);
+    }
+
+    private bool IsTheFirstToMoveIt(SessionHandle session, DateTime usedBefore)
+    {
+        lock (turn)
+        {
+            if (usesTold.TryGetValue(session, out DateTime told) && told == usedBefore)
+            {
+                return false;
+            }
+
+            if (usesTold.Count >= MostSessionsRemembered && !usesTold.ContainsKey(session))
+            {
+                usesTold.Clear();
+            }
+
+            usesTold[session] = usedBefore;
+
+            return true;
+        }
     }
 
     private static string SessionCookieOf(HttpRequest request)
