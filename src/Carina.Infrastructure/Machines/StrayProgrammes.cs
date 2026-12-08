@@ -5,7 +5,7 @@ using Carina.Domain.Machines;
 
 namespace Carina.Infrastructure.Machines;
 
-public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayProgrammes
+public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience, Func<int, bool> isGone) : IStrayProgrammes
 {
     public static readonly TimeSpan Drift = TimeSpan.FromSeconds(2);
 
@@ -15,6 +15,11 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
 
     public StrayProgrammes()
         : this(Drift, Patience)
+    {
+    }
+
+    public StrayProgrammes(TimeSpan drift, TimeSpan patience)
+        : this(drift, patience, IsGone)
     {
     }
 
@@ -39,7 +44,7 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
 
             try
             {
-                if (found.HasExited || IsGone(written.ProcessId))
+                if (found.HasExited || isGone(written.ProcessId))
                 {
                     return StrayStop.Of(StrayFate.AlreadyGone);
                 }
@@ -62,7 +67,7 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
             }
             catch (Exception refused) when (refused is InvalidOperationException or Win32Exception or NotSupportedException)
             {
-                return IsGone(written.ProcessId) ? StrayStop.Of(StrayFate.AlreadyGone) : StrayStop.Refused(refused);
+                return isGone(written.ProcessId) ? StrayStop.Of(StrayFate.AlreadyGone) : StrayStop.Refused(refused);
             }
 
             return WaitedOut(written.ProcessId) ? StrayStop.Of(StrayFate.Stopped) : StrayStop.Outlasted(patience);
@@ -73,7 +78,7 @@ public sealed class StrayProgrammes(TimeSpan drift, TimeSpan patience) : IStrayP
     {
         Stopwatch waited = Stopwatch.StartNew();
 
-        while (!IsGone(processId))
+        while (!isGone(processId))
         {
             if (waited.Elapsed >= patience)
             {
