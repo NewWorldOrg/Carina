@@ -13,6 +13,8 @@ namespace Carina.TestSupport;
 
 public sealed class FakeDriver : IAsyncDisposable
 {
+    private static readonly TimeSpan HeadersReachTheCaller = TimeSpan.FromMilliseconds(100);
+
     private readonly WebApplication app;
     private readonly List<Channel<string>> listeners = [];
     private readonly Dictionary<string, int> requests = new(StringComparer.Ordinal);
@@ -428,6 +430,7 @@ public sealed class FakeDriver : IAsyncDisposable
 
             if (BreakEventFeed)
             {
+                await Task.Delay(HeadersReachTheCaller, CancellationToken.None);
                 context.Abort();
             }
 

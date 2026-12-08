@@ -641,7 +641,7 @@ public sealed class RecordingStreamSupervisor(
                 faults = string.Join(", ", loaded.OutcomeDetail.Select(detail => detail.Fault).Distinct());
                 breaks = string.Join(", ", loaded.Interruptions.Select(interruption => interruption.Fault).Distinct());
                 gaps = loaded.Gaps.Count;
-                missedSeconds = Math.Round(loaded.MissedMs / 1000.0, 1);
+                missedSeconds = Math.Round(TimeSpan.FromMilliseconds(loaded.MissedMs).TotalSeconds, 1);
 
                 return true;
             },
