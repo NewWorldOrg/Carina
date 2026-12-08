@@ -621,8 +621,14 @@ public sealed class LogLineWriterJobTests
             CancellationToken cancellationToken)
             => held.ListAsync(selection, before, after, take, cancellationToken);
 
-        public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
-            => held.CountAsync(selection, cancellationToken);
+        public IAsyncEnumerable<LogLine> ReadOldestFirstAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.ReadOldestFirstAsync(selection, cancellationToken);
+
+        public Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.MeasureAsync(selection, cancellationToken);
+
+        public Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.SubjectsAsync(selection, cancellationToken);
 
         public Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
             => held.TallySinceAsync(since, cancellationToken);
@@ -649,8 +655,14 @@ public sealed class LogLineWriterJobTests
             CancellationToken cancellationToken)
             => held.ListAsync(selection, before, after, take, cancellationToken);
 
-        public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
-            => held.CountAsync(selection, cancellationToken);
+        public IAsyncEnumerable<LogLine> ReadOldestFirstAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.ReadOldestFirstAsync(selection, cancellationToken);
+
+        public Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.MeasureAsync(selection, cancellationToken);
+
+        public Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken)
+            => held.SubjectsAsync(selection, cancellationToken);
 
         public Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
             => held.TallySinceAsync(since, cancellationToken);

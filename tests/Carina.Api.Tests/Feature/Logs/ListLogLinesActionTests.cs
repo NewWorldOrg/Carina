@@ -99,22 +99,39 @@ public sealed class ListLogLinesActionTests
         Assert.Equal([1L], Ids(texts).Ids);
     }
 
-    [Fact(DisplayName = "FR-004: a recording names the lines about it and about its encode jobs")]
-    public async Task ARecordingNamesTheLinesAboutItAndItsEncodeJobs()
+    [Fact(DisplayName = "S-1: a recording chooses the lines of both services written in its times and while its encode jobs ran, whatever they name")]
+    public async Task ARecordingChoosesTheLinesOfBothServicesInItsTimes()
     {
         await using LogsFeature feature = new();
         RecordingId recording = RecordingId.New();
+        feature.Recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", LogsFeature.Noon.AddMinutes(2), LogsFeature.Noon.AddMinutes(3));
         EncodeJob job = EncodeJob.Queue(EncodeJobId.New(), recording, EncodeProfileId.New(), EncodeDestinationId.New(), new OutputRoot("shelf"), LogsFeature.Noon);
+        job.Start(LogsFeature.Noon.AddMinutes(10));
+        job.Fail(EncodeFailure.FfmpegExitedNonZero, "made up", LogsFeature.Noon.AddMinutes(11));
         feature.Jobs.Jobs.Add(job);
         feature.Lines.Hold(
-            Line(1, LogLevel.Information, subjects: [new LogSubject(LogSubjectKind.Recording, recording.Wire)]),
-            Line(2, LogLevel.Information, subjects: [new LogSubject(LogSubjectKind.EncodeJob, job.Id.Wire)]),
-            Line(3, LogLevel.Information, subjects: [new LogSubject(LogSubjectKind.Recording, RecordingId.New().Wire)]),
-            Line(4, LogLevel.Information));
+            Line(1, LogLevel.Information, at: LogsFeature.Noon.AddSeconds(59), subjects: [new LogSubject(LogSubjectKind.Recording, recording.Wire)]),
+            Line(2, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(1)),
+            Line(3, LogLevel.Information, at: LogsFeature.Noon.AddMinutes(4), subjects: [new LogSubject(LogSubjectKind.Recording, recording.Wire)]),
+            Line(4, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(5)),
+            Line(5, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddMinutes(10).AddSeconds(30)));
 
         (_, JsonElement body) = await feature.GetAsync($"/api/logs?recording={recording.Wire}");
 
-        Assert.Equal([2L, 1L], Ids(body).Ids);
+        Assert.Equal([5L, 3L, 2L], Ids(body).Ids);
+    }
+
+    [Fact(DisplayName = "FR-004: a period of ISO 8601 moments chooses the lines written within it, either end left open")]
+    public async Task APeriodChoosesTheLinesWrittenWithinIt()
+    {
+        await using LogsFeature feature = new();
+        feature.Lines.Hold([.. Enumerable.Range(1, 6).Select(id => Line(id, LogLevel.Information))]);
+
+        (_, JsonElement both) = await feature.GetAsync("/api/logs?from=2031-03-04T21:00:02%2B09:00&to=2031-03-04T12:00:04Z");
+        (_, JsonElement since) = await feature.GetAsync("/api/logs?from=2031-03-04T12:00:05Z");
+
+        Assert.Equal([4L, 3L, 2L], Ids(both).Ids);
+        Assert.Equal([6L, 5L], Ids(since).Ids);
     }
 
     [Theory(DisplayName = "FR-004: a request outside what the list answers is refused in the envelope")]
@@ -127,6 +144,8 @@ public sealed class ListLogLinesActionTests
     [InlineData("level=9")]
     [InlineData("recording=nonsense")]
     [InlineData("recording=01234567-89ab-cdef-0123-456789abcdef")]
+    [InlineData("from=yesterday")]
+    [InlineData("from=2031-03-04T12:00:05Z&to=2031-03-04T12:00:04Z")]
     public async Task ARequestOutsideWhatTheListAnswersIsRefused(string query)
     {
         await using LogsFeature feature = new();
@@ -149,6 +168,7 @@ public sealed class ListLogLinesActionTests
         LogLevel level,
         LogSource source = LogSource.Api,
         string message = "A made-up line.",
-        IReadOnlyList<LogSubject>? subjects = null)
-        => LogLine.Rehydrate(id, LogsFeature.Noon.AddSeconds(id), source, level, "Carina.Made.Up", message, null, subjects);
+        IReadOnlyList<LogSubject>? subjects = null,
+        DateTime? at = null)
+        => LogLine.Rehydrate(id, at ?? LogsFeature.Noon.AddSeconds(id), source, level, "Carina.Made.Up", message, null, subjects);
 }

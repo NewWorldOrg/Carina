@@ -21,6 +21,10 @@ public sealed class LogLineDomainServiceTests
 
     private readonly HeldLogSubjectLabels labels = new();
 
+    private readonly HeldLogRecordings recordings = new();
+
+    private readonly HandTurnedClock clock = new(new DateTimeOffset(Noon));
+
     [Fact(DisplayName = "FR-004: the lines come newest first, as many as asked for, saying whether older ones are left")]
     public async Task TheLinesComeNewestFirst()
     {
@@ -95,21 +99,72 @@ public sealed class LogLineDomainServiceTests
         Assert.Equal([4L, 2L], page.Lines.Select(line => line.Line.Id));
     }
 
-    [Fact(DisplayName = "FR-004: a recording names the lines about it and about its encode jobs")]
-    public async Task ARecordingNamesTheLinesAboutItAndItsEncodeJobs()
+    [Fact(DisplayName = "S-1: a recording chooses the lines of both services from a minute before it began to a minute after it stopped, and while each of its encode jobs ran")]
+    public async Task ARecordingChoosesTheLinesOfItsTimes()
     {
         RecordingId recording = RecordingId.New();
-        EncodeJob job = Queued(recording);
-        jobs.Jobs.Add(job);
+        recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", Noon.AddMinutes(10), Noon.AddMinutes(40));
+        EncodeJob ran = Queued(recording);
+        ran.Start(Noon.AddMinutes(50));
+        ran.Fail(EncodeFailure.FfmpegExitedNonZero, "made up", Noon.AddMinutes(55));
+        EncodeJob running = Queued(recording);
+        running.Start(Noon.AddMinutes(70));
+        jobs.Jobs.AddRange([ran, running, Queued(recording)]);
         lines.Hold(
-            Line(1, subjects: [new LogSubject(LogSubjectKind.Recording, recording.Wire)]),
-            Line(2, subjects: [new LogSubject(LogSubjectKind.Recording, RecordingId.New().Wire)]),
-            Line(3, subjects: [new LogSubject(LogSubjectKind.EncodeJob, job.Id.Wire)]),
-            Line(4));
+            Line(1, at: Noon.AddMinutes(9).AddTicks(-1)),
+            Line(2, at: Noon.AddMinutes(9), source: LogSource.Driver),
+            Line(3, at: Noon.AddMinutes(41)),
+            Line(4, at: Noon.AddMinutes(41).AddTicks(1), source: LogSource.Driver),
+            Line(5, at: Noon.AddMinutes(50)),
+            Line(6, at: Noon.AddMinutes(55), source: LogSource.Driver),
+            Line(7, at: Noon.AddMinutes(56)),
+            Line(8, at: Noon.AddMinutes(70), source: LogSource.Driver),
+            Line(9, at: Noon.AddMinutes(90)),
+            Line(10, at: Noon.AddMinutes(90).AddTicks(1)));
+        clock.Turn(TimeSpan.FromMinutes(90));
 
         LogLinePage page = await Service().ListAsync(Ask(new LogLineFilter { Recording = recording }), Cancel);
 
-        Assert.Equal([3L, 1L], page.Lines.Select(line => line.Line.Id));
+        Assert.Equal([9L, 8L, 6L, 5L, 3L, 2L], page.Lines.Select(line => line.Line.Id));
+    }
+
+    [Fact(DisplayName = "S-1: a recording still being written chooses its lines up to now")]
+    public async Task ARecordingStillBeingWrittenChoosesItsLinesUpToNow()
+    {
+        RecordingId recording = RecordingId.New();
+        recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", Noon, null);
+        lines.Hold(Line(1, at: Noon.AddMinutes(30)), Line(2, at: Noon.AddMinutes(30).AddTicks(1)));
+        clock.Turn(TimeSpan.FromMinutes(30));
+
+        LogLinePage page = await Service().ListAsync(Ask(new LogLineFilter { Recording = recording }), Cancel);
+
+        Assert.Equal([1L], page.Lines.Select(line => line.Line.Id));
+    }
+
+    [Fact(DisplayName = "FR-004: a recording the ledger does not hold chooses no line")]
+    public async Task ARecordingTheLedgerDoesNotHoldChoosesNoLine()
+    {
+        lines.Hold(Line(1));
+
+        LogLinePage page = await Service().ListAsync(Ask(new LogLineFilter { Recording = RecordingId.New() }), Cancel);
+
+        Assert.Empty(page.Lines);
+    }
+
+    [Fact(DisplayName = "FR-004: a period chooses the lines written from its start to its end, and a recording narrows it further")]
+    public async Task APeriodChoosesTheLinesWrittenWithinIt()
+    {
+        RecordingId recording = RecordingId.New();
+        recordings.Recordings[recording] = new LogRecordingTimes("Made-up Programme", Noon.AddSeconds(4), Noon.AddSeconds(20));
+        lines.Hold([.. Enumerable.Range(1, 9).Select(id => Line(id))]);
+        LogLineFilter period = new() { From = Noon.AddSeconds(3), To = Noon.AddSeconds(6) };
+
+        Assert.Equal([6L, 5L, 4L, 3L], (await Service().ListAsync(Ask(period), Cancel)).Lines.Select(line => line.Line.Id));
+        Assert.Equal([6L, 5L, 4L, 3L, 2L, 1L], (await Service().ListAsync(Ask(new LogLineFilter { To = Noon.AddSeconds(6) }), Cancel)).Lines.Select(line => line.Line.Id));
+        Assert.Equal([9L, 8L, 7L], (await Service().ListAsync(Ask(new LogLineFilter { From = Noon.AddSeconds(7) }), Cancel)).Lines.Select(line => line.Line.Id));
+        Assert.Equal(
+            [6L, 5L, 4L, 3L],
+            (await Service().ListAsync(Ask(period with { Recording = recording }), Cancel)).Lines.Select(line => line.Line.Id));
     }
 
     [Fact(DisplayName = "FR-005: a recording is labelled with its programme, and an encode job with its recording's programme and id")]
@@ -172,32 +227,102 @@ public sealed class LogLineDomainServiceTests
         Assert.Equal(0, labels.Reads);
     }
 
-    [Fact(DisplayName = "FR-008: the export holds every line chosen, newest first, with nothing left out")]
-    public async Task TheExportHoldsEveryLineChosen()
+    [Fact(DisplayName = "FR-008: the export reads every line chosen oldest first by the time it was written, both services mixed, with nothing left out")]
+    public async Task TheExportReadsEveryLineChosenOldestFirst()
     {
-        lines.Hold(Line(1, level: LineLevel.Warning), Line(2), Line(3, level: LineLevel.Warning));
+        lines.Hold(
+            Line(1, level: LineLevel.Warning, at: Noon.AddSeconds(5)),
+            Line(2, at: Noon.AddSeconds(1)),
+            Line(3, level: LineLevel.Warning, source: LogSource.Driver, at: Noon.AddSeconds(2)),
+            Line(4, level: LineLevel.Warning, at: Noon.AddSeconds(2)));
+        lines.Hold([.. Enumerable.Range(5, 10_001).Select(id => Line(id, level: LineLevel.Warning, at: Noon.AddMinutes(1).AddSeconds(id)))]);
 
-        LogLineExport export = await Service().ExportAsync(new LogLineFilter { Levels = [LogLevelChoice.Warning] }, Cancel);
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter { Levels = [LogLevelChoice.Warning] }, LogExportLimits.Default, null, Cancel);
 
-        Assert.Equal([3L, 1L], export.Lines.Select(line => line.Id));
-        Assert.Equal(0, export.Omitted);
+        long[] read = [.. (await export.Lines.ToListAsync()).Select(line => line.Id)];
+        Assert.Equal([3L, 4L, 1L, 5L], read[..4]);
+        Assert.Equal(10_004, read.Length);
+        Assert.Equal(10_004, export.Size.Lines);
+        Assert.Null(export.Redaction);
     }
 
-    [Fact(DisplayName = "FR-008: an export of more than 10,000 lines keeps the newest 10,000 and counts the rest")]
-    public async Task AnExportOfMoreThanTenThousandLinesCountsTheRest()
+    [Fact(DisplayName = "FR-008: lines written after the export was measured are left out, so the count it gives is the count it holds")]
+    public async Task LinesWrittenAfterTheExportWasMeasuredAreLeftOut()
     {
-        lines.Hold([.. Enumerable.Range(1, LogLineExport.MostExported + 3).Select(id => Line(id))]);
+        lines.Hold(Line(1), Line(2));
 
-        LogLineExport export = await Service().ExportAsync(new LogLineFilter(), Cancel);
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter(), LogExportLimits.Default, null, Cancel);
+        lines.Hold(Line(3));
 
-        Assert.Equal(10_000, LogLineExport.MostExported);
-        Assert.Equal(LogLineExport.MostExported, export.Lines.Count);
-        Assert.Equal(LogLineExport.MostExported + 3L, export.Lines[0].Id);
-        Assert.Equal(4L, export.Lines[^1].Id);
-        Assert.Equal(3, export.Omitted);
+        Assert.Equal([1L, 2L], (await export.Lines.ToListAsync()).Select(line => line.Id));
+        Assert.Equal(2, export.Size.Lines);
     }
 
-    private LogLineDomainService Service() => new(lines, jobs, labels);
+    [Fact(DisplayName = "FR-010: the size is the bytes of the category, the message and the exception of each line, and a fixed width for the head of each")]
+    public async Task TheSizeIsTheBytesOfEachLineAndAFixedHead()
+    {
+        lines.Hold(
+            LogLine.Rehydrate(1, Noon, LogSource.Api, LineLevel.Error, "Made.Up", "Écrit.", "System.Exception: x", null),
+            LogLine.Rehydrate(2, Noon, LogSource.Driver, LineLevel.Information, "Made.Up", "line", null, null));
+
+        LogExportSize size = await Service().SizeAsync(new LogLineFilter(), LogExportLimits.Default, Cancel);
+
+        Assert.Equal(new LogExportSize(2, 7 + 7 + 19 + 7 + 4 + (2 * LogExportSize.HeadWidth), false, false), size);
+    }
+
+    [Theory(DisplayName = "FR-008: above the first limit the export is compressed, and above the second it is refused")]
+    [InlineData(99, false, false)]
+    [InlineData(100, false, false)]
+    [InlineData(101, true, false)]
+    [InlineData(200, true, false)]
+    [InlineData(201, true, true)]
+    public async Task AboveTheLimitsTheExportIsCompressedOrRefused(int bytes, bool compressed, bool tooLarge)
+    {
+        lines.Hold(LogLine.Rehydrate(1, Noon, LogSource.Api, LineLevel.Information, string.Empty, new string('x', bytes - LogExportSize.HeadWidth), null, null));
+        LogExportLimits limits = new(100, 200);
+
+        LogExportSize size = await Service().SizeAsync(new LogLineFilter(), limits, Cancel);
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter(), limits, null, Cancel);
+
+        Assert.Equal((bytes, compressed, tooLarge), (size.Bytes, size.Compressed, size.TooLarge));
+        Assert.Equal(size, export.Size);
+        Assert.Equal(tooLarge ? 0 : 1, (await export.Lines.ToListAsync()).Count);
+    }
+
+    [Fact(DisplayName = "S-4: redacting hides the programmes the lines name and the programmes recorded within the period, and the hosts handed in")]
+    public async Task RedactingHidesTheProgrammesAndTheHosts()
+    {
+        RecordingId named = RecordingId.New();
+        EncodeJobId job = EncodeJobId.New();
+        labels.Recordings[named] = "Named Show";
+        labels.EncodeJobs[job] = new LogJobRecording(RecordingId.New(), "Encoded Show");
+        recordings.Recordings[RecordingId.New()] = new LogRecordingTimes("Recorded Show", Noon.AddMinutes(-30), Noon.AddSeconds(1));
+        recordings.Recordings[RecordingId.New()] = new LogRecordingTimes("Earlier Show", Noon.AddMinutes(-30), Noon.AddMinutes(-1));
+        lines.Hold(
+            LogLine.Rehydrate(1, Noon.AddSeconds(1), LogSource.Api, LineLevel.Information, "Made.Up", "Named Show, Encoded Show, Recorded Show and Earlier Show at db.example.test.", null,
+                [new LogSubject(LogSubjectKind.Recording, named.Wire), new LogSubject(LogSubjectKind.EncodeJob, job.Wire)]));
+
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter { From = Noon }, LogExportLimits.Default, ["db.example.test"], Cancel);
+
+        Assert.Equal(
+            "<title-1>, <title-2>, <title-3> and Earlier Show at <host-1>.",
+            export.Redaction!.Redact(Assert.Single(await export.Lines.ToListAsync()).Message));
+    }
+
+    [Fact(DisplayName = "S-1: the export of a recording says which recording and the times its lines were chosen from")]
+    public async Task TheExportOfARecordingSaysItsTimes()
+    {
+        RecordingId recording = RecordingId.New();
+        LogRecordingTimes times = new("Made-up Programme", Noon, Noon.AddMinutes(30));
+        recordings.Recordings[recording] = times;
+
+        LogLineExport export = await Service().ExportAsync(new LogLineFilter { Recording = recording }, LogExportLimits.Default, null, Cancel);
+
+        Assert.Equal(times, export.Recording);
+        Assert.Equal([new LogWindow(Noon.AddMinutes(-1), Noon.AddMinutes(31))], export.Windows);
+    }
+
+    private LogLineDomainService Service() => new(lines, jobs, labels, recordings, clock);
 
     private static LogLineAsk Ask(LogLineFilter? filter = null, long? before = null, long? after = null, int? limit = null)
         => LogLineAsk.For(filter ?? new LogLineFilter(), before, after, limit)!;
@@ -206,8 +331,9 @@ public sealed class LogLineDomainServiceTests
         long id,
         LineLevel level = LineLevel.Information,
         LogSource source = LogSource.Api,
-        IReadOnlyList<LogSubject>? subjects = null)
-        => LogLine.Rehydrate(id, Noon.AddSeconds(id), source, level, "Made.Up.Category", $"line {id}", null, subjects);
+        IReadOnlyList<LogSubject>? subjects = null,
+        DateTime? at = null)
+        => LogLine.Rehydrate(id, at ?? Noon.AddSeconds(id), source, level, "Made.Up.Category", $"line {id}", null, subjects);
 
     private static EncodeJob Queued(RecordingId recording)
         => EncodeJob.Queue(

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.DriverStatus;
 using Carina.Domain.Encodings;
 using Carina.Domain.Logs;
 using Carina.Infrastructure.Logs;
@@ -32,6 +33,9 @@ internal sealed class LogsFeature : IAsyncDisposable
             services.AddSingleton<ILogSettingsRepository>(Settings);
             services.AddSingleton<IEncodeJobRepository>(Jobs);
             services.AddSingleton<ILogSubjectLabelReader>(Labels);
+            services.AddSingleton<ILogRecordingReader>(Recordings);
+            services.AddSingleton<IDriverStatusReader>(Driver);
+            services.AddSingleton(_ => Limits);
             services.RemoveAll<DriverLogReadability>();
             services.AddSingleton(Readability);
         }));
@@ -55,6 +59,12 @@ internal sealed class LogsFeature : IAsyncDisposable
     public HeldLogSubjectLabels Labels { get; } = new();
 
     public DriverLogReadability Readability { get; } = new();
+
+    public HeldLogRecordings Recordings { get; } = new();
+
+    public HeldDriverObservation Driver { get; } = new();
+
+    public LogExportLimits Limits { get; set; } = LogExportLimits.Default;
 
     public async Task<(HttpStatusCode Status, JsonElement Body)> GetAsync(string path)
     {

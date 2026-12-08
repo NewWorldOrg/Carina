@@ -13,6 +13,7 @@ public sealed class FileSystemRuleTests
         "/Carina.Broadcast/Images/AribLogoImage.cs .CopyTo(",
         "/Carina.Broadcast/Sections/SectionAssembler.cs .CopyTo(",
         "/Carina.Domain/Logs/LogLine.cs .Replace(",
+        "/Carina.Domain/Logs/LogRedaction.cs .Replace(",
         "/Carina.Domain/Programmes/ProgrammeSearchText.cs .Replace(",
         "/Carina.Domain/Segments/CornerReader.cs .CopyTo(",
         "/Carina.Domain/Segments/LearningDataTimeline.cs .CopyTo(",

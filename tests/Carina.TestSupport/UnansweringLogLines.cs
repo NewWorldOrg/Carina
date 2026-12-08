@@ -19,7 +19,13 @@ public sealed class UnansweringLogLines : ILogLineRepository
         CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
-    public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    public IAsyncEnumerable<LogLine> ReadOldestFirstAsync(LogLineSelection selection, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
+    public Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
     public Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)

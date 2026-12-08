@@ -129,6 +129,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "getLiveDataBroadcastAit",
                 "getLiveDataBroadcastReceiverId",
                 "getLivePlaylist",
+                "getLogExportSize",
                 "getLogSettings",
                 "getLogSummary",
                 "getMe",
@@ -372,6 +373,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
     [InlineData("/api/programs", "type", "TuneSystem")]
     [InlineData("/api/logs", "source", "LogSource")]
     [InlineData("/api/logs/export", "source", "LogSource")]
+    [InlineData("/api/logs/export/size", "source", "LogSource")]
     public async Task AnEnumTakenFromTheQueryIsTheSchemaABodySpellsItWith(string path, string name, string schema)
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);

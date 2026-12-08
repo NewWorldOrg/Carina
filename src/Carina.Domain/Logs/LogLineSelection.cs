@@ -10,5 +10,11 @@ public sealed record LogLineSelection
 
     public string? Text { get; init; }
 
-    public IReadOnlyList<LogSubject>? NamingAny { get; init; }
+    public DateTime? From { get; init; }
+
+    public DateTime? To { get; init; }
+
+    public IReadOnlyList<LogWindow>? Within { get; init; }
+
+    public long? UpTo { get; init; }
 }

@@ -1,12 +1,10 @@
+using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
+
 using Carina.Domain.Library;
 using Carina.Domain.Logs;
-using Carina.Infrastructure.Persistence.Configurations;
 
 using Microsoft.EntityFrameworkCore;
-
-using Npgsql;
-
-using NpgsqlTypes;
 
 namespace Carina.Infrastructure.Persistence.Repositories;
 
@@ -66,11 +64,51 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
         return nearest;
     }
 
-    public async Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    public async IAsyncEnumerable<LogLine> ReadOldestFirstAsync(
+        LogLineSelection selection,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selection);
 
-        return await Selected(selection).LongCountAsync(cancellationToken);
+        IAsyncEnumerable<LogLine> read = Selected(selection)
+            .OrderBy(line => line.WrittenAt)
+            .ThenBy(line => line.Id)
+            .AsAsyncEnumerable();
+
+        await foreach (LogLine line in read.WithCancellation(cancellationToken))
+        {
+            yield return line;
+        }
+    }
+
+    public async Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        LogLineMeasure? measured = await Selected(selection)
+            .GroupBy(_ => 1)
+            .Select(chosen => new LogLineMeasure(
+                chosen.LongCount(),
+                chosen.Sum(line => (long)StoredBytes.Of(line.Category)
+                    + StoredBytes.Of(line.Message)
+                    + StoredBytes.Of(line.Exception ?? string.Empty)),
+                chosen.Max(line => line.Id)))
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return measured ?? LogLineMeasure.None;
+    }
+
+    public async Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        List<IReadOnlyList<LogSubject>?> named = await Selected(selection)
+            .Where(line => line.Subjects != null)
+            .Select(line => line.Subjects)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        return [.. named.SelectMany(subjects => subjects ?? []).Distinct()];
     }
 
     public async Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
@@ -90,7 +128,7 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
 
     private IQueryable<LogLine> Selected(LogLineSelection selection)
     {
-        IQueryable<LogLine> query = selection.NamingAny is { } subjects ? Naming(subjects) : context.Set<LogLine>();
+        IQueryable<LogLine> query = context.Set<LogLine>().AsNoTracking();
 
         if (selection.Source is { } source)
         {
@@ -110,27 +148,41 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
                 || EF.Functions.ILike(line.Category, pattern, RecordingSearchPattern.Escape));
         }
 
-        return query.AsNoTracking();
+        return Timed(query, selection);
     }
 
-    private IQueryable<LogLine> Naming(IReadOnlyList<LogSubject> subjects)
+    private static IQueryable<LogLine> Timed(IQueryable<LogLine> query, LogLineSelection selection)
     {
-        if (subjects.Count is 0)
+        if (selection.From is { } from)
         {
-            return context.Set<LogLine>().Where(_ => false);
+            query = query.Where(line => line.WrittenAt >= from);
         }
 
-        NpgsqlParameter[] named =
-        [
-            .. subjects.Select((subject, index) => new NpgsqlParameter($"subject{index}", NpgsqlDbType.Jsonb)
-            {
-                Value = LogVocabulary.Written([subject]),
-            }),
-        ];
-        string sql = $"SELECT * FROM {LogLineConfiguration.TableName} WHERE "
-            + string.Join(" OR ", named.Select(parameter => $"subjects @> @{parameter.ParameterName}"));
+        if (selection.To is { } to)
+        {
+            query = query.Where(line => line.WrittenAt <= to);
+        }
 
-        return context.Set<LogLine>().FromSqlRaw(sql, [.. named]);
+        if (selection.Within is { } windows)
+        {
+            query = query.Where(WrittenWithin(windows));
+        }
+
+        return selection.UpTo is { } last ? query.Where(line => line.Id <= last) : query;
+    }
+
+    private static Expression<Func<LogLine, bool>> WrittenWithin(IReadOnlyList<LogWindow> windows)
+    {
+        ParameterExpression line = Expression.Parameter(typeof(LogLine), "line");
+        MemberExpression writtenAt = Expression.Property(line, nameof(LogLine.WrittenAt));
+        Expression within = windows
+            .Select(window => (Expression)Expression.AndAlso(
+                Expression.GreaterThanOrEqual(writtenAt, Expression.Constant(window.From)),
+                Expression.LessThanOrEqual(writtenAt, Expression.Constant(window.To))))
+            .DefaultIfEmpty(Expression.Constant(false))
+            .Aggregate(Expression.OrElse);
+
+        return Expression.Lambda<Func<LogLine, bool>>(within, line);
     }
 
     private static LogLine Unnumbered(LogLine line)

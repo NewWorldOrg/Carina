@@ -1,5 +1,8 @@
+using System.IO.Compression;
+
 using Carina.Api.Responder.Logs;
 using Carina.Domain.Logs;
+using Carina.Domain.Recordings;
 
 namespace Carina.Api.Tests.Unit.App.Logs;
 
@@ -8,20 +11,17 @@ public sealed class LogExportTextTests
 {
     private static readonly DateTime Morning = new(2031, 3, 4, 10, 20, 31, 402, DateTimeKind.Utc);
 
+    private static readonly DateTimeOffset Asked = new(2031, 3, 4, 23, 15, 0, TimeSpan.Zero);
+
     [Fact(DisplayName = "FR-008: each line is written as its Japan time, level, service, category and message")]
     public void EachLineIsWrittenWithItsJapanTime()
     {
-        string text = LogExportText.Text(new LogLineExport(
-            [
-                Line(LogLevel.Warning, LogSource.Driver, "Made.Up.Descramblers", "The made-up card did not answer."),
-                Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "A made-up line."),
-            ],
-            0));
-
         Assert.Equal(
-            "2031-03-04 19:20:31.402 WARN driver Made.Up.Descramblers The made-up card did not answer.\n"
-            + "2031-03-04 19:20:31.402 INFO API Carina.Made.Up A made-up line.\n",
-            text);
+            "2031-03-04 19:20:31.402 WARN driver Made.Up.Descramblers The made-up card did not answer.\n",
+            LogExportText.Line(Line(LogLevel.Warning, LogSource.Driver, "Made.Up.Descramblers", "The made-up card did not answer."), null));
+        Assert.Equal(
+            "2031-03-04 19:20:31.402 INFO API Carina.Made.Up A made-up line.\n",
+            LogExportText.Line(Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "A made-up line."), null));
     }
 
     [Theory(DisplayName = "FR-008: the levels are written as INFO, WARN, ERROR and CRITICAL")]
@@ -34,19 +34,17 @@ public sealed class LogExportTextTests
         Assert.Equal(written, LogExportText.LevelOf(level));
     }
 
-    [Fact(DisplayName = "FR-008: an exception, and any line of a message after its first, follow indented")]
+    [Fact(DisplayName = "FR-008: an exception, and any line of a message after its first, follow indented and whole")]
     public void AnExceptionFollowsIndented()
     {
-        string text = LogExportText.Text(new LogLineExport(
-            [
-                Line(
-                    LogLevel.Error,
-                    LogSource.Api,
-                    "Carina.Made.Up",
-                    "First.\r\nSecond.",
-                    "System.InvalidOperationException: A made-up failure.\n   at Made.Up.Place()"),
-            ],
-            0));
+        string text = LogExportText.Line(
+            Line(
+                LogLevel.Error,
+                LogSource.Api,
+                "Carina.Made.Up",
+                "First.\r\nSecond.",
+                "System.InvalidOperationException: A made-up failure.\n   at Made.Up.Place()"),
+            null);
 
         Assert.Equal(
             "2031-03-04 19:20:31.402 ERROR API Carina.Made.Up First.\n"
@@ -56,28 +54,90 @@ public sealed class LogExportTextTests
             text);
     }
 
-    [Fact(DisplayName = "FR-008: when lines were left out, the last line says how many")]
-    public void TheLastLineSaysHowManyWereLeftOut()
+    [Fact(DisplayName = "S-4: redacting replaces the message and the exception, and leaves the category")]
+    public void RedactingReplacesTheMessageAndTheException()
     {
-        string text = LogExportText.Text(new LogLineExport([Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "A made-up line.")], 12));
+        LogRedaction redaction = new([], []);
 
-        Assert.EndsWith("\n12 older lines were left out.\n", text, StringComparison.Ordinal);
+        string text = LogExportText.Line(
+            Line(LogLevel.Error, LogSource.Api, "Carina.Made.Up", "From 192.0.2.60.", "System.IO.IOException: /srv/made/up.ts"),
+            redaction);
+
+        Assert.Equal(
+            "2031-03-04 19:20:31.402 ERROR API Carina.Made.Up From <ip-1>.\n"
+            + "    System.IO.IOException: <path-1>.ts\n",
+            text);
     }
 
-    [Fact(DisplayName = "FR-008: the file is UTF-8 without a byte order mark")]
-    public void TheFileIsUtf8WithoutAByteOrderMark()
+    [Fact(DisplayName = "S-4: a recording's heading names it and each of the times its lines were chosen from")]
+    public void ARecordingsHeadingNamesItsTimes()
     {
-        byte[] bytes = LogExportText.Bytes(new LogLineExport([Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "番組")], 0));
+        RecordingId recording = RecordingId.New();
+        LogLineExport export = Export(
+            new LogLineFilter { Recording = recording, Levels = [LogLevelChoice.Error, LogLevelChoice.Information] },
+            new LogRecordingTimes("Made-up Programme", Morning, null),
+            [new LogWindow(Morning, Morning.AddHours(1)), new LogWindow(Morning.AddHours(2), Morning.AddHours(3))]);
 
-        Assert.Equal((byte)'2', bytes[0]);
-        Assert.EndsWith("番組\n", System.Text.Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
+        string heading = LogExportText.Heading(new LogExportHeading(Asked, export, "1.2.3", null));
+
+        Assert.Equal(
+            "# Carina log export\n"
+            + "# Exported at: 2031-03-05 08:15:00.000 +09:00\n"
+            + "# Period: the oldest line kept to 2031-03-05 08:15:00.000 +09:00\n"
+            + $"# Recording: {recording.Wire} Made-up Programme\n"
+            + "#   lines written from 2031-03-04 19:20:31.402 +09:00 to 2031-03-04 20:20:31.402 +09:00\n"
+            + "#   lines written from 2031-03-04 21:20:31.402 +09:00 to 2031-03-04 22:20:31.402 +09:00\n"
+            + "# Service: API and driver\n"
+            + "# Levels: INFO, ERROR and CRITICAL\n"
+            + "# Lines: 0\n"
+            + "# Carina version: 1.2.3\n"
+            + "# Driver version: unknown, the driver did not say\n"
+            + "# Redacted: no\n",
+            heading);
     }
 
-    [Fact(DisplayName = "FR-008: the file is named for the Japan time it was made")]
-    public void TheFileIsNamedForTheJapanTime()
+    [Fact(DisplayName = "S-4: the file is UTF-8 without a byte order mark, the heading first and then the lines")]
+    public async Task TheFileIsUtf8WithoutAByteOrderMark()
     {
-        Assert.Equal("logs-20310305-081500.txt", LogExportText.FileName(new DateTimeOffset(2031, 3, 4, 23, 15, 0, TimeSpan.Zero)));
+        using MemoryStream body = new();
+
+        await LogExportText.WriteAsync(body, Heading(Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "番組"), compressed: false), CancellationToken.None);
+
+        byte[] bytes = body.ToArray();
+        Assert.Equal((byte)'#', bytes[0]);
+        Assert.EndsWith("Redacted: no\n2031-03-04 19:20:31.402 INFO API Carina.Made.Up 番組\n", System.Text.Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
     }
+
+    [Fact(DisplayName = "S-4: a compressed export is the same text in gzip")]
+    public async Task ACompressedExportIsTheSameTextInGzip()
+    {
+        using MemoryStream body = new();
+
+        await LogExportText.WriteAsync(body, Heading(Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "番組"), compressed: true), CancellationToken.None);
+
+        using MemoryStream packed = new(body.ToArray());
+        using GZipStream unpacked = new(packed, CompressionMode.Decompress);
+        using StreamReader reader = new(unpacked, System.Text.Encoding.UTF8);
+        Assert.EndsWith("Redacted: no\n2031-03-04 19:20:31.402 INFO API Carina.Made.Up 番組\n", await reader.ReadToEndAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "S-4: the file is named for the Japan time it was made, as .log or as .log.gz")]
+    [InlineData(false, "carina-logs-20310305-081500.log", "text/plain; charset=utf-8")]
+    [InlineData(true, "carina-logs-20310305-081500.log.gz", "application/gzip")]
+    public void TheFileIsNamedForTheJapanTime(bool compressed, string name, string mediaType)
+    {
+        Assert.Equal((name, mediaType), (LogExportText.FileName(Asked, compressed), LogExportText.MediaTypeOf(compressed)));
+    }
+
+    private static LogExportHeading Heading(LogLine line, bool compressed)
+        => new(
+            Asked,
+            new LogLineExport(new LogExportSize(1, 1, compressed, false), new LogLineFilter(), null, [], null, new[] { line }.ToAsyncEnumerable()),
+            "1.2.3",
+            "4.5.6");
+
+    private static LogLineExport Export(LogLineFilter filter, LogRecordingTimes? recording, IReadOnlyList<LogWindow> windows)
+        => new(new LogExportSize(0, 0, false, false), filter, recording, windows, null, AsyncEnumerable.Empty<LogLine>());
 
     private static LogLine Line(LogLevel level, LogSource source, string category, string message, string? exception = null)
         => LogLine.Rehydrate(1, Morning, source, level, category, message, exception, null);

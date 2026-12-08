@@ -252,6 +252,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<LogRetentionDomainService>();
         services.AddScoped<DriverLogDomainService>();
         services.AddScoped<ILogSubjectLabelReader, LogSubjectLabelReader>();
+        services.AddScoped<ILogRecordingReader, LogRecordingReader>();
         services.AddScoped<LogLineDomainService>();
         services.AddScoped<IProgrammeWatchRepository, ProgrammeWatchRepository>();
         services.AddScoped<ProgrammeWatchDomainService>();

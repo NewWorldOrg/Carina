@@ -7,14 +7,18 @@ namespace Carina.Domain.Logs;
 public sealed class LogLineDomainService(
     ILogLineRepository lines,
     IEncodeJobRepository jobs,
-    ILogSubjectLabelReader labels)
+    ILogSubjectLabelReader labels,
+    ILogRecordingReader recordings,
+    TimeProvider clock)
 {
+    public static readonly TimeSpan AroundARecording = TimeSpan.FromMinutes(1);
+
     public async Task<LogLinePage> ListAsync(LogLineAsk ask, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ask);
 
-        LogLineSelection selection = await SelectionAsync(ask.Filter, cancellationToken);
-        IReadOnlyList<LogLine> read = await lines.ListAsync(selection, ask.Before, ask.After, ask.Limit + 1, cancellationToken);
+        LogLineChoice chosen = await ChooseAsync(ask.Filter, cancellationToken);
+        IReadOnlyList<LogLine> read = await lines.ListAsync(chosen.Selection, ask.Before, ask.After, ask.Limit + 1, cancellationToken);
         bool more = read.Count > ask.Limit;
         IReadOnlyList<LogLine> page = !more ? read
             : ask.After is not null && ask.Before is null ? [.. read.Skip(1)]
@@ -23,55 +27,128 @@ public sealed class LogLineDomainService(
         return new LogLinePage(await LabelledAsync(page, cancellationToken), more);
     }
 
-    public async Task<LogLineExport> ExportAsync(LogLineFilter filter, CancellationToken cancellationToken)
+    public async Task<LogExportSize> SizeAsync(LogLineFilter filter, LogExportLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
 
-        LogLineSelection selection = await SelectionAsync(filter, cancellationToken);
-        IReadOnlyList<LogLine> read = await lines.ListAsync(selection, null, null, LogLineExport.MostExported + 1, cancellationToken);
+        LogLineChoice chosen = await ChooseAsync(filter, cancellationToken);
 
-        if (read.Count <= LogLineExport.MostExported)
-        {
-            return new LogLineExport(read, 0);
-        }
-
-        long matching = await lines.CountAsync(selection, cancellationToken);
-
-        return new LogLineExport([.. read.Take(LogLineExport.MostExported)], matching - LogLineExport.MostExported);
+        return LogExportSize.Of(await lines.MeasureAsync(chosen.Selection, cancellationToken), limits);
     }
 
-    private async Task<LogLineSelection> SelectionAsync(LogLineFilter filter, CancellationToken cancellationToken)
-        => new()
+    public async Task<LogLineExport> ExportAsync(
+        LogLineFilter filter,
+        LogExportLimits limits,
+        IReadOnlyCollection<string>? hostsWhenRedacting,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        LogLineChoice chosen = await ChooseAsync(filter, cancellationToken);
+        LogLineMeasure measure = await lines.MeasureAsync(chosen.Selection, cancellationToken);
+        LogExportSize size = LogExportSize.Of(measure, limits);
+        LogLineSelection held = chosen.Selection with { UpTo = measure.LastId };
+
+        if (size.TooLarge)
+        {
+            return new LogLineExport(size, filter, chosen.Recording, chosen.Windows, null, AsyncEnumerable.Empty<LogLine>());
+        }
+
+        LogRedaction? redaction = hostsWhenRedacting is null
+            ? null
+            : new LogRedaction(measure.Lines is 0 ? [] : await TitlesAsync(held, cancellationToken), hostsWhenRedacting);
+
+        return new LogLineExport(
+            size,
+            filter,
+            chosen.Recording,
+            chosen.Windows,
+            redaction,
+            lines.ReadOldestFirstAsync(held, cancellationToken));
+    }
+
+    private async Task<LogLineChoice> ChooseAsync(LogLineFilter filter, CancellationToken cancellationToken)
+    {
+        LogLineSelection selection = new()
         {
             Source = filter.Source,
             Levels = filter.LevelsKept(),
             Text = string.IsNullOrEmpty(filter.Text) ? null : filter.Text,
-            NamingAny = filter.Recording is { } recording ? await NamingAsync(recording, cancellationToken) : null,
+            From = filter.From,
+            To = filter.To,
         };
 
-    private async Task<IReadOnlyList<LogSubject>> NamingAsync(RecordingId recording, CancellationToken cancellationToken)
+        if (filter.Recording is not { } recording)
+        {
+            return new LogLineChoice(selection, null, []);
+        }
+
+        LogRecordingTimes? times = await recordings.FindAsync(recording, cancellationToken);
+        IReadOnlyList<LogWindow> windows = times is null ? [] : await WindowsAsync(recording, times, cancellationToken);
+
+        return new LogLineChoice(selection with { Within = windows }, times, windows);
+    }
+
+    private async Task<IReadOnlyList<LogWindow>> WindowsAsync(
+        RecordingId recording,
+        LogRecordingTimes times,
+        CancellationToken cancellationToken)
     {
+        DateTime now = clock.GetUtcNow().UtcDateTime;
         IReadOnlyList<EncodeJob> made = await jobs.ListForRecordingAsync(recording, cancellationToken);
 
         return
         [
-            new LogSubject(LogSubjectKind.Recording, recording.Wire),
-            .. made.Select(job => new LogSubject(LogSubjectKind.EncodeJob, job.Id.Wire)),
+            new LogWindow(times.StartedAt - AroundARecording, times.StoppedAt is { } stopped ? stopped + AroundARecording : now),
+            .. made
+                .Where(job => job.StartedAt is not null)
+                .Select(job => new LogWindow(job.StartedAt!.Value, job.EndedAt ?? now)),
         ];
     }
 
+    private async Task<IReadOnlyList<string>> TitlesAsync(LogLineSelection held, CancellationToken cancellationToken)
+    {
+        LogSubjectLabels named = await LabelsAsync(await lines.SubjectsAsync(held, cancellationToken), cancellationToken);
+        IReadOnlyList<string> recorded = await recordings.NamesBetweenAsync(EarliestOf(held), LatestOf(held), cancellationToken);
+
+        return
+        [
+            .. named.Recordings.Values
+                .Concat(named.EncodeJobs.Values.Select(job => job.Name).OfType<string>())
+                .Concat(named.Reservations.Values)
+                .Concat(recorded)
+                .Distinct(StringComparer.Ordinal),
+        ];
+    }
+
+    private static DateTime? EarliestOf(LogLineSelection held)
+        => held.Within is { Count: > 0 } windows ? Later(held.From, windows.Min(window => window.From)) : held.From;
+
+    private static DateTime? LatestOf(LogLineSelection held)
+        => held.Within is { Count: > 0 } windows ? Earlier(held.To, windows.Max(window => window.To)) : held.To;
+
+    private static DateTime Later(DateTime? bound, DateTime at) => bound is { } given && given > at ? given : at;
+
+    private static DateTime Earlier(DateTime? bound, DateTime at) => bound is { } given && given < at ? given : at;
+
     private async Task<IReadOnlyList<LabelledLogLine>> LabelledAsync(IReadOnlyList<LogLine> page, CancellationToken cancellationToken)
     {
-        LogSubject[] named = [.. page.SelectMany(line => line.Subjects ?? []).Distinct()];
-        LogSubjectLabels read = named.Length is 0
+        LogSubjectLabels read = await LabelsAsync([.. page.SelectMany(line => line.Subjects ?? [])], cancellationToken);
+
+        return [.. page.Select(line => new LabelledLogLine(line, [.. (line.Subjects ?? []).Select(subject => Labelled(subject, read))]))];
+    }
+
+    private async Task<LogSubjectLabels> LabelsAsync(IReadOnlyList<LogSubject> subjects, CancellationToken cancellationToken)
+    {
+        LogSubject[] named = [.. subjects.Distinct()];
+
+        return named.Length is 0
             ? LogSubjectLabels.None
             : await labels.ReadAsync(
                 [.. IdsOf(named, LogSubjectKind.Recording).Select(id => new RecordingId(id))],
                 [.. IdsOf(named, LogSubjectKind.EncodeJob).Select(id => new EncodeJobId(id))],
                 [.. IdsOf(named, LogSubjectKind.Reservation).Select(id => new ReservationId(id))],
                 cancellationToken);
-
-        return [.. page.Select(line => new LabelledLogLine(line, [.. (line.Subjects ?? []).Select(subject => Labelled(subject, read))]))];
     }
 
     private static IEnumerable<Guid> IdsOf(IEnumerable<LogSubject> named, LogSubjectKind kind)
@@ -103,4 +180,6 @@ public sealed class LogLineDomainService(
 
     private static Guid? GuidIn(string id)
         => Guid.TryParse(id, out Guid read) && read != Guid.Empty ? read : null;
+
+    private sealed record LogLineChoice(LogLineSelection Selection, LogRecordingTimes? Recording, IReadOnlyList<LogWindow> Windows);
 }

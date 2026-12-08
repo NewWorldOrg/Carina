@@ -13,7 +13,11 @@ public interface ILogLineRepository
         int take,
         CancellationToken cancellationToken);
 
-    Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken);
+    IAsyncEnumerable<LogLine> ReadOldestFirstAsync(LogLineSelection selection, CancellationToken cancellationToken);
+
+    Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken);
 
     Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken);
 }

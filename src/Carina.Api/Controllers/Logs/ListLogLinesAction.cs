@@ -21,13 +21,15 @@ public sealed class ListLogLinesAction(LogLineService lines) : ControllerBase
         [FromQuery] long? before,
         [FromQuery] long? after,
         [FromQuery] int? limit,
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
         [FromQuery] LogSource? source,
         [FromQuery] LogLevelChoice[]? level,
         [FromQuery] string? q,
         [FromQuery] string? recording,
         CancellationToken cancellationToken)
     {
-        LogLineAsk? asked = LogLineFilters.Read(source, level, q, recording) is { } filter
+        LogLineAsk? asked = LogLineFilters.Read(source, level, q, recording, from, to) is { } filter
             ? LogLineAsk.For(filter, before, after, limit)
             : null;
 
