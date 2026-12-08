@@ -67,7 +67,7 @@ public sealed class StrayProgrammesTests
         ProgrammeStart start = AnotherProgramme.Start("sleep", ["30"]);
         using Process running = start.Process!;
 
-        StrayStop stop = new StrayProgrammes(Drift, TimeSpan.Zero).Stop(start.Began!);
+        StrayStop stop = new StrayProgrammes(Drift, TimeSpan.Zero, _ => false).Stop(start.Began!);
 
         Assert.True(running.WaitForExit(5000), "the programme was told to stop all the same");
         Assert.Equal(StrayFate.CouldNotBeStopped, stop.Fate);
