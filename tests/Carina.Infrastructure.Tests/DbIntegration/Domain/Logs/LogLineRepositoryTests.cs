@@ -262,12 +262,12 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         Assert.Equal(["driver, first", "api, second", "driver, also second", "api, third"], read);
     }
 
-    [Fact(DisplayName = "FR-010: the lines chosen are measured as their count, the UTF-8 bytes of their category, message and exception, the last of them, and when the first and the last were written")]
+    [Fact(DisplayName = "FR-010: the lines chosen are measured as their count, the UTF-8 bytes of their category, message and exception with the indent of each line after the first, the last of them, and when the first and the last were written")]
     public async Task TheLinesChosenAreMeasured()
     {
         await ClearAsync();
         await AddAsync(
-            LogLine.Write(Noon, LogSource.Api, LogLevel.Warning, "Made.Up", "Écrit.", "System.Exception: x", []),
+            LogLine.Write(Noon, LogSource.Api, LogLevel.Warning, "Made.Up", "Écrit.\nAgain.", "System.Exception: x\r\n   at Made.Up()", []),
             Said("not chosen"),
             LogLine.Write(Noon.AddSeconds(4), LogSource.Driver, LogLevel.Warning, "Made.Up", "line", null, []));
         long last = (await HeldAsync())[^1].Id;
@@ -275,7 +275,7 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         await using AsyncServiceScope reading = container.CreateAsyncScope();
 
         Assert.Equal(
-            new LogLineMeasure(2, 7 + 7 + 19 + 7 + 4, last, Noon, Noon.AddSeconds(4)),
+            new LogLineMeasure(2, 7 + 14 + 36 + 7 + 4 + 4 + (2 * 4) + 4 + 1, last, Noon, Noon.AddSeconds(4)),
             await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Warning] }, Cancel));
         Assert.Equal(LogLineMeasure.None, await Lines(reading).MeasureAsync(new LogLineSelection { Levels = [LogLevel.Critical] }, Cancel));
     }

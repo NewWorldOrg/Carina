@@ -19,11 +19,13 @@ public static class LogExportText
 
     public const string NotComplete = "The redaction is not complete: read the file through before you publish it.";
 
-    private const string Indent = "    ";
+    private static readonly string Indent = new(' ', LogExportSize.Indent);
 
     private const string Stamp = "yyyy-MM-dd HH:mm:ss.fff";
 
     private const int WriterBuffer = 64 * 1024;
+
+    private static readonly string[] Breaks = ["\r\n", "\r", "\n"];
 
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -124,13 +126,17 @@ public static class LogExportText
         await using StreamWriter writer = new(target, Utf8, WriterBuffer, leaveOpen: true);
         LogRedaction? redaction = heading.Export.Redaction;
 
+        long written = 0;
+
         await writer.WriteAsync(Heading(heading).AsMemory(), cancellationToken);
 
         await foreach (LogLine line in heading.Export.Lines.WithCancellation(cancellationToken))
         {
             await writer.WriteAsync(Line(line, redaction).AsMemory(), cancellationToken);
+            written++;
         }
 
+        await writer.WriteAsync($"# End of export: {written.ToString(CultureInfo.InvariantCulture)} lines\n".AsMemory(), cancellationToken);
         await writer.FlushAsync(cancellationToken);
     }
 
@@ -176,5 +182,5 @@ public static class LogExportText
         }
     }
 
-    private static string[] Lines(string text) => text.ReplaceLineEndings("\n").Split('\n');
+    private static string[] Lines(string text) => text.Split(Breaks, StringSplitOptions.None);
 }

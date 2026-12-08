@@ -284,16 +284,18 @@ public sealed class LogLineDomainServiceTests
         Assert.Equal(2, export.Size.Lines);
     }
 
-    [Fact(DisplayName = "FR-010: the size is the bytes of the category, the message and the exception of each line, and a fixed width for the head of each")]
+    [Fact(DisplayName = "FR-010: the size is the bytes of the category, the message and the exception of each line, a fixed width for the head of each, and the indent of every line after the first")]
     public async Task TheSizeIsTheBytesOfEachLineAndAFixedHead()
     {
         lines.Hold(
-            LogLine.Rehydrate(1, Noon, LogSource.Api, LineLevel.Error, "Made.Up", "Écrit.", "System.Exception: x", null),
+            LogLine.Rehydrate(1, Noon, LogSource.Api, LineLevel.Error, "Made.Up", "Écrit.\nAgain.", "System.Exception: x\n   at Made.Up()", null),
             LogLine.Rehydrate(2, Noon, LogSource.Driver, LineLevel.Information, "Made.Up", "line", null, null));
 
         LogExportSize size = await Service().SizeAsync(new LogLineFilter(), LogExportLimits.Default, Cancel);
 
-        Assert.Equal(new LogExportSize(2, 7 + 7 + 19 + 7 + 4 + (2 * LogExportSize.HeadWidth), false, false), size);
+        Assert.Equal(
+            new LogExportSize(2, 7 + 14 + 35 + 7 + 4 + (2 * LogExportSize.HeadWidth) + 4 + (4 + 4 + 1), false, false),
+            size);
     }
 
     [Theory(DisplayName = "FR-008: above the first limit the export is compressed, and above the second it is refused")]

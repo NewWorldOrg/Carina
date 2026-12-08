@@ -96,7 +96,7 @@ public sealed class LogExportTextTests
             heading);
     }
 
-    [Fact(DisplayName = "S-4: the file is UTF-8 without a byte order mark, the heading first and then the lines")]
+    [Fact(DisplayName = "S-4: the file is UTF-8 without a byte order mark, the heading first, then the lines, then the count written")]
     public async Task TheFileIsUtf8WithoutAByteOrderMark()
     {
         using MemoryStream body = new();
@@ -105,7 +105,10 @@ public sealed class LogExportTextTests
 
         byte[] bytes = body.ToArray();
         Assert.Equal((byte)'#', bytes[0]);
-        Assert.EndsWith("Redacted: no\n2031-03-04 19:20:31.402 INFO API Carina.Made.Up 番組\n", System.Text.Encoding.UTF8.GetString(bytes), StringComparison.Ordinal);
+        Assert.EndsWith(
+            "Redacted: no\n2031-03-04 19:20:31.402 INFO API Carina.Made.Up 番組\n# End of export: 1 lines\n",
+            System.Text.Encoding.UTF8.GetString(bytes),
+            StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "S-4: a compressed export is the same text in gzip")]
@@ -118,7 +121,49 @@ public sealed class LogExportTextTests
         using MemoryStream packed = new(body.ToArray());
         using GZipStream unpacked = new(packed, CompressionMode.Decompress);
         using StreamReader reader = new(unpacked, System.Text.Encoding.UTF8);
-        Assert.EndsWith("Redacted: no\n2031-03-04 19:20:31.402 INFO API Carina.Made.Up 番組\n", await reader.ReadToEndAsync(), StringComparison.Ordinal);
+        Assert.EndsWith(
+            "Redacted: no\n2031-03-04 19:20:31.402 INFO API Carina.Made.Up 番組\n# End of export: 1 lines\n",
+            await reader.ReadToEndAsync(),
+            StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "S-4: when reading the lines fails part way, the failure is thrown and what was written carries no end of export")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenReadingFailsPartWayThereIsNoEndOfExport(bool compressed)
+    {
+        using MemoryStream body = new();
+        LogExportHeading heading = new(
+            Asked,
+            new LogLineExport(new LogExportSize(2, 1, compressed, false), new LogLineFilter(), null, [], null, FailingAfterOne()),
+            "1.2.3",
+            null);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LogExportText.WriteAsync(body, heading, CancellationToken.None));
+
+        string written = compressed ? Unpacked(body.ToArray()) : System.Text.Encoding.UTF8.GetString(body.ToArray());
+        Assert.Contains("# Lines: 2\n", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("# End of export", written, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "FR-010: the size estimated for a line is the bytes it is written as, when its level and service are the widest")]
+    public void TheSizeEstimatedIsTheBytesWritten()
+    {
+        LogLine line = LogLine.Rehydrate(
+            1,
+            Morning,
+            LogSource.Driver,
+            LogLevel.Critical,
+            "Made.Up",
+            "First.\nSecond.\nThird.",
+            "System.Exception: x\n   at Made.Up()",
+            null);
+
+        long estimated = LogExportSize.HeadWidth
+            + System.Text.Encoding.UTF8.GetByteCount(line.Category + line.Message + line.Exception)
+            + LogExportSize.IndentsOf(line.Message, line.Exception);
+
+        Assert.Equal(estimated, System.Text.Encoding.UTF8.GetByteCount(LogExportText.Line(line, null)));
     }
 
     [Theory(DisplayName = "S-4: the file is named for the Japan time it was made, as .log or as .log.gz")]
@@ -127,6 +172,24 @@ public sealed class LogExportTextTests
     public void TheFileIsNamedForTheJapanTime(bool compressed, string name, string mediaType)
     {
         Assert.Equal((name, mediaType), (LogExportText.FileName(Asked, compressed), LogExportText.MediaTypeOf(compressed)));
+    }
+
+    private static async IAsyncEnumerable<LogLine> FailingAfterOne()
+    {
+        await Task.Yield();
+
+        yield return Line(LogLevel.Information, LogSource.Api, "Carina.Made.Up", "Read.");
+
+        throw new InvalidOperationException("The made-up store fell over.");
+    }
+
+    private static string Unpacked(byte[] packed)
+    {
+        using MemoryStream source = new(packed);
+        using GZipStream unpacked = new(source, CompressionMode.Decompress);
+        using StreamReader reader = new(unpacked, System.Text.Encoding.UTF8);
+
+        return reader.ReadToEnd();
     }
 
     private static LogExportHeading Heading(LogLine line, bool compressed)

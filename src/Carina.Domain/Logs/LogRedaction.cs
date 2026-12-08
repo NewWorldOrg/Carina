@@ -22,7 +22,9 @@ public sealed partial class LogRedaction
 
     private const int LongestExtension = 10;
 
-    private const string Homes = "/home/";
+    private const string PathBefore = @"(?<![\w.~/-])";
+
+    private const string PathAfter = @"(?=$|[\s/""'`<>|:;,()\[\]{}]|\.(?:$|\s))(?:/[^\s/""'`<>|:;,()\[\]{}]+)*";
 
     private const string SourceLine = ":line ";
 
@@ -36,7 +38,7 @@ public sealed partial class LogRedaction
 
     private readonly Regex? hosts;
 
-    private readonly string[] places;
+    private readonly Regex? places;
 
     public LogRedaction(IEnumerable<string> titles, IEnumerable<string> hosts, IEnumerable<string> places)
     {
@@ -46,13 +48,11 @@ public sealed partial class LogRedaction
 
         this.titles = Alternation(titles.Where(title => !string.IsNullOrWhiteSpace(title)), RegexOptions.None, string.Empty, string.Empty);
         this.hosts = Alternation(hosts.Where(IsNamedHost), RegexOptions.IgnoreCase, HostBefore, HostAfter);
-        this.places =
-        [
-            .. places
-                .Select(place => place.Trim().TrimEnd('/'))
-                .Where(place => place.Length > 1 && place.StartsWith('/'))
-                .Distinct(StringComparer.Ordinal),
-        ];
+        this.places = Alternation(
+            places.Select(place => place.Trim().TrimEnd('/')).Where(place => place.Length > 1 && place.StartsWith('/')),
+            RegexOptions.None,
+            PathBefore,
+            PathAfter);
     }
 
     public string Redact(string text)
@@ -63,8 +63,11 @@ public sealed partial class LogRedaction
         redacted = UrlHost().Replace(redacted, UrlHosted);
         redacted = hosts?.Replace(redacted, found => Mark(HostKind, found.Value.ToLowerInvariant())) ?? redacted;
         redacted = Address().Replace(redacted, Addressed);
+        string placed = redacted;
+        redacted = places?.Replace(placed, found => Pathed(found, placed)) ?? redacted;
+        string homed = redacted;
 
-        return Path().Replace(redacted, found => Pathed(found, redacted));
+        return HomePath().Replace(homed, found => Pathed(found, homed));
     }
 
     private static bool IsNamedHost(string host)
@@ -117,14 +120,10 @@ public sealed partial class LogRedaction
         string path = found.Value.TrimEnd('.');
         bool source = text.AsSpan(found.Index + found.Length).StartsWith(SourceLine, StringComparison.Ordinal);
 
-        return source || !IsStored(path)
+        return source
             ? found.Value
             : Mark(PathKind, path) + ExtensionOf(path) + found.Value[path.Length..];
     }
-
-    private bool IsStored(string path)
-        => path.StartsWith(Homes, StringComparison.Ordinal)
-            || places.Any(place => path == place || path.StartsWith(place + "/", StringComparison.Ordinal));
 
     private static string ExtensionOf(string path)
     {
@@ -160,14 +159,14 @@ public sealed partial class LogRedaction
 
     [GeneratedRegex(
         @"(?<![0-9A-Za-z_:.])(?:[0-9A-Fa-f]{1,4})?(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?<=:)(?:[0-9]{1,3}\.){3}[0-9]{1,3})?(?:%[0-9A-Za-z]+)?(?![0-9A-Za-z_:]|\.[0-9])"
-        + @"|(?<![0-9A-Za-z_.])(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?![0-9A-Za-z_]|\.[0-9])",
+        + @"|(?<![0-9A-Za-z_.])(?<!(?i:\bversion)\s*[=:]?\s*)(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?![0-9A-Za-z_]|\.[0-9])",
         RegexOptions.CultureInvariant,
         5000)]
     private static partial Regex Address();
 
     [GeneratedRegex(
-        @"(?<![\w.~/-])/(?:[^\s/""'`<>|:;,()\[\]{}]+/)*[^\s/""'`<>|:;,()\[\]{}]+",
+        @"(?<![\w.~/-])/home(?:/[^\s/""'`<>|:;,()\[\]{}]+)+",
         RegexOptions.CultureInvariant,
         5000)]
-    private static partial Regex Path();
+    private static partial Regex HomePath();
 }

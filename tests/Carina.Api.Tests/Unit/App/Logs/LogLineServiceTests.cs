@@ -49,7 +49,7 @@ public sealed class LogLineServiceTests
         LogExportStart start = (await Service().ExportAsync(new LogLineFilter { Levels = [LogLevelChoice.Warning] }, false, Cancel)).Data!;
 
         Assert.Equal(("carina-logs-20310304-210000.log", "text/plain; charset=utf-8"), (start.FileName, start.MediaType));
-        Assert.EndsWith("# Redacted: no\n2031-03-04 21:00:00.000 WARN API Carina.Made.Up line 1\n", await WrittenAsync(start), StringComparison.Ordinal);
+        Assert.EndsWith("# Redacted: no\n2031-03-04 21:00:00.000 WARN API Carina.Made.Up line 1\n# End of export: 1 lines\n", await WrittenAsync(start), StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "S-4: redacting hides the hosts of the database and of the public origin, and the paths in the storage places")]
@@ -59,7 +59,7 @@ public sealed class LogLineServiceTests
 
         LogExportStart start = (await Service().ExportAsync(new LogLineFilter(), true, Cancel)).Data!;
 
-        Assert.EndsWith("Carina.Made.Up <host-1> and <host-2> wrote <path-1>.ts\n", await WrittenAsync(start), StringComparison.Ordinal);
+        Assert.EndsWith("Carina.Made.Up <host-1> and <host-2> wrote <path-1>.ts\n# End of export: 1 lines\n", await WrittenAsync(start), StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "S-4: an export above the limit for refusing is refused, saying to narrow the period")]

@@ -162,6 +162,52 @@ public sealed class ExportLogLinesActionTests
         Assert.Equal("2031-03-04 21:00:01.000 INFO API Carina.Made.Up A made-up line.\n", Body(Gunzipped(gzipped)));
     }
 
+    [Fact(DisplayName = "S-4: a whole export ends with the count of lines written")]
+    public async Task AWholeExportEndsWithTheCountWritten()
+    {
+        await using LogsFeature feature = new();
+        feature.Lines.Hold(Line(1, LogLevel.Information, LogSource.Api, "One.", at: 1), Line(2, LogLevel.Information, LogSource.Api, "Two.", at: 2));
+
+        using HttpResponseMessage response = await GetAsync(feature, "/api/logs/export");
+
+        Assert.EndsWith("Two.\n# End of export: 2 lines\n", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "S-4: when reading the lines fails part way, the receiver has a 200 whose body breaks off or ends without the end of export")]
+    [InlineData("")]
+    [InlineData("?q=made")]
+    public async Task WhenReadingFailsPartWayTheBodyHasNoEnd(string query)
+    {
+        await using LogsFeature feature = new();
+        feature.Limits = query.Length is 0 ? LogExportLimits.Default : new LogExportLimits(10, 1_000_000);
+        feature.Lines.Hold(Line(1, LogLevel.Information, LogSource.Api, "Made one.", at: 1), Line(2, LogLevel.Information, LogSource.Api, "Made two.", at: 2));
+        feature.Lines.ReadingFailsAfter = 1;
+
+        using HttpResponseMessage response = await feature.Client.GetAsync(new Uri("/api/logs/export" + query, UriKind.Relative), HttpCompletionOption.ResponseHeadersRead);
+        using MemoryStream received = new();
+        Exception? broken = await Record.ExceptionAsync(async () => await (await response.Content.ReadAsStreamAsync()).CopyToAsync(received));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull(broken);
+        Assert.DoesNotContain("# End of export", System.Text.Encoding.UTF8.GetString(received.ToArray()), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "FR-010: the size said for an export is the bytes of its lines as written, when every level and service is the widest")]
+    public async Task TheSizeSaidIsTheBytesOfTheLinesWritten()
+    {
+        await using LogsFeature feature = new();
+        feature.Lines.Hold(
+            LogLine.Rehydrate(1, LogsFeature.Noon, LogSource.Driver, LogLevel.Critical, "Made.Up", "First.\nSecond.", "System.Exception: x\n   at Made.Up()\n   at Made.Down()", null),
+            LogLine.Rehydrate(2, LogsFeature.Noon.AddSeconds(1), LogSource.Driver, LogLevel.Critical, "Made.Up", "Écrit.", null, null));
+
+        (_, JsonElement size) = await feature.GetAsync("/api/logs/export/size");
+        using HttpResponseMessage response = await GetAsync(feature, "/api/logs/export");
+        string text = await response.Content.ReadAsStringAsync();
+        string lines = string.Concat(text.Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')).Select(line => line + "\n"));
+
+        Assert.Equal(size.GetProperty("data").GetProperty("bytes").GetInt64(), System.Text.Encoding.UTF8.GetByteCount(lines));
+    }
+
     [Fact(DisplayName = "S-4: above the size for refusing, the export is refused as too large in the envelope")]
     public async Task AboveTheSizeForRefusingTheExportIsRefused()
     {
@@ -198,7 +244,7 @@ public sealed class ExportLogLinesActionTests
 
     private static string[] Heading(string text) => [.. text.Split('\n').TakeWhile(line => line.StartsWith('#'))];
 
-    private static string Body(string text) => string.Concat(text.Split('\n').SkipWhile(line => line.StartsWith('#')).Select(line => line.Length is 0 ? string.Empty : line + "\n"));
+    private static string Body(string text) => string.Concat(text.Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')).Select(line => line + "\n"));
 
     private static string Gunzipped(byte[] gzipped)
     {

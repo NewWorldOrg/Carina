@@ -43,6 +43,16 @@ public sealed class LogRedactionTests
         Assert.Equal(Said, Redaction().Redact(Said));
     }
 
+    [Fact(DisplayName = "S-4: four-part versions are not taken for addresses, as when an assembly cannot be loaded")]
+    public void FourPartVersionsAreNotTakenForAddresses()
+    {
+        const string Said = "System.IO.FileNotFoundException: Could not load file or assembly 'Made.Up, Version=10.0.0.0, Culture=neutral, PublicKeyToken=null'."
+            + " The system cannot find the file specified. Made.Up version 1.2.3.4, v2.0.0.1, Version: 3.0.0.0.";
+
+        Assert.Equal(Said, Redaction().Redact(Said));
+        Assert.Equal("Version=10.0.0.0 asked from <ip-1>.", Redaction().Redact("Version=10.0.0.0 asked from 192.0.2.1."));
+    }
+
     [Fact(DisplayName = "S-4: the host of a URL is replaced, and an address in a URL takes an address mark")]
     public void TheHostOfAUrlIsReplaced()
     {
@@ -74,6 +84,16 @@ public sealed class LogRedactionTests
         Assert.Equal(
             "Encoded <path-4>.mp4 and copied <path-5>.m2ts.",
             redaction.Redact("Encoded /media/made-up/encodes/a/b.mp4 and copied /home/someone/clip.m2ts."));
+    }
+
+    [Fact(DisplayName = "S-4: a storage place whose name holds a space is replaced whole, with the file in it")]
+    public void AStoragePlaceWithASpaceIsReplacedWhole()
+    {
+        LogRedaction redaction = new([], [], ["/srv/made up/recordings"]);
+
+        Assert.Equal(
+            "Wrote <path-1>.ts into <path-2>; '<path-1>.ts' was full.",
+            redaction.Redact("Wrote /srv/made up/recordings/0123.ts into /srv/made up/recordings; '/srv/made up/recordings/0123.ts' was full."));
     }
 
     [Fact(DisplayName = "S-4: API routes, devices, the sources of a stack trace and paths outside the storage places are kept")]

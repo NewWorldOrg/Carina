@@ -21,6 +21,8 @@ public sealed class HeldLogLines : ILogLineRepository
 
     public int Attempts { get; private set; }
 
+    public int? ReadingFailsAfter { get; set; }
+
     public IReadOnlyList<LogLine> Held
     {
         get
@@ -133,10 +135,11 @@ public sealed class HeldLogLines : ILogLineRepository
             read = [.. Selected(selection).OrderBy(line => line.WrittenAt).ThenBy(line => line.Id)];
         }
 
-        foreach (LogLine line in read)
+        foreach ((LogLine line, int index) in read.Select((line, index) => (line, index)))
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
+            FailIfToldAt(index);
 
             yield return line;
         }
@@ -200,6 +203,14 @@ public sealed class HeldLogLines : ILogLineRepository
                 .Where(line => selection.UpTo is not { } last || line.Id <= last),
         ];
 
+    private void FailIfToldAt(int index)
+    {
+        if (index == ReadingFailsAfter)
+        {
+            throw new InvalidOperationException("The made-up store fell over while the lines were read.");
+        }
+    }
+
     private static bool IsWithinOrNaming(LogLine line, LogLineSelection selection)
         => (selection.Within is null && selection.Naming is null)
             || (selection.Within ?? []).Any(window => window.Holds(line.WrittenAt))
@@ -208,5 +219,6 @@ public sealed class HeldLogLines : ILogLineRepository
     private static long Bytes(LogLine line)
         => Encoding.UTF8.GetByteCount(line.Category)
             + Encoding.UTF8.GetByteCount(line.Message)
-            + Encoding.UTF8.GetByteCount(line.Exception ?? string.Empty);
+            + Encoding.UTF8.GetByteCount(line.Exception ?? string.Empty)
+            + LogExportSize.IndentsOf(line.Message, line.Exception);
 }
