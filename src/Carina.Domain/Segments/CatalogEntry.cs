@@ -44,9 +44,13 @@ public sealed class CatalogEntry
 
     public DateTime? ReestimationRetryAt { get; private set; }
 
+    public int? ReestimationFailedVersion { get; private set; }
+
     public bool AwaitsReestimation => KindsVersion < CatalogKinds.Version;
 
-    public bool ReestimationGivenUp => CatalogRetry.GivesUpAfter(ReestimationFailures);
+    public bool ReestimationGivenUp => FailuresCount && CatalogRetry.GivesUpAfter(ReestimationFailures);
+
+    private bool FailuresCount => ReestimationFailedVersion == CatalogKinds.Version;
 
     public static CatalogEntry Start(
         CatalogEntryId id,
@@ -93,7 +97,8 @@ public sealed class CatalogEntry
         DateTime updatedAt,
         int kindsVersion,
         int reestimationFailures = 0,
-        DateTime? reestimationFailedAt = null)
+        DateTime? reestimationFailedAt = null,
+        int? reestimationFailedVersion = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(fingerprint);
@@ -118,23 +123,27 @@ public sealed class CatalogEntry
 
         entry.Set(new CatalogEstimate(kind, confidence, decidedBy), occurrenceCount, seriesCount, stationCount, firstSeenAt, lastSeenAt, updatedAt);
         entry.KindsVersion = kindsVersion;
-        entry.SetAside(reestimationFailures, UtcTimes.Optional(reestimationFailedAt, nameof(reestimationFailedAt)));
+        entry.SetAside(reestimationFailures, UtcTimes.Optional(reestimationFailedAt, nameof(reestimationFailedAt)), reestimationFailedVersion);
 
         return entry;
     }
 
-    public bool AwaitsReestimationAt(DateTime at) => AwaitsReestimation && (ReestimationFailures == 0 || ReestimationRetryAt <= at);
+    public bool AwaitsReestimationAt(DateTime at) => AwaitsReestimation && (!FailuresCount || ReestimationRetryAt <= at);
 
-    public bool ReestimationFailed(DateTime at)
+    public CatalogEntryAsRead AsRead()
+        => new(KindsVersion, UpdatedAt, ReestimationFailures, ReestimationFailedAt, ReestimationFailedVersion);
+
+    public bool ReestimationFailed(CatalogEntryAsRead asRead, DateTime at)
     {
+        ArgumentNullException.ThrowIfNull(asRead);
         DateTime when = UtcTimes.Required(at, nameof(at));
 
-        if (!AwaitsReestimation || ReestimationGivenUp)
+        if (!AwaitsReestimation || ReestimationGivenUp || AsRead() != asRead)
         {
             return false;
         }
 
-        SetAside(ReestimationFailures + 1, when);
+        SetAside((FailuresCount ? ReestimationFailures : 0) + 1, when, CatalogKinds.Version);
 
         return true;
     }
@@ -166,7 +175,7 @@ public sealed class CatalogEntry
 
         Set(pattern.Estimate, occurrences.Count, pattern.SeriesCount, pattern.StationCount, seen.Min(), seen.Max(), at);
         KindsVersion = CatalogKinds.Version;
-        SetAside(0, null);
+        SetAside(0, null, null);
 
         for (int each = 0; each < occurrences.Count; each++)
         {
@@ -189,17 +198,23 @@ public sealed class CatalogEntry
         };
     }
 
-    private void SetAside(int failures, DateTime? failedAt)
+    private void SetAside(int failures, DateTime? failedAt, int? failedVersion)
     {
-        if ((failures == 0) != (failedAt is null))
+        if ((failures == 0) != (failedAt is null) || (failures == 0) != (failedVersion is null))
         {
             throw new ArgumentException(
-                "An entry keeps when it last failed to be estimated again for as long as those failures are counted.",
+                "An entry keeps when it last failed to be estimated again, and under which version of the estimation, for as long as those failures are counted.",
                 nameof(failedAt));
+        }
+
+        if (failedVersion < CatalogKinds.FirstVersion)
+        {
+            throw new ArgumentOutOfRangeException(nameof(failedVersion), "Failures are counted under a version of the estimation.");
         }
 
         ReestimationFailures = failures;
         ReestimationFailedAt = failedAt;
+        ReestimationFailedVersion = failedVersion;
         ReestimationRetryAt = failedAt is DateTime failed ? CatalogRetry.After(failures, failed) : null;
     }
 

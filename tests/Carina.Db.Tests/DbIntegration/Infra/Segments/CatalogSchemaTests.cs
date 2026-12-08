@@ -282,6 +282,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         Dictionary<string, string> givenUp = Seen(alongside, "2026-10-01", CatalogKinds.Version);
         givenUp["reestimation_failures"] = (CatalogRetry.MostRetries + 1).ToString(CultureInfo.InvariantCulture);
         givenUp["reestimation_failed_at"] = "timestamptz '2026-10-02T00:00:00Z'";
+        givenUp["reestimation_failed_version"] = CatalogKinds.Version.ToString(CultureInfo.InvariantCulture);
         await InsertAsync("segment_catalog_entry", givenUp);
 
         await InsertAsync("segment_catalog_occurrence", Stretch(linking, first));
@@ -298,7 +299,9 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
 
         await using CarinaDbContext context = Context();
         CatalogEntry putBack = (await new CatalogRepository(context).EntriesAsync([new CatalogEntryId(alongside)], CancellationToken.None)).Single();
-        Assert.Equal((0, (DateTime?)null, (DateTime?)null), (putBack.ReestimationFailures, putBack.ReestimationFailedAt, putBack.ReestimationRetryAt));
+        Assert.Equal(
+            (0, (DateTime?)null, (DateTime?)null, (int?)null),
+            (putBack.ReestimationFailures, putBack.ReestimationFailedAt, putBack.ReestimationRetryAt, putBack.ReestimationFailedVersion));
     }
 
     [Fact(DisplayName = "BR-CD-005: an entry set aside after failing to be estimated again is passed over until its time to try again, the next entry waiting coming first meanwhile, and an entry given up is passed over for good")]
@@ -331,6 +334,28 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
             (givenUp.ReestimationFailures, givenUp.ReestimationFailedAt, givenUp.ReestimationRetryAt, givenUp.ReestimationGivenUp));
     }
 
+    [Fact(DisplayName = "BR-CD-005: an entry given up under an earlier version of the estimation is chosen again once the version is raised, and its next failure is counted as its first")]
+    public async Task AnEntryGivenUpUnderAnEarlierVersionIsChosenAgain()
+    {
+        Guid givenUp = Guid.NewGuid();
+        Dictionary<string, string> row = Seen(givenUp, "1989-01-01", CatalogKinds.FirstVersion);
+        row["reestimation_failures"] = (CatalogRetry.MostRetries + 1).ToString(CultureInfo.InvariantCulture);
+        row["reestimation_failed_at"] = "timestamptz '2026-10-01T00:00:00Z'";
+        row["reestimation_failed_version"] = (CatalogKinds.Version - 1).ToString(CultureInfo.InvariantCulture);
+        await InsertAsync("segment_catalog_entry", row);
+
+        Guid? chosen = (await NextToReestimateAsync(Noon))?.Id.Value;
+        CatalogEntry failedAgain = await ReestimationFailedAsync(givenUp, Noon);
+        Guid? meanwhile = (await NextToReestimateAsync(Noon))?.Id.Value;
+        await ExecuteAsync($"DELETE FROM segment_catalog_entry WHERE id = '{givenUp}'");
+
+        Assert.Equal(givenUp, chosen);
+        Assert.Equal(
+            (1, (int?)CatalogKinds.Version, (DateTime?)Noon.AddHours(1)),
+            (failedAgain.ReestimationFailures, failedAgain.ReestimationFailedVersion, failedAgain.ReestimationRetryAt));
+        Assert.NotEqual(givenUp, meanwhile);
+    }
+
     [Theory(DisplayName = "the entry table refuses a kind, confidence, reason, length, fingerprint or count that does not hold")]
     [InlineData("kind", "'Jingle'", "ck_segment_catalog_entry_kind")]
     [InlineData("confidence", "NULL", "ck_segment_catalog_entry_confidence")]
@@ -343,6 +368,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
     [InlineData("kinds_version", "-1", "ck_segment_catalog_entry_kinds_version")]
     [InlineData("reestimation_failures", "1", "ck_segment_catalog_entry_reestimation_failures")]
     [InlineData("reestimation_retry_at", "timestamptz '2026-10-03T00:00:00Z'", "ck_segment_catalog_entry_reestimation_failures")]
+    [InlineData("reestimation_failed_version", "1", "ck_segment_catalog_entry_reestimation_failures")]
     public async Task TheEntryTableRefusesWhatDoesNotHold(string column, string value, string constraint)
     {
         Dictionary<string, string> row = new(StringComparer.Ordinal)
@@ -733,7 +759,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         CatalogRepository catalog = new(context);
         CatalogEntry kept = (await catalog.EntriesAsync([new CatalogEntryId(entry)], CancellationToken.None)).Single();
 
-        Assert.True(kept.ReestimationFailed(at));
+        Assert.True(kept.ReestimationFailed(kept.AsRead(), at));
         await catalog.SaveAsync(kept, CancellationToken.None);
 
         return kept;

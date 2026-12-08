@@ -38,6 +38,8 @@ public sealed class CatalogEntryConfiguration : IEntityTypeConfiguration<Catalog
                 $"""
                 reestimation_failures >= 0
                 AND (reestimation_failed_at IS NULL) = (reestimation_failures = 0)
+                AND (reestimation_failed_version IS NULL) = (reestimation_failures = 0)
+                AND (reestimation_failed_version IS NULL OR reestimation_failed_version >= {CatalogKinds.FirstVersion})
                 AND (reestimation_retry_at IS NULL) = (reestimation_failures = 0 OR reestimation_failures > {CatalogRetry.MostRetries})
                 AND (reestimation_retry_at IS NULL OR reestimation_retry_at > reestimation_failed_at)
                 """);
@@ -79,6 +81,7 @@ public sealed class CatalogEntryConfiguration : IEntityTypeConfiguration<Catalog
         builder.Property(entry => entry.ReestimationFailures).HasColumnName("reestimation_failures").IsRequired();
         builder.Property(entry => entry.ReestimationFailedAt).HasColumnName("reestimation_failed_at");
         builder.Property(entry => entry.ReestimationRetryAt).HasColumnName("reestimation_retry_at");
+        builder.Property(entry => entry.ReestimationFailedVersion).HasColumnName("reestimation_failed_version");
         builder.Ignore(entry => entry.AwaitsReestimation);
         builder.Ignore(entry => entry.ReestimationGivenUp);
 

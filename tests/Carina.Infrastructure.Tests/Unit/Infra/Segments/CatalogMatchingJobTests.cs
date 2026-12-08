@@ -642,6 +642,70 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal(0, harness.Lately.Held);
     }
 
+    [Fact(DisplayName = "BR-CD-005: an entry a change of links puts back to wait while its estimation is failing has no failure counted against it, and the line says so")]
+    public async Task AnEntryPutBackByAChangeOfLinksWhileFailingHasNoFailureCounted()
+    {
+        using CatalogMatchingHarness harness = new();
+        CatalogEntry entry = await OutdatedAsync(harness);
+        HeardOf<CatalogMatchingJob> heard = new();
+        harness.Catalog.WhileReading = _ => throw new InvalidOperationException("its stretches could not be read");
+        await harness.Job(heard: heard).LookAsync(CancellationToken.None);
+        CatalogEntry putBack = PutBackByAChangeOfLinks(entry);
+        harness.Catalog.WhileReading = _ =>
+        {
+            harness.Catalog.Entries[harness.Catalog.Entries.IndexOf(entry)] = putBack;
+            throw new InvalidOperationException("its stretches could not be read");
+        };
+
+        await harness.Job(at: Now.AddHours(1), heard: heard).LookAsync(CancellationToken.None);
+
+        IReadOnlyList<HeardLine> told = heard.Saying("could not be estimated again");
+        Assert.Equal(2, told.Count);
+        Assert.Contains("no failure is counted", told[1].Text, StringComparison.Ordinal);
+        Assert.Equal(entry.Id.Value, told[1].Value("Entry"));
+        Assert.Equal((0, (DateTime?)null, (int?)null), (putBack.ReestimationFailures, putBack.ReestimationFailedAt, putBack.ReestimationFailedVersion));
+        Assert.Equal(1, harness.Catalog.Saves);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an entry given up under an earlier version of the estimation is estimated again once the version is raised")]
+    public async Task AnEntryGivenUpUnderAnEarlierVersionIsEstimatedAgain()
+    {
+        using CatalogMatchingHarness harness = new();
+        CatalogEntry entry = await OutdatedAsync(harness);
+        CatalogEntry givenUpEarlier = GivenUpUnder(entry, CatalogKinds.Version - 1);
+        harness.Catalog.Entries[harness.Catalog.Entries.IndexOf(entry)] = givenUpEarlier;
+
+        CatalogMatchingLook look = await harness.Job().LookAsync(CancellationToken.None);
+
+        Assert.Same(givenUpEarlier, look.Reestimated);
+        Assert.Equal((CatalogKinds.Version, 0), (givenUpEarlier.KindsVersion, givenUpEarlier.ReestimationFailures));
+    }
+
+    private static CatalogEntry PutBackByAChangeOfLinks(CatalogEntry entry)
+        => Copied(entry, CatalogKinds.Unsettled, 0, null, null);
+
+    private static CatalogEntry GivenUpUnder(CatalogEntry entry, int version)
+        => Copied(entry, entry.KindsVersion, CatalogRetry.MostRetries + 1, Now.AddDays(-1), version);
+
+    private static CatalogEntry Copied(CatalogEntry entry, int kindsVersion, int failures, DateTime? failedAt, int? failedVersion)
+        => CatalogEntry.Rehydrate(
+            entry.Id,
+            entry.Kind,
+            entry.Confidence,
+            entry.DecidedBy,
+            entry.Length,
+            entry.Fingerprint,
+            entry.OccurrenceCount,
+            entry.SeriesCount,
+            entry.StationCount,
+            entry.FirstSeenAt,
+            entry.LastSeenAt,
+            entry.UpdatedAt,
+            kindsVersion,
+            failures,
+            failedAt,
+            failedVersion);
+
     [Fact(DisplayName = "BR-CD-004: no entry is estimated again while something is being recorded")]
     public async Task NoEntryIsEstimatedAgainOutsideSpareTime()
     {

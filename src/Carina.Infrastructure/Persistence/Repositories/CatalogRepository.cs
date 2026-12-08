@@ -119,7 +119,7 @@ public sealed class CatalogRepository(CarinaDbContext context) : ICatalogReposit
     public async Task<CatalogEntry?> NextToReestimateAsync(DateTime at, CancellationToken cancellationToken)
         => await context.Set<CatalogEntry>()
             .Where(entry => entry.KindsVersion < CatalogKinds.Version
-                            && (entry.ReestimationFailures == 0 || entry.ReestimationRetryAt <= at))
+                            && (entry.ReestimationFailedVersion != CatalogKinds.Version || entry.ReestimationRetryAt <= at))
             .OrderBy(entry => entry.FirstSeenAt)
             .ThenBy(entry => entry.Id)
             .FirstOrDefaultAsync(cancellationToken);
@@ -172,7 +172,8 @@ public sealed class CatalogRepository(CarinaDbContext context) : ICatalogReposit
                 SET kinds_version = {CatalogKinds.Unsettled},
                     reestimation_failures = 0,
                     reestimation_failed_at = NULL,
-                    reestimation_retry_at = NULL
+                    reestimation_retry_at = NULL,
+                    reestimation_failed_version = NULL
                 WHERE NOT (id = ANY ({relinking}))
                   AND id IN (
                       SELECT heard.entry_id

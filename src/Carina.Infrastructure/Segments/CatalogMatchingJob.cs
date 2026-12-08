@@ -213,6 +213,8 @@ public sealed class CatalogMatchingJob(
         SpareTimeVerdict verdict,
         CancellationToken cancellationToken)
     {
+        CatalogEntryAsRead asRead = entry.AsRead();
+
         try
         {
             CatalogMatchingLook look = await ReestimateAsync(services, entry, verdict, cancellationToken);
@@ -223,19 +225,19 @@ public sealed class CatalogMatchingJob(
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
-            await SetAsideAsync(entry.Id, failure, cancellationToken);
+            await SetAsideAsync(entry.Id, asRead, failure, cancellationToken);
 
             return new CatalogMatchingLook(verdict, null, false);
         }
     }
 
-    private async Task SetAsideAsync(CatalogEntryId entry, Exception failure, CancellationToken cancellationToken)
+    private async Task SetAsideAsync(CatalogEntryId entry, CatalogEntryAsRead asRead, Exception failure, CancellationToken cancellationToken)
     {
         EntrySetAside? kept = null;
 
         try
         {
-            kept = await SetAsideInTheCatalogAsync(entry, cancellationToken);
+            kept = await SetAsideInTheCatalogAsync(entry, asRead, cancellationToken);
         }
         finally
         {
@@ -243,13 +245,13 @@ public sealed class CatalogMatchingJob(
         }
     }
 
-    private async Task<EntrySetAside> SetAsideInTheCatalogAsync(CatalogEntryId id, CancellationToken cancellationToken)
+    private async Task<EntrySetAside> SetAsideInTheCatalogAsync(CatalogEntryId id, CatalogEntryAsRead asRead, CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         ICatalogRepository catalog = scope.ServiceProvider.GetRequiredService<ICatalogRepository>();
         IReadOnlyList<CatalogEntry> found = await catalog.EntriesAsync([id], cancellationToken);
 
-        if (found.Count is 0 || !found[0].ReestimationFailed(Now()))
+        if (found.Count is 0 || !found[0].ReestimationFailed(asRead, Now()))
         {
             return new EntrySetAside(null);
         }
@@ -267,7 +269,8 @@ public sealed class CatalogMatchingJob(
             logger.LogWarning(
                 failure,
                 "Catalog entry {Entry} could not be estimated again after {Failures} failures in a row, and it is not tried again: "
-                + "it is given up, and keeps the kind it has until a recording hears it again or a change of links puts it back.",
+                + "it is given up, and keeps the kind it has until a recording hears it again, a change of links puts it back, "
+                + "or the estimation moves on to a new version.",
                 entry.Value,
                 givenUp.ReestimationFailures);
 
@@ -303,8 +306,8 @@ public sealed class CatalogMatchingJob(
         logger.Log(
             LevelOf(Unestimated, entry.Value, failure, LogLevel.Warning),
             failure,
-            "Catalog entry {Entry} could not be estimated again, and it was estimated or removed meanwhile; no failure is counted "
-            + "against it.",
+            "Catalog entry {Entry} could not be estimated again, and it changed meanwhile, estimated, removed or put back to wait "
+            + "by a change of links; no failure is counted against it, and it is estimated as it now stands.",
             entry.Value);
     }
 

@@ -4116,6 +4116,10 @@ namespace Carina.Db.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("reestimation_failed_at");
 
+                    b.Property<int?>("ReestimationFailedVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("reestimation_failed_version");
+
                     b.Property<int>("ReestimationFailures")
                         .HasColumnType("integer")
                         .HasColumnName("reestimation_failures");
@@ -4167,7 +4171,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_segment_catalog_entry_length", "length > interval '0'");
 
-                            t.HasCheckConstraint("ck_segment_catalog_entry_reestimation_failures", "reestimation_failures >= 0\nAND (reestimation_failed_at IS NULL) = (reestimation_failures = 0)\nAND (reestimation_retry_at IS NULL) = (reestimation_failures = 0 OR reestimation_failures > 3)\nAND (reestimation_retry_at IS NULL OR reestimation_retry_at > reestimation_failed_at)");
+                            t.HasCheckConstraint("ck_segment_catalog_entry_reestimation_failures", "reestimation_failures >= 0\nAND (reestimation_failed_at IS NULL) = (reestimation_failures = 0)\nAND (reestimation_failed_version IS NULL) = (reestimation_failures = 0)\nAND (reestimation_failed_version IS NULL OR reestimation_failed_version >= 1)\nAND (reestimation_retry_at IS NULL) = (reestimation_failures = 0 OR reestimation_failures > 3)\nAND (reestimation_retry_at IS NULL OR reestimation_retry_at > reestimation_failed_at)");
 
                             t.HasCheckConstraint("ck_segment_catalog_entry_seen", "last_seen_at >= first_seen_at");
                         });
