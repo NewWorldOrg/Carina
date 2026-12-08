@@ -9,11 +9,11 @@ namespace Carina.Api.Authentication;
 public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider clock)
 {
     public const string Line =
-        "Sign-in {Moment} at {Method} {Route}: session cookie {SessionCookie}, handshake cookie {HandshakeCookie}, "
+        "Sign-in {Moment} at {Method} {Route} from {Address}: session cookie {SessionCookie}, handshake cookie {HandshakeCookie}, "
         + "signed in by {SignInMethod} on {Device}, reason {Reason}, fetch site {FetchSite}, agent {UserAgent}.";
 
     public const string EndingLine =
-        "Sign-in {Moment} at {Method} {Route}: session cookie {SessionCookie}, handshake cookie {HandshakeCookie}, "
+        "Sign-in {Moment} at {Method} {Route} from {Address}: session cookie {SessionCookie}, handshake cookie {HandshakeCookie}, "
         + "signed in by {SignInMethod} on {Device}, "
         + "ended {Ended} signed in by {EndedSignInMethod} on {EndedDevice}, "
         + "fetch site {FetchSite}, agent {UserAgent}.";
@@ -91,6 +91,7 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
             moment,
             Plain(request.Method, LongestWord),
             RouteOf(context),
+            AddressOf(context),
             SessionCookieOf(request),
             HandshakeCookieOf(request),
             method?.ToString() ?? Unsaid,
@@ -119,6 +120,9 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
             return true;
         }
     }
+
+    private static string AddressOf(HttpContext context)
+        => context.Connection.RemoteIpAddress?.ToString() ?? Unsaid;
 
     private static string SessionCookieOf(HttpRequest request)
         => SessionCookie.CarriedBy(request) is null ? Absent : Carried;
@@ -160,6 +164,7 @@ public sealed class SignInRecord(ILogger<SignInRecord> logger, TimeProvider cloc
             moment,
             Plain(request.Method, LongestWord),
             RouteOf(context),
+            AddressOf(context),
             SessionCookieOf(request),
             HandshakeCookieOf(request),
             method?.ToString() ?? Unsaid,

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
 namespace Carina.Api.Tests.Support;
@@ -28,6 +29,7 @@ internal sealed class ForwardedProxyProbe : IAsyncDisposable
             builder.UseSetting(TrustedProxies.ProxiesKey, knownProxies ?? string.Empty);
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<ILoggerProvider>(Heard);
                 services.AddSingleton<IStartupFilter>(new ArrivingFrom(IPAddress.Parse(arrivingFrom)));
                 services.AddSingleton<IAuthSessionRepository>(Sessions);
                 services.AddSingleton<ILocalAccountRepository>(Accounts);
@@ -46,6 +48,8 @@ internal sealed class ForwardedProxyProbe : IAsyncDisposable
             Hasher.Hash(Password, PasswordHashPolicy.Default),
             DateTime.UtcNow);
     }
+
+    public RecordedStartup Heard { get; } = new();
 
     public HeldAuthSessions Sessions { get; } = new();
 
@@ -69,6 +73,18 @@ internal sealed class ForwardedProxyProbe : IAsyncDisposable
         => Client.PostAsJsonAsync(
             new Uri("/api/auth/login", UriKind.Relative),
             new { username = FirstCredentials.Username, password = Password });
+
+    public async Task<HttpResponseMessage> LogInWrongAsync(string forwardedFor, string origin)
+    {
+        using var asking = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/auth/login", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { username = FirstCredentials.Username, password = "not the password at all" }),
+        };
+        asking.Headers.Add("X-Forwarded-For", forwardedFor);
+        asking.Headers.Add(HeaderNames.Origin, origin);
+
+        return await Client.SendAsync(asking);
+    }
 
     public Task<HttpResponseMessage> ReadConfigAsync()
         => Signed.GetAsync(new Uri($"/{OidcHandshake.ConfigRoute}", UriKind.Relative));

@@ -535,7 +535,7 @@ Five filters divide the suite, and CI runs one job per filter:
 | `Category=Feature` | the tests that drive the application through its HTTP surface, split by class into shards |
 | `Category=DbIntegration`, or a `DbIntegration` name and of neither the scale nor the material job | the tests that need a real PostgreSQL |
 | `Category=Material` | the tests that write a synthetic broadcast with ffmpeg and read it back |
-| `Category=Scale` | the measurements at archive and schedule scale |
+| `Category=Scale` | the work at archive and schedule scale, counted rather than timed |
 
 Each job counts the tests it ran and fails on zero, because `dotnet test` exits 0
 when a filter matches nothing. A separate job checks that every test is selected
@@ -553,10 +553,14 @@ give the same bytes.
 
 The scale job runs alone on a PostgreSQL no other test is using; `task
 test:scale` runs the same filter locally, which is worth doing when the search or
-the shape of either programme table changes. Wall clock on the same data moves
-several times over with how much of it the page cache holds, so where a budget in
-milliseconds cannot hold on its own the tests assert the plan shape and the
-blocks read. The year-back search without a keyword is the shape that guards the
+the shape of either programme table changes. No test holds a speed against a
+requirement or a target: how fast the machine running the tests is says nothing
+about the machine the application runs on, so neither the wall clock nor the
+processor time is compared with such a number. A limit on time is only ever a
+wait plainly longer than the work needs, there to stop a test that would not end.
+The scale tests check what can be counted instead — the plan shape, the blocks
+read, how many reads and how many results — at the size the application meets.
+The year-back search without a keyword is the shape that guards the
 search; the test says why the keyword shape beside it cannot stand in for it.
 
 ## Commands

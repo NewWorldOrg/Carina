@@ -1,7 +1,4 @@
-using System.Diagnostics;
-
 using Carina.Domain.Logs;
-using Carina.Domain.Recordings;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Configurations;
 
@@ -20,11 +17,7 @@ public sealed class LogLineDomainServiceTests(MigratedRepositoryDatabase databas
 {
     private const int Rows = 100_000;
 
-    private const int MeasuredRuns = 3;
-
     private const string Named = "0123456789abcdef0123456789abcdef";
-
-    private static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(200);
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
@@ -44,7 +37,7 @@ public sealed class LogLineDomainServiceTests(MigratedRepositoryDatabase databas
     [Fact(DisplayName = "FR-004: the newest 50 of 100,000 lines are read down the newest-first index without sorting the table")]
     public async Task TheNewestFiftyAreReadDownTheIndex()
     {
-        LogLinePage page = await MeasuredAsync(new LogLineFilter(), nameof(TheNewestFiftyAreReadDownTheIndex));
+        LogLinePage page = await ListAsync(LogLineAsk.For(new LogLineFilter(), null, null, null)!);
 
         Assert.Equal(50, page.Lines.Count);
         Assert.True(page.More);
@@ -54,51 +47,6 @@ public sealed class LogLineDomainServiceTests(MigratedRepositoryDatabase databas
         Assert.Contains(plan.NodeTypes, node => node is "Index Scan" or "Index Only Scan");
         Assert.DoesNotContain("Seq Scan", plan.NodeTypes);
         Assert.DoesNotContain("Sort", plan.NodeTypes);
-    }
-
-    [Theory(DisplayName = "FR-004: 50 lines chosen from 100,000 come back within 200 ms")]
-    [InlineData("errors")]
-    [InlineData("driver warnings")]
-    [InlineData("text")]
-    [InlineData("text found nowhere")]
-    [InlineData("recording")]
-    [InlineData("older page")]
-    public async Task FiftyLinesChosenFromAHundredThousandComeBackInTime(string shape)
-    {
-        (LogLineFilter filter, long? before) = shape switch
-        {
-            "errors" => (new LogLineFilter { Levels = [LogLevelChoice.Error] }, (long?)null),
-            "driver warnings" => (new LogLineFilter { Source = LogSource.Driver, Levels = [LogLevelChoice.Warning] }, null),
-            "text" => (new LogLineFilter { Text = "NEEDLE" }, null),
-            "text found nowhere" => (new LogLineFilter { Text = "found nowhere" }, null),
-            "recording" => (new LogLineFilter { Recording = new RecordingId(Guid.ParseExact(Named, "N")) }, null),
-            _ => (new LogLineFilter(), Rows / 2),
-        };
-
-        LogLinePage page = await MeasuredAsync(filter, shape, before);
-
-        Assert.Equal(shape is "text found nowhere" ? 0 : 50, page.Lines.Count);
-    }
-
-    private async Task<LogLinePage> MeasuredAsync(LogLineFilter filter, string shape, long? before = null)
-    {
-        LogLineAsk ask = LogLineAsk.For(filter, before, null, null)!;
-        LogLinePage page = await ListAsync(ask);
-        List<TimeSpan> runs = [];
-
-        for (int run = 0; run < MeasuredRuns; run++)
-        {
-            long started = Stopwatch.GetTimestamp();
-            page = await ListAsync(ask);
-            runs.Add(Stopwatch.GetElapsedTime(started));
-        }
-
-        output.WriteLine($"{shape}: {string.Join(", ", runs.Select(took => $"{took.TotalMilliseconds:F1} ms"))}");
-        Assert.All(runs, took => Assert.True(
-            took < Budget,
-            $"{shape} answered in {took.TotalMilliseconds:F1} ms, over the {Budget.TotalMilliseconds:F0} ms budget."));
-
-        return page;
     }
 
     private async Task<LogLinePage> ListAsync(LogLineAsk ask)

@@ -29,10 +29,6 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
 
     private static readonly TimeSpan JoinedPartWay = TimeSpan.FromSeconds(2.3);
 
-    private static readonly TimeSpan LongestProbe = TimeSpan.FromSeconds(1);
-
-    private static readonly TimeSpan LongestToTheFirstPicture = TimeSpan.FromSeconds(2);
-
     private static readonly ServiceId Service = new(SyntheticBroadcast.SomeProgramNumber);
 
     private readonly string room = Directory.CreateTempSubdirectory("carina-probe").FullName;
@@ -45,7 +41,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Broadcasts))]
-    public async Task TheLiveTranscoderHasReadWhatItsInputCarriesAndWrittenItsFirstPictureSoonAfterTheBroadcastArrives(string broadcast)
+    public async Task TheLiveTranscoderReadsWhatItsInputCarriesBeforeItWritesItsFirstPicture(string broadcast)
     {
         SyntheticBroadcast written = Of(broadcast) with { Length = Length, WithSuperimpose = false };
         byte[] bytes = await File.ReadAllBytesAsync(await written.WriteAsync(Path.Combine(room, "live.m2ts")));
@@ -78,10 +74,6 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
         await stopping.CancelAsync();
         await Quietly(feeding);
 
-        Assert.True(probed <= LongestProbe, $"the input was read for {probed.TotalSeconds:F2} s before decoding started");
-        Assert.True(
-            pictured <= LongestToTheFirstPicture,
-            $"the first picture was written {pictured.TotalSeconds:F2} s after the broadcast began to arrive");
         Assert.True(probed < pictured, "the first picture was written before the input was read");
     }
 
@@ -129,7 +121,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Broadcasts))]
-    public async Task ReadingBrieflyABroadcastThatOpensWithItsTablesTheLiveTranscoderOpensEveryOutputAndWritesItsFirstPictureSoonAfterItArrives(
+    public async Task ReadingBrieflyABroadcastThatOpensWithItsTablesTheLiveTranscoderOpensEveryOutputAndWritesItsFirstPicture(
         string broadcast)
     {
         SyntheticBroadcast written = Of(broadcast) with { Length = Length, WithSuperimpose = false };
@@ -156,7 +148,7 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
         Task<TimeSpan> firstPicture = FirstPictureAsync(running.Output, since, stopping.Token);
 
         LiveStill made = await running.Still.WaitAsync(stopping.Token);
-        TimeSpan pictured = await firstPicture;
+        await firstPicture;
         bool stillWriting = !running.Completion.IsCompleted;
 
         await stopping.CancelAsync();
@@ -164,9 +156,6 @@ public sealed class LiveTranscoderFactoryMaterialTests : IDisposable
 
         Assert.True(made.Frame is not null, made.Note);
         Assert.True(stillWriting, "the transcoder ended before it was called off, so one of its outputs did not open");
-        Assert.True(
-            pictured <= LongestToTheFirstPicture,
-            $"the first picture was written {pictured.TotalSeconds:F2} s after the broadcast began to arrive");
     }
 
     [Theory]

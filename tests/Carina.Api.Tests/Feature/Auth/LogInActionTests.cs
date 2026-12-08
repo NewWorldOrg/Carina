@@ -240,6 +240,33 @@ public sealed class LogInActionTests
         Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact(DisplayName = "BR-AU-020: a refused sign-in names the address a trusted proxy says it came from")]
+    public async Task BrAu020ARefusedSignInNamesTheAddressATrustedProxySaysItCameFrom()
+    {
+        await using ForwardedProxyProbe probe = ForwardedProxyProbe.TrustingItsProxy();
+
+        using HttpResponseMessage refused = await probe.LogInWrongAsync("192.0.2.20", "https://localhost");
+
+        SaidLine said = Assert.Single(probe.Heard.By<SignInRecord>(LogLevel.Warning));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Equal(nameof(SignInMoment.ALocalSignInWasRefused), said.Only("Moment"));
+        Assert.Equal("192.0.2.20", said.Only("Address"));
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a refused sign-in names the proxy itself when the proxy is not trusted to say where it came from")]
+    public async Task BrAu020ARefusedSignInNamesTheProxyItselfWhenTheProxyIsNotTrusted()
+    {
+        await using ForwardedProxyProbe probe = ForwardedProxyProbe.TrustingNothing();
+
+        using HttpResponseMessage refused = await probe.LogInWrongAsync("192.0.2.20", "http://localhost");
+
+        SaidLine said = Assert.Single(probe.Heard.By<SignInRecord>(LogLevel.Warning));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Equal(ForwardedProxyProbe.ProxyAddress, said.Only("Address"));
+    }
+
     [Fact]
     public async Task TheOneRefusalStillAnsweringWith401AndABodyIsTheOneOutsideTheGate()
     {
@@ -313,8 +340,8 @@ public sealed class LogInActionTests
         Assert.Equal(nameof(SignInMoment.ALocalSignInWasHeldOff), Written()[^1].Only("Moment"));
     }
 
-    [Fact(DisplayName = "BR-AU-020: nothing a local sign-in carries or hands out is in any line: not the password, the cookie, the handle, the name or the address")]
-    public async Task BrAu020NothingALocalSignInCarriesOrHandsOutIsInAnyLine()
+    [Fact(DisplayName = "BR-AU-020: every line of a local sign-in names the address it came from, and nothing it carries or hands out: not the password, the cookie, the handle or the name")]
+    public async Task BrAu020EveryLineOfALocalSignInNamesTheAddressItCameFromAndNothingItCarriesOrHandsOut()
     {
         await using AuthProbe probe = Probe().WithAnAccount();
 
@@ -334,7 +361,8 @@ public sealed class LogInActionTests
         Assert.Equal(HttpStatusCode.NoContent, left.StatusCode);
         Assert.Equal(4, Written().Count);
         NothingSays(log.Everything, AuthProbe.Password, "not the password at all", cookie, handle, unknown);
-        NothingSays(Written(), FirstCredentials.Username, Caller);
+        NothingSays(Written(), FirstCredentials.Username);
+        Assert.All(Written(), said => Assert.Equal(Caller, said.Only("Address")));
     }
 
     [Fact]
