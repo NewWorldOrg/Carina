@@ -62,7 +62,6 @@ public sealed class FileSystemRuleTests
         "/Carina.Infrastructure/Notifications/PushServerKey.cs File.Move",
         "/Carina.Infrastructure/Notifications/PushServerKey.cs File.Open",
         "/Carina.Infrastructure/Notifications/PushServerKey.cs FileMode.",
-        "/Carina.Infrastructure/Persistence/Repositories/LogLineRepository.cs .Replace(",
         "/Carina.Infrastructure/Programmes/ProgrammeSearchQuery.cs .Replace(",
         "/Carina.Infrastructure/Recordings/DriverRecordingFileEraser.cs File.Delete",
         "/Carina.Infrastructure/Scanning/TableHarvest.cs .CopyTo(",
