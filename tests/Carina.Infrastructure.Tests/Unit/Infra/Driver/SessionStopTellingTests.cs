@@ -11,7 +11,7 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Driver;
 [Trait("Category", "Unit")]
 public sealed class SessionStopTellingTests
 {
-    private static readonly SessionId Session = new("scan-0001");
+    private static readonly SessionId Session = SessionId.Parse("scan-0001");
 
     [Fact]
     public void AStopTheDriverCouldNotBeReachedForIsAWarningWithWhatWasThrownTheSessionAndWhatItWasFor()

@@ -616,7 +616,7 @@ public sealed class OrphanRecoveryServiceTests
                 new WatchedDriver { WhenStarted = Live(running, Now) },
                 new WatchClock(Now),
                 logger: log.For<OrphanRecoveryService>())
-            .RecoverAsync(Hello(), [], Cancel);
+            .ReadoptAsync(Hello(), [], Cancel);
 
         WrittenLine summary = Assert.Single(log.At(LogLevel.Information));
 

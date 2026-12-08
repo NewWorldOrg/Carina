@@ -217,7 +217,11 @@ public sealed class DriverLogDomainServiceTests
     {
         settings.HoldDriverPosition("boot-a", 3);
 
-        Assert.Equal(DriverLogReading.Unreadable, await Reader().ReadAsync(Cancel));
+        DriverLogReading reading = await Reader().ReadAsync(Cancel);
+
+        Assert.False(reading.Readable);
+        Assert.Equal(0, reading.Lines);
+        Assert.Equal(DriverCallOutcome.Unreachable, reading.NotHandedOverAs);
         Assert.Empty(lines.Held);
         Assert.Equal(new DriverLogPosition("boot-a", 3), LogSettings.DriverPositionOver(await settings.ReadAsync(Cancel)));
     }
