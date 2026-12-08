@@ -31,8 +31,7 @@ public sealed class ReservationRecalculationHostedService(
         logger,
         clock,
         "Reading the rules against the guide",
-        "the guide is read again from where it was last read up to, and what already stands is still settled on "
-        + "the tuners");
+        "the guide is read from {Revision} again next time, and what already stands is still settled on the tuners");
 
     private readonly JobRounds guideStage = new(
         logger,
@@ -214,7 +213,7 @@ public sealed class ReservationRecalculationHostedService(
             catch (Exception failure)
             {
                 faults.Add(new RecalculationFault(RecalculationStage.Rules, failure.GetType().Name));
-                rulesStage.Failed(failure);
+                rulesStage.Failed(failure, cursor);
             }
         }
 

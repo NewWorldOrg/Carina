@@ -230,7 +230,64 @@ public sealed class JobRoundsTests
             + "same kind is not written down again until one passes.",
             heard.Lines[0].Text);
         Assert.Same(failure, heard.Lines[0].Thrown);
-        Assert.Equal("what was there stays as it was", heard.Lines[0].Only("Meanwhile"));
+    }
+
+    [Fact(DisplayName = "a failure that goes on is an error again once a day, with how many have failed in a row and for how long, so that it is still in the log after the first error is gone")]
+    public async Task AFailureThatGoesOnIsAnErrorAgainOnceADay()
+    {
+        JobRounds rounds = Rounds();
+
+        await rounds.RunAsync(() => throw new InvalidOperationException("made up"), CancellationToken.None);
+        clock.Turn(TimeSpan.FromHours(12));
+        await rounds.RunAsync(() => throw new InvalidOperationException("made up"), CancellationToken.None);
+        clock.Turn(TimeSpan.FromHours(12));
+        await rounds.RunAsync(() => throw new InvalidOperationException("made up"), CancellationToken.None);
+        clock.Turn(TimeSpan.FromHours(1));
+        await rounds.RunAsync(() => throw new InvalidOperationException("made up"), CancellationToken.None);
+        clock.Turn(TimeSpan.FromHours(23));
+        await rounds.RunAsync(() => throw new InvalidOperationException("made up"), CancellationToken.None);
+
+        Assert.Equal(
+            [LogLevel.Error, LogLevel.Debug, LogLevel.Error, LogLevel.Debug, LogLevel.Error],
+            heard.Lines.Select(line => line.Level));
+        HeardLine again = heard.Lines[2];
+        Assert.Equal(
+            "A made-up pass has failed the same way for 86400 second(s), 3 in a row now; the next one tries again.",
+            again.Text);
+        Assert.Equal((3, 86400.0), (again.Value("Failed"), again.Value("Seconds")));
+        Assert.IsType<InvalidOperationException>(again.Thrown);
+        Assert.Equal(5, heard.Lines[^1].Value("Failed"));
+    }
+
+    [Fact(DisplayName = "a stage hands in the values its line names, and they are on the first error and on the one told again a day later")]
+    public void AStageHandsInTheValuesItsLineNames()
+    {
+        JobRounds stage = new(heard, clock, Round, "it starts again from {Revision}");
+
+        stage.Failed(new InvalidOperationException("made up"), 41L);
+        clock.Turn(TimeSpan.FromDays(1));
+        stage.Failed(new InvalidOperationException("made up"), 42L);
+
+        Assert.Equal(
+            "A made-up pass failed, so it starts again from 41; the next one tries again, and a failure of the same "
+            + "kind is not written down again until one passes.",
+            heard.Lines[0].Text);
+        Assert.Equal(41L, heard.Lines[0].Value("Revision"));
+        Assert.Equal(
+            "A made-up pass has failed the same way for 86400 second(s), 2 in a row now, so it starts again from 42; "
+            + "the next one tries again.",
+            heard.Lines[1].Text);
+        Assert.Equal(42L, heard.Lines[1].Value("Revision"));
+    }
+
+    [Fact(DisplayName = "values that do not match the holes of the line are refused rather than written into the wrong places")]
+    public void ValuesThatDoNotMatchTheHolesAreRefused()
+    {
+        JobRounds stage = new(heard, clock, Round, "it starts again from {Revision}");
+
+        Assert.Throws<ArgumentException>(() => stage.Failed(new InvalidOperationException("made up")));
+        Assert.Throws<ArgumentException>(() => Rounds().Failed(new InvalidOperationException("made up"), 1));
+        Assert.Empty(heard.Lines);
     }
 
     [Fact(DisplayName = "every background job of the infrastructure ends its rounds through this, except the ones listed here, which tell their own trouble when it changes or run no rounds")]

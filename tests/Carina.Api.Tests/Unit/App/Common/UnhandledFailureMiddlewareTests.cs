@@ -18,6 +18,8 @@ public sealed class UnhandledFailureMiddlewareTests
 {
     private readonly RecordedStartup heard = new();
 
+    private readonly HandTurnedClock clock = new();
+
     [Fact]
     public async Task ARequestThatFailedIsAnsweredWithTheUsualEnvelope()
     {
@@ -312,6 +314,46 @@ public sealed class UnhandledFailureMiddlewareTests
         Assert.Equal(LogLevel.Error, Levels()[^1]);
     }
 
+    [Fact(DisplayName = "a failure without an answer that goes on on a route is an error again once a day, with how many and for how long, so that it is still in the log after the first error is gone")]
+    public async Task AFailureThatGoesOnOnARouteIsAnErrorAgainOnceADay()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(_ => throw new InvalidOperationException("made up"));
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(12));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(12));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(1));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal([LogLevel.Error, LogLevel.Debug, LogLevel.Error, LogLevel.Debug], Levels());
+        SaidLine again = Said()[2];
+        Assert.Equal(
+            "GET /api/made-up/{id} has ended without an answer of its own the same way for 86400 second(s), 3 "
+            + "time(s) now; it is written down again in a day if it goes on.",
+            again.Text);
+        Assert.NotEqual(string.Empty, again.Thrown);
+    }
+
+    [Fact(DisplayName = "an answer of 500 or above that goes on on a route is a warning again once a day, with how many and for how long")]
+    public async Task AnAnswerOfFiveHundredThatGoesOnIsAWarningAgainOnceADay()
+    {
+        UnhandledFailureMiddleware middleware = Middleware(Answering(StatusCodes.Status503ServiceUnavailable));
+
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(23));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+        clock.Turn(TimeSpan.FromHours(1));
+        await middleware.InvokeAsync(Routed("GET", "/api/made-up/{id}"));
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning], Levels());
+        Assert.Equal(
+            "GET /api/made-up/{id} has answered 503 for 86400 second(s), 3 answer(s) of 500 or above now; it is "
+            + "written down again in a day if it goes on.",
+            Said()[1].Text);
+    }
+
     [Fact(DisplayName = "an answer of 500 or above the request gave for itself and a failure without an answer on the same route are counted together when the route answers again")]
     public async Task AnAnswerOfFiveHundredAndAFailureOnTheSameRouteAreCountedTogether()
     {
@@ -480,7 +522,7 @@ public sealed class UnhandledFailureMiddlewareTests
     private IReadOnlyList<LogLevel> Levels() => [.. Said().Select(line => line.Level)];
 
     private UnhandledFailureMiddleware Middleware(RequestDelegate next)
-        => new(next, heard.For<UnhandledFailureMiddleware>());
+        => new(next, heard.For<UnhandledFailureMiddleware>(), clock);
 
     private sealed class ClosableConnection : IHttpRequestLifetimeFeature
     {

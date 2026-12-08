@@ -16,7 +16,7 @@ public static class BackgroundWork
         ArgumentNullException.ThrowIfNull(failed);
         ArgumentNullException.ThrowIfNull(about);
 
-        int holes = HolesIn(failed);
+        int holes = LineHoles.In(failed);
 
         if (holes != about.Length)
         {
@@ -26,25 +26,6 @@ public static class BackgroundWork
         }
 
         return Task.Run(() => RunAsync(logger, stopsTheWork, work, failed, about), CancellationToken.None);
-    }
-
-    private static int HolesIn(string line)
-    {
-        int holes = 0;
-
-        for (int at = 0; at < line.Length; at++)
-        {
-            if (line[at] is not '{')
-            {
-                continue;
-            }
-
-            bool writtenTwice = at + 1 < line.Length && line[at + 1] is '{';
-            holes += writtenTwice ? 0 : 1;
-            at += writtenTwice ? 1 : 0;
-        }
-
-        return holes;
     }
 
     private static async Task RunAsync(
