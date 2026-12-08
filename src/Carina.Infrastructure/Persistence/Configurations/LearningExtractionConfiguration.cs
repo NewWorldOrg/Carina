@@ -74,6 +74,15 @@ public sealed class LearningExtractionConfiguration : IEntityTypeConfiguration<L
                 """);
             table.HasCheckConstraint("ck_segment_extraction_times", "updated_at >= created_at");
             table.HasCheckConstraint("ck_segment_extraction_matched", "matched_at IS NULL OR matched_at >= created_at");
+            table.HasCheckConstraint(
+                "ck_segment_extraction_matching_failures",
+                $"""
+                matching_failures >= 0
+                AND (matching_failed_at IS NULL) = (matching_failures = 0)
+                AND (matching_failed_at IS NULL OR matching_failed_at >= created_at)
+                AND (matching_retry_at IS NULL) = (matching_failures = 0 OR matching_failures > {CatalogRetry.MostRetries})
+                AND (matching_retry_at IS NULL OR matching_retry_at > matching_failed_at)
+                """);
         });
 
         builder.Property<uint>(ConcurrencyToken)
@@ -174,9 +183,13 @@ public sealed class LearningExtractionConfiguration : IEntityTypeConfiguration<L
         builder.Property(extraction => extraction.CreatedAt).IsRequired();
         builder.Property(extraction => extraction.UpdatedAt).IsRequired();
         builder.Property(extraction => extraction.MatchedAt).HasColumnName("matched_at");
+        builder.Property(extraction => extraction.MatchingFailures).HasColumnName("matching_failures").IsRequired();
+        builder.Property(extraction => extraction.MatchingFailedAt).HasColumnName("matching_failed_at");
+        builder.Property(extraction => extraction.MatchingRetryAt).HasColumnName("matching_retry_at");
 
         builder.Ignore(extraction => extraction.CanRetry);
         builder.Ignore(extraction => extraction.AwaitsMatching);
+        builder.Ignore(extraction => extraction.MatchingGivenUp);
 
         builder.HasIndex(extraction => extraction.State)
             .IsUnique()

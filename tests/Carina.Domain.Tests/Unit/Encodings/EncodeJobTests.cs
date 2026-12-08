@@ -347,6 +347,37 @@ public sealed class EncodeJobTests
         Assert.Equal(Ended, job.EndedAt);
     }
 
+    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running while the process runs no job goes back to the queue with its attempt counted while it has attempts left")]
+    public void AnAbandonedJobGoesBackToTheQueue()
+    {
+        EncodeJob job = Running();
+
+        EncodeRecovery recovery = job.Abandoned(3, Ended);
+
+        Assert.Equal(EncodeRecovery.PutBack, recovery);
+        Assert.Equal(EncodeJobStatus.Queued, job.Status);
+        Assert.Equal(EncodeJob.FirstAttempt + 1, job.Attempt);
+        Assert.Equal(Ended, job.QueuedAt);
+        Assert.Null(job.Failure);
+    }
+
+    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running while the process runs no job is given up on its last attempt, and the ledger says why, not that it was found running at a start")]
+    public void AnAbandonedJobOnItsLastAttemptIsGivenUpSayingWhy()
+    {
+        EncodeJob job = Running();
+
+        EncodeRecovery recovery = job.Abandoned(1, Ended);
+
+        Assert.Equal(EncodeRecovery.GivenUp, recovery);
+        Assert.Equal(EncodeJobStatus.Failed, job.Status);
+        Assert.Equal(EncodeFailure.TimedOut, job.Failure!.Failure);
+        Assert.Contains("while the process ran no job", job.Failure.Note, StringComparison.Ordinal);
+        Assert.Contains("attempt 1 of the 1", job.Failure.Note, StringComparison.Ordinal);
+        Assert.DoesNotContain("when the process came up", job.Failure.Note, StringComparison.Ordinal);
+        Assert.Equal(Ended, job.EndedAt);
+        Assert.Throws<InvalidOperationException>(() => Waiting().Abandoned(3, Ended));
+    }
+
     [Fact(DisplayName = "only a running job breaks, and it says what was thrown")]
     public void OnlyARunningJobBreaks()
     {

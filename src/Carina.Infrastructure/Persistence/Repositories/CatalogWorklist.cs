@@ -14,8 +14,9 @@ public sealed class CatalogWorklist(CarinaDbContext context) : ICatalogWorklist
         return Read(context).Where(record => record.MatchedAt == null || record.MatchedAt < record.UpdatedAt);
     }
 
-    public async Task<LearningExtraction?> NextAsync(CancellationToken cancellationToken)
+    public async Task<LearningExtraction?> NextAsync(DateTime at, CancellationToken cancellationToken)
         => await Awaiting(context)
+            .Where(record => record.MatchingFailures == 0 || record.MatchingRetryAt <= at)
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .ThenBy(record => record.RecordingId)
             .FirstOrDefaultAsync(cancellationToken);

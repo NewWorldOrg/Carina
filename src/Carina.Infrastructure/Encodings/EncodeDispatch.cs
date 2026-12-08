@@ -103,6 +103,11 @@ public sealed class EncodeDispatch(
             events.Signal(AppEventName.EncodeJobs);
         }
 
+        if (await PutBackAbandonedAsync(cancellationToken) > 0)
+        {
+            events.Signal(AppEventName.EncodeJobs);
+        }
+
         if (await turn.YieldsToAViewerAsync(cancellationToken))
         {
             return new EncodeLook(EncodeClaimStanding.AViewerHoldsTheCard, null, null);
@@ -152,6 +157,13 @@ public sealed class EncodeDispatch(
 
             return new EncodeLook(claim.Standing, job.Id, await BrokeAsync(scope.ServiceProvider, job, failure, cancellationToken));
         }
+    }
+
+    private async Task<int> PutBackAbandonedAsync(CancellationToken cancellationToken)
+    {
+        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<EncodeRestart>().PutBackAbandonedAsync(cancellationToken);
     }
 
     private async Task<EncodeJobStatus?> EndedThenThrewAsync(EncodeJob job, Exception failure, CancellationToken cancellationToken)
@@ -213,7 +225,7 @@ public sealed class EncodeDispatch(
         {
             logger.LogError(
                 failure,
-                "Job {Job} threw on attempt {Attempt}, and the ledger could not be told; it still holds the job as running, the queue waits behind it, and the next start of this process puts it back or gives it up.",
+                "Job {Job} threw on attempt {Attempt}, and the ledger could not be told; it still holds the job as running, and the next look at the queue puts it back or gives it up.",
                 job.Id.Wire,
                 attempt);
 

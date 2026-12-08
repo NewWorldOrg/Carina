@@ -211,7 +211,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         await using (CarinaDbContext reading = Context())
         {
             CatalogRepository catalog = new(reading);
-            next = (await catalog.NextToReestimateAsync(CancellationToken.None))!;
+            next = (await catalog.NextToReestimateAsync(Noon, CancellationToken.None))!;
             IReadOnlyList<CatalogOccurrence> stretches = await catalog.OccurrencesOfAsync([next.Id], CancellationToken.None);
 
             Assert.Equal(earlier, next.Id.Value);
@@ -223,7 +223,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         }
 
         await using CarinaDbContext context = Context();
-        Assert.Equal(later, (await new CatalogRepository(context).NextToReestimateAsync(CancellationToken.None))?.Id.Value);
+        Assert.Equal(later, (await new CatalogRepository(context).NextToReestimateAsync(Noon, CancellationToken.None))?.Id.Value);
         Assert.Equal(CatalogKinds.Version, (await new CatalogRepository(context).EntriesAsync([next.Id], CancellationToken.None)).Single().KindsVersion);
     }
 
@@ -274,10 +274,16 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         Guid alongside = Guid.NewGuid();
         Guid apart = Guid.NewGuid();
 
-        foreach (Guid entry in new[] { linking, alongside, apart })
+        foreach (Guid entry in new[] { linking, apart })
         {
             await InsertAsync("segment_catalog_entry", Seen(entry, "2026-10-01", CatalogKinds.Version));
         }
+
+        Dictionary<string, string> givenUp = Seen(alongside, "2026-10-01", CatalogKinds.Version);
+        givenUp["reestimation_failures"] = (CatalogRetry.MostRetries + 1).ToString(CultureInfo.InvariantCulture);
+        givenUp["reestimation_failed_at"] = "timestamptz '2026-10-02T00:00:00Z'";
+        givenUp["reestimation_failed_version"] = CatalogKinds.Version.ToString(CultureInfo.InvariantCulture);
+        await InsertAsync("segment_catalog_entry", givenUp);
 
         await InsertAsync("segment_catalog_occurrence", Stretch(linking, first));
         await InsertAsync("segment_catalog_occurrence", Stretch(linking, second));
@@ -290,6 +296,64 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         int[] versions = [await KindsVersionAsync(linking), await KindsVersionAsync(alongside), await KindsVersionAsync(apart)];
 
         Assert.Equal([CatalogKinds.Version, CatalogKinds.Unsettled, CatalogKinds.Version], versions);
+
+        await using CarinaDbContext context = Context();
+        CatalogEntry putBack = (await new CatalogRepository(context).EntriesAsync([new CatalogEntryId(alongside)], CancellationToken.None)).Single();
+        Assert.Equal(
+            (0, (DateTime?)null, (DateTime?)null, (int?)null),
+            (putBack.ReestimationFailures, putBack.ReestimationFailedAt, putBack.ReestimationRetryAt, putBack.ReestimationFailedVersion));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an entry set aside after failing to be estimated again is passed over until its time to try again, the next entry waiting coming first meanwhile, and an entry given up is passed over for good")]
+    public async Task AnEntrySetAsideIsPassedOverUntilItsTimeAndOneGivenUpForGood()
+    {
+        Guid first = Guid.NewGuid();
+        Guid second = Guid.NewGuid();
+        await InsertAsync("segment_catalog_entry", Seen(first, "1990-01-01", CatalogKinds.FirstVersion));
+        await InsertAsync("segment_catalog_entry", Seen(second, "1990-01-02", CatalogKinds.FirstVersion));
+        DateTime failed = Noon;
+
+        await ReestimationFailedAsync(first, failed);
+        Guid? meanwhile = (await NextToReestimateAsync(failed.AddMinutes(59)))?.Id.Value;
+        Guid? due = (await NextToReestimateAsync(failed.AddHours(1)))?.Id.Value;
+
+        foreach (int hours in new[] { 1, 3, 7 })
+        {
+            await ReestimationFailedAsync(first, failed.AddHours(hours));
+        }
+
+        Guid? afterGivingUp = (await NextToReestimateAsync(failed.AddYears(10)))?.Id.Value;
+        await ReestimationFailedAsync(second, failed);
+        Guid? secondDue = (await NextToReestimateAsync(failed.AddHours(1)))?.Id.Value;
+
+        await using CarinaDbContext context = Context();
+        CatalogEntry givenUp = (await new CatalogRepository(context).EntriesAsync([new CatalogEntryId(first)], CancellationToken.None)).Single();
+        Assert.Equal((second, first, second, second), (meanwhile, due, afterGivingUp, secondDue));
+        Assert.Equal(
+            (CatalogRetry.MostRetries + 1, (DateTime?)failed.AddHours(7), (DateTime?)null, true),
+            (givenUp.ReestimationFailures, givenUp.ReestimationFailedAt, givenUp.ReestimationRetryAt, givenUp.ReestimationGivenUp));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an entry given up under an earlier version of the estimation is chosen again once the version is raised, and its next failure is counted as its first")]
+    public async Task AnEntryGivenUpUnderAnEarlierVersionIsChosenAgain()
+    {
+        Guid givenUp = Guid.NewGuid();
+        Dictionary<string, string> row = Seen(givenUp, "1989-01-01", CatalogKinds.FirstVersion);
+        row["reestimation_failures"] = (CatalogRetry.MostRetries + 1).ToString(CultureInfo.InvariantCulture);
+        row["reestimation_failed_at"] = "timestamptz '2026-10-01T00:00:00Z'";
+        row["reestimation_failed_version"] = (CatalogKinds.Version - 1).ToString(CultureInfo.InvariantCulture);
+        await InsertAsync("segment_catalog_entry", row);
+
+        Guid? chosen = (await NextToReestimateAsync(Noon))?.Id.Value;
+        CatalogEntry failedAgain = await ReestimationFailedAsync(givenUp, Noon);
+        Guid? meanwhile = (await NextToReestimateAsync(Noon))?.Id.Value;
+        await ExecuteAsync($"DELETE FROM segment_catalog_entry WHERE id = '{givenUp}'");
+
+        Assert.Equal(givenUp, chosen);
+        Assert.Equal(
+            (1, (int?)CatalogKinds.Version, (DateTime?)Noon.AddHours(1)),
+            (failedAgain.ReestimationFailures, failedAgain.ReestimationFailedVersion, failedAgain.ReestimationRetryAt));
+        Assert.NotEqual(givenUp, meanwhile);
     }
 
     [Theory(DisplayName = "the entry table refuses a kind, confidence, reason, length, fingerprint or count that does not hold")]
@@ -302,6 +366,9 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
     [InlineData("occurrences", "1", "ck_segment_catalog_entry_counts")]
     [InlineData("last_seen_at", "timestamptz '2026-09-01T00:00:00Z'", "ck_segment_catalog_entry_seen")]
     [InlineData("kinds_version", "-1", "ck_segment_catalog_entry_kinds_version")]
+    [InlineData("reestimation_failures", "1", "ck_segment_catalog_entry_reestimation_failures")]
+    [InlineData("reestimation_retry_at", "timestamptz '2026-10-03T00:00:00Z'", "ck_segment_catalog_entry_reestimation_failures")]
+    [InlineData("reestimation_failed_version", "1", "ck_segment_catalog_entry_reestimation_failures")]
     public async Task TheEntryTableRefusesWhatDoesNotHold(string column, string value, string constraint)
     {
         Dictionary<string, string> row = new(StringComparer.Ordinal)
@@ -470,6 +537,52 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         Assert.Equal(40, sound.Loudness[SoundLoudness.PerChunk]);
     }
 
+    [Fact(DisplayName = "a record set aside after failing to be matched is passed over until its time to try again, the next record waiting coming first meanwhile, and a record given up is passed over for good")]
+    public async Task ARecordSetAsideIsPassedOverUntilItsTimeAndOneGivenUpForGood()
+    {
+        DateTime far = new(2029, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        LearningExtraction older = await ReadAsync(far.AddHours(1));
+        LearningExtraction newer = await ReadAsync(far.AddHours(2));
+        DateTime failed = far.AddHours(3);
+
+        await ChangeAsync(newer.RecordingId, record => Assert.True(record.MatchingFailed(record.UpdatedAt, failed)));
+        LearningExtraction? meanwhile = await NextAsync(failed.AddMinutes(59));
+        LearningExtraction? due = await NextAsync(failed.AddHours(1));
+        LearningExtraction? setAside = await FoundAsync(newer.RecordingId);
+
+        foreach (int hours in new[] { 1, 3, 7 })
+        {
+            await ChangeAsync(newer.RecordingId, record => Assert.True(record.MatchingFailed(record.UpdatedAt, failed.AddHours(hours))));
+        }
+
+        LearningExtraction? afterGivingUp = await NextAsync(failed.AddYears(10));
+        LearningExtraction? givenUp = await FoundAsync(newer.RecordingId);
+        await ChangeAsync(older.RecordingId, record => Assert.True(record.MatchingFailed(record.UpdatedAt, failed)));
+
+        Assert.Equal(older.RecordingId, meanwhile?.RecordingId);
+        Assert.Equal(newer.RecordingId, due?.RecordingId);
+        Assert.Equal((1, (DateTime?)failed, (DateTime?)failed.AddHours(1)), (setAside!.MatchingFailures, setAside.MatchingFailedAt, setAside.MatchingRetryAt));
+        Assert.Equal(older.RecordingId, afterGivingUp?.RecordingId);
+        Assert.Equal((CatalogRetry.MostRetries + 1, (DateTime?)null, true), (givenUp!.MatchingFailures, givenUp.MatchingRetryAt, givenUp.MatchingGivenUp));
+        Assert.Equal(older.RecordingId, (await NextAsync(failed.AddHours(1)))?.RecordingId);
+        Assert.NotEqual(older.RecordingId, (await NextAsync(failed.AddMinutes(59)))?.RecordingId);
+    }
+
+    [Fact(DisplayName = "the record refuses a failure to be matched without the time it failed, or a time to try again once it is given up")]
+    public async Task TheRecordRefusesFailuresToBeMatchedThatDoNotHold()
+    {
+        LearningExtraction record = await ReadAsync(new DateTime(2024, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        PostgresException untimed = await Assert.ThrowsAsync<PostgresException>(
+            () => ExecuteAsync($"UPDATE segment_extraction SET matching_failures = 1 WHERE recording_id = '{record.RecordingId.Value}'"));
+        PostgresException retried = await Assert.ThrowsAsync<PostgresException>(
+            () => ExecuteAsync(
+                $"UPDATE segment_extraction SET matching_failures = {CatalogRetry.MostRetries + 1}, matching_failed_at = timestamptz '2024-02-02T00:00:00Z', "
+                + $"matching_retry_at = timestamptz '2024-02-03T00:00:00Z' WHERE recording_id = '{record.RecordingId.Value}'"));
+
+        Assert.Equal(("ck_segment_extraction_matching_failures", "ck_segment_extraction_matching_failures"), (untimed.ConstraintName, retried.ConstraintName));
+    }
+
     [Fact(DisplayName = "the record refuses to have been matched before it was made")]
     public async Task TheRecordRefusesAMatchBeforeItWasMade()
     {
@@ -626,11 +739,30 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         return await new CatalogCountsReader(context).ReadAsync(CancellationToken.None);
     }
 
-    private async Task<LearningExtraction?> NextAsync()
+    private async Task<LearningExtraction?> NextAsync(DateTime? at = null)
     {
         await using CarinaDbContext context = Context();
 
-        return await new CatalogWorklist(context).NextAsync(CancellationToken.None);
+        return await new CatalogWorklist(context).NextAsync(at ?? Noon, CancellationToken.None);
+    }
+
+    private async Task<CatalogEntry?> NextToReestimateAsync(DateTime at)
+    {
+        await using CarinaDbContext context = Context();
+
+        return await new CatalogRepository(context).NextToReestimateAsync(at, CancellationToken.None);
+    }
+
+    private async Task<CatalogEntry> ReestimationFailedAsync(Guid entry, DateTime at)
+    {
+        await using CarinaDbContext context = Context();
+        CatalogRepository catalog = new(context);
+        CatalogEntry kept = (await catalog.EntriesAsync([new CatalogEntryId(entry)], CancellationToken.None)).Single();
+
+        Assert.True(kept.ReestimationFailed(kept.AsRead(), at));
+        await catalog.SaveAsync(kept, CancellationToken.None);
+
+        return kept;
     }
 
     private async Task AddAsync(LearningExtraction extraction)

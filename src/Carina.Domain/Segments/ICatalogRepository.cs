@@ -16,7 +16,9 @@ public interface ICatalogRepository
 
     Task<IReadOnlyList<IReadOnlyList<RecordingId>>> SoundSharersAsync(CancellationToken cancellationToken);
 
-    Task<CatalogEntry?> NextToReestimateAsync(CancellationToken cancellationToken);
+    Task<CatalogEntry?> NextToReestimateAsync(DateTime at, CancellationToken cancellationToken);
+
+    Task SaveAsync(CatalogEntry entry, CancellationToken cancellationToken);
 
     Task KeepAsync(CatalogChange change, CancellationToken cancellationToken);
 }

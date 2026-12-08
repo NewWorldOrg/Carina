@@ -41,8 +41,10 @@ internal sealed class CatalogShelf : ICatalogRepository
     public Task<IReadOnlyList<IReadOnlyList<RecordingId>>> SoundSharersAsync(CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<IReadOnlyList<RecordingId>>>([.. Sharers]);
 
-    public Task<CatalogEntry?> NextToReestimateAsync(CancellationToken cancellationToken)
+    public Task<CatalogEntry?> NextToReestimateAsync(DateTime at, CancellationToken cancellationToken)
         => Task.FromResult<CatalogEntry?>(null);
+
+    public Task SaveAsync(CatalogEntry entry, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task KeepAsync(CatalogChange change, CancellationToken cancellationToken) => Task.CompletedTask;
 }

@@ -158,7 +158,7 @@ public sealed class CatalogMatchingDomainServiceTests
 
         public List<RecordingId> AskedProgrammes { get; } = [];
 
-        public Task<LearningExtraction?> NextAsync(CancellationToken cancellationToken) => Task.FromResult<LearningExtraction?>(null);
+        public Task<LearningExtraction?> NextAsync(DateTime at, CancellationToken cancellationToken) => Task.FromResult<LearningExtraction?>(null);
 
         public Task<IReadOnlyList<LearningExtraction>> AroundAsync(RecordingId heard, DateTime startedAt, TimeSpan within, CancellationToken cancellationToken)
         {

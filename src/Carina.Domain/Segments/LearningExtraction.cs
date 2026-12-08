@@ -43,10 +43,20 @@ public sealed class LearningExtraction
 
     public DateTime? MatchedAt { get; private set; }
 
+    public int MatchingFailures { get; private set; }
+
+    public DateTime? MatchingFailedAt { get; private set; }
+
+    public DateTime? MatchingRetryAt { get; private set; }
+
+    public bool MatchingGivenUp => CatalogRetry.GivesUpAfter(MatchingFailures);
+
     public bool CanRetry => State is LearningExtractionState.Failed && Failures <= MostRetries;
 
     public bool AwaitsMatching
         => State is LearningExtractionState.Done or LearningExtractionState.Partial && (MatchedAt is null || MatchedAt < UpdatedAt);
+
+    public bool AwaitsMatchingAt(DateTime at) => AwaitsMatching && (MatchingFailures == 0 || MatchingRetryAt <= at);
 
     public bool IsMatchedAtOnce => State is LearningExtractionState.Done && AwaitsMatching;
 
@@ -80,13 +90,16 @@ public sealed class LearningExtraction
         ProgrammeCopy programme,
         DateTime createdAt,
         DateTime updatedAt,
-        DateTime? matchedAt = null)
+        DateTime? matchedAt = null,
+        int matchingFailures = 0,
+        DateTime? matchingFailedAt = null)
     {
         ArgumentNullException.ThrowIfNull(recordingId);
         ArgumentNullException.ThrowIfNull(gaps);
         ArgumentNullException.ThrowIfNull(programme);
         ArgumentOutOfRangeException.ThrowIfLessThan(readThrough, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfNegative(failures);
+        ArgumentOutOfRangeException.ThrowIfNegative(matchingFailures);
 
         if (!Enum.IsDefined(state))
         {
@@ -115,6 +128,15 @@ public sealed class LearningExtraction
             throw new ArgumentException("An extraction is matched no earlier than it was made.", nameof(matchedAt));
         }
 
+        DateTime? failedToMatch = UtcTimes.Optional(matchingFailedAt, nameof(matchingFailedAt));
+
+        if ((matchingFailures == 0) != (failedToMatch is null) || failedToMatch < created)
+        {
+            throw new ArgumentException(
+                "An extraction keeps when it last failed to be matched for as long as those failures are counted, and no earlier than it was made.",
+                nameof(matchingFailedAt));
+        }
+
         return new LearningExtraction
         {
             RecordingId = recordingId,
@@ -129,6 +151,9 @@ public sealed class LearningExtraction
             CreatedAt = created,
             UpdatedAt = updated,
             MatchedAt = matched,
+            MatchingFailures = matchingFailures,
+            MatchingFailedAt = failedToMatch,
+            MatchingRetryAt = failedToMatch is DateTime failedAt ? CatalogRetry.After(matchingFailures, failedAt) : null,
         };
     }
 
@@ -142,6 +167,23 @@ public sealed class LearningExtraction
         }
 
         MatchedAt = when > UpdatedAt ? when : UpdatedAt;
+        ForgetMatchingFailures();
+    }
+
+    public bool MatchingFailed(DateTime readAsOf, DateTime at)
+    {
+        DateTime when = UtcTimes.Required(at, nameof(at));
+
+        if (!AwaitsMatching || UpdatedAt != readAsOf || MatchingGivenUp)
+        {
+            return false;
+        }
+
+        MatchingFailures++;
+        MatchingFailedAt = when;
+        MatchingRetryAt = CatalogRetry.After(MatchingFailures, when);
+
+        return true;
     }
 
     public bool MatchedAsRead(DateTime readAsOf, DateTime at)
@@ -511,7 +553,15 @@ public sealed class LearningExtraction
         ReadThrough = TimeSpan.Zero;
         gaps = [];
         Sound = null;
+        ForgetMatchingFailures();
         Touch(at);
+    }
+
+    private void ForgetMatchingFailures()
+    {
+        MatchingFailures = 0;
+        MatchingFailedAt = null;
+        MatchingRetryAt = null;
     }
 
     private void Touch(DateTime at)
