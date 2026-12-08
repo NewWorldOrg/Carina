@@ -148,7 +148,9 @@ public sealed class HeldLearningExtractions : ILearningExtractionRepository
             row.Programme,
             row.CreatedAt,
             row.UpdatedAt,
-            row.MatchedAt);
+            row.MatchedAt,
+            row.MatchingFailures,
+            row.MatchingFailedAt);
 }
 
 public sealed class HeldLearningData : ILearningDataRepository

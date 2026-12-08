@@ -68,73 +68,158 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal(2, harness.Catalog.Keeps);
     }
 
-    [Fact(DisplayName = "a recording that cannot be matched is an error naming it with what was thrown, told once while the same recording goes on failing, and the look comes back having matched nothing")]
-    public async Task ARecordingThatCannotBeMatchedIsAnErrorNamingItOnce()
+    [Fact(DisplayName = "a recording that cannot be matched is set aside for an hour with a warning naming it, its failures and when it is tried again, and the recording behind it is matched at the next look")]
+    public async Task ARecordingThatCannotBeMatchedIsSetAsideAndTheOneBehindItIsMatched()
     {
         using CatalogMatchingHarness harness = new();
-        RecordingId behind = await harness.ReadAsync(Sound(1), 7, "架空のクイズ");
+        RecordingId behind = await harness.ReadAsync(Sound(1), 90, "架空のクイズ");
         RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
-        var thrown = new InvalidOperationException("its sound could not be heard");
-        var heard = new HeardOf<CatalogMatchingJob>();
+        InvalidOperationException thrown = new("its sound could not be heard");
+        HeardOf<CatalogMatchingJob> heard = new();
         CatalogMatchingJob job = harness.Job(heard: heard);
-        harness.Worklist.WhileHearing = _ => throw thrown;
+        harness.Worklist.WhileHearing = recording => Refuse(recording, stuck, thrown);
 
         CatalogMatchingLook first = await job.LookAsync(CancellationToken.None);
         CatalogMatchingLook second = await job.LookAsync(CancellationToken.None);
+        CatalogMatchingLook third = await job.LookAsync(CancellationToken.None);
 
         Assert.Equal((SpareTimeVerdict.Spare, null, false), (first.Verdict, first.Matched, first.Marked));
-        Assert.Null(second.Matched);
-        Assert.Equal([LogLevel.Error, LogLevel.Debug], heard.Saying("could not be matched").Select(line => line.Level));
-        HeardLine line = heard.Lines[0];
+        Assert.Equal(behind, second.Matched?.Recording);
+        Assert.Null(third.Matched);
+        HeardLine line = Assert.Single(heard.Saying("could not be matched"));
+        Assert.Equal(LogLevel.Warning, line.Level);
         Assert.Same(thrown, line.Thrown);
         Assert.Equal(stuck.Wire, line.Value("Recording"));
-        Assert.True(harness.Records.Row(stuck)!.AwaitsMatching);
-        Assert.True(harness.Records.Row(behind)!.AwaitsMatching);
+        Assert.Equal(1, line.Value("Failures"));
+        Assert.Equal(Now.AddHours(1), line.Value("RetryAt"));
+        Assert.Contains("set aside", line.Text, StringComparison.Ordinal);
+        LearningExtraction setAside = harness.Records.Row(stuck)!;
+        Assert.Equal((1, (DateTime?)Now, (DateTime?)Now.AddHours(1), true), (setAside.MatchingFailures, setAside.MatchingFailedAt, setAside.MatchingRetryAt, setAside.AwaitsMatching));
+        Assert.False(harness.Records.Row(behind)!.AwaitsMatching);
     }
 
-    [Fact(DisplayName = "a recording that goes on failing to be matched for another reason is an error again, with what was thrown that time")]
-    public async Task ARecordingThatCannotBeMatchedForAnotherReasonIsAnErrorAgain()
+    [Fact(DisplayName = "a recording set aside is tried again once its time comes, each further failure said at debug while it fails the same way, and the fourth failure gives it up with a warning, after which it is not tried again")]
+    public async Task ARecordingSetAsideIsTriedAgainAndGivenUpAtTheFourthFailure()
     {
         using CatalogMatchingHarness harness = new();
         RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
         HeardOf<CatalogMatchingJob> heard = new();
-        CatalogMatchingJob job = harness.Job(heard: heard);
+        harness.Worklist.WhileHearing = _ => throw new InvalidOperationException("its sound could not be heard");
+        List<int> heardAt = [];
+
+        foreach (DateTime at in new[] { Now, Now.AddMinutes(59), Now.AddHours(1), Now.AddHours(3), Now.AddHours(7), Now.AddYears(1) })
+        {
+            int before = harness.Worklist.Heard.Count;
+            await harness.Job(at: at, heard: heard).LookAsync(CancellationToken.None);
+            heardAt.Add(harness.Worklist.Heard.Count - before);
+        }
+
+        IReadOnlyList<HeardLine> told = heard.Saying("could not be matched");
+        Assert.Equal([1, 0, 1, 1, 1, 0], heardAt);
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug, LogLevel.Warning], told.Select(line => line.Level));
+        Assert.Equal([1, 2, 3, 4], told.Select(line => (int)line.Value("Failures")!));
+        Assert.Contains("given up", told[3].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(told[3].Values, value => value.Key == "RetryAt");
+        Assert.IsType<InvalidOperationException>(told[3].Thrown);
+        Assert.Equal(stuck.Wire, told[3].Value("Recording"));
+        Assert.True(harness.Records.Row(stuck)!.MatchingGivenUp);
+        Assert.Equal(0, harness.Lately.Held);
+    }
+
+    [Fact(DisplayName = "a recording that goes on failing to be matched for another reason is a warning again, with what was thrown that time")]
+    public async Task ARecordingThatCannotBeMatchedForAnotherReasonIsAWarningAgain()
+    {
+        using CatalogMatchingHarness harness = new();
+        RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        HeardOf<CatalogMatchingJob> heard = new();
         TimeoutException away = new("the ledger did not answer");
 
         harness.Worklist.WhileHearing = _ => throw new InvalidOperationException("its sound could not be heard");
-        await job.LookAsync(CancellationToken.None);
+        await harness.Job(heard: heard).LookAsync(CancellationToken.None);
         harness.Worklist.WhileHearing = _ => throw away;
-        await job.LookAsync(CancellationToken.None);
-        await job.LookAsync(CancellationToken.None);
+        await harness.Job(at: Now.AddHours(1), heard: heard).LookAsync(CancellationToken.None);
+        await harness.Job(at: Now.AddHours(3), heard: heard).LookAsync(CancellationToken.None);
 
         IReadOnlyList<HeardLine> told = heard.Saying("could not be matched");
-        Assert.Equal([LogLevel.Error, LogLevel.Error, LogLevel.Debug], told.Select(line => line.Level));
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Debug], told.Select(line => line.Level));
         Assert.Same(away, told[1].Thrown);
         Assert.Equal(stuck.Wire, told[1].Value("Recording"));
+        Assert.Equal(2, told[1].Value("Failures"));
     }
 
-    [Fact(DisplayName = "a recording followed to its end that cannot be matched is the same error and is not told on to be detected, and once it is matched nothing about it is remembered")]
-    public async Task AFollowedRecordingThatCannotBeMatchedIsTheSameError()
+    [Fact(DisplayName = "a recording followed to its end that cannot be matched is set aside the same way and is not told on to be detected, and once it is matched nothing about its failure is remembered")]
+    public async Task AFollowedRecordingThatCannotBeMatchedIsSetAsideTheSameWay()
     {
         using CatalogMatchingHarness harness = new();
         await harness.ReadAsync(Sound(1), 7, "架空のクイズ");
         RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
-        var heard = new HeardOf<CatalogMatchingJob>();
-        CatalogMatchingJob job = harness.Job(heard: heard);
+        HeardOf<CatalogMatchingJob> heard = new();
         harness.Worklist.WhileHearing = _ => throw new InvalidOperationException("its sound could not be heard");
 
-        CatalogMatchingLook atOnce = await job.MatchFollowedAsync(stuck, CancellationToken.None);
+        CatalogMatchingLook atOnce = await harness.Job(heard: heard).MatchFollowedAsync(stuck, CancellationToken.None);
         bool toldOn = harness.MatchedAtOnce.TryTake(out _);
         harness.Worklist.WhileHearing = null;
-        CatalogMatchingLook later = await job.LookAsync(CancellationToken.None);
+        CatalogMatchingLook later = await harness.Job(at: Now.AddHours(1), heard: heard).LookAsync(CancellationToken.None);
 
         Assert.Null(atOnce.Matched);
         Assert.False(toldOn);
         HeardLine line = Assert.Single(heard.Saying("could not be matched"));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(stuck.Wire, line.Value("Recording"));
+        Assert.Equal(1, line.Value("Failures"));
+        Assert.Equal(stuck, later.Matched?.Recording);
+        Assert.Equal(0, harness.Records.Row(stuck)!.MatchingFailures);
+        Assert.Equal(0, harness.Lately.Held);
+    }
+
+    [Fact(DisplayName = "a recording whose failure to be matched cannot be written to its record is an error carrying what was thrown, the look throws what the record did, and the recording stays first in line")]
+    public async Task ARecordingWhoseFailureCannotBeWrittenStaysFirstInLine()
+    {
+        using CatalogMatchingHarness harness = new();
+        await harness.ReadAsync(Sound(1), 90, "架空のクイズ");
+        RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        InvalidOperationException thrown = new("its sound could not be heard");
+        HeardOf<CatalogMatchingJob> heard = new();
+        harness.Worklist.WhileHearing = recording => Refuse(recording, stuck, thrown);
+        harness.Records.FailsSaving = recording => recording.Equals(stuck);
+
+        InvalidOperationException written = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Job(heard: heard).LookAsync(CancellationToken.None));
+
+        Assert.NotSame(thrown, written);
+        HeardLine line = Assert.Single(heard.Saying("could not be matched"));
         Assert.Equal(LogLevel.Error, line.Level);
         Assert.Equal(stuck.Wire, line.Value("Recording"));
-        Assert.Equal(stuck, later.Matched?.Recording);
-        Assert.Equal(0, harness.Lately.Held);
+        Assert.Same(thrown, line.Thrown);
+        Assert.Contains("could not be written", line.Text, StringComparison.Ordinal);
+        Assert.Equal(0, harness.Records.Row(stuck)!.MatchingFailures);
+        Assert.Equal(stuck, (await harness.Worklist.NextAsync(Now, CancellationToken.None))?.RecordingId);
+    }
+
+    [Fact(DisplayName = "a recording that cannot be matched while its record changes counts no failure, says so, and is matched as it now stands at the next look")]
+    public async Task ARecordingWhoseRecordChangedMeanwhileCountsNoFailure()
+    {
+        using CatalogMatchingHarness harness = new();
+        await harness.ReadAsync(Sound(1), 90, "架空のクイズ");
+        RecordingId stuck = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        HeardOf<CatalogMatchingJob> heard = new();
+        CatalogMatchingJob job = harness.Job(heard: heard);
+        harness.Worklist.WhileHearing = recording =>
+        {
+            Reread(harness, recording, stuck);
+            Refuse(recording, stuck, new InvalidOperationException("its sound could not be heard"));
+        };
+
+        await job.LookAsync(CancellationToken.None);
+        harness.Worklist.WhileHearing = null;
+        CatalogMatchingLook again = await job.LookAsync(CancellationToken.None);
+
+        HeardLine line = Assert.Single(heard.Saying("could not be matched"));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(stuck.Wire, line.Value("Recording"));
+        Assert.Equal(ExtractionChange.Declined, line.Value("Change"));
+        Assert.Contains("changed meanwhile", line.Text, StringComparison.Ordinal);
+        Assert.Equal(stuck, again.Matched?.Recording);
     }
 
     [Fact(DisplayName = "the shared piece found once is not found again when the other recording is matched, and a later recording joins its entry")]
@@ -463,6 +548,100 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal(1, harness.Catalog.Keeps);
     }
 
+    [Fact(DisplayName = "BR-CD-005: an entry that cannot be estimated again is set aside for an hour with a warning naming it, its failures and when it is tried again, and the entry behind it is estimated at the next look")]
+    public async Task AnEntryThatCannotBeEstimatedAgainIsSetAsideAndTheOneBehindItIsEstimated()
+    {
+        using CatalogMatchingHarness harness = new();
+        await OutdatedAsync(harness);
+        await OutdatedAsync(harness);
+        CatalogEntry[] waiting = [.. harness.Catalog.Entries.OrderBy(entry => entry.FirstSeenAt).ThenBy(entry => entry.Id.Value)];
+        InvalidOperationException thrown = new("its stretches could not be read");
+        HeardOf<CatalogMatchingJob> heard = new();
+        CatalogMatchingJob job = harness.Job(heard: heard);
+        harness.Catalog.WhileReading = entries => Refuse(entries, waiting[0].Id, thrown);
+
+        CatalogMatchingLook first = await job.LookAsync(CancellationToken.None);
+        CatalogMatchingLook second = await job.LookAsync(CancellationToken.None);
+        CatalogMatchingLook third = await job.LookAsync(CancellationToken.None);
+
+        Assert.Equal(new CatalogMatchingLook(SpareTimeVerdict.Spare, null, false), first);
+        Assert.Same(waiting[1], second.Reestimated);
+        Assert.Null(third.Reestimated);
+        HeardLine line = Assert.Single(heard.Saying("could not be estimated again"));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Same(thrown, line.Thrown);
+        Assert.Equal(waiting[0].Id.Value, line.Value("Entry"));
+        Assert.Equal(1, line.Value("Failures"));
+        Assert.Equal(Now.AddHours(1), line.Value("RetryAt"));
+        Assert.Equal((1, (DateTime?)Now, (DateTime?)Now.AddHours(1)), (waiting[0].ReestimationFailures, waiting[0].ReestimationFailedAt, waiting[0].ReestimationRetryAt));
+        Assert.True(waiting[0].AwaitsReestimation);
+        Assert.Equal(1, harness.Catalog.Saves);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an entry set aside is estimated again once its time comes, each further failure said at debug while it fails the same way, and the fourth failure gives it up with a warning, after which it is not tried again")]
+    public async Task AnEntrySetAsideIsTriedAgainAndGivenUpAtTheFourthFailure()
+    {
+        using CatalogMatchingHarness harness = new();
+        CatalogEntry entry = await OutdatedAsync(harness);
+        HeardOf<CatalogMatchingJob> heard = new();
+        harness.Catalog.WhileReading = _ => throw new InvalidOperationException("its stretches could not be read");
+        List<bool> tried = [];
+
+        foreach (DateTime at in new[] { Now, Now.AddMinutes(59), Now.AddHours(1), Now.AddHours(3), Now.AddHours(7), Now.AddYears(1) })
+        {
+            int before = heard.Saying("could not be estimated again").Count;
+            await harness.Job(at: at, heard: heard).LookAsync(CancellationToken.None);
+            tried.Add(heard.Saying("could not be estimated again").Count > before);
+        }
+
+        IReadOnlyList<HeardLine> told = heard.Saying("could not be estimated again");
+        Assert.Equal([true, false, true, true, true, false], tried);
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug, LogLevel.Warning], told.Select(line => line.Level));
+        Assert.Equal([1, 2, 3, 4], told.Select(line => (int)line.Value("Failures")!));
+        Assert.Contains("given up", told[3].Text, StringComparison.Ordinal);
+        Assert.Equal(entry.Id.Value, told[3].Value("Entry"));
+        Assert.True(entry.ReestimationGivenUp);
+        Assert.Equal(0, harness.Lately.Held);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an entry whose failure to be estimated again cannot be written is an error carrying what was thrown, and the look throws what the catalog did")]
+    public async Task AnEntryWhoseFailureCannotBeWrittenIsAnError()
+    {
+        using CatalogMatchingHarness harness = new();
+        CatalogEntry entry = await OutdatedAsync(harness);
+        InvalidOperationException thrown = new("its stretches could not be read");
+        HeardOf<CatalogMatchingJob> heard = new();
+        harness.Catalog.WhileReading = _ => throw thrown;
+        harness.Catalog.WhileSaving = _ => throw new TimeoutException("the catalog did not answer");
+
+        await Assert.ThrowsAsync<TimeoutException>(() => harness.Job(heard: heard).LookAsync(CancellationToken.None));
+
+        HeardLine line = Assert.Single(heard.Saying("could not be estimated again"));
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.Same(thrown, line.Thrown);
+        Assert.Equal(entry.Id.Value, line.Value("Entry"));
+        Assert.Contains("could not be written", line.Text, StringComparison.Ordinal);
+        Assert.Equal(0, harness.Catalog.Saves);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an entry estimated again once it was set aside forgets its failures, and is not said to have failed again")]
+    public async Task AnEntryEstimatedAgainAfterItWasSetAsideForgetsItsFailures()
+    {
+        using CatalogMatchingHarness harness = new();
+        CatalogEntry entry = await OutdatedAsync(harness);
+        HeardOf<CatalogMatchingJob> heard = new();
+        harness.Catalog.WhileReading = _ => throw new InvalidOperationException("its stretches could not be read");
+
+        await harness.Job(heard: heard).LookAsync(CancellationToken.None);
+        harness.Catalog.WhileReading = null;
+        CatalogMatchingLook later = await harness.Job(at: Now.AddHours(1), heard: heard).LookAsync(CancellationToken.None);
+
+        Assert.Same(entry, later.Reestimated);
+        Assert.Equal((0, (DateTime?)null), (entry.ReestimationFailures, entry.ReestimationRetryAt));
+        Assert.Single(heard.Saying("could not be estimated again"));
+        Assert.Equal(0, harness.Lately.Held);
+    }
+
     [Fact(DisplayName = "BR-CD-004: no entry is estimated again while something is being recorded")]
     public async Task NoEntryIsEstimatedAgainOutsideSpareTime()
     {
@@ -619,6 +798,22 @@ public sealed class CatalogMatchingJobTests
             LearningData.ExtractionVersion,
             Now.AddMinutes(-5),
             Now.AddMinutes(-5));
+
+    private static void Refuse(IReadOnlyCollection<CatalogEntryId> entries, CatalogEntryId refused, Exception thrown)
+    {
+        if (entries.Contains(refused))
+        {
+            throw thrown;
+        }
+    }
+
+    private static void Refuse(RecordingId recording, RecordingId refused, Exception thrown)
+    {
+        if (recording.Equals(refused))
+        {
+            throw thrown;
+        }
+    }
 
     private static void Reread(CatalogMatchingHarness harness, RecordingId recording, RecordingId heard)
     {

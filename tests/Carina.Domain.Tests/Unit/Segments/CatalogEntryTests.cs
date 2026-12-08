@@ -138,6 +138,95 @@ public sealed class CatalogEntryTests
         Assert.Throws<ArgumentOutOfRangeException>(() => Rehydrated(CatalogKind.Cm, 0.5, CatalogDecision.Pattern, kindsVersion: CatalogKinds.Unsettled - 1));
     }
 
+    [Fact(DisplayName = "BR-CD-005: an entry that could not be estimated again is set aside for an hour, twice as long after each further failure, and is given up at the fourth, waiting for no time")]
+    public void AnEntryThatCouldNotBeEstimatedAgainIsSetAsideThenGivenUp()
+    {
+        CatalogEntry entry = Rehydrated(CatalogKind.Cm, 0.5, CatalogDecision.Pattern, kindsVersion: CatalogKinds.FirstVersion);
+        List<(int, DateTime?, DateTime?)> kept = [];
+        DateTime failed = Now;
+
+        foreach (int hours in new[] { 1, 2, 4 })
+        {
+            Assert.True(entry.ReestimationFailed(failed));
+            kept.Add((entry.ReestimationFailures, entry.ReestimationFailedAt, entry.ReestimationRetryAt));
+            Assert.False(entry.AwaitsReestimationAt(failed.AddHours(hours).AddSeconds(-1)));
+            Assert.True(entry.AwaitsReestimationAt(failed.AddHours(hours)));
+            failed = failed.AddHours(hours);
+        }
+
+        Assert.True(entry.ReestimationFailed(failed));
+
+        Assert.Equal(
+            [(1, Now, Now.AddHours(1)), (2, Now.AddHours(1), Now.AddHours(3)), (3, Now.AddHours(3), Now.AddHours(7))],
+            kept);
+        Assert.Equal(
+            (4, (DateTime?)failed, (DateTime?)null, true),
+            (entry.ReestimationFailures, entry.ReestimationFailedAt, entry.ReestimationRetryAt, entry.ReestimationGivenUp));
+        Assert.True(entry.AwaitsReestimation);
+        Assert.False(entry.AwaitsReestimationAt(failed.AddYears(1)));
+        Assert.False(entry.ReestimationFailed(failed.AddHours(8)));
+        Assert.Equal(Now, entry.UpdatedAt);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a failure to be estimated again is counted only against an entry that waits for it, and an entry estimated again forgets its failures, even once it was given up")]
+    public void AnEntryEstimatedAgainForgetsItsFailures()
+    {
+        CatalogEntryId id = CatalogEntryId.New();
+        PlacedOccurrence[] two = [At(id, Drama.Episode(0), 600, 15), At(id, Drama.Episode(1), 600, 15)];
+        CatalogEntry current = Rehydrated(CatalogKind.Cm, 0.5, CatalogDecision.Pattern);
+        CatalogEntry givenUp = Rehydrated(CatalogKind.Cm, 0.5, CatalogDecision.Pattern, kindsVersion: CatalogKinds.FirstVersion, id: id);
+
+        for (int failure = 0; failure <= CatalogRetry.MostRetries; failure++)
+        {
+            givenUp.ReestimationFailed(Now.AddHours(failure * 8));
+        }
+
+        bool wasGivenUp = givenUp.ReestimationGivenUp;
+        givenUp.Reestimate(two, SeriesLinks.None, Now.AddDays(2));
+
+        Assert.False(current.ReestimationFailed(Now));
+        Assert.False(current.AwaitsReestimationAt(Now));
+        Assert.True(wasGivenUp);
+        Assert.All(
+            [current, givenUp],
+            entry => Assert.Equal(
+                (0, (DateTime?)null, (DateTime?)null, false),
+                (entry.ReestimationFailures, entry.ReestimationFailedAt, entry.ReestimationRetryAt, entry.ReestimationGivenUp)));
+        Assert.Throws<ArgumentException>(() => givenUp.ReestimationFailed(DateTime.SpecifyKind(Now, DateTimeKind.Local)));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a kept entry holds its failures to be estimated again and when it is tried again, and one whose failures and their time disagree is not kept")]
+    public void AKeptEntryHoldsItsFailuresToBeEstimatedAgain()
+    {
+        CatalogEntry twice = Failing(2, Now);
+
+        Assert.Equal((2, (DateTime?)Now, (DateTime?)Now.AddHours(2)), (twice.ReestimationFailures, twice.ReestimationFailedAt, twice.ReestimationRetryAt));
+        Assert.True(Failing(CatalogRetry.MostRetries + 1, Now).ReestimationGivenUp);
+        Assert.Throws<ArgumentException>(() => Failing(1, null));
+        Assert.Throws<ArgumentException>(() => Failing(0, Now));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Failing(-1, null));
+        Assert.Throws<ArgumentException>(() => Failing(1, DateTime.SpecifyKind(Now, DateTimeKind.Local)));
+        Assert.Equal(0, Rehydrated(CatalogKind.Cm, 0.5, CatalogDecision.Pattern).ReestimationFailures);
+    }
+
+    private static CatalogEntry Failing(int failures, DateTime? failedAt)
+        => CatalogEntry.Rehydrate(
+            CatalogEntryId.New(),
+            CatalogKind.Cm,
+            0.5,
+            CatalogDecision.Pattern,
+            TimeSpan.FromSeconds(15),
+            CatalogFingerprint.Write(Fifteen),
+            2,
+            1,
+            1,
+            Evening,
+            Evening.AddDays(7),
+            Now,
+            CatalogKinds.FirstVersion,
+            failures,
+            failedAt);
+
     [Fact(DisplayName = "an entry is made of at least two stretches, all of its own")]
     public void AnEntryNeedsTwoStretchesOfItsOwn()
     {

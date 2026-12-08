@@ -38,7 +38,15 @@ public sealed class CatalogEntry
 
     public int KindsVersion { get; private set; }
 
+    public int ReestimationFailures { get; private set; }
+
+    public DateTime? ReestimationFailedAt { get; private set; }
+
+    public DateTime? ReestimationRetryAt { get; private set; }
+
     public bool AwaitsReestimation => KindsVersion < CatalogKinds.Version;
+
+    public bool ReestimationGivenUp => CatalogRetry.GivesUpAfter(ReestimationFailures);
 
     public static CatalogEntry Start(
         CatalogEntryId id,
@@ -83,7 +91,9 @@ public sealed class CatalogEntry
         DateTime firstSeenAt,
         DateTime lastSeenAt,
         DateTime updatedAt,
-        int kindsVersion)
+        int kindsVersion,
+        int reestimationFailures = 0,
+        DateTime? reestimationFailedAt = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(fingerprint);
@@ -92,6 +102,7 @@ public sealed class CatalogEntry
         ArgumentOutOfRangeException.ThrowIfLessThan(occurrenceCount, FewestOccurrences);
         ArgumentOutOfRangeException.ThrowIfLessThan(seriesCount, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(stationCount, 1);
+        ArgumentOutOfRangeException.ThrowIfNegative(reestimationFailures);
 
         if (fingerprint.Length is 0 || fingerprint.Length % sizeof(uint) is not 0 || fingerprint.Length > MostFrames * sizeof(uint))
         {
@@ -107,8 +118,25 @@ public sealed class CatalogEntry
 
         entry.Set(new CatalogEstimate(kind, confidence, decidedBy), occurrenceCount, seriesCount, stationCount, firstSeenAt, lastSeenAt, updatedAt);
         entry.KindsVersion = kindsVersion;
+        entry.SetAside(reestimationFailures, UtcTimes.Optional(reestimationFailedAt, nameof(reestimationFailedAt)));
 
         return entry;
+    }
+
+    public bool AwaitsReestimationAt(DateTime at) => AwaitsReestimation && (ReestimationFailures == 0 || ReestimationRetryAt <= at);
+
+    public bool ReestimationFailed(DateTime at)
+    {
+        DateTime when = UtcTimes.Required(at, nameof(at));
+
+        if (!AwaitsReestimation || ReestimationGivenUp)
+        {
+            return false;
+        }
+
+        SetAside(ReestimationFailures + 1, when);
+
+        return true;
     }
 
     public uint[] Frames() => CatalogFingerprint.Read(Fingerprint);
@@ -138,6 +166,7 @@ public sealed class CatalogEntry
 
         Set(pattern.Estimate, occurrences.Count, pattern.SeriesCount, pattern.StationCount, seen.Min(), seen.Max(), at);
         KindsVersion = CatalogKinds.Version;
+        SetAside(0, null);
 
         for (int each = 0; each < occurrences.Count; each++)
         {
@@ -158,6 +187,20 @@ public sealed class CatalogEntry
             Length = SegmentMatcher.Frame * frames.Length,
             Fingerprint = CatalogFingerprint.Write(frames),
         };
+    }
+
+    private void SetAside(int failures, DateTime? failedAt)
+    {
+        if ((failures == 0) != (failedAt is null))
+        {
+            throw new ArgumentException(
+                "An entry keeps when it last failed to be estimated again for as long as those failures are counted.",
+                nameof(failedAt));
+        }
+
+        ReestimationFailures = failures;
+        ReestimationFailedAt = failedAt;
+        ReestimationRetryAt = failedAt is DateTime failed ? CatalogRetry.After(failures, failed) : null;
     }
 
     private void Refuse(IReadOnlyList<PlacedOccurrence> occurrences)

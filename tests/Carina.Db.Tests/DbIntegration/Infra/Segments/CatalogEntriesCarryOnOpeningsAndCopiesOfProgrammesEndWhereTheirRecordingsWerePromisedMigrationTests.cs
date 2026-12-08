@@ -41,11 +41,14 @@ public sealed class CatalogEntriesCarryOnOpeningsAndCopiesOfProgrammesEndWhereTh
         await using (CarinaDbContext before = CarinaDbContextFactory.Create(Scratch()))
         {
             before.AddRange(unended, guided);
-            before.AddRange(
-                LearningExtraction.Waiting(unended.Id, ProgrammeCopy.Of(unended, null), Noon),
-                LearningExtraction.Waiting(guided.Id, ProgrammeCopy.Of(guided, Noon.AddDays(7).AddMinutes(25)), Noon),
-                LearningExtraction.Waiting(gone, ProgrammeCopy.Of(Begun(Noon, Noon.AddMinutes(30)), null), Noon));
             await before.SaveChangesAsync(Cancel);
+        }
+
+        await using (NpgsqlConnection before = await OpenAsync())
+        {
+            await ExecuteAsync(before, Waiting(unended.Id, Noon, null));
+            await ExecuteAsync(before, Waiting(guided.Id, Noon.AddDays(7), Noon.AddDays(7).AddMinutes(25)));
+            await ExecuteAsync(before, Waiting(gone, Noon, null));
         }
 
         await migrator.MigrateAsync(cancellationToken: Cancel);
@@ -98,6 +101,15 @@ public sealed class CatalogEntriesCarryOnOpeningsAndCopiesOfProgrammesEndWhereTh
            INSERT INTO segment_catalog_entry (id, kind, confidence, decided_by, length, fingerprint, occurrences, series_count, station_count, first_seen_at, last_seen_at, updated_at, kinds_version)
            VALUES ('{id}', '{kind}', {confidence}, {decidedBy}, interval '13 seconds', '\x01020304'::bytea, 2, 1, 1, timestamptz '2026-10-09T14:00:00Z', timestamptz '2026-10-16T14:00:00Z', timestamptz '2026-10-16T14:00:00Z', {kindsVersion})
            """;
+
+    private static string Waiting(RecordingId recording, DateTime starts, DateTime? ends)
+        => $"""
+           INSERT INTO segment_extraction (recording_id, state, read_through, gaps, failures, created_at, updated_at, audio, genres, marks, name, network_id, service_id, programme_starts_at, programme_ends_at, recording_started_at)
+           VALUES ('{recording.Value}', '{LearningExtractionState.Waiting}', interval '0', '[]'::jsonb, 0, {At(Noon)}, {At(Noon)}, '{AudioMode.Stereo}', '[]'::jsonb, '[]'::jsonb, '架空の物語', 32738, 1040, {At(starts)}, {(ends is { } end ? At(end) : "NULL")}, {At(starts.AddSeconds(-10))})
+           """;
+
+    private static string At(DateTime at)
+        => $"timestamptz '{at.ToString("O", CultureInfo.InvariantCulture)}'";
 
     private static Task<string> EndAsync(NpgsqlConnection connection, RecordingId recording)
         => ScalarAsync(

@@ -44,7 +44,7 @@ public sealed class CatalogEntriesSayWhichVersionOfTheKindEstimationTheyWereEsti
 
         await using (CarinaDbContext reading = CarinaDbContextFactory.Create(Scratch()))
         {
-            CatalogEntry? next = await new CatalogRepository(reading).NextToReestimateAsync(Cancel);
+            CatalogEntry? next = await new CatalogRepository(reading).NextToReestimateAsync(new DateTime(2026, 10, 9, 0, 0, 0, DateTimeKind.Utc), Cancel);
 
             Assert.Equal(kept, next?.Id.Value);
             Assert.Equal(CatalogKinds.FirstVersion, next?.KindsVersion);

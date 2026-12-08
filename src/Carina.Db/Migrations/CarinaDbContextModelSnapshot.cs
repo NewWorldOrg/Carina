@@ -4112,6 +4112,18 @@ namespace Carina.Db.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("occurrences");
 
+                    b.Property<DateTime?>("ReestimationFailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reestimation_failed_at");
+
+                    b.Property<int>("ReestimationFailures")
+                        .HasColumnType("integer")
+                        .HasColumnName("reestimation_failures");
+
+                    b.Property<DateTime?>("ReestimationRetryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reestimation_retry_at");
+
                     b.Property<int>("SeriesCount")
                         .HasColumnType("integer")
                         .HasColumnName("series_count");
@@ -4154,6 +4166,8 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_segment_catalog_entry_kinds_version", "kinds_version >= 0");
 
                             t.HasCheckConstraint("ck_segment_catalog_entry_length", "length > interval '0'");
+
+                            t.HasCheckConstraint("ck_segment_catalog_entry_reestimation_failures", "reestimation_failures >= 0\nAND (reestimation_failed_at IS NULL) = (reestimation_failures = 0)\nAND (reestimation_retry_at IS NULL) = (reestimation_failures = 0 OR reestimation_failures > 3)\nAND (reestimation_retry_at IS NULL OR reestimation_retry_at > reestimation_failed_at)");
 
                             t.HasCheckConstraint("ck_segment_catalog_entry_seen", "last_seen_at >= first_seen_at");
                         });
@@ -4313,6 +4327,18 @@ namespace Carina.Db.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("matched_at");
 
+                    b.Property<DateTime?>("MatchingFailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("matching_failed_at");
+
+                    b.Property<int>("MatchingFailures")
+                        .HasColumnType("integer")
+                        .HasColumnName("matching_failures");
+
+                    b.Property<DateTime?>("MatchingRetryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("matching_retry_at");
+
                     b.Property<TimeSpan>("ReadThrough")
                         .HasColumnType("interval")
                         .HasColumnName("read_through");
@@ -4441,6 +4467,8 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_segment_extraction_failure", "failures >= 0\nAND (failure IS NULL) = (failure_reason IS NULL)\nAND (failure IS NULL) = (failures = 0)\nAND (failure IS NULL OR failure IN ('FfmpegMissing', 'StreamMissing', 'TimingMismatch', 'Other'))\nAND (state <> 'Failed' OR failure IS NOT NULL)\nAND (state NOT IN ('Done', 'Partial') OR failures = 0)");
 
                             t.HasCheckConstraint("ck_segment_extraction_matched", "matched_at IS NULL OR matched_at >= created_at");
+
+                            t.HasCheckConstraint("ck_segment_extraction_matching_failures", "matching_failures >= 0\nAND (matching_failed_at IS NULL) = (matching_failures = 0)\nAND (matching_failed_at IS NULL OR matching_failed_at >= created_at)\nAND (matching_retry_at IS NULL) = (matching_failures = 0 OR matching_failures > 3)\nAND (matching_retry_at IS NULL OR matching_retry_at > matching_failed_at)");
 
                             t.HasCheckConstraint("ck_segment_extraction_programme", "(programme_ends_at IS NULL OR programme_ends_at > programme_starts_at)\nAND (episode IS NULL OR episode >= 0)\nAND audio IN ('Undetermined', 'Mono', 'Stereo', 'DualMono', 'Surround')\nAND jsonb_typeof(genres) = 'array'\nAND jsonb_typeof(marks) = 'array'");
 

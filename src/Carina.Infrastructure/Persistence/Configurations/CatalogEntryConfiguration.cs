@@ -33,6 +33,14 @@ public sealed class CatalogEntryConfiguration : IEntityTypeConfiguration<Catalog
             table.HasCheckConstraint("ck_segment_catalog_entry_counts", "occurrences >= 2 AND series_count >= 1 AND station_count >= 1");
             table.HasCheckConstraint("ck_segment_catalog_entry_seen", "last_seen_at >= first_seen_at");
             table.HasCheckConstraint("ck_segment_catalog_entry_kinds_version", $"kinds_version >= {CatalogKinds.Unsettled}");
+            table.HasCheckConstraint(
+                "ck_segment_catalog_entry_reestimation_failures",
+                $"""
+                reestimation_failures >= 0
+                AND (reestimation_failed_at IS NULL) = (reestimation_failures = 0)
+                AND (reestimation_retry_at IS NULL) = (reestimation_failures = 0 OR reestimation_failures > {CatalogRetry.MostRetries})
+                AND (reestimation_retry_at IS NULL OR reestimation_retry_at > reestimation_failed_at)
+                """);
         });
 
         builder.Property<uint>(ConcurrencyToken)
@@ -68,7 +76,11 @@ public sealed class CatalogEntryConfiguration : IEntityTypeConfiguration<Catalog
         builder.Property(entry => entry.LastSeenAt).IsRequired();
         builder.Property(entry => entry.UpdatedAt).IsRequired();
         builder.Property(entry => entry.KindsVersion).HasDefaultValue(CatalogKinds.FirstVersion).IsRequired();
+        builder.Property(entry => entry.ReestimationFailures).HasColumnName("reestimation_failures").IsRequired();
+        builder.Property(entry => entry.ReestimationFailedAt).HasColumnName("reestimation_failed_at");
+        builder.Property(entry => entry.ReestimationRetryAt).HasColumnName("reestimation_retry_at");
         builder.Ignore(entry => entry.AwaitsReestimation);
+        builder.Ignore(entry => entry.ReestimationGivenUp);
 
         builder.HasIndex(entry => entry.Kind);
         builder.HasIndex(entry => entry.LastSeenAt);

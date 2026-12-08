@@ -4,7 +4,7 @@ namespace Carina.Domain.Segments;
 
 public interface ICatalogWorklist
 {
-    Task<LearningExtraction?> NextAsync(CancellationToken cancellationToken);
+    Task<LearningExtraction?> NextAsync(DateTime at, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<LearningExtraction>> AroundAsync(
         RecordingId heard,

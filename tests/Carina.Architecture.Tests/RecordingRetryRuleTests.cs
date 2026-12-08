@@ -15,6 +15,7 @@ public sealed class RecordingRetryRuleTests
                 "/Carina.Domain/Recordings/RetryGiveUp.cs",
                 "/Carina.Domain/Recordings/RetryPolicy.cs",
                 "/Carina.Domain/Recordings/StartRetry.cs",
+                "/Carina.Domain/Segments/CatalogRetry.cs",
                 "/Carina.Infrastructure/Configuration/RecordingRetryOptions.cs",
                 "/Carina.Infrastructure/Recordings/RecordingRetries.cs",
             ],

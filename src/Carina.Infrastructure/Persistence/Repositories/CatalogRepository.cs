@@ -116,12 +116,21 @@ public sealed class CatalogRepository(CarinaDbContext context) : ICatalogReposit
         ];
     }
 
-    public async Task<CatalogEntry?> NextToReestimateAsync(CancellationToken cancellationToken)
+    public async Task<CatalogEntry?> NextToReestimateAsync(DateTime at, CancellationToken cancellationToken)
         => await context.Set<CatalogEntry>()
-            .Where(entry => entry.KindsVersion < CatalogKinds.Version)
+            .Where(entry => entry.KindsVersion < CatalogKinds.Version
+                            && (entry.ReestimationFailures == 0 || entry.ReestimationRetryAt <= at))
             .OrderBy(entry => entry.FirstSeenAt)
             .ThenBy(entry => entry.Id)
             .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task SaveAsync(CatalogEntry entry, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        context.Update(entry);
+        await context.SaveChangesAsync(cancellationToken);
+    }
 
     public async Task KeepAsync(CatalogChange change, CancellationToken cancellationToken)
     {
@@ -160,7 +169,10 @@ public sealed class CatalogRepository(CarinaDbContext context) : ICatalogReposit
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"""
                 UPDATE segment_catalog_entry
-                SET kinds_version = {CatalogKinds.Unsettled}
+                SET kinds_version = {CatalogKinds.Unsettled},
+                    reestimation_failures = 0,
+                    reestimation_failed_at = NULL,
+                    reestimation_retry_at = NULL
                 WHERE NOT (id = ANY ({relinking}))
                   AND id IN (
                       SELECT heard.entry_id

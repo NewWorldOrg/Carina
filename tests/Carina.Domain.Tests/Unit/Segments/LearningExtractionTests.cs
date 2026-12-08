@@ -954,6 +954,112 @@ public sealed class LearningExtractionTests
         Assert.False(partway.MatchedAsRead(Noon, Later));
     }
 
+    [Fact(DisplayName = "a record that could not be matched is set aside for an hour, twice as long after each further failure, and is given up at the fourth, waiting for no time")]
+    public void ARecordThatCouldNotBeMatchedIsSetAsideThenGivenUp()
+    {
+        LearningExtraction record = ReadThrough(LearningExtractionState.Done, TimeSpan.FromMinutes(5));
+        List<(int, DateTime?, DateTime?)> kept = [];
+        DateTime failed = Later;
+
+        foreach (int hours in new[] { 1, 2, 4 })
+        {
+            Assert.True(record.MatchingFailed(Noon, failed));
+            kept.Add((record.MatchingFailures, record.MatchingFailedAt, record.MatchingRetryAt));
+            Assert.False(record.AwaitsMatchingAt(failed.AddHours(hours).AddSeconds(-1)));
+            Assert.True(record.AwaitsMatchingAt(failed.AddHours(hours)));
+            failed = failed.AddHours(hours);
+        }
+
+        Assert.True(record.MatchingFailed(Noon, failed));
+
+        Assert.Equal(
+            [(1, Later, Later.AddHours(1)), (2, Later.AddHours(1), Later.AddHours(3)), (3, Later.AddHours(3), Later.AddHours(7))],
+            kept);
+        Assert.Equal((4, (DateTime?)failed, (DateTime?)null, true), (record.MatchingFailures, record.MatchingFailedAt, record.MatchingRetryAt, record.MatchingGivenUp));
+        Assert.True(record.AwaitsMatching);
+        Assert.False(record.AwaitsMatchingAt(failed.AddYears(1)));
+        Assert.False(record.MatchingFailed(Noon, failed.AddHours(8)));
+        Assert.Equal(4, record.MatchingFailures);
+        Assert.Equal(Noon, record.UpdatedAt);
+    }
+
+    [Fact(DisplayName = "a failure to be matched is counted only against a record that waits to be matched and has not changed since it was read for the matching")]
+    public void AFailureIsCountedOnlyAgainstARecordWaitingAsItWasRead()
+    {
+        LearningExtraction changed = ReadThrough(LearningExtractionState.Done, TimeSpan.FromMinutes(5));
+        LearningExtraction matched = ReadThrough(LearningExtractionState.Done, TimeSpan.FromMinutes(5));
+        LearningExtraction reading = ReadThrough(LearningExtractionState.Reading, TimeSpan.FromMinutes(5));
+
+        matched.Matched(Later);
+
+        Assert.False(changed.MatchingFailed(Noon.AddSeconds(-1), Later));
+        Assert.False(matched.MatchingFailed(Noon, Later));
+        Assert.False(reading.MatchingFailed(Noon, Later));
+        Assert.All([changed, matched, reading], record => Assert.Equal((0, (DateTime?)null), (record.MatchingFailures, record.MatchingFailedAt)));
+        Assert.True(ReadThrough(LearningExtractionState.Done, TimeSpan.FromMinutes(5)).AwaitsMatchingAt(Noon));
+        Assert.False(reading.AwaitsMatchingAt(Later));
+        Assert.Throws<ArgumentException>(() => changed.MatchingFailed(Noon, DateTime.SpecifyKind(Later, DateTimeKind.Local)));
+    }
+
+    [Fact(DisplayName = "a record that is matched, or read again, forgets its failures to be matched, even once it was given up")]
+    public void ARecordMatchedOrReadAgainForgetsItsFailures()
+    {
+        LearningExtraction matched = ReadThrough(LearningExtractionState.Done, TimeSpan.FromMinutes(5));
+        LearningExtraction givenUp = ReadThrough(LearningExtractionState.Done, TimeSpan.FromMinutes(5));
+
+        matched.MatchingFailed(Noon, Later);
+        matched.Matched(Later.AddHours(1));
+
+        for (int failure = 0; failure <= CatalogRetry.MostRetries; failure++)
+        {
+            givenUp.MatchingFailed(Noon, Later.AddHours(failure * 8));
+        }
+
+        bool wasGivenUp = givenUp.MatchingGivenUp;
+        givenUp.Outdate(Newer, Later.AddDays(2));
+        givenUp.Read(Newer, Later.AddDays(2));
+        givenUp.Finish(Later.AddDays(2).AddMinutes(30));
+
+        Assert.True(wasGivenUp);
+        Assert.All(
+            [matched, givenUp],
+            record => Assert.Equal((0, (DateTime?)null, (DateTime?)null, false), (record.MatchingFailures, record.MatchingFailedAt, record.MatchingRetryAt, record.MatchingGivenUp)));
+        Assert.True(givenUp.AwaitsMatchingAt(Later.AddDays(2).AddMinutes(30)));
+    }
+
+    [Fact(DisplayName = "a record read back holds its failures to be matched and when it is tried again, and one whose failures and their time disagree is not read back")]
+    public void ARecordReadBackHoldsItsFailuresToBeMatched()
+    {
+        LearningExtraction twice = Failing(2, Later);
+        LearningExtraction givenUp = Failing(CatalogRetry.MostRetries + 1, Later);
+
+        Assert.Equal((2, (DateTime?)Later, (DateTime?)Later.AddHours(2)), (twice.MatchingFailures, twice.MatchingFailedAt, twice.MatchingRetryAt));
+        Assert.Equal(((DateTime?)null, true), (givenUp.MatchingRetryAt, givenUp.MatchingGivenUp));
+        Assert.Throws<ArgumentException>(() => Failing(1, null));
+        Assert.Throws<ArgumentException>(() => Failing(0, Later));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Failing(-1, null));
+        Assert.Throws<ArgumentException>(() => Failing(1, Noon.AddMinutes(-11)));
+        Assert.Throws<ArgumentException>(() => Failing(1, DateTime.SpecifyKind(Later, DateTimeKind.Local)));
+        Assert.Equal(0, DoneAndMatched(Noon, Noon).MatchingFailures);
+    }
+
+    private static LearningExtraction Failing(int failures, DateTime? failedAt)
+        => LearningExtraction.Rehydrate(
+            RecordingId.New(),
+            LearningExtractionState.Done,
+            ExtractionVersion.Current,
+            TimeSpan.FromMinutes(30),
+            [],
+            null,
+            null,
+            0,
+            Programme(),
+            Noon.AddMinutes(-10),
+            Noon,
+            null,
+            failures,
+            failedAt);
+
     [Theory(DisplayName = "BR-CD-006: learning learns only from a record that read something with a version of the extraction")]
     [InlineData(LearningExtractionState.Done, 5, true)]
     [InlineData(LearningExtractionState.Partial, 1, true)]

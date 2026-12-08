@@ -24,6 +24,12 @@ internal sealed class HeldCatalog : ICatalogRepository
 
     public int Keeps { get; private set; }
 
+    public int Saves { get; private set; }
+
+    public Action<IReadOnlyCollection<CatalogEntryId>>? WhileReading { get; set; }
+
+    public Action<CatalogEntry>? WhileSaving { get; set; }
+
     public Task<IReadOnlyList<CatalogEntry>> ListEntriesAsync(CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<CatalogEntry>>([.. Entries]);
 
@@ -31,7 +37,11 @@ internal sealed class HeldCatalog : ICatalogRepository
         => Task.FromResult<IReadOnlyList<CatalogEntry>>([.. Entries.Where(entry => entries.Contains(entry.Id))]);
 
     public Task<IReadOnlyList<CatalogOccurrence>> OccurrencesOfAsync(IReadOnlyCollection<CatalogEntryId> entries, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<CatalogOccurrence>>([.. Occurrences.Where(occurrence => entries.Contains(occurrence.EntryId))]);
+    {
+        WhileReading?.Invoke(entries);
+
+        return Task.FromResult<IReadOnlyList<CatalogOccurrence>>([.. Occurrences.Where(occurrence => entries.Contains(occurrence.EntryId))]);
+    }
 
     public Task<IReadOnlyList<CatalogOccurrence>> OccurrencesInAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<CatalogOccurrence>>([.. Occurrences.Where(occurrence => recordings.Contains(occurrence.RecordingId))]);
@@ -64,8 +74,16 @@ internal sealed class HeldCatalog : ICatalogRepository
                 .Where(group => group.Count > 0),
         ]);
 
-    public Task<CatalogEntry?> NextToReestimateAsync(CancellationToken cancellationToken)
-        => Task.FromResult(Entries.Where(entry => entry.AwaitsReestimation).OrderBy(entry => entry.FirstSeenAt).ThenBy(entry => entry.Id.Value).FirstOrDefault());
+    public Task<CatalogEntry?> NextToReestimateAsync(DateTime at, CancellationToken cancellationToken)
+        => Task.FromResult(Entries.Where(entry => entry.AwaitsReestimationAt(at)).OrderBy(entry => entry.FirstSeenAt).ThenBy(entry => entry.Id.Value).FirstOrDefault());
+
+    public Task SaveAsync(CatalogEntry entry, CancellationToken cancellationToken)
+    {
+        WhileSaving?.Invoke(entry);
+        Saves++;
+
+        return Task.CompletedTask;
+    }
 
     public Task KeepAsync(CatalogChange change, CancellationToken cancellationToken)
     {
@@ -100,12 +118,12 @@ internal sealed class HeldCatalogWorklist(HeldLearningExtractions records, HeldL
 
     public Action<RecordingId>? WhileHearing { get; set; }
 
-    public Task<LearningExtraction?> NextAsync(CancellationToken cancellationToken)
+    public Task<LearningExtraction?> NextAsync(DateTime at, CancellationToken cancellationToken)
     {
         Asked++;
 
         return Task.FromResult(records.All()
-            .Where(record => record.AwaitsMatching)
+            .Where(record => record.AwaitsMatchingAt(at))
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .FirstOrDefault());
     }

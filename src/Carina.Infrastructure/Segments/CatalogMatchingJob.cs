@@ -25,6 +25,8 @@ public sealed class CatalogMatchingJob(
 
     private const string Unmatched = "catalog:unmatched";
 
+    private const string Unestimated = "catalog:unestimated";
+
     public async Task<CatalogMatchingLook> MatchFollowedAsync(RecordingId id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
@@ -59,13 +61,13 @@ public sealed class CatalogMatchingJob(
             return new CatalogMatchingLook(verdict, null, false);
         }
 
-        if (await services.GetRequiredService<ICatalogWorklist>().NextAsync(cancellationToken) is { } next)
+        if (await services.GetRequiredService<ICatalogWorklist>().NextAsync(now, cancellationToken) is { } next)
         {
             return await MatchItsOwnAsync(services, next, verdict, cancellationToken);
         }
 
-        return await services.GetRequiredService<ICatalogRepository>().NextToReestimateAsync(cancellationToken) is { } outdated
-            ? await ReestimateAsync(services, outdated, verdict, cancellationToken)
+        return await services.GetRequiredService<ICatalogRepository>().NextToReestimateAsync(now, cancellationToken) is { } outdated
+            ? await ReestimateItsOwnAsync(services, outdated, verdict, cancellationToken)
             : new CatalogMatchingLook(verdict, null, false);
     }
 
@@ -104,16 +106,88 @@ public sealed class CatalogMatchingJob(
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.Log(
-                lately.IsNews(Unmatched, record.RecordingId.Value, failure.GetType().Name) ? LogLevel.Error : LogLevel.Debug,
-                failure,
-                "Recording {Recording} could not be matched against the catalog; it keeps its place in line and is tried again, "
-                + "and the recordings behind it wait until it is matched.",
-                record.RecordingId.Wire);
+            await SetAsideAsync(record, failure, cancellationToken);
 
             return new CatalogMatchingLook(verdict, null, false);
         }
     }
+
+    private async Task SetAsideAsync(LearningExtraction record, Exception failure, CancellationToken cancellationToken)
+    {
+        DateTime now = Now();
+        LearningExtraction? setAside = null;
+        ExtractionChange? change = null;
+
+        try
+        {
+            change = await records.ChangeAsync(
+                record.RecordingId,
+                found =>
+                {
+                    setAside = found;
+
+                    return found.MatchingFailed(record.UpdatedAt, now);
+                },
+                cancellationToken);
+        }
+        finally
+        {
+            Told(record.RecordingId, failure, change, setAside);
+        }
+    }
+
+    private void Told(RecordingId recording, Exception failure, ExtractionChange? change, LearningExtraction? setAside)
+    {
+        if (change is ExtractionChange.Written && setAside is { MatchingGivenUp: true })
+        {
+            lately.Cleared(Unmatched, recording.Value);
+            logger.LogWarning(
+                failure,
+                "Recording {Recording} could not be matched against the catalog after {Failures} failures in a row, and it is not tried "
+                + "again: it is given up, and stays without a detection until its data is read again.",
+                recording.Wire,
+                setAside.MatchingFailures);
+
+            return;
+        }
+
+        if (change is ExtractionChange.Written && setAside is not null)
+        {
+            logger.Log(
+                LevelOf(Unmatched, recording.Value, failure, LogLevel.Warning),
+                failure,
+                "Recording {Recording} could not be matched against the catalog ({Failures} failure(s) in a row); it is set aside "
+                + "until {RetryAt:O}, and the recordings behind it are matched meanwhile.",
+                recording.Wire,
+                setAside.MatchingFailures,
+                setAside.MatchingRetryAt);
+
+            return;
+        }
+
+        if (change is null)
+        {
+            logger.Log(
+                LevelOf(Unmatched, recording.Value, failure, LogLevel.Error),
+                failure,
+                "Recording {Recording} could not be matched against the catalog, and the failure could not be written to its "
+                + "record; it stays first in line and is tried again at the next look.",
+                recording.Wire);
+
+            return;
+        }
+
+        logger.Log(
+            LevelOf(Unmatched, recording.Value, failure, LogLevel.Warning),
+            failure,
+            "Recording {Recording} could not be matched against the catalog, and its record changed meanwhile ({Change}); no failure "
+            + "is counted against it, and it is matched as it now stands.",
+            recording.Wire,
+            change);
+    }
+
+    private LogLevel LevelOf(string trouble, Guid subject, Exception failure, LogLevel news)
+        => lately.IsNews(trouble, subject, failure.GetType().Name) ? news : LogLevel.Debug;
 
     private async Task<CatalogMatchingLook> MatchAsync(
         IServiceProvider services,
@@ -132,6 +206,109 @@ public sealed class CatalogMatchingJob(
 
         return new CatalogMatchingLook(verdict, matched, marked is ExtractionChange.Written);
     }
+
+    private async Task<CatalogMatchingLook> ReestimateItsOwnAsync(
+        IServiceProvider services,
+        CatalogEntry entry,
+        SpareTimeVerdict verdict,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            CatalogMatchingLook look = await ReestimateAsync(services, entry, verdict, cancellationToken);
+
+            lately.Cleared(Unestimated, entry.Id.Value);
+
+            return look;
+        }
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
+        {
+            await SetAsideAsync(entry.Id, failure, cancellationToken);
+
+            return new CatalogMatchingLook(verdict, null, false);
+        }
+    }
+
+    private async Task SetAsideAsync(CatalogEntryId entry, Exception failure, CancellationToken cancellationToken)
+    {
+        EntrySetAside? kept = null;
+
+        try
+        {
+            kept = await SetAsideInTheCatalogAsync(entry, cancellationToken);
+        }
+        finally
+        {
+            Told(entry, failure, kept);
+        }
+    }
+
+    private async Task<EntrySetAside> SetAsideInTheCatalogAsync(CatalogEntryId id, CancellationToken cancellationToken)
+    {
+        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+        ICatalogRepository catalog = scope.ServiceProvider.GetRequiredService<ICatalogRepository>();
+        IReadOnlyList<CatalogEntry> found = await catalog.EntriesAsync([id], cancellationToken);
+
+        if (found.Count is 0 || !found[0].ReestimationFailed(Now()))
+        {
+            return new EntrySetAside(null);
+        }
+
+        await catalog.SaveAsync(found[0], cancellationToken);
+
+        return new EntrySetAside(found[0]);
+    }
+
+    private void Told(CatalogEntryId entry, Exception failure, EntrySetAside? kept)
+    {
+        if (kept?.Entry is { ReestimationGivenUp: true } givenUp)
+        {
+            lately.Cleared(Unestimated, entry.Value);
+            logger.LogWarning(
+                failure,
+                "Catalog entry {Entry} could not be estimated again after {Failures} failures in a row, and it is not tried again: "
+                + "it is given up, and keeps the kind it has until a recording hears it again or a change of links puts it back.",
+                entry.Value,
+                givenUp.ReestimationFailures);
+
+            return;
+        }
+
+        if (kept?.Entry is { } setAside)
+        {
+            logger.Log(
+                LevelOf(Unestimated, entry.Value, failure, LogLevel.Warning),
+                failure,
+                "Catalog entry {Entry} could not be estimated again ({Failures} failure(s) in a row); it is set aside until "
+                + "{RetryAt:O}, and the other entries waiting are estimated meanwhile.",
+                entry.Value,
+                setAside.ReestimationFailures,
+                setAside.ReestimationRetryAt);
+
+            return;
+        }
+
+        if (kept is null)
+        {
+            logger.Log(
+                LevelOf(Unestimated, entry.Value, failure, LogLevel.Error),
+                failure,
+                "Catalog entry {Entry} could not be estimated again, and the failure could not be written to it; it stays first in "
+                + "line and is tried again at the next look.",
+                entry.Value);
+
+            return;
+        }
+
+        logger.Log(
+            LevelOf(Unestimated, entry.Value, failure, LogLevel.Warning),
+            failure,
+            "Catalog entry {Entry} could not be estimated again, and it was estimated or removed meanwhile; no failure is counted "
+            + "against it.",
+            entry.Value);
+    }
+
+    private sealed record EntrySetAside(CatalogEntry? Entry);
 
     private async Task<CatalogMatchingLook> ReestimateAsync(
         IServiceProvider services,
