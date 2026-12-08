@@ -100,7 +100,7 @@ public sealed class MachineCapabilityReader(
     private static string Refused(string codec, ProgrammeSaid? said)
         => said is null || Encoded(said)
             ? string.Empty
-            : $"{codec} on the card: {said.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? said.Fault?.ToString()}, {ProgrammeNote.Of(said.Complained, LongestComplaint)}";
+            : $"{codec} on the card: {said.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? said.Fault?.ToString()}, {ProgrammeNote.EndingFromAWord(said.Complained, LongestComplaint)}";
 
     private async Task<ProgrammeSaid?> OnTheCardAsync(bool cardEncodesH264, string encoder)
         => cardEncodesH264 ? await SayingAsync(Probing(encoder)) : null;
