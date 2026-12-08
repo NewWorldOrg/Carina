@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+
 using Carina.Domain.Logs;
 
 namespace Carina.TestSupport;
@@ -17,6 +20,8 @@ public sealed class HeldLogLines : ILogLineRepository
     public Func<IReadOnlyList<LogLine>, Exception?>? Refusal { get; set; }
 
     public int Attempts { get; private set; }
+
+    public int? ReadingFailsAfter { get; set; }
 
     public IReadOnlyList<LogLine> Held
     {
@@ -117,13 +122,57 @@ public sealed class HeldLogLines : ILogLineRepository
         }
     }
 
-    public Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    public async IAsyncEnumerable<LogLine> ReadOldestFirstAsync(
+        LogLineSelection selection,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        LogLine[] read;
+
+        lock (gate)
+        {
+            read = [.. Selected(selection).OrderBy(line => line.WrittenAt).ThenBy(line => line.Id)];
+        }
+
+        foreach ((LogLine line, int index) in read.Select((line, index) => (line, index)))
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            FailIfToldAt(index);
+
+            yield return line;
+        }
+    }
+
+    public Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selection);
 
         lock (gate)
         {
-            return Task.FromResult(Selected(selection).LongCount());
+            LogLine[] chosen = Selected(selection);
+
+            return Task.FromResult(chosen.Length is 0
+                ? LogLineMeasure.None
+                : new LogLineMeasure(
+                    chosen.LongLength,
+                    chosen.Sum(Bytes),
+                    chosen.Max(line => line.Id),
+                    chosen.Min(line => line.WrittenAt),
+                    chosen.Max(line => line.WrittenAt)));
+        }
+    }
+
+    public Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        lock (gate)
+        {
+            IReadOnlyList<LogSubject> named = [.. Selected(selection).SelectMany(line => line.Subjects ?? []).Distinct()];
+
+            return Task.FromResult(named);
         }
     }
 
@@ -148,6 +197,28 @@ public sealed class HeldLogLines : ILogLineRepository
                 .Where(line => selection.Text is not { } text
                     || line.Message.Contains(text, StringComparison.OrdinalIgnoreCase)
                     || line.Category.Contains(text, StringComparison.OrdinalIgnoreCase))
-                .Where(line => selection.NamingAny is not { } named || (line.Subjects ?? []).Any(named.Contains)),
+                .Where(line => selection.From is not { } from || line.WrittenAt >= from)
+                .Where(line => selection.To is not { } to || line.WrittenAt <= to)
+                .Where(line => IsWithinOrNaming(line, selection))
+                .Where(line => selection.UpTo is not { } last || line.Id <= last),
         ];
+
+    private void FailIfToldAt(int index)
+    {
+        if (index == ReadingFailsAfter)
+        {
+            throw new InvalidOperationException("The made-up store fell over while the lines were read.");
+        }
+    }
+
+    private static bool IsWithinOrNaming(LogLine line, LogLineSelection selection)
+        => (selection.Within is null && selection.Naming is null)
+            || (selection.Within ?? []).Any(window => window.Holds(line.WrittenAt))
+            || (selection.Naming ?? []).Any(subject => line.Subjects?.Contains(subject) is true);
+
+    private static long Bytes(LogLine line)
+        => Encoding.UTF8.GetByteCount(line.Category)
+            + Encoding.UTF8.GetByteCount(line.Message)
+            + Encoding.UTF8.GetByteCount(line.Exception ?? string.Empty)
+            + LogExportSize.IndentsOf(line.Message, line.Exception);
 }

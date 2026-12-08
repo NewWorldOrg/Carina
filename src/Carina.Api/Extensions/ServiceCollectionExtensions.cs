@@ -6,10 +6,13 @@ using Carina.Api.Events;
 using Carina.Api.Live;
 using Carina.Api.Playback;
 using Carina.Api.Services;
+using Carina.Domain.Logs;
 using Carina.Domain.Notifications;
+using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.DataBroadcast;
 
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 using ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders;
@@ -88,6 +91,13 @@ public static class ServiceCollectionExtensions
         services.AddScoped<NotificationSettingsService>();
         services.AddScoped<LogSettingsService>();
         services.AddScoped<LogLineService>();
+        services.TryAddSingleton(LogExportLimits.Default);
+        services.TryAddSingleton(provider => new LogRedactionTargets(
+            [
+                .. provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.HostNames(),
+                .. provider.GetRequiredService<PublicOrigin>().Address is { } origin ? [origin.Host] : Array.Empty<string>(),
+            ],
+            provider.GetRequiredService<LogStoragePlaces>().Paths));
         services.AddSingleton<NoticeTrials>();
         services.AddSingleton<PlaybackTicketGate>();
 

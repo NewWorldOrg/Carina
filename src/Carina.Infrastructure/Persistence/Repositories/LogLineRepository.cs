@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using Carina.Domain.Library;
 using Carina.Domain.Logs;
 using Carina.Infrastructure.Persistence.Configurations;
@@ -66,11 +68,60 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
         return nearest;
     }
 
-    public async Task<long> CountAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    public async IAsyncEnumerable<LogLine> ReadOldestFirstAsync(
+        LogLineSelection selection,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selection);
 
-        return await Selected(selection).LongCountAsync(cancellationToken);
+        IAsyncEnumerable<LogLine> read = Selected(selection)
+            .OrderBy(line => line.WrittenAt)
+            .ThenBy(line => line.Id)
+            .AsAsyncEnumerable();
+
+        await foreach (LogLine line in read.WithCancellation(cancellationToken))
+        {
+            yield return line;
+        }
+    }
+
+    public async Task<LogLineMeasure> MeasureAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        LogLineMeasure? measured = await Selected(selection)
+            .GroupBy(_ => 1)
+            .Select(chosen => new LogLineMeasure(
+                chosen.LongCount(),
+                chosen.Sum(line => (long)StoredBytes.Of(line.Category)
+                    + StoredBytes.Of(line.Message)
+                    + StoredBytes.Of(line.Exception ?? string.Empty)
+                    + (LogExportSize.Indent * (line.Message.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline).Length
+                        - StoredText.Translate(line.Message.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline), LogExportSize.LineBreaks, string.Empty).Length))
+                    + (line.Exception == null
+                        ? 0
+                        : (LogExportSize.Indent * (line.Exception.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline).Length
+                            - StoredText.Translate(line.Exception.Replace(LogExportSize.WindowsNewline, LogExportSize.Newline), LogExportSize.LineBreaks, string.Empty).Length
+                            + 1)) + 1)),
+                chosen.Max(line => line.Id),
+                chosen.Min(line => (DateTime?)line.WrittenAt),
+                chosen.Max(line => (DateTime?)line.WrittenAt)))
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return measured ?? LogLineMeasure.None;
+    }
+
+    public async Task<IReadOnlyList<LogSubject>> SubjectsAsync(LogLineSelection selection, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        List<IReadOnlyList<LogSubject>?> named = await Selected(selection)
+            .Where(line => line.Subjects != null)
+            .Select(line => line.Subjects)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        return [.. named.SelectMany(subjects => subjects ?? []).Distinct()];
     }
 
     public async Task<LogLineTally> TallySinceAsync(DateTime since, CancellationToken cancellationToken)
@@ -90,7 +141,9 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
 
     private IQueryable<LogLine> Selected(LogLineSelection selection)
     {
-        IQueryable<LogLine> query = selection.NamingAny is { } subjects ? Naming(subjects) : context.Set<LogLine>();
+        IQueryable<LogLine> query = selection.Within is null && selection.Naming is null
+            ? context.Set<LogLine>().AsNoTracking()
+            : WithinOrNaming(selection.Within ?? [], selection.Naming ?? []).AsNoTracking();
 
         if (selection.Source is { } source)
         {
@@ -110,27 +163,47 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
                 || EF.Functions.ILike(line.Category, pattern, RecordingSearchPattern.Escape));
         }
 
-        return query.AsNoTracking();
+        return Timed(query, selection);
     }
 
-    private IQueryable<LogLine> Naming(IReadOnlyList<LogSubject> subjects)
+    private static IQueryable<LogLine> Timed(IQueryable<LogLine> query, LogLineSelection selection)
     {
-        if (subjects.Count is 0)
+        if (selection.From is { } from)
         {
-            return context.Set<LogLine>().Where(_ => false);
+            query = query.Where(line => line.WrittenAt >= from);
         }
 
-        NpgsqlParameter[] named =
+        if (selection.To is { } to)
+        {
+            query = query.Where(line => line.WrittenAt <= to);
+        }
+
+        return selection.UpTo is { } last ? query.Where(line => line.Id <= last) : query;
+    }
+
+    private IQueryable<LogLine> WithinOrNaming(IReadOnlyList<LogWindow> windows, IReadOnlyList<LogSubject> naming)
+    {
+        NpgsqlParameter[] given =
         [
-            .. subjects.Select((subject, index) => new NpgsqlParameter($"subject{index}", NpgsqlDbType.Jsonb)
+            .. windows.SelectMany((window, index) => new[]
+            {
+                new NpgsqlParameter($"from{index}", NpgsqlDbType.TimestampTz) { Value = window.From },
+                new NpgsqlParameter($"to{index}", NpgsqlDbType.TimestampTz) { Value = window.To },
+            }),
+            .. naming.Select((subject, index) => new NpgsqlParameter($"subject{index}", NpgsqlDbType.Jsonb)
             {
                 Value = LogVocabulary.Written([subject]),
             }),
         ];
+        string[] kept =
+        [
+            .. windows.Select((_, index) => $"(written_at >= @from{index} AND written_at <= @to{index})"),
+            .. naming.Select((_, index) => $"subjects @> @subject{index}"),
+        ];
         string sql = $"SELECT * FROM {LogLineConfiguration.TableName} WHERE "
-            + string.Join(" OR ", named.Select(parameter => $"subjects @> @{parameter.ParameterName}"));
+            + (kept.Length is 0 ? "false" : string.Join(" OR ", kept));
 
-        return context.Set<LogLine>().FromSqlRaw(sql, [.. named]);
+        return context.Set<LogLine>().FromSqlRaw(sql, [.. given]);
     }
 
     private static LogLine Unnumbered(LogLine line)

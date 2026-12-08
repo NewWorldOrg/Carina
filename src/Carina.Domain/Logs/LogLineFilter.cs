@@ -13,13 +13,24 @@ public sealed record LogLineFilter
 
     public RecordingId? Recording { get; init; }
 
+    public DateTime? From { get; init; }
+
+    public DateTime? To { get; init; }
+
     public static LogLineFilter? For(
         LogSource? source,
         IReadOnlyList<LogLevelChoice>? levels,
         string? text,
-        RecordingId? recording)
+        RecordingId? recording,
+        DateTime? from,
+        DateTime? to)
     {
         if (source is { } named && !Enum.IsDefined(named))
+        {
+            return null;
+        }
+
+        if (from is { } first && to is { } last && last < first)
         {
             return null;
         }
@@ -31,6 +42,8 @@ public sealed record LogLineFilter
                 Levels = chosen,
                 Text = string.IsNullOrEmpty(text) ? null : text,
                 Recording = recording,
+                From = UtcTimes.Optional(from, nameof(from)),
+                To = UtcTimes.Optional(to, nameof(to)),
             }
             : null;
     }
