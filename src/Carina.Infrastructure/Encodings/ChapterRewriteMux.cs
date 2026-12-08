@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Carina.Domain.Base;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Infrastructure.Machines;
@@ -73,7 +74,7 @@ public sealed class ChapterRewriteMux(EncodeScratchFiles scratch, MachineSetting
         {
             return ChapterRewriteMade.Failed(string.Create(
                 CultureInfo.InvariantCulture,
-                $"the copy ended with {copied.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? copied.Fault?.ToString()}: {copied.Complained}"));
+                $"the copy ended with {(copied.ExitCode is { } code ? ProgrammeExit.Of(code) : copied.Fault?.ToString())}: {copied.Complained}"));
         }
 
         return await CheckedAsync(artefact, rewritten, wanted, cancellationToken);

@@ -285,7 +285,7 @@ public sealed class FfmpegReducedCopyImporter(
 
         return decoded.Complained.Contains(NoSuchStream, StringComparison.Ordinal)
             ? new ExtractionFailureDetail(ExtractionFailure.StreamMissing, decoded.Complained)
-            : new ExtractionFailureDetail(ExtractionFailure.Other, $"ffmpeg exited {decoded.ExitCode}: {decoded.Complained}");
+            : new ExtractionFailureDetail(ExtractionFailure.Other, $"ffmpeg exited {ProgrammeExit.Of(decoded.ExitCode)}: {decoded.Complained}");
     }
 
     private async Task FailAsync(ReducedCopy copy, ExtractionFailureDetail failure, CancellationToken cancellationToken)

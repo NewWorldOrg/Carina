@@ -1,3 +1,4 @@
+using Carina.Domain.Base;
 using Carina.Domain.Encodings;
 
 namespace Carina.Infrastructure.Encodings;
@@ -14,4 +15,9 @@ public static class FfmpegComplaint
             ? EncodeFailure.NotEnoughRoom
             : EncodeFailure.FfmpegExitedNonZero;
     }
+
+    public static EncodeFailure Classified(int? exitCode, string complained)
+        => exitCode is { } code && ProgrammeExit.Signalled(code)
+            ? EncodeFailure.FfmpegExitedNonZero
+            : Classified(complained);
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 
+using Carina.Domain.Base;
 using Carina.Domain.Captions;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
@@ -93,7 +94,7 @@ public sealed class CaptionTrackMux(EncodeScratchFiles scratch, MachineSettings 
         {
             return CaptionTrackMade.Failed(string.Create(
                 CultureInfo.InvariantCulture,
-                $"the copy ended with {copied.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? copied.Fault?.ToString()}: {copied.Complained}"));
+                $"the copy ended with {(copied.ExitCode is { } code ? ProgrammeExit.Of(code) : copied.Fault?.ToString())}: {copied.Complained}"));
         }
 
         if (Mp4TrackFlags.TurnOffSubtitles(captioned) is not 1)

@@ -351,6 +351,25 @@ public sealed class EncodeJobRunnerTests
         Assert.True(File.Exists(harness.SourcePathOf(recording)), "the recording is never touched");
     }
 
+    [Fact(DisplayName = "a programme ended by a signal fails the job naming the signal, and what it wrote last is not taken as the reason")]
+    public async Task AProgrammeEndedByASignalFailsTheJobNamingTheSignal()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("""
+            echo "av_interleaved_write_frame(): No space left on device" >&2
+            kill -9 $$
+            """);
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Equal(EncodeJobStatus.Failed, ended);
+        Assert.Equal(EncodeFailure.FfmpegExitedNonZero, job.Failure!.Failure);
+        Assert.Equal(
+            "the programme exited 137, the code of a programme ended by signal 9 (SIGKILL); what it wrote last: av_interleaved_write_frame(): No space left on device",
+            job.Failure.Note);
+    }
+
     [Fact(DisplayName = "a job that fails says so once as an error naming the job and the failure, since nothing tries it again by itself")]
     public async Task AJobThatFailsSaysSoOnceAsAnError()
     {

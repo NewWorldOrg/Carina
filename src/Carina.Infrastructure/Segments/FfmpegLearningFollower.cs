@@ -177,7 +177,7 @@ public sealed class FfmpegLearningFollower(
         {
             { Fault: ProgrammeFault.ProgrammeMissing } => FileClock.Unread(ExtractionFailure.FfmpegMissing, said.Complained),
             { Fault: ProgrammeFault.TimedOut } => FileClock.Unread(ExtractionFailure.Other, $"ffprobe did not say where the file begins: {said.Complained}"),
-            { ExitCode: not 0 } => FileClock.Unread(ExtractionFailure.Other, $"ffprobe exited {said.ExitCode}: {said.Complained}"),
+            { ExitCode: not 0 } => FileClock.Unread(ExtractionFailure.Other, $"ffprobe exited {ProgrammeExit.Of(said.ExitCode)}: {said.Complained}"),
             _ => FileClock.Of(FfprobeFileStart.Of(said)),
         };
     }
@@ -423,7 +423,7 @@ public sealed class FfmpegLearningFollower(
 
         return decoded.Complained.Contains(NoSuchStream, StringComparison.Ordinal)
             ? new ExtractionFailureDetail(ExtractionFailure.StreamMissing, decoded.Complained)
-            : new ExtractionFailureDetail(ExtractionFailure.Other, $"ffmpeg exited {decoded.ExitCode}: {decoded.Complained}");
+            : new ExtractionFailureDetail(ExtractionFailure.Other, $"ffmpeg exited {ProgrammeExit.Of(decoded.ExitCode)}: {decoded.Complained}");
     }
 
     private async Task FailAsync(Follow follow, ExtractionFailureDetail failure, CancellationToken cancellationToken)

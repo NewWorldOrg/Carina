@@ -235,8 +235,8 @@ public sealed class EncodeJobRunner(
         {
             return await RefuseAsync(
                 job,
-                FfmpegComplaint.Classified(ran.Complained),
-                Said($"the programme exited {ran.ExitCode}", ran.Complained),
+                FfmpegComplaint.Classified(ran.ExitCode, ran.Complained),
+                Exited(ran.ExitCode, string.Empty, ran.Complained),
                 cancellationToken);
         }
 
@@ -277,11 +277,22 @@ public sealed class EncodeJobRunner(
         logger.LogInformation("Job {Job} ends {Status}; its artefact was {Placed}.", job.Id.Wire, job.Status, placed);
     }
 
-    private static string Said(string what, string complained)
-    {
-        int room = ProgrammeNote.Longest - what.Length - 2;
+    private static string Said(string what, string complained) => Said(what, ": ", complained);
 
-        return room < 1 || complained.Length is 0 ? what : $"{what}: {ProgrammeNote.Of(complained, room)}";
+    private static string Said(string what, string between, string complained)
+    {
+        int room = ProgrammeNote.Longest - what.Length - between.Length;
+
+        return room < 1 || complained.Length is 0 ? what : $"{what}{between}{ProgrammeNote.Of(complained, room)}";
+    }
+
+    private static string Exited(int? code, string during, string complained)
+    {
+        string what = $"the programme exited {(code is { } told ? ProgrammeExit.Of(told) : string.Empty)}{during}";
+
+        return code is { } signalled && ProgrammeExit.Signalled(signalled)
+            ? Said(what, "; what it wrote last: ", complained)
+            : Said(what, complained);
     }
 
     private async Task SucceedAsync(EncodeJob job, CancellationToken cancellationToken)
@@ -424,7 +435,7 @@ public sealed class EncodeJobRunner(
             EncodeRunFault.ProgrammeMissing => $"{EncodeFailure.CapabilityUnavailable}: {ran.Complained}",
             EncodeRunFault.Stalled => $"{EncodeFailure.TimedOut}: {ran.Complained}",
             _ when ran.ExitCode is not 0 =>
-                $"{FfmpegComplaint.Classified(ran.Complained)}: the programme exited {ran.ExitCode?.ToString(CultureInfo.InvariantCulture)}: {ran.Complained}",
+                $"{FfmpegComplaint.Classified(ran.ExitCode, ran.Complained)}: {Exited(ran.ExitCode, string.Empty, ran.Complained)}",
             _ => "the programme exited 0 and wrote no file",
         };
 
@@ -445,7 +456,7 @@ public sealed class EncodeJobRunner(
 
     private static string WhyTheHeadWentUnread(SourceHeadReading head)
         => head.Fault is SourceHeadFault.Refused
-            ? Said($"the programme exited {head.ExitCode} while reading the head of the source", head.Note)
+            ? Exited(head.ExitCode, " while reading the head of the source", head.Note)
             : Said($"the head of the source could not be read ({head.Fault}), so nothing says where the artefact's clock would begin", head.Note);
 
     private async Task MeasureAsync(EncodeJob job, string work, CancellationToken cancellationToken)

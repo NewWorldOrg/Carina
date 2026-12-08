@@ -58,7 +58,7 @@ public sealed class FfmpegCaptionTranscriber(
                 ? CaptionTranscription.WithoutACaptionStream(drawn.Complained)
                 : CaptionTranscription.Failed(
                     CaptionFault.Refused,
-                    string.Create(CultureInfo.InvariantCulture, $"exited {running.ExitCode}: {drawn.Complained}"));
+                    string.Create(CultureInfo.InvariantCulture, $"exited {ProgrammeExit.Of(running.ExitCode)}: {drawn.Complained}"));
         }
 
         if (drawn.Fault is { } broken)

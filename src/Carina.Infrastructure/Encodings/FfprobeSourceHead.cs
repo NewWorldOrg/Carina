@@ -73,7 +73,7 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
 
         if (sounds.ExitCode is not 0)
         {
-            return SourceHeadReading.Read(begins, first).WithItsSoundsUnread($"the prober exited {sounds.ExitCode}: {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
+            return SourceHeadReading.Read(begins, first).WithItsSoundsUnread($"the prober exited {ProgrammeExit.Of(sounds.ExitCode)}: {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
         }
 
         return SourceHeadReading.Read(begins, first, SoundsCarried(FfprobeRecords.From(sounds.Said)));
