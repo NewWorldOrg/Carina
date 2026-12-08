@@ -729,8 +729,11 @@ public sealed class DriverLiveSupplyTests
 
         WrittenLine told = Assert.Single(written.At(LogLevel.Warning));
 
-        Assert.StartsWith("The driver could not be asked what holds its tuners", told.Text, StringComparison.Ordinal);
+        Assert.StartsWith("The driver could not be asked what holds its", told.Text, StringComparison.Ordinal);
         Assert.Same(cause, told.Thrown);
+        Assert.Equal(
+            (Network.Value, Service.Value, TunerKind.Terrestrial),
+            (told.Value("NetworkId"), told.Value("ServiceId"), told.Value("Kind")));
     }
 
     [Fact]

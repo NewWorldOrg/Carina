@@ -20,6 +20,10 @@ public sealed class LiveStraySweep(
 
     public const string LetGoBecause = "no viewer in this app is behind this session";
 
+    private readonly HashSet<SessionId> straysTold = [];
+
+    private readonly Lock turn = new();
+
     private int unanswered;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -63,10 +67,16 @@ public sealed class LiveStraySweep(
         }
 
         IReadOnlyCollection<SessionId> ours = leases.Held;
+        SessionSnapshot[] strays = [.. held.Where(session => Stray(session, ours))];
 
-        foreach (SessionSnapshot stray in held.Where(session => Stray(session, ours)))
+        ForgetStraysThatAreGone(strays);
+
+        foreach (SessionSnapshot stray in strays)
         {
-            logger.LogWarning(
+            bool news = FirstSeen(stray.SessionId);
+
+            logger.Log(
+                news ? LogLevel.Warning : LogLevel.Debug,
                 "The driver holds the live session {SessionId} on {DeviceId}, started at {StartedAt} and open "
                 + "until {EndsAt}, that no viewer in this app is behind; letting it go so the tuner is free.",
                 stray.SessionId.Value,
@@ -76,7 +86,23 @@ public sealed class LiveStraySweep(
 
             DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(stray.SessionId, LetGoBecause, cancellationToken);
 
-            TellIfItCouldNotBeStopped(stray.SessionId, stopped);
+            TellIfItCouldNotBeStopped(stray.SessionId, stopped, news);
+        }
+    }
+
+    private void ForgetStraysThatAreGone(IReadOnlyCollection<SessionSnapshot> strays)
+    {
+        lock (turn)
+        {
+            straysTold.IntersectWith(strays.Select(stray => stray.SessionId));
+        }
+    }
+
+    private bool FirstSeen(SessionId stray)
+    {
+        lock (turn)
+        {
+            return straysTold.Add(stray);
         }
     }
 
@@ -92,16 +118,18 @@ public sealed class LiveStraySweep(
         }
     }
 
-    private void TellIfItCouldNotBeStopped(SessionId stray, DriverCall<SessionSnapshot> stopped)
+    private void TellIfItCouldNotBeStopped(SessionId stray, DriverCall<SessionSnapshot> stopped, bool news)
     {
         if (stopped.Outcome is DriverCallOutcome.Reached)
         {
             return;
         }
 
-        logger.LogWarning(
+        logger.Log(
+            news ? LogLevel.Warning : LogLevel.Debug,
             stopped.Cause,
-            "The stray live session {SessionId} could not be stopped ({Refusal}); the next sweep tries again",
+            "The stray live session {SessionId} could not be stopped ({Refusal}); the next sweep tries again, and "
+            + "this is not written again while the driver still holds it.",
             stray.Value,
             stopped.Problem?.Title ?? stopped.Failure);
     }

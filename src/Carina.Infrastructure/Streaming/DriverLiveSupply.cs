@@ -5,6 +5,7 @@ using Carina.Domain.Driver;
 using Carina.Domain.DriverStatus;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Collection;
+using Carina.Infrastructure.Logs;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -85,7 +86,7 @@ public sealed class DriverLiveSupply(
                 leases.LetGo(sessionId);
             }
 
-            return await RefusedAsync(started, tune, cancellationToken);
+            return await RefusedAsync(started, tune, (network, service), cancellationToken);
         }
 
         if (session.State is SessionState.Failed)
@@ -120,7 +121,7 @@ public sealed class DriverLiveSupply(
                 NoStreamBecause,
                 opened.Outcome is DriverCallOutcome.Unreachable ? LogLevel.Debug : LogLevel.Warning);
 
-            return await RefusedAsync(opened, tune, cancellationToken);
+            return await RefusedAsync(opened, tune, (network, service), cancellationToken);
         }
 
         return LiveSupplyStart.Opened(
@@ -281,6 +282,7 @@ public sealed class DriverLiveSupply(
     private async Task<LiveSupplyStart> RefusedAsync<T>(
         DriverCall<T> call,
         TuneParams tune,
+        (NetworkId Network, ServiceId Service) wanted,
         CancellationToken cancellationToken)
     {
         if (call.Problem is not { } problem)
@@ -301,12 +303,15 @@ public sealed class DriverLiveSupply(
             LiveRefusal.NoTunerFree => LiveSupplyStart.Refused(
                 refusal,
                 note,
-                await HoldingAsync(tune.Kind, cancellationToken)),
+                await HoldingAsync(tune.Kind, wanted, cancellationToken)),
             _ => LiveSupplyStart.Refused(refusal, note),
         };
     }
 
-    private async Task<LiveRefusalDetail> HoldingAsync(TunerKind kind, CancellationToken cancellationToken)
+    private async Task<LiveRefusalDetail> HoldingAsync(
+        TunerKind kind,
+        (NetworkId Network, ServiceId Service) wanted,
+        CancellationToken cancellationToken)
     {
         DriverCall<IReadOnlyList<TunerSnapshot>> tuners = await driver.GetTunersAsync(cancellationToken);
 
@@ -314,8 +319,12 @@ public sealed class DriverLiveSupply(
         {
             logger.LogWarning(
                 tuners.Cause,
-                "The driver could not be asked what holds its tuners ({Failure}); the refusal does not say what holds them",
-                tuners.Failure);
+                "The driver could not be asked what holds its {Kind} tuners ({Failure}); the refusal to show service "
+                + "{NetworkId}:{ServiceId} live does not say what holds them.",
+                kind,
+                Clause.WithoutFullStop(tuners.Failure ?? "it gave no reason"),
+                wanted.Network.Value,
+                wanted.Service.Value);
         }
 
         return tuners.TryGetValue(out IReadOnlyList<TunerSnapshot>? seen)
