@@ -611,8 +611,8 @@ public sealed class CompleteOidcLoginActionTests
             said.Only("Reason"));
     }
 
-    [Fact(DisplayName = "BR-AU-020: nothing a sign-in through the provider carries or hands out is in any line: not the state, the code, the mark, the cookie, the subject or the mail address")]
-    public async Task BrAu020NothingASignInThroughTheProviderCarriesOrHandsOutIsInAnyLine()
+    [Fact(DisplayName = "BR-AU-020: every line of a sign-in through the provider names the address it came from, and nothing it carries or hands out: not the state, the code, the mark, the cookie, the subject or the mail address")]
+    public async Task BrAu020EveryLineOfASignInThroughTheProviderNamesTheAddressItCameFromAndNothingItCarriesOrHandsOut()
     {
         await using OidcProbe probe = OidcProbe.OverHttp(Heard).Configured();
         var owner = new MockIdentityUser("the-subject-at-the-provider")
@@ -646,7 +646,8 @@ public sealed class CompleteOidcLoginActionTests
             owner.Email,
             owner.Name,
             "a-shelf-in-the-query");
-        NothingSays(Written(), owner.Subject, Caller);
+        NothingSays(Written(), owner.Subject);
+        Assert.All(Written(), said => Assert.Equal(Caller, said.Only("Address")));
     }
 
     private static bool NeverStored(HttpResponseMessage response)

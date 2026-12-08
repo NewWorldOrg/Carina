@@ -1,3 +1,5 @@
+using System.Net;
+
 using Carina.Api.Authentication;
 using Carina.Domain.Auth;
 using Carina.TestSupport;
@@ -324,6 +326,57 @@ public sealed class SignInRecordTests
         Record().Write(Asking("POST", "/api/auth/login", "api/auth/login", Tablet), moment);
 
         Assert.Equal(LogLevel.Warning, Assert.Single(logger.Lines).Level);
+    }
+
+    [Theory(DisplayName = "BR-AU-020: a refused sign-in names the address it came from, so a slip at home can be told from a guess from outside")]
+    [InlineData(SignInMoment.ALocalSignInWasRefused, "192.0.2.10")]
+    [InlineData(SignInMoment.ALocalSignInWasHeldOff, "192.0.2.10")]
+    [InlineData(SignInMoment.TheWayToTheProviderCouldNotBeOpened, "2001:db8::10")]
+    [InlineData(SignInMoment.TheWayBackFromTheProviderWasRefused, "2001:db8::10")]
+    public void BrAu020ARefusedSignInNamesTheAddressItCameFrom(SignInMoment moment, string address)
+    {
+        DefaultHttpContext context = Asking("POST", "/api/auth/login", "api/auth/login", Tablet);
+        context.Connection.RemoteIpAddress = IPAddress.Parse(address);
+
+        Record().Write(context, moment);
+
+        (LogLevel level, string said) = Assert.Single(logger.Lines);
+
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains($"POST /api/auth/login from {address}:", said, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a sign-in that opened a session names the address it came from in the same place")]
+    public void BrAu020ASignInThatOpenedASessionNamesTheAddressItCameFrom()
+    {
+        DefaultHttpContext context = Asking("POST", "/api/auth/login", "api/auth/login", Tablet);
+        context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.11");
+
+        Record().Write(context, SignInMoment.ALocalSignInOpenedASession, AuthMethod.Local, Tablet);
+
+        Assert.Contains("POST /api/auth/login from 192.0.2.11:", Assert.Single(logger.Lines).Said, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a line for sessions that were ended names the address of the one that ended them")]
+    public void BrAu020ALineForSessionsThatWereEndedNamesTheAddressOfTheOneThatEndedThem()
+    {
+        DefaultHttpContext context = Asking("POST", "/api/auth/password", "api/auth/password", Tablet);
+        context.Connection.RemoteIpAddress = IPAddress.Parse("2001:db8::11");
+
+        Record().Write(context, SignInMoment.AChangedPasswordRevokedTheOthers, AuthMethod.Local, "a desk", ended: new EndedSessions(2));
+
+        Assert.Contains("POST /api/auth/password from 2001:db8::11:", Assert.Single(logger.Lines).Said, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "BR-AU-020: a request that came with no address says so in the place of one")]
+    public void BrAu020ARequestThatCameWithNoAddressSaysSo()
+    {
+        Record().Write(Asking("POST", "/api/auth/login", "api/auth/login", Tablet), SignInMoment.ALocalSignInWasRefused);
+
+        Assert.Contains(
+            $"POST /api/auth/login from {SignInRecord.Unsaid}:",
+            Assert.Single(logger.Lines).Said,
+            StringComparison.Ordinal);
     }
 
     [Theory(DisplayName = "BR-AU-020: a sign-in that opened a session, a session that was used and a sign-out are information")]
