@@ -82,6 +82,24 @@ public sealed class LogRedactionTests
             redaction.Redact("Could not reach db.example.test:5432; tv.example.test answered; DB.EXAMPLE.TEST is db.example.test; db.example.testing and mydb.example.test stay."));
     }
 
+    [Fact(DisplayName = "S-4: a configured host name of one label is replaced wherever it stands, and in another case everywhere but as a unit right after a number")]
+    public void AConfiguredHostNameOfOneLabelIsReplacedExceptAsAUnit()
+    {
+        LogRedaction redaction = new([], ["db", "tv.example.test"], []);
+
+        Assert.Equal(
+            "C/N 17.1 dB and 3\t<host-1>; the <host-1> answered; Host=<host-1>; reached <host-1>:5432; user@<host-1> failed; https://<host-1>/x; <host-2> answered; dbx and db-old stay.",
+            redaction.Redact("C/N 17.1 dB and 3\tdb; the DB answered; Host=db; reached Db:5432; user@db failed; https://db/x; tv.example.test answered; dbx and db-old stay."));
+    }
+
+    [Fact(DisplayName = "S-4: the address of a Unix socket written as a URL is kept, since unix there names no host")]
+    public void TheAddressOfAUnixSocketIsKept()
+    {
+        const string Said = "Now listening on: http://unix:/run/carina/driver.sock";
+
+        Assert.Equal(Said, Redaction().Redact(Said));
+    }
+
     [Fact(DisplayName = "S-4: paths in the storage places the configuration names and under /home/ are replaced and keep their extension")]
     public void StoragePathsAreReplacedAndKeepTheirExtension()
     {
