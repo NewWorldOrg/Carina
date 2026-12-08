@@ -632,7 +632,7 @@ public sealed class DriverConnectionSupervisorTests
         Assert.Equal(LogLevel.Information, back.Level);
         Assert.Equal("instance-a", back.Value("Instance"));
         Assert.IsType<double>(back.Value("Seconds"));
-        Assert.Single(log.Starting("The driver's event feed ended"));
+        Assert.Equal(LogLevel.Information, Assert.Single(log.Starting("The driver's event feed ended")).Level);
         Assert.Empty(log.Starting("The driver was started anew"));
     }
 
@@ -825,6 +825,28 @@ public sealed class DriverConnectionSupervisorTests
 
         Assert.Single(log.Kept, line => line.Text.StartsWith("The driver's event feed ended", StringComparison.Ordinal));
         Assert.True(log.Starting("The driver's event feed ended").Count >= 4);
+    }
+
+    [Fact(DisplayName = "an event feed that breaks while the driver still answers is information that carries what broke it, once while it keeps breaking at once")]
+    public async Task AnEventFeedThatBreaksWhileTheDriverStillAnswersIsInformation()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(socketPath, FakeDriver.HelloFor("instance-a"));
+        driver.DropEventFeed = true;
+        driver.BreakEventFeed = true;
+        var clock = new HurriedClock();
+        WrittenLines log = new();
+        await using Harness harness = await Harness.StartAsync(socketPath, clock: clock, log: log);
+
+        await Eventually.Happens(() => clock.Waits.Count >= 5, "five supervision rounds");
+
+        WrittenLine broke = Assert.Single(
+            log.Kept,
+            line => line.Text.StartsWith("The driver's event feed ended", StringComparison.Ordinal));
+
+        Assert.Equal(LogLevel.Information, broke.Level);
+        Assert.NotNull(broke.Thrown);
+        Assert.Empty(log.At(LogLevel.Warning));
     }
 
     [Fact]

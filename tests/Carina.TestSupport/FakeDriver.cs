@@ -79,6 +79,8 @@ public sealed class FakeDriver : IAsyncDisposable
 
     public bool DropEventFeed { get; set; }
 
+    public bool BreakEventFeed { get; set; }
+
     public SemaphoreSlim StreamAbortGate { get; } = new(0);
 
     public int ListenerCount
@@ -423,6 +425,11 @@ public sealed class FakeDriver : IAsyncDisposable
             context.Response.ContentType = "text/event-stream";
             await context.Response.StartAsync(context.RequestAborted);
             await context.Response.Body.FlushAsync(context.RequestAborted);
+
+            if (BreakEventFeed)
+            {
+                context.Abort();
+            }
 
             return;
         }
