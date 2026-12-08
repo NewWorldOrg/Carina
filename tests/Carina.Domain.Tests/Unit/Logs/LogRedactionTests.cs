@@ -82,6 +82,16 @@ public sealed class LogRedactionTests
             redaction.Redact("Could not reach db.example.test:5432; tv.example.test answered; DB.EXAMPLE.TEST is db.example.test; db.example.testing and mydb.example.test stay."));
     }
 
+    [Fact(DisplayName = "S-4: a configured host name of one label is replaced only where it stands as a host, so a word spelt the same is kept")]
+    public void AConfiguredHostNameOfOneLabelIsReplacedOnlyAsAHost()
+    {
+        LogRedaction redaction = new([], ["db", "tv.example.test"], []);
+
+        Assert.Equal(
+            "C/N 17.1 dB; the db answered; Host=<host-1>; reached <host-1>:5432; user@<host-1> failed; https://<host-1>/x; <host-2> answered.",
+            redaction.Redact("C/N 17.1 dB; the db answered; Host=db; reached DB:5432; user@db failed; https://db/x; tv.example.test answered."));
+    }
+
     [Fact(DisplayName = "S-4: paths in the storage places the configuration names and under /home/ are replaced and keep their extension")]
     public void StoragePathsAreReplacedAndKeepTheirExtension()
     {
