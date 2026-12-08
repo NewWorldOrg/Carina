@@ -929,6 +929,27 @@ public sealed class NotificationDeliveryRoundTests : IDisposable
         Assert.Contains("status 503", told[0].Text, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "the attempt after which a notice is given up says so as an error, since that notice is lost, while the attempts before it stay warnings")]
+    public async Task TheAttemptAfterWhichANoticeIsGivenUpSaysSoAsAnError()
+    {
+        await using DeliveryBench bench = new(_ => CannedAnswer.Text(503, "busy"));
+        NotificationDestination destination = bench.Destination(WebhookRig.Discord);
+        NotificationDelivery delivery = bench.Waiting(destination);
+
+        await bench.PassAsync();
+        bench.Clock.Turn(TimeSpan.FromSeconds(30));
+        await bench.PassAsync();
+        bench.Clock.Turn(TimeSpan.FromMinutes(2));
+        await bench.PassAsync();
+        bench.Clock.Turn(NoticeRetry.LongestWait);
+        await bench.PassAsync();
+
+        Assert.Equal(NotificationDeliveryState.GivenUp, delivery.State);
+        IReadOnlyList<HeardLine> told = [.. bench.Said.Lines.Where(line => line.Text.Contains("did not reach", StringComparison.Ordinal))];
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Warning, LogLevel.Error], told.Select(line => line.Level));
+        Assert.Equal(nameof(NotificationDeliveryState.GivenUp), told[^1].Only("State"));
+    }
+
     [Theory(DisplayName = "BR-NA-003: a notice that could not be sent at all says what stood in the way, by kind and by the names of what was thrown, and never by the address")]
     [InlineData("refused", NoticeObstacle.CouldNotConnect)]
     [InlineData("unresolved", NoticeObstacle.NameNotResolved)]
