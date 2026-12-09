@@ -28,14 +28,14 @@ public sealed class LogSettingsTests
     public void ASpanThatIsNotOfferedIsNotKept()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Set(14));
-        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(LogSettings.TheOnlyRow, 0, null, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(LogSettings.TheOnlyRow, 0, null, 0, null, 0));
     }
 
     [Fact(DisplayName = "FR-007: the settings are one row")]
     public void TheSettingsAreOneRow()
     {
         Assert.Equal(LogSettings.TheOnlyRow, LogSettings.Set(30).Id);
-        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(2, 30, null, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(2, 30, null, 0, null, 0));
     }
 
     [Fact(DisplayName = "FR-007: with no row held the lines are kept without an end")]
@@ -80,12 +80,25 @@ public sealed class LogSettingsTests
         Assert.Equal(new DriverLogPosition(null, 0), LogSettings.DriverPositionOver(LogSettings.Set(30)));
         Assert.Equal(
             new DriverLogPosition("boot-a", 42),
-            LogSettings.DriverPositionOver(LogSettings.Rehydrate(LogSettings.TheOnlyRow, 30, "boot-a", 42)));
+            LogSettings.DriverPositionOver(LogSettings.Rehydrate(LogSettings.TheOnlyRow, 30, "boot-a", 42, null, 0)));
+    }
+
+    [Fact(DisplayName = "FR-002: where an earlier boot was read up to is held apart from where the current boot was")]
+    public void WhereAnEarlierBootWasReadUpToIsHeldApart()
+    {
+        LogSettings held = LogSettings.Rehydrate(LogSettings.TheOnlyRow, 30, "boot-c", 42, "boot-a", 7);
+
+        Assert.Equal(DriverLogPosition.Start, LogSettings.DriverEarlierPositionOver(null));
+        Assert.Equal(DriverLogPosition.Start, LogSettings.DriverEarlierPositionOver(LogSettings.Set(30)));
+        Assert.Equal(
+            (new DriverLogPosition("boot-c", 42), new DriverLogPosition("boot-a", 7)),
+            (LogSettings.DriverPositionOver(held), LogSettings.DriverEarlierPositionOver(held)));
     }
 
     [Fact(DisplayName = "FR-002: the line the driver was read up to is never before its first")]
     public void TheLineReadUpToIsNeverBeforeTheFirst()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(LogSettings.TheOnlyRow, null, "boot-a", -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(LogSettings.TheOnlyRow, null, "boot-a", -1, null, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LogSettings.Rehydrate(LogSettings.TheOnlyRow, null, null, 0, "boot-a", -1));
     }
 }

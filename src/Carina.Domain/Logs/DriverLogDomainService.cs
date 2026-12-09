@@ -15,6 +15,8 @@ public sealed class DriverLogDomainService(
 {
     public const int Limit = 500;
 
+    public const int MostLinesARound = 10 * Limit;
+
     public const string MissedLines = "driver log line(s) were let go by the driver before they were read.";
 
     public async Task<DriverLogReading> ReadAsync(CancellationToken cancellationToken)
@@ -24,11 +26,11 @@ public sealed class DriverLogDomainService(
             return DriverLogReading.Unreadable;
         }
 
-        DriverLogPosition position = LogSettings.DriverPositionOver(await settings.ReadAsync(cancellationToken));
+        LogSettings? held = await settings.ReadAsync(cancellationToken);
 
         return hello.Supports(DriverCapabilities.PreviousBootLogs)
-            ? await ReadEveryBootAsync(position, cancellationToken)
-            : await ReadWithoutNamingABootAsync(position, cancellationToken);
+            ? await ReadEveryBootAsync(held, cancellationToken)
+            : await ReadWithoutNamingABootAsync(LogSettings.DriverPositionOver(held), cancellationToken);
     }
 
     private async Task<DriverLogReading> ReadWithoutNamingABootAsync(
@@ -46,7 +48,7 @@ public sealed class DriverLogDomainService(
                 return DriverLogReading.NotHandedOver(asked);
             }
 
-            DriverLogPosition kept = await KeepAsync(position, position.ReadUpTo(answer.BootId), answer, cancellationToken);
+            DriverLogPosition kept = await KeepAsync(position, answer, cancellationToken);
             read += answer.Lines.Count;
 
             if (answer.Lines.Count < Limit || kept == position)
@@ -58,67 +60,92 @@ public sealed class DriverLogDomainService(
         }
     }
 
-    private async Task<DriverLogReading> ReadEveryBootAsync(
-        DriverLogPosition start,
-        CancellationToken cancellationToken)
+    private async Task<DriverLogReading> ReadEveryBootAsync(LogSettings? held, CancellationToken cancellationToken)
     {
         DriverCall<DriverLogsDto> boots = await driver.GetLogsAsync(0, 1, cancellationToken);
 
-        if (!boots.TryGetValue(out DriverLogsDto? held))
+        if (!boots.TryGetValue(out DriverLogsDto? listed))
         {
             return DriverLogReading.NotHandedOver(boots);
         }
 
-        BootReading reading = new(start, 0, null);
+        BootsRead reading = new(
+            LogSettings.DriverPositionOver(held),
+            LogSettings.DriverEarlierPositionOver(held),
+            0,
+            null);
 
-        foreach (string earlier in held.PreviousBoots)
+        foreach (string earlier in listed.PreviousBoots)
         {
-            reading = await ReadBootAsync(earlier, start, reading, toItsEnd: true, cancellationToken);
+            reading = await ReadBootAsync(earlier, BootOfTheDriver.Earlier, reading, cancellationToken);
 
-            if (reading.Failed is not null)
+            if (reading.Stopped is { } stopped)
             {
-                return reading.Failed;
+                return stopped;
             }
         }
 
-        reading = await ReadBootAsync(held.BootId, start, reading, toItsEnd: false, cancellationToken);
+        reading = await ReadBootAsync(listed.BootId, BootOfTheDriver.Current, reading, cancellationToken);
 
-        return reading.Failed ?? DriverLogReading.Read(reading.Read);
+        return reading.Stopped ?? DriverLogReading.Read(reading.Read);
     }
 
-    private async Task<BootReading> ReadBootAsync(
+    private async Task<BootsRead> ReadBootAsync(
         string bootId,
-        DriverLogPosition start,
-        BootReading reading,
-        bool toItsEnd,
+        BootOfTheDriver boot,
+        BootsRead reading,
         CancellationToken cancellationToken)
     {
-        DriverLogPosition position = reading.Kept;
-        long from = start.ReadUpTo(bootId);
-        int read = reading.Read;
+        long from = reading.ReadUpTo(bootId);
 
-        while (true)
+        while (reading.Read < MostLinesARound)
         {
             DriverCall<DriverLogsDto> asked = await driver.GetBootLogsAsync(bootId, from, Limit, cancellationToken);
 
             if (!asked.TryGetValue(out DriverLogsDto? answer))
             {
-                return new BootReading(position, read, DriverLogReading.NotHandedOver(asked));
+                return reading with { Stopped = DriverLogReading.NotHandedOver(asked) };
             }
 
-            DriverLogsDto named = answer with { BootId = bootId };
-            DriverLogPosition kept = await KeepAsync(position, from, named, cancellationToken);
-            read += named.Lines.Count;
-
-            if (Finished(named, kept, position, toItsEnd))
+            if (answer.Lines is not [.., DriverLogLineDto last] || last.Seq <= from)
             {
-                return new BootReading(kept, read, null);
+                return reading;
             }
 
-            position = kept;
-            from = kept.Seq;
+            DriverLogPosition next = new(bootId, last.Seq);
+            IReadOnlyList<LogLine> written = Written(reading.MissedBefore(answer.Lines[0], from), answer.Lines);
+            await KeepBootAsync(written, next, boot, cancellationToken);
+            reading = reading.Kept(next, boot, answer.Lines.Count);
+            from = last.Seq;
+
+            if (boot is BootOfTheDriver.Current && answer.Lines.Count < Limit)
+            {
+                return reading;
+            }
         }
+
+        return reading with { Stopped = DriverLogReading.Read(reading.Read) };
     }
+
+    private async Task KeepBootAsync(
+        IReadOnlyList<LogLine> written,
+        DriverLogPosition next,
+        BootOfTheDriver boot,
+        CancellationToken cancellationToken)
+        => await atomic.AllOrNothingAsync(
+            async token =>
+            {
+                await lines.AddAsync(written, token);
+                await SavePositionAsync(next, boot, token);
+
+                return next;
+            },
+            cancellationToken);
+
+    private Task SavePositionAsync(DriverLogPosition next, BootOfTheDriver boot, CancellationToken cancellationToken)
+        => boot is BootOfTheDriver.Current
+            ? settings.SaveDriverPositionAsync(next, cancellationToken)
+            : settings.SaveDriverEarlierPositionAsync(next, cancellationToken);
 
     public static LogLevel LevelOf(DriverLogLevel level)
         => level switch
@@ -128,16 +155,6 @@ public sealed class DriverLogDomainService(
             DriverLogLevel.Critical => LogLevel.Critical,
             _ => LogLevel.Information,
         };
-
-    private static bool Finished(DriverLogsDto answer, DriverLogPosition kept, DriverLogPosition position, bool toItsEnd)
-    {
-        if (answer.Lines.Count is 0 || kept == position)
-        {
-            return true;
-        }
-
-        return !toItsEnd && answer.Lines.Count < Limit;
-    }
 
     private async Task<DriverHello?> OffersLogsAsync(CancellationToken cancellationToken)
     {
@@ -167,12 +184,11 @@ public sealed class DriverLogDomainService(
 
     private async Task<DriverLogPosition> KeepAsync(
         DriverLogPosition position,
-        long from,
         DriverLogsDto answer,
         CancellationToken cancellationToken)
     {
-        DriverLogPosition next = position.After(answer, from);
-        IReadOnlyList<LogLine> written = Written(position.MissedBefore(answer, from), answer.Lines);
+        DriverLogPosition next = position.After(answer);
+        IReadOnlyList<LogLine> written = Written(position.MissedBefore(answer), answer.Lines);
 
         if (written.Count is 0 && next == position)
         {
@@ -221,5 +237,22 @@ public sealed class DriverLogDomainService(
             null,
             []);
 
-    private sealed record BootReading(DriverLogPosition Kept, int Read, DriverLogReading? Failed);
+    private enum BootOfTheDriver
+    {
+        Earlier,
+        Current,
+    }
+
+    private sealed record BootsRead(DriverLogPosition Current, DriverLogPosition Earlier, int Read, DriverLogReading? Stopped)
+    {
+        public long ReadUpTo(string bootId) => Math.Max(Current.ReadUpTo(bootId), Earlier.ReadUpTo(bootId));
+
+        public long MissedBefore(DriverLogLineDto first, long from)
+            => Current.BootId is null && Earlier.BootId is null ? 0 : Math.Max(0, first.Seq - from - 1);
+
+        public BootsRead Kept(DriverLogPosition next, BootOfTheDriver boot, int lines)
+            => boot is BootOfTheDriver.Current
+                ? this with { Current = next, Read = Read + lines }
+                : this with { Earlier = next, Read = Read + lines };
+    }
 }

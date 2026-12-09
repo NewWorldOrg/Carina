@@ -90,7 +90,7 @@ public sealed class DriverLogDomainServiceTests(MigratedRepositoryDatabase datab
         await using (ServiceProvider first = Container())
         {
             await ReadAsync(first);
-            Assert.Equal(new DriverLogPosition("boot-a", 2), await PositionAsync(first));
+            Assert.Equal(new DriverLogPosition("boot-a", 2), await EarlierPositionAsync(first));
         }
 
         driver.BootLogsAnswer = (boot, after, _) => (boot, after) switch
@@ -132,6 +132,14 @@ public sealed class DriverLogDomainServiceTests(MigratedRepositoryDatabase datab
             .ToListAsync(Cancel);
 
         return [.. held.Select(line => (line.Source, line.Level, line.Message, line.WrittenAt))];
+    }
+
+    private static async Task<DriverLogPosition> EarlierPositionAsync(ServiceProvider container)
+    {
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        return LogSettings.DriverEarlierPositionOver(
+            await scope.ServiceProvider.GetRequiredService<ILogSettingsRepository>().ReadAsync(Cancel));
     }
 
     private static async Task<DriverLogPosition> PositionAsync(ServiceProvider container)

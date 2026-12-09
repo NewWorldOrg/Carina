@@ -279,9 +279,13 @@ public sealed class DriverLogDomainServiceTests
 
         DriverLogReading reading = await Reader().ReadAsync(Cancel);
 
+        LogSettings? held = await settings.ReadAsync(Cancel);
+
         Assert.Equal(DriverCallOutcome.Unreachable, reading.NotHandedOverAs);
         Assert.DoesNotContain(driver.BootLogAsks, ask => ask.BootId == "boot-c");
-        Assert.Equal(new DriverLogPosition("boot-a", 2), LogSettings.DriverPositionOver(await settings.ReadAsync(Cancel)));
+        Assert.Equal(
+            (DriverLogPosition.Start, new DriverLogPosition("boot-a", 2)),
+            (LogSettings.DriverPositionOver(held), LogSettings.DriverEarlierPositionOver(held)));
     }
 
     [Fact(DisplayName = "FR-006: a driver that does not say which boots it holds leaves its lines unread")]
@@ -307,6 +311,89 @@ public sealed class DriverLogDomainServiceTests
 
         Assert.Equal([(3L, DriverLogDomainService.Limit)], driver.LogAsks);
         Assert.Empty(driver.BootLogAsks);
+    }
+
+    [Fact(DisplayName = "FR-002: an application that stops partway through an earlier boot reads it on from where it stopped, keeping no line twice and missing none")]
+    public async Task StoppingPartwayThroughAnEarlierBootKeepsEveryLineOnce()
+    {
+        KeptDriverLogs kept = Keeping();
+        kept.Earlier("boot-a", 600);
+        kept.Current("boot-c", 3);
+        kept.StopOnceWhen((boot, after) => boot == "boot-a" && after == DriverLogDomainService.Limit);
+
+        await ReadUntilItStopsAsync();
+        await Reader().ReadAsync(Cancel);
+
+        Assert.Equal([.. KeptDriverLogs.Said("boot-a", 600), .. KeptDriverLogs.Said("boot-c", 3)], lines.Held.Select(line => line.Message));
+    }
+
+    [Fact(DisplayName = "FR-002: an application that stops after an earlier boot is read and before the current boot reads the current boot next, keeping no line twice and missing none")]
+    public async Task StoppingBetweenAnEarlierBootAndTheCurrentBootKeepsEveryLineOnce()
+    {
+        KeptDriverLogs kept = Keeping();
+        kept.Earlier("boot-a", 3);
+        kept.Current("boot-c", 3);
+        kept.StopOnceWhen((boot, _) => boot == "boot-c");
+
+        await ReadUntilItStopsAsync();
+        await Reader().ReadAsync(Cancel);
+
+        Assert.Equal([.. KeptDriverLogs.Said("boot-a", 3), .. KeptDriverLogs.Said("boot-c", 3)], lines.Held.Select(line => line.Message));
+    }
+
+    [Fact(DisplayName = "FR-002: where the current boot was read up to is kept apart while earlier boots held before it are read, so an application that stops in between keeps no line twice and misses none")]
+    public async Task TheCurrentBootIsReadOnFromWhereItWasAfterEarlierBootsAreRead()
+    {
+        KeptDriverLogs kept = Keeping();
+        kept.Earlier("boot-a", 2);
+        kept.Current("boot-c", 610);
+        settings.HoldDriverPosition("boot-c", 600);
+        kept.StopOnceWhen((boot, _) => boot == "boot-c");
+
+        await ReadUntilItStopsAsync();
+        await Reader().ReadAsync(Cancel);
+
+        Assert.Equal(
+            [.. KeptDriverLogs.Said("boot-a", 2), .. KeptDriverLogs.Said("boot-c", 610).Skip(600)],
+            lines.Held.Select(line => line.Message));
+        Assert.Equal(new DriverLogPosition("boot-c", 610), LogSettings.DriverPositionOver(await settings.ReadAsync(Cancel)));
+    }
+
+    [Fact(DisplayName = "FR-002: an application that stops partway through an earlier boot read after the current boot keeps where both were read up to")]
+    public async Task StoppingPartwayThroughAnEarlierBootKeepsWhereTheCurrentBootWasRead()
+    {
+        KeptDriverLogs kept = Keeping();
+        kept.Earlier("boot-a", 600);
+        kept.Current("boot-c", 610);
+        settings.HoldDriverPosition("boot-c", 600);
+        kept.StopOnceWhen((boot, after) => boot == "boot-a" && after == DriverLogDomainService.Limit);
+
+        await ReadUntilItStopsAsync();
+        LogSettings? stopped = await settings.ReadAsync(Cancel);
+        await Reader().ReadAsync(Cancel);
+
+        Assert.Equal(
+            (new DriverLogPosition("boot-c", 600), new DriverLogPosition("boot-a", DriverLogDomainService.Limit)),
+            (LogSettings.DriverPositionOver(stopped), LogSettings.DriverEarlierPositionOver(stopped)));
+        Assert.Equal(
+            [.. KeptDriverLogs.Said("boot-a", 600), .. KeptDriverLogs.Said("boot-c", 610).Skip(600)],
+            lines.Held.Select(line => line.Message));
+    }
+
+    [Fact(DisplayName = "FR-002: one round reads a bounded number of lines, and the next round reads on from there")]
+    public async Task OneRoundReadsABoundedNumberOfLines()
+    {
+        KeptDriverLogs kept = Keeping();
+        kept.Earlier("boot-a", DriverLogDomainService.MostLinesARound + 700);
+        kept.Current("boot-c", 1);
+
+        DriverLogReading first = await Reader().ReadAsync(Cancel);
+        await Reader().ReadAsync(Cancel);
+
+        Assert.Equal(DriverLogReading.Read(DriverLogDomainService.MostLinesARound), first);
+        Assert.Equal(
+            [.. KeptDriverLogs.Said("boot-a", DriverLogDomainService.MostLinesARound + 700), .. KeptDriverLogs.Said("boot-c", 1)],
+            lines.Held.Select(line => line.Message));
     }
 
     [Theory(DisplayName = "FR-002: the driver's levels are kept as the same levels")]
@@ -373,6 +460,19 @@ public sealed class DriverLogDomainServiceTests
 
     private static DriverObservation Connected(params string[] capabilities)
         => DriverObservation.Of(new DriverHello(DriverProtocol.Version, "boot-a", capabilities), []);
+
+    private KeptDriverLogs Keeping()
+    {
+        KeptDriverLogs kept = new();
+        status.Current = Connected(DriverCapabilities.Logs, DriverCapabilities.PreviousBootLogs);
+        driver.LogsAnswer = kept.Unnamed;
+        driver.BootLogsAnswer = kept.Named;
+
+        return kept;
+    }
+
+    private async Task ReadUntilItStopsAsync()
+        => await Assert.ThrowsAsync<OperationCanceledException>(() => Reader().ReadAsync(Cancel));
 
     private static DriverCall<DriverLogsDto> Boots(string current, params string[] previous)
         => DriverCall<DriverLogsDto>.Reached(new DriverLogsDto { BootId = current, PreviousBoots = previous });
