@@ -72,6 +72,44 @@ public sealed class DriverLogDomainServiceTests(MigratedRepositoryDatabase datab
             await HeldAsync(container));
     }
 
+    [Fact(DisplayName = "FR-002: where an earlier boot of the driver was read up to is kept, and an application started again reads that boot on from there before the current boot")]
+    public async Task AnApplicationStartedAgainReadsAnEarlierBootOnFromWhereItWasReadUpTo()
+    {
+        await ClearAsync();
+        status.Current = DriverObservation.Of(
+            new DriverHello(DriverProtocol.Version, "boot-c", [DriverCapabilities.Logs, DriverCapabilities.PreviousBootLogs]),
+            []);
+        driver.LogsAnswer = (_, _) => DriverCall<DriverLogsDto>.Reached(new DriverLogsDto { BootId = "boot-c", PreviousBoots = ["boot-a"] });
+        driver.BootLogsAnswer = (boot, after, _) => (boot, after) switch
+        {
+            ("boot-a", 0) => Answer(boot, 1, 2),
+            ("boot-a", 2) => DriverCall<DriverLogsDto>.Unreachable("made up"),
+            _ => Answer(boot),
+        };
+
+        await using (ServiceProvider first = Container())
+        {
+            await ReadAsync(first);
+            Assert.Equal(new DriverLogPosition("boot-a", 2), await PositionAsync(first));
+        }
+
+        driver.BootLogsAnswer = (boot, after, _) => (boot, after) switch
+        {
+            ("boot-a", 2) => Answer(boot, 3),
+            ("boot-c", 0) => Answer(boot, 1),
+            _ => Answer(boot),
+        };
+
+        await using ServiceProvider second = Container();
+        await ReadAsync(second);
+
+        Assert.Equal(
+            [("boot-a", 0L), ("boot-a", 2L), ("boot-a", 2L), ("boot-a", 3L), ("boot-c", 0L)],
+            driver.BootLogAsks.Select(ask => (ask.BootId, ask.After)));
+        Assert.Equal(["line 1", "line 2", "line 3", "line 1"], (await HeldAsync(second)).Select(line => line.Item3));
+        Assert.Equal(new DriverLogPosition("boot-c", 1), await PositionAsync(second));
+    }
+
     private ServiceProvider Container()
         => database.Infrastructure(services =>
         {
@@ -104,10 +142,12 @@ public sealed class DriverLogDomainServiceTests(MigratedRepositoryDatabase datab
             await scope.ServiceProvider.GetRequiredService<ILogSettingsRepository>().ReadAsync(Cancel));
     }
 
-    private static DriverCall<DriverLogsDto> Answer(params long[] seqs)
+    private static DriverCall<DriverLogsDto> Answer(params long[] seqs) => Answer("boot-a", seqs);
+
+    private static DriverCall<DriverLogsDto> Answer(string bootId, params long[] seqs)
         => DriverCall<DriverLogsDto>.Reached(new DriverLogsDto
         {
-            BootId = "boot-a",
+            BootId = bootId,
             Lines =
             [
                 .. seqs.Select(seq => new DriverLogLineDto

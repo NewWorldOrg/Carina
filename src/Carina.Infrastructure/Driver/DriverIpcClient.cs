@@ -98,6 +98,20 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
             DriverJson.Context.DriverLogsDto,
             cancellationToken);
 
+    public Task<DriverCall<DriverLogsDto>> GetBootLogsAsync(
+        string bootId,
+        long after,
+        int limit,
+        CancellationToken cancellationToken)
+        => WireName.IsUsable(bootId)
+            ? DeclaredGetAsync(
+                DriverCapabilities.PreviousBootLogs,
+                DriverEndpoints.LogsOfBoot(bootId, after, limit),
+                DriverJson.Context.DriverLogsDto,
+                cancellationToken)
+            : Task.FromResult(DriverCall<DriverLogsDto>.Refused(
+                new DriverProblem("badBoot", [$"A boot of the driver is named by {WireName.Description}; '{bootId}' is not."])));
+
     public Task<DriverCall<ConditionalAccessCardDto>> GetConditionalAccessCardAsync(
         CancellationToken cancellationToken)
         => DeclaredGetAsync(

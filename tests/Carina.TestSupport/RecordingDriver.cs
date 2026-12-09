@@ -51,6 +51,13 @@ public sealed class RecordingDriver : IDriverClient
     public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
+    public Task<DriverCall<DriverLogsDto>> GetBootLogsAsync(
+        string bootId,
+        long after,
+        int limit,
+        CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
     {
         lock (gate)
