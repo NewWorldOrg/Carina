@@ -110,15 +110,22 @@ public sealed class HeldLogLines : ILogLineRepository
 
         lock (gate)
         {
+            LogLine? cursor = before is { } older ? held.Find(line => line.Id == older) : null;
+
+            if (before is not null && cursor is null)
+            {
+                return Task.FromResult<IReadOnlyList<LogLine>>([]);
+            }
+
             IEnumerable<LogLine> kept = Selected(selection)
-                .Where(line => before is not { } older || line.Id < older)
+                .Where(line => cursor is null || IsOlder(line, cursor))
                 .Where(line => after is not { } newer || line.Id > newer);
 
-            IReadOnlyList<LogLine> listed = after is not null && before is null
-                ? [.. kept.OrderBy(line => line.Id).Take(take).Reverse()]
-                : [.. kept.OrderByDescending(line => line.Id).Take(take)];
+            IEnumerable<LogLine> chosen = after is not null && before is null
+                ? kept.OrderBy(line => line.Id).Take(take)
+                : NewestFirst(kept).Take(take);
 
-            return Task.FromResult(listed);
+            return Task.FromResult<IReadOnlyList<LogLine>>([.. NewestFirst(chosen)]);
         }
     }
 
@@ -210,6 +217,12 @@ public sealed class HeldLogLines : ILogLineRepository
             throw new InvalidOperationException("The made-up store fell over while the lines were read.");
         }
     }
+
+    private static bool IsOlder(LogLine line, LogLine than)
+        => line.WrittenAt < than.WrittenAt || (line.WrittenAt == than.WrittenAt && line.Id < than.Id);
+
+    private static IOrderedEnumerable<LogLine> NewestFirst(IEnumerable<LogLine> lines)
+        => lines.OrderByDescending(line => line.WrittenAt).ThenByDescending(line => line.Id);
 
     private static bool IsWithinOrNaming(LogLine line, LogLineSelection selection)
         => (selection.Within is null && selection.Naming is null)

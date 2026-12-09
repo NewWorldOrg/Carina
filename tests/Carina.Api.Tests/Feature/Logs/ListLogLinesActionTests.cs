@@ -19,7 +19,7 @@ public sealed class ListLogLinesActionTests
         feature.Labels.Recordings[recording] = "Made-up Programme";
         feature.Labels.EncodeJobs[job] = new LogJobRecording(recording, "Made-up Programme");
         feature.Lines.Hold(
-            Line(1, LogLevel.Information),
+            Line(1, LogLevel.Information, at: LogsFeature.Noon),
             LogLine.Rehydrate(
                 2,
                 LogsFeature.Noon.AddMilliseconds(402),
@@ -68,6 +68,39 @@ public sealed class ListLogLinesActionTests
         Assert.Equal([4L, 3L], Ids(older).Ids);
         Assert.Equal([7L, 6L], Ids(newer).Ids);
         Assert.True(Ids(older).More && Ids(newer).More);
+    }
+
+    [Fact(DisplayName = "FR-004: a driver line stored late is listed under the time it was written, and the lines before it are the older ones by time")]
+    public async Task ADriverLineStoredLateIsListedUnderItsTime()
+    {
+        await using LogsFeature feature = new();
+        feature.Lines.Hold(
+            Line(1, LogLevel.Information, at: LogsFeature.Noon.AddSeconds(29)),
+            Line(2, LogLevel.Information, at: LogsFeature.Noon.AddSeconds(31)),
+            Line(3, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddSeconds(30)),
+            Line(4, LogLevel.Information, LogSource.Driver, at: LogsFeature.Noon.AddSeconds(30)));
+
+        (_, JsonElement all) = await feature.GetAsync("/api/logs");
+        (_, JsonElement older) = await feature.GetAsync("/api/logs?before=4&limit=1");
+        (_, JsonElement arrived) = await feature.GetAsync("/api/logs?after=2");
+
+        Assert.Equal([2L, 4L, 3L, 1L], Ids(all).Ids);
+        Assert.Equal([3L], Ids(older).Ids);
+        Assert.True(Ids(older).More);
+        Assert.Equal([4L, 3L], Ids(arrived).Ids);
+    }
+
+    [Fact(DisplayName = "FR-004: lines asked for before a line no longer held come back as an empty last page")]
+    public async Task LinesBeforeALineNoLongerHeldComeBackEmpty()
+    {
+        await using LogsFeature feature = new();
+        feature.Lines.Hold(Line(1, LogLevel.Information), Line(3, LogLevel.Information));
+
+        (HttpStatusCode status, JsonElement body) = await feature.GetAsync("/api/logs?before=2");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Empty(Ids(body).Ids);
+        Assert.False(Ids(body).More);
     }
 
     [Fact(DisplayName = "FR-004: a page asked for above 200 is cut down to 200")]

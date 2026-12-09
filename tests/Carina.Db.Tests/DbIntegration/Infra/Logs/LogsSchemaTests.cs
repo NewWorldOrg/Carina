@@ -27,7 +27,7 @@ public sealed class LogsSchemaTests(MigratedScratchDatabase database)
             await ScalarAsync(connection, $"SELECT is_identity || ' ' || identity_generation FROM information_schema.columns WHERE table_name = '{LogLineConfiguration.TableName}' AND column_name = 'id'"));
     }
 
-    [Fact(DisplayName = "FR-001: the line table is read newest first, by level and by source, and by the subjects it names")]
+    [Fact(DisplayName = "FR-001, FR-004: the line table is read newest first by the time a line was written, by level, and by the subjects it names")]
     public async Task TheLineTableIsIndexedForReading()
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
@@ -37,9 +37,8 @@ public sealed class LogsSchemaTests(MigratedScratchDatabase database)
                 " | ",
                 new[]
                 {
-                    $"{LogLineConfiguration.NewestIndexName}: CREATE INDEX {LogLineConfiguration.NewestIndexName} ON public.log_line USING btree (id DESC)",
+                    $"{LogLineConfiguration.WrittenAtIndexName}: CREATE INDEX {LogLineConfiguration.WrittenAtIndexName} ON public.log_line USING btree (written_at DESC, id DESC)",
                     $"{LogLineConfiguration.LevelIndexName}: CREATE INDEX {LogLineConfiguration.LevelIndexName} ON public.log_line USING btree (level, id DESC)",
-                    $"{LogLineConfiguration.SourceIndexName}: CREATE INDEX {LogLineConfiguration.SourceIndexName} ON public.log_line USING btree (source, id DESC)",
                     $"{LogLineConfiguration.SubjectsIndexName}: CREATE INDEX {LogLineConfiguration.SubjectsIndexName} ON public.log_line USING gin (subjects)",
                     "pk_log_line: CREATE UNIQUE INDEX pk_log_line ON public.log_line USING btree (id)",
                 }.Order(StringComparer.Ordinal)),

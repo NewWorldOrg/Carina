@@ -69,6 +69,72 @@ public sealed class LogLineDomainServiceTests
         Assert.False(page.More);
     }
 
+    [Fact(DisplayName = "FR-004: the lines come by the time they were written, newest first, a line stored late under its own time and lines written at the same moment by their ids")]
+    public async Task TheLinesComeByTheTimeTheyWereWritten()
+    {
+        lines.Hold(
+            Line(1, at: Noon.AddSeconds(1)),
+            Line(2, at: Noon.AddSeconds(4)),
+            Line(3, source: LogSource.Driver, at: Noon.AddSeconds(3)),
+            Line(4, source: LogSource.Driver, at: Noon.AddSeconds(3)),
+            Line(5, at: Noon.AddSeconds(5)));
+
+        LogLinePage page = await Service().ListAsync(Ask(), Cancel);
+
+        Assert.Equal([5L, 2L, 4L, 3L, 1L], page.Lines.Select(line => line.Line.Id));
+    }
+
+    [Fact(DisplayName = "FR-004: the lines before one are those older than it by time, then by id at the same moment, whatever their ids")]
+    public async Task TheLinesBeforeOneAreOlderThanItByTime()
+    {
+        lines.Hold(
+            Line(1, at: Noon.AddSeconds(1)),
+            Line(2, at: Noon.AddSeconds(3)),
+            Line(3, at: Noon.AddSeconds(5)),
+            Line(4, source: LogSource.Driver, at: Noon.AddSeconds(2)),
+            Line(5, source: LogSource.Driver, at: Noon.AddSeconds(3)),
+            Line(6, source: LogSource.Driver, at: Noon.AddSeconds(4)));
+
+        LogLinePage first = await Service().ListAsync(Ask(before: 5, limit: 2), Cancel);
+        LogLinePage last = await Service().ListAsync(Ask(before: 4, limit: 2), Cancel);
+
+        Assert.Equal([2L, 4L], first.Lines.Select(line => line.Line.Id));
+        Assert.True(first.More);
+        Assert.Equal([1L], last.Lines.Select(line => line.Line.Id));
+        Assert.False(last.More);
+    }
+
+    [Fact(DisplayName = "FR-004: a line that is no longer held leaves nothing before it")]
+    public async Task ALineNoLongerHeldLeavesNothingBeforeIt()
+    {
+        lines.Hold([.. Enumerable.Range(1, 5).Where(id => id is not 3).Select(id => Line(id))]);
+
+        LogLinePage page = await Service().ListAsync(Ask(before: 3), Cancel);
+
+        Assert.Empty(page.Lines);
+        Assert.False(page.More);
+    }
+
+    [Fact(DisplayName = "FR-004: lines stored after one are the nearest stored after it, put in the order of their times, and the farthest stored is the one left for later")]
+    public async Task LinesStoredAfterOneComeInTheOrderOfTheirTimes()
+    {
+        lines.Hold(
+            Line(1, at: Noon.AddSeconds(10)),
+            Line(2, at: Noon.AddSeconds(12)),
+            Line(3, source: LogSource.Driver, at: Noon.AddSeconds(11)),
+            Line(4, source: LogSource.Driver, at: Noon.AddSeconds(11)),
+            Line(5, at: Noon.AddSeconds(9)),
+            Line(6, at: Noon.AddSeconds(8)));
+
+        LogLinePage some = await Service().ListAsync(Ask(after: 1, limit: 4), Cancel);
+        LogLinePage rest = await Service().ListAsync(Ask(after: 5, limit: 4), Cancel);
+
+        Assert.Equal([2L, 4L, 3L, 5L], some.Lines.Select(line => line.Line.Id));
+        Assert.True(some.More);
+        Assert.Equal([6L], rest.Lines.Select(line => line.Line.Id));
+        Assert.False(rest.More);
+    }
+
     [Fact(DisplayName = "FR-004: choosing errors keeps the critical lines too")]
     public async Task ChoosingErrorsKeepsTheCriticalLinesToo()
     {
