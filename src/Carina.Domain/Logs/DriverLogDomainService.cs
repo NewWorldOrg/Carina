@@ -75,19 +75,35 @@ public sealed class DriverLogDomainService(
             0,
             null);
 
-        foreach (string earlier in listed.PreviousBoots)
+        reading = await ReadEarlierBootsAsync(listed.PreviousBoots, reading, cancellationToken);
+
+        if (reading.Read >= MostLinesARound)
+        {
+            return DriverLogReading.Read(reading.Read);
+        }
+
+        DriverLogReading? earlierFailed = reading.Stopped;
+        reading = await ReadBootAsync(listed.BootId, BootOfTheDriver.Current, reading with { Stopped = null }, cancellationToken);
+
+        return earlierFailed ?? reading.Stopped ?? DriverLogReading.Read(reading.Read);
+    }
+
+    private async Task<BootsRead> ReadEarlierBootsAsync(
+        IReadOnlyList<string> earlierBoots,
+        BootsRead reading,
+        CancellationToken cancellationToken)
+    {
+        foreach (string earlier in earlierBoots)
         {
             reading = await ReadBootAsync(earlier, BootOfTheDriver.Earlier, reading, cancellationToken);
 
-            if (reading.Stopped is { } stopped)
+            if (reading.Stopped is not null)
             {
-                return stopped;
+                return reading;
             }
         }
 
-        reading = await ReadBootAsync(listed.BootId, BootOfTheDriver.Current, reading, cancellationToken);
-
-        return reading.Stopped ?? DriverLogReading.Read(reading.Read);
+        return reading;
     }
 
     private async Task<BootsRead> ReadBootAsync(

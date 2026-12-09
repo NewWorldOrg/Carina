@@ -104,7 +104,7 @@ public sealed class DriverLogDomainServiceTests(MigratedRepositoryDatabase datab
         await ReadAsync(second);
 
         Assert.Equal(
-            [("boot-a", 0L), ("boot-a", 2L), ("boot-a", 2L), ("boot-a", 3L), ("boot-c", 0L)],
+            [("boot-a", 0L), ("boot-a", 2L), ("boot-c", 0L), ("boot-a", 2L), ("boot-a", 3L), ("boot-c", 0L)],
             driver.BootLogAsks.Select(ask => (ask.BootId, ask.After)));
         Assert.Equal(["line 1", "line 2", "line 3", "line 1"], (await HeldAsync(second)).Select(line => line.Item3));
         Assert.Equal(new DriverLogPosition("boot-c", 1), await PositionAsync(second));

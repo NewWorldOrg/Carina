@@ -268,24 +268,49 @@ public sealed class DriverLogDomainServiceTests
             lines.Held.Select(line => line.Message));
     }
 
-    [Fact(DisplayName = "FR-006: an earlier boot that is not handed over stops the round where its lines were read up to, and the current boot is not read")]
-    public async Task AnEarlierBootThatIsNotHandedOverStopsTheRound()
+    [Fact(DisplayName = "FR-006: an earlier boot that is not handed over keeps where its lines were read up to, the earlier boots after it wait, and the current boot is still read")]
+    public async Task AnEarlierBootThatIsNotHandedOverLeavesTheCurrentBootRead()
     {
         status.Current = Connected(DriverCapabilities.Logs, DriverCapabilities.PreviousBootLogs);
-        driver.LogsAnswer = (_, _) => Boots("boot-c", "boot-a");
-        driver.BootLogsAnswer = (boot, after, _) => after is 0
-            ? Answer(boot, Said(1, DriverLogLevel.Information), Said(2, DriverLogLevel.Information))
-            : DriverCall<DriverLogsDto>.Unreachable("made up");
+        driver.LogsAnswer = (_, _) => Boots("boot-c", "boot-a", "boot-b");
+        driver.BootLogsAnswer = (boot, after, _) => (boot, after) switch
+        {
+            ("boot-a", 0) => Answer(boot, Said(1, DriverLogLevel.Information), Said(2, DriverLogLevel.Information)),
+            ("boot-a", _) => DriverCall<DriverLogsDto>.Unreachable("made up"),
+            ("boot-c", 0) => Answer(boot, Said(1, DriverLogLevel.Information)),
+            _ => Answer(boot),
+        };
 
         DriverLogReading reading = await Reader().ReadAsync(Cancel);
 
         LogSettings? held = await settings.ReadAsync(Cancel);
 
         Assert.Equal(DriverCallOutcome.Unreachable, reading.NotHandedOverAs);
-        Assert.DoesNotContain(driver.BootLogAsks, ask => ask.BootId == "boot-c");
         Assert.Equal(
-            (DriverLogPosition.Start, new DriverLogPosition("boot-a", 2)),
+            [("boot-a", 0L), ("boot-a", 2L), ("boot-c", 0L)],
+            driver.BootLogAsks.Select(ask => (ask.BootId, ask.After)));
+        Assert.Equal(
+            (new DriverLogPosition("boot-c", 1), new DriverLogPosition("boot-a", 2)),
             (LogSettings.DriverPositionOver(held), LogSettings.DriverEarlierPositionOver(held)));
+    }
+
+    [Fact(DisplayName = "FR-006: an earlier boot that is never handed over leaves the current boot's lines kept every round")]
+    public async Task AnEarlierBootThatIsNeverHandedOverLeavesTheCurrentBootKeptEveryRound()
+    {
+        int said = 2;
+        status.Current = Connected(DriverCapabilities.Logs, DriverCapabilities.PreviousBootLogs);
+        driver.LogsAnswer = (_, _) => Boots("boot-c", "boot-a");
+        driver.BootLogsAnswer = (boot, after, _) => boot == "boot-a"
+            ? DriverCall<DriverLogsDto>.Refused(new DriverProblem("made up", []))
+            : Answer(boot, [.. Enumerable.Range((int)after + 1, Math.Max(0, said - (int)after)).Select(seq => Said(seq, DriverLogLevel.Information))]);
+
+        DriverLogReading first = await Reader().ReadAsync(Cancel);
+        said = 3;
+        DriverLogReading second = await Reader().ReadAsync(Cancel);
+
+        Assert.Equal((DriverCallOutcome.Refused, DriverCallOutcome.Refused), (first.NotHandedOverAs, second.NotHandedOverAs));
+        Assert.Equal(["line 1", "line 2", "line 3"], lines.Held.Select(line => line.Message));
+        Assert.Equal(new DriverLogPosition("boot-c", 3), LogSettings.DriverPositionOver(await settings.ReadAsync(Cancel)));
     }
 
     [Fact(DisplayName = "FR-006: a driver that does not say which boots it holds leaves its lines unread")]
