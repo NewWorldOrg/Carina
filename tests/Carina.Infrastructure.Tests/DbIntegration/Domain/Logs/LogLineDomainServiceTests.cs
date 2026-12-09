@@ -34,7 +34,7 @@ public sealed class LogLineDomainServiceTests(MigratedRepositoryDatabase databas
 
     public async Task DisposeAsync() => await container.DisposeAsync();
 
-    [Fact(DisplayName = "FR-004: the newest 50 of 100,000 lines are read down the newest-first index without sorting the table")]
+    [Fact(DisplayName = "FR-004: the newest 50 of 100,000 lines are read down the index of their times without sorting the table")]
     public async Task TheNewestFiftyAreReadDownTheIndex()
     {
         LogLinePage page = await ListAsync(LogLineAsk.For(new LogLineFilter(), null, null, null)!);
@@ -45,6 +45,23 @@ public sealed class LogLineDomainServiceTests(MigratedRepositoryDatabase databas
 
         QueryPlan plan = await PlanOfTheListAsync();
         Assert.Contains(plan.NodeTypes, node => node is "Index Scan" or "Index Only Scan");
+        Assert.Contains(LogLineConfiguration.WrittenAtIndexName, plan.Json, StringComparison.Ordinal);
+        Assert.DoesNotContain("Seq Scan", plan.NodeTypes);
+        Assert.DoesNotContain("Sort", plan.NodeTypes);
+    }
+
+    [Fact(DisplayName = "FR-004: the 50 lines before one of 100,000 are read down the index of their times from that line without sorting the table")]
+    public async Task TheFiftyBeforeALineAreReadDownTheIndex()
+    {
+        LogLinePage page = await ListAsync(LogLineAsk.For(new LogLineFilter(), Rows - 49, null, null)!);
+
+        Assert.Equal(50, page.Lines.Count);
+        Assert.True(page.More);
+        Assert.Equal(Enumerable.Range(Rows - 99, 50).Reverse().Select(seq => (long)seq), page.Lines.Select(line => line.Line.Id));
+
+        QueryPlan plan = await PlanOfTheListAsync();
+        Assert.Contains(plan.NodeTypes, node => node is "Index Scan" or "Index Only Scan");
+        Assert.Contains(LogLineConfiguration.WrittenAtIndexName, plan.Json, StringComparison.Ordinal);
         Assert.DoesNotContain("Seq Scan", plan.NodeTypes);
         Assert.DoesNotContain("Sort", plan.NodeTypes);
     }

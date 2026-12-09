@@ -21,7 +21,7 @@ public sealed class LogLineDomainService(
         IReadOnlyList<LogLine> read = await lines.ListAsync(chosen.Selection, ask.Before, ask.After, ask.Limit + 1, cancellationToken);
         bool more = read.Count > ask.Limit;
         IReadOnlyList<LogLine> page = !more ? read
-            : ask.After is not null && ask.Before is null ? [.. read.Skip(1)]
+            : ask.After is not null && ask.Before is null ? WithoutTheLastStored(read)
             : [.. read.Take(ask.Limit)];
 
         return new LogLinePage(await LabelledAsync(page, cancellationToken), more);
@@ -65,6 +65,13 @@ public sealed class LogLineDomainService(
             chosen.Windows,
             redaction,
             lines.ReadOldestFirstAsync(held, cancellationToken));
+    }
+
+    private static IReadOnlyList<LogLine> WithoutTheLastStored(IReadOnlyList<LogLine> read)
+    {
+        long last = read.Max(line => line.Id);
+
+        return [.. read.Where(line => line.Id != last)];
     }
 
     private async Task<LogLineChoice> ChooseAsync(LogLineFilter filter, CancellationToken cancellationToken)

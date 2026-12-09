@@ -14,11 +14,9 @@ public sealed class LogLineConfiguration : IEntityTypeConfiguration<LogLine>
 
     public const string LevelCheck = "ck_log_line_level";
 
-    public const string NewestIndexName = "ix_log_line_id_desc";
+    public const string WrittenAtIndexName = "ix_log_line_written_at_id_desc";
 
     public const string LevelIndexName = "ix_log_line_level_id_desc";
-
-    public const string SourceIndexName = "ix_log_line_source_id_desc";
 
     public const string SubjectsIndexName = "ix_log_line_subjects";
 
@@ -70,17 +68,13 @@ public sealed class LogLineConfiguration : IEntityTypeConfiguration<LogLine>
             .HasColumnName("indent_bytes")
             .HasComputedColumnSql(IndentBytesSql(), stored: true);
 
-        builder.HasIndex(line => line.Id)
-            .IsDescending()
-            .HasDatabaseName(NewestIndexName);
+        builder.HasIndex(line => new { line.WrittenAt, line.Id })
+            .IsDescending(true, true)
+            .HasDatabaseName(WrittenAtIndexName);
 
         builder.HasIndex(line => new { line.Level, line.Id })
             .IsDescending(false, true)
             .HasDatabaseName(LevelIndexName);
-
-        builder.HasIndex(line => new { line.Source, line.Id })
-            .IsDescending(false, true)
-            .HasDatabaseName(SourceIndexName);
 
         builder.HasIndex(line => line.Subjects)
             .HasMethod("gin")

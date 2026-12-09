@@ -137,6 +137,71 @@ public sealed class LogLineRepositoryTests(MigratedRepositoryDatabase database)
         Assert.Equal(ids[2..4].Reverse(), await IdsAsync(LogLineSelection.Everything, ids[4], ids[1], 5));
     }
 
+    [Fact(DisplayName = "FR-004: lines come by the time they were written, a line stored late under its own time, and lines of the same moment by their ids")]
+    public async Task LinesComeByTheTimeTheyWereWritten()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("api at 1", at: Noon.AddSeconds(1)),
+            Said("api at 4", at: Noon.AddSeconds(4)),
+            Said("driver at 3", LogSource.Driver, at: Noon.AddSeconds(3)),
+            Said("driver also at 3", LogSource.Driver, at: Noon.AddSeconds(3)),
+            Said("api at 5", at: Noon.AddSeconds(5)));
+
+        Assert.Equal(
+            ["api at 5", "api at 4", "driver also at 3", "driver at 3", "api at 1"],
+            await MessagesAsync(LogLineSelection.Everything));
+    }
+
+    [Fact(DisplayName = "FR-004: lines before one are older than it by time, then by id at the same moment, whatever their ids")]
+    public async Task LinesBeforeOneAreOlderThanItByTime()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("api at 1", at: Noon.AddSeconds(1)),
+            Said("api at 3", at: Noon.AddSeconds(3)),
+            Said("api at 5", at: Noon.AddSeconds(5)),
+            Said("driver at 2", LogSource.Driver, at: Noon.AddSeconds(2)),
+            Said("driver at 3", LogSource.Driver, at: Noon.AddSeconds(3)),
+            Said("driver at 4", LogSource.Driver, at: Noon.AddSeconds(4)));
+        long[] ids = [.. (await HeldAsync()).Select(line => line.Id)];
+
+        Assert.Equal([ids[1], ids[3], ids[0]], await IdsAsync(LogLineSelection.Everything, ids[4], null, 5));
+        Assert.Equal([ids[0]], await IdsAsync(LogLineSelection.Everything, ids[3], null, 5));
+        Assert.Equal([ids[3]], await IdsAsync(new LogLineSelection { Source = LogSource.Driver }, ids[4], null, 5));
+        Assert.Equal([ids[3]], await IdsAsync(LogLineSelection.Everything, ids[4], ids[2], 5));
+    }
+
+    [Fact(DisplayName = "FR-004: a line that is no longer held leaves nothing before it")]
+    public async Task ALineNoLongerHeldLeavesNothingBeforeIt()
+    {
+        await ClearAsync();
+        await AddAsync([.. Enumerable.Range(1, 3).Select(second => Said($"line {second}", at: Noon.AddSeconds(second)))]);
+        long[] ids = [.. (await HeldAsync()).Select(line => line.Id)];
+        await using AsyncServiceScope forgetting = container.CreateAsyncScope();
+        await RunAsync(forgetting, $"DELETE FROM {LogLineConfiguration.TableName} WHERE id = {ids[1]}");
+
+        Assert.Empty(await IdsAsync(LogLineSelection.Everything, ids[1], null, 5));
+        Assert.Empty(await IdsAsync(LogLineSelection.Everything, ids[2] + 1, null, 5));
+    }
+
+    [Fact(DisplayName = "FR-004: lines stored after one are the nearest stored after it, put in the order of their times")]
+    public async Task LinesStoredAfterOneComeInTheOrderOfTheirTimes()
+    {
+        await ClearAsync();
+        await AddAsync(
+            Said("api at 10", at: Noon.AddSeconds(10)),
+            Said("api at 12", at: Noon.AddSeconds(12)),
+            Said("driver at 11", LogSource.Driver, at: Noon.AddSeconds(11)),
+            Said("driver also at 11", LogSource.Driver, at: Noon.AddSeconds(11)),
+            Said("driver at 9", LogSource.Driver, at: Noon.AddSeconds(9)),
+            Said("api at 8", at: Noon.AddSeconds(8)));
+        long[] ids = [.. (await HeldAsync()).Select(line => line.Id)];
+
+        Assert.Equal([ids[1], ids[3], ids[2], ids[4]], await IdsAsync(LogLineSelection.Everything, null, ids[0], 4));
+        Assert.Equal([ids[1], ids[3], ids[2], ids[4], ids[5]], await IdsAsync(LogLineSelection.Everything, null, ids[0], 9));
+    }
+
     [Fact(DisplayName = "FR-004: lines are chosen by their service and by any of the levels named")]
     public async Task LinesAreChosenByServiceAndLevels()
     {

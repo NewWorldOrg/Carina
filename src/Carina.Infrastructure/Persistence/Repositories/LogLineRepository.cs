@@ -45,27 +45,24 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
 
         IQueryable<LogLine> query = Selected(selection);
 
+        if (after is { } newer)
+        {
+            query = query.Where(line => line.Id > newer);
+        }
+
         if (before is { } older)
         {
-            query = query.Where(line => line.Id < older);
+            return await OlderThanAsync(query, older, take, cancellationToken);
         }
 
-        if (after is not { } newer)
+        if (after is null)
         {
-            return await query.OrderByDescending(line => line.Id).Take(take).ToListAsync(cancellationToken);
-        }
-
-        query = query.Where(line => line.Id > newer);
-
-        if (before is not null)
-        {
-            return await query.OrderByDescending(line => line.Id).Take(take).ToListAsync(cancellationToken);
+            return await NewestFirst(query).Take(take).ToListAsync(cancellationToken);
         }
 
         List<LogLine> nearest = await query.OrderBy(line => line.Id).Take(take).ToListAsync(cancellationToken);
-        nearest.Reverse();
 
-        return nearest;
+        return [.. nearest.OrderByDescending(line => line.WrittenAt).ThenByDescending(line => line.Id)];
     }
 
     public async IAsyncEnumerable<LogLine> ReadOldestFirstAsync(
@@ -132,6 +129,32 @@ public sealed class LogLineRepository(CarinaDbContext context) : ILogLineReposit
             tallied.Where(level => level.Level is LogLevel.Error or LogLevel.Critical).Sum(level => level.Count),
             tallied.Where(level => level.Level is LogLevel.Warning).Sum(level => level.Count));
     }
+
+    private async Task<IReadOnlyList<LogLine>> OlderThanAsync(
+        IQueryable<LogLine> query,
+        long older,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        DateTime? writtenAt = await context.Set<LogLine>()
+            .Where(line => line.Id == older)
+            .Select(line => (DateTime?)line.WrittenAt)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (writtenAt is not { } at)
+        {
+            return [];
+        }
+
+        return await NewestFirst(query.Where(line => EF.Functions.LessThan(
+                ValueTuple.Create(line.WrittenAt, line.Id),
+                ValueTuple.Create(at, older))))
+            .Take(take)
+            .ToListAsync(cancellationToken);
+    }
+
+    private static IQueryable<LogLine> NewestFirst(IQueryable<LogLine> query)
+        => query.OrderByDescending(line => line.WrittenAt).ThenByDescending(line => line.Id);
 
     private IQueryable<LogLine> Selected(LogLineSelection selection)
     {

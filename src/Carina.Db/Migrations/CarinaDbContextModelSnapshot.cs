@@ -1375,10 +1375,6 @@ namespace Carina.Db.Migrations
                     b.HasKey("Id")
                         .HasName("pk_log_line");
 
-                    b.HasIndex("Id")
-                        .IsDescending()
-                        .HasDatabaseName("ix_log_line_id_desc");
-
                     b.HasIndex("Subjects")
                         .HasDatabaseName("ix_log_line_subjects");
 
@@ -1388,9 +1384,9 @@ namespace Carina.Db.Migrations
                         .IsDescending(false, true)
                         .HasDatabaseName("ix_log_line_level_id_desc");
 
-                    b.HasIndex("Source", "Id")
-                        .IsDescending(false, true)
-                        .HasDatabaseName("ix_log_line_source_id_desc");
+                    b.HasIndex("WrittenAt", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("ix_log_line_written_at_id_desc");
 
                     b.ToTable("log_line", null, t =>
                         {
