@@ -78,6 +78,26 @@ public sealed class LogSettingsRepositoryTests(MigratedRepositoryDatabase databa
         Assert.Equal(((int?)90, new DriverLogPosition("boot-a", 41)), (afterTheDays!.RetentionDays, afterTheDays.DriverPosition));
     }
 
+    [Fact(DisplayName = "FR-002: where an earlier boot was read up to is written apart from where the current boot was, and each leaves the other and the days")]
+    public async Task WhereAnEarlierBootWasReadUpToIsWrittenApart()
+    {
+        await ClearAsync();
+
+        await SaveAsync(LogSettings.Set(30));
+        await SaveDriverPositionAsync(new DriverLogPosition("boot-c", 600));
+        await SaveDriverEarlierPositionAsync(new DriverLogPosition("boot-a", 41));
+        LogSettings? afterTheEarlier = await ReadAsync();
+        await SaveDriverPositionAsync(new DriverLogPosition("boot-c", 610));
+        LogSettings? afterTheCurrent = await ReadAsync();
+
+        Assert.Equal(
+            ((int?)30, new DriverLogPosition("boot-c", 600), new DriverLogPosition("boot-a", 41)),
+            (afterTheEarlier!.RetentionDays, afterTheEarlier.DriverPosition, afterTheEarlier.DriverEarlierPosition));
+        Assert.Equal(
+            ((int?)30, new DriverLogPosition("boot-c", 610), new DriverLogPosition("boot-a", 41)),
+            (afterTheCurrent!.RetentionDays, afterTheCurrent.DriverPosition, afterTheCurrent.DriverEarlierPosition));
+    }
+
     [Theory(DisplayName = "FR-007: the table itself refuses a second row and days that are not offered")]
     [InlineData("(2, NULL)", LogSettingsConfiguration.SingleRowCheck)]
     [InlineData("(1, 14)", LogSettingsConfiguration.RetentionCheck)]
@@ -102,6 +122,12 @@ public sealed class LogSettingsRepositoryTests(MigratedRepositoryDatabase databa
     {
         await using AsyncServiceScope writing = container.CreateAsyncScope();
         await writing.ServiceProvider.GetRequiredService<ILogSettingsRepository>().SaveDriverPositionAsync(position, Cancel);
+    }
+
+    private async Task SaveDriverEarlierPositionAsync(DriverLogPosition position)
+    {
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        await writing.ServiceProvider.GetRequiredService<ILogSettingsRepository>().SaveDriverEarlierPositionAsync(position, Cancel);
     }
 
     private async Task<LogSettings?> ReadAsync()

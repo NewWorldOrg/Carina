@@ -20,7 +20,19 @@ public sealed class LogSettings
 
     public DriverLogPosition DriverPosition => new(DriverBootId, DriverSeq);
 
-    public static LogSettings Rehydrate(int id, int? retentionDays, string? driverBootId, long driverSeq)
+    public string? DriverEarlierBootId { get; private set; }
+
+    public long DriverEarlierSeq { get; private set; }
+
+    public DriverLogPosition DriverEarlierPosition => new(DriverEarlierBootId, DriverEarlierSeq);
+
+    public static LogSettings Rehydrate(
+        int id,
+        int? retentionDays,
+        string? driverBootId,
+        long driverSeq,
+        string? driverEarlierBootId,
+        long driverEarlierSeq)
     {
         if (id != TheOnlyRow)
         {
@@ -36,6 +48,7 @@ public sealed class LogSettings
         }
 
         ArgumentOutOfRangeException.ThrowIfNegative(driverSeq);
+        ArgumentOutOfRangeException.ThrowIfNegative(driverEarlierSeq);
 
         return new LogSettings
         {
@@ -43,14 +56,19 @@ public sealed class LogSettings
             RetentionDays = retentionDays,
             DriverBootId = driverBootId,
             DriverSeq = driverSeq,
+            DriverEarlierBootId = driverEarlierBootId,
+            DriverEarlierSeq = driverEarlierSeq,
         };
     }
 
     public static bool Offers(int? days) => days is not { } kept || RetentionDaysOffered.Contains(kept);
 
-    public static LogSettings Set(int? retentionDays) => Rehydrate(TheOnlyRow, retentionDays, null, 0);
+    public static LogSettings Set(int? retentionDays) => Rehydrate(TheOnlyRow, retentionDays, null, 0, null, 0);
 
     public static DriverLogPosition DriverPositionOver(LogSettings? held) => held?.DriverPosition ?? DriverLogPosition.Start;
+
+    public static DriverLogPosition DriverEarlierPositionOver(LogSettings? held)
+        => held?.DriverEarlierPosition ?? DriverLogPosition.Start;
 
     public static int? RetentionDaysOver(LogSettings? held) => held?.RetentionDays;
 

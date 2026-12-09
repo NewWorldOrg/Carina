@@ -1406,6 +1406,16 @@ namespace Carina.Db.Migrations
                         .HasColumnType("text")
                         .HasColumnName("driver_boot_id");
 
+                    b.Property<string>("DriverEarlierBootId")
+                        .HasColumnType("text")
+                        .HasColumnName("driver_earlier_boot_id");
+
+                    b.Property<long>("DriverEarlierSeq")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("driver_earlier_seq");
+
                     b.Property<long>("DriverSeq")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint")

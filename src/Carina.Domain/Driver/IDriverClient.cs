@@ -48,6 +48,12 @@ public interface IDriverClient
 
     Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken);
 
+    Task<DriverCall<DriverLogsDto>> GetBootLogsAsync(
+        string bootId,
+        long after,
+        int limit,
+        CancellationToken cancellationToken);
+
     Task<DriverCall<RecordingErasedDto>> EraseRecordingAsync(
         string recordingId,
         string outputRoot,

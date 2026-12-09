@@ -38,5 +38,11 @@ public sealed class LogSettingsConfiguration : IEntityTypeConfiguration<LogSetti
         builder.Property(settings => settings.DriverSeq).HasDefaultValue(0L);
 
         builder.Ignore(settings => settings.DriverPosition);
+
+        builder.Property(settings => settings.DriverEarlierBootId).HasColumnType("text");
+
+        builder.Property(settings => settings.DriverEarlierSeq).HasDefaultValue(0L);
+
+        builder.Ignore(settings => settings.DriverEarlierPosition);
     }
 }

@@ -7,4 +7,6 @@ public interface ILogSettingsRepository
     Task SaveAsync(LogSettings settings, CancellationToken cancellationToken);
 
     Task SaveDriverPositionAsync(DriverLogPosition position, CancellationToken cancellationToken);
+
+    Task SaveDriverEarlierPositionAsync(DriverLogPosition position, CancellationToken cancellationToken);
 }

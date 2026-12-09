@@ -13,7 +13,16 @@ public sealed class HeldLogSettings : ILogSettingsRepository
     public void Hold(int? retentionDays) => held = LogSettings.Set(retentionDays);
 
     public void HoldDriverPosition(string? bootId, long seq)
-        => held = LogSettings.Rehydrate(LogSettings.TheOnlyRow, held?.RetentionDays, bootId, seq);
+    {
+        DriverLogPosition earlier = LogSettings.DriverEarlierPositionOver(held);
+        held = LogSettings.Rehydrate(LogSettings.TheOnlyRow, held?.RetentionDays, bootId, seq, earlier.BootId, earlier.Seq);
+    }
+
+    public void HoldDriverEarlierPosition(string? bootId, long seq)
+    {
+        DriverLogPosition current = LogSettings.DriverPositionOver(held);
+        held = LogSettings.Rehydrate(LogSettings.TheOnlyRow, held?.RetentionDays, current.BootId, current.Seq, bootId, seq);
+    }
 
     public Task<LogSettings?> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(held);
 
@@ -22,7 +31,8 @@ public sealed class HeldLogSettings : ILogSettingsRepository
         ArgumentNullException.ThrowIfNull(settings);
 
         DriverLogPosition kept = LogSettings.DriverPositionOver(held);
-        held = LogSettings.Rehydrate(settings.Id, settings.RetentionDays, kept.BootId, kept.Seq);
+        DriverLogPosition earlier = LogSettings.DriverEarlierPositionOver(held);
+        held = LogSettings.Rehydrate(settings.Id, settings.RetentionDays, kept.BootId, kept.Seq, earlier.BootId, earlier.Seq);
         Saves++;
 
         return Task.CompletedTask;
@@ -33,6 +43,16 @@ public sealed class HeldLogSettings : ILogSettingsRepository
         ArgumentNullException.ThrowIfNull(position);
 
         HoldDriverPosition(position.BootId, position.Seq);
+        PositionSaves++;
+
+        return Task.CompletedTask;
+    }
+
+    public Task SaveDriverEarlierPositionAsync(DriverLogPosition position, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(position);
+
+        HoldDriverEarlierPosition(position.BootId, position.Seq);
         PositionSaves++;
 
         return Task.CompletedTask;

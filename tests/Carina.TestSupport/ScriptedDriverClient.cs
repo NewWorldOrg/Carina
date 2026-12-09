@@ -361,6 +361,25 @@ public sealed class ScriptedDriverClient : IDriverClient
         }
     }
 
+    public Func<string, long, int, DriverCall<DriverLogsDto>> BootLogsAnswer { get; set; }
+        = (_, _, _) => DriverCall<DriverLogsDto>.Unreachable("No log lines of a boot were scripted.");
+
+    public List<(string BootId, long After, int Limit)> BootLogAsks { get; } = [];
+
+    public Task<DriverCall<DriverLogsDto>> GetBootLogsAsync(
+        string bootId,
+        long after,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            BootLogAsks.Add((bootId, after, limit));
+
+            return Task.FromResult(BootLogsAnswer(bootId, after, limit));
+        }
+    }
+
     public async Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(
         CancellationToken cancellationToken)
     {

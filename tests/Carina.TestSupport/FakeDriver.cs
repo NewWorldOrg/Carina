@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 
 using Puppis.Contracts;
 
@@ -50,6 +51,8 @@ public sealed class FakeDriver : IAsyncDisposable
     public DriverRestartDto Restart { get; set; } = new();
 
     public Func<long, int, DriverLogsDto> Logs { get; set; } = (_, _) => new DriverLogsDto();
+
+    public Func<string, long, int, DriverLogsDto> BootLogs { get; set; } = (bootId, _, _) => new DriverLogsDto { BootId = bootId };
 
     public string? LastLogsQuery { get; private set; }
 
@@ -266,7 +269,11 @@ public sealed class FakeDriver : IAsyncDisposable
         long after = long.Parse(context.Request.Query[DriverEndpoints.AfterQuery].ToString(), CultureInfo.InvariantCulture);
         int limit = int.Parse(context.Request.Query[DriverEndpoints.LimitQuery].ToString(), CultureInfo.InvariantCulture);
 
-        await WriteAsync(context, StatusCodes.Status200OK, Logs(after, limit), DriverJson.Context.DriverLogsDto);
+        DriverLogsDto answer = context.Request.Query.TryGetValue(DriverEndpoints.BootQuery, out StringValues boot)
+            ? BootLogs(boot.ToString(), after, limit)
+            : Logs(after, limit);
+
+        await WriteAsync(context, StatusCodes.Status200OK, answer, DriverJson.Context.DriverLogsDto);
     }
 
     private async Task StartSessionAsync(HttpContext context)

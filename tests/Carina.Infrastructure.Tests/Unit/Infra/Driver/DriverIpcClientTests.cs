@@ -277,6 +277,71 @@ public sealed class DriverIpcClientTests
         Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Logs));
     }
 
+    [Fact(DisplayName = "FR-002: the lines of a boot are asked for by naming the boot, and the boots the driver still holds come back with them")]
+    public async Task TheLinesOfABootAreAskedForByNamingTheBoot()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("boot-c", capabilities: [DriverCapabilities.Logs, DriverCapabilities.PreviousBootLogs]));
+        driver.BootLogs = (bootId, after, limit) => new DriverLogsDto
+        {
+            BootId = bootId,
+            PreviousBoots = ["boot-a", "boot-b"],
+            Lines =
+            [
+                new DriverLogLineDto
+                {
+                    Seq = after + 1,
+                    At = new DateTimeOffset(2031, 3, 4, 12, 0, 0, TimeSpan.Zero),
+                    Level = DriverLogLevel.Information,
+                    Category = "Made.Up.Tuning",
+                    Message = $"after {after}, up to {limit}",
+                },
+            ],
+        };
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<DriverLogsDto> call = await client.GetBootLogsAsync("boot-a", 41, 500, CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out DriverLogsDto? logs));
+        Assert.Equal("?boot=boot-a&after=41&limit=500", driver.LastLogsQuery);
+        Assert.Equal("boot-a", logs.BootId);
+        Assert.Equal(["boot-a", "boot-b"], logs.PreviousBoots);
+        Assert.Equal("after 41, up to 500", Assert.Single(logs.Lines).Message);
+    }
+
+    [Fact(DisplayName = "FR-002: a driver that does not keep earlier boots is not asked for the lines of a boot")]
+    public async Task ADriverThatDoesNotKeepEarlierBootsIsNotAskedForTheLinesOfABoot()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("boot-c", capabilities: [DriverCapabilities.Logs]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<DriverLogsDto> call = await client.GetBootLogsAsync("boot-a", 0, 500, CancellationToken.None);
+
+        Assert.Equal(DriverCallOutcome.Refused, call.Outcome);
+        Assert.Equal("capabilityMissing", call.Problem?.Title);
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Logs));
+    }
+
+    [Fact(DisplayName = "FR-002: a boot named in a way no path can carry is refused without asking the driver")]
+    public async Task ABootNoPathCanCarryIsRefusedWithoutAskingTheDriver()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("boot-c", capabilities: [DriverCapabilities.Logs, DriverCapabilities.PreviousBootLogs]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<DriverLogsDto> call = await client.GetBootLogsAsync("../boot-a", 0, 500, CancellationToken.None);
+
+        Assert.Equal(DriverCallOutcome.Refused, call.Outcome);
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Logs));
+    }
+
     [Fact]
     public async Task ReadsTheCardTheDriverLastHeardFrom()
     {
