@@ -116,6 +116,7 @@ public sealed class ReservationOutcomeService(
                         one.Reservation,
                         one.Recorded,
                         one.LeftScrambled,
+                        one.StoppedOnlyByHand,
                         settings.Grace,
                         at)))
                 .Where(pair => pair.Kind is not null)

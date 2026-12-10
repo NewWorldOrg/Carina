@@ -8,10 +8,16 @@ public static class ReservationOutcomeJudgement
         Reservation reservation,
         bool recorded,
         bool leftScrambled,
+        bool stoppedOnlyByHand,
         TimeSpan grace,
         DateTime at)
     {
         ArgumentNullException.ThrowIfNull(reservation);
+
+        if (reservation.RecordingOutcome is RecordingOutcome.Truncated && stoppedOnlyByHand)
+        {
+            return null;
+        }
 
         if (reservation.RecordingOutcome is RecordingOutcome.Failed or RecordingOutcome.Truncated
             || (reservation.RecordingOutcome is RecordingOutcome.Complete && leftScrambled))

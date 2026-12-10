@@ -17,6 +17,9 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
     private const string ScramblingUnresolved =
         $$"""[{"fault":"{{nameof(RecordingFault.ScramblingUnresolved)}}"}]""";
 
+    private static readonly RecordingFault[] FaultsBesideTheHand =
+        [.. Enum.GetValues<RecordingFault>().Where(fault => fault is not RecordingFault.StoppedByHand)];
+
     private const string MarginAfterProperty = nameof(Reservation.MarginAfter);
 
     public async Task<PaginatedList<Reservation>> ListAsync(
@@ -168,13 +171,20 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
             .Where(recording => recording.Outcome != null
                                 && recording.DescrambledAt == null
                                 && EF.Functions.JsonContains(recording.OutcomeDetail, ScramblingUnresolved));
+        IQueryable<Recording> stoppedByHand = context.Set<Recording>()
+            .Where(Holding(RecordingFault.StoppedByHand));
+        IQueryable<Recording> brokenBesideTheHand = context.Set<Recording>()
+            .Where(AnyOf.Matching<Recording, RecordingFault>(FaultsBesideTheHand, Holding));
 
         return await context.Set<Reservation>()
             .Where(reservation => !context.Set<ReservationOutcome>()
                 .Any(outcome => outcome.ReservationId == reservation.Id
                                 && ReservationOutcomeKinds.Settling.Contains(outcome.Kind)))
             .Where(reservation => reservation.RecordingOutcome == RecordingOutcome.Failed
-                                  || reservation.RecordingOutcome == RecordingOutcome.Truncated
+                                  || (reservation.RecordingOutcome == RecordingOutcome.Truncated
+                                      && (!stoppedByHand.Any(recording => recording.ReservationId == reservation.Id)
+                                          || brokenBesideTheHand.Any(recording =>
+                                              recording.ReservationId == reservation.Id)))
                                   || (reservation.RecordingOutcome == RecordingOutcome.Complete
                                       && leftScrambled.Any(recording => recording.ReservationId == reservation.Id))
                                   || (reservation.RecordingOutcome == null
@@ -186,7 +196,9 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
             .Select(reservation => new ReservationAwaitingOutcome(
                 reservation,
                 context.Set<Recording>().Any(recording => recording.ReservationId == reservation.Id),
-                leftScrambled.Any(recording => recording.ReservationId == reservation.Id)))
+                leftScrambled.Any(recording => recording.ReservationId == reservation.Id),
+                stoppedByHand.Any(recording => recording.ReservationId == reservation.Id)
+                && !brokenBesideTheHand.Any(recording => recording.ReservationId == reservation.Id)))
             .ToListAsync(cancellationToken);
     }
 
@@ -319,6 +331,13 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
             : throw new ArgumentException(
                 $"A moment is a UTC instant, but this one has Kind={at.Kind}.",
                 nameof(at));
+
+    private static Expression<Func<Recording, bool>> Holding(RecordingFault fault)
+    {
+        string named = $$"""[{"fault":"{{fault}}"}]""";
+
+        return recording => EF.Functions.JsonContains(recording.OutcomeDetail, named);
+    }
 
     private static Expression<Func<Reservation, bool>> Standing(ReservationStanding standing)
     {

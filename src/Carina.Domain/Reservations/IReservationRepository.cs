@@ -5,7 +5,11 @@ namespace Carina.Domain.Reservations;
 
 public sealed record ReservationWindow(DateTime From, DateTime To);
 
-public sealed record ReservationAwaitingOutcome(Reservation Reservation, bool Recorded, bool LeftScrambled);
+public sealed record ReservationAwaitingOutcome(
+    Reservation Reservation,
+    bool Recorded,
+    bool LeftScrambled,
+    bool StoppedOnlyByHand);
 
 public enum ReservationDiscard
 {
