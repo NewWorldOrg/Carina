@@ -545,9 +545,9 @@ public sealed class NoticeWordingTests
     [MemberData(nameof(RecordingFaultsNamed))]
     public void EveryReasonARecordingCarriesIsWorded(RecordingFault fault)
     {
-        RecordingNoticeSource recording = Recording(RecordingOutcome.Truncated) with { Faults = [fault] };
+        RecordingNoticeSource recording = Recording(RecordingOutcome.Failed) with { Reserved = false, Faults = [fault] };
 
-        string reason = Worded(recording, NoticeKind.RecordingTruncated).Body.Split('\n')[^1];
+        string reason = Worded(recording, NoticeKind.RecordingFailed).Body.Split('\n')[^1];
 
         Assert.StartsWith("理由: ", reason, StringComparison.Ordinal);
         Assert.DoesNotContain(fault.ToString(), reason, StringComparison.Ordinal);
