@@ -89,6 +89,9 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
 
     private readonly ServiceProvider migrated = migratedDatabase.Infrastructure();
 
+    public static TheoryData<RecordingFault> EveryFaultBesideTheHand
+        => new(Enum.GetValues<RecordingFault>().Where(fault => fault is not RecordingFault.StoppedByHand));
+
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
@@ -1040,6 +1043,53 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         }
     }
 
+    [Fact]
+    public async Task BrRd012AReservationCutShortOnlyByHandIsNotAwaitingAnOutcome()
+    {
+        Reservation stopped = await SettledAsync(RecordingOutcome.Truncated);
+        await EndedAsync(stopped, RecordingOutcome.Truncated, RecordingFault.StoppedByHand);
+
+        Assert.Null(await AwaitingOutcomeAsync(stopped.Id));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryFaultBesideTheHand))]
+    public async Task BrRd012AReservationStoppedByHandAndCutShortByAnythingElseStillAwaitsItsOutcome(
+        RecordingFault another)
+    {
+        Reservation stopped = await SettledAsync(RecordingOutcome.Truncated);
+        await EndedAsync(stopped, RecordingOutcome.Truncated, RecordingFault.StoppedByHand, another);
+
+        ReservationAwaitingOutcome awaiting = Assert.IsType<ReservationAwaitingOutcome>(
+            await AwaitingOutcomeAsync(stopped.Id));
+
+        Assert.False(awaiting.StoppedOnlyByHand);
+    }
+
+    [Fact]
+    public async Task BrRd012AReservationCutShortWithoutAHandStillAwaitsItsOutcome()
+    {
+        Reservation broken = await SettledAsync(RecordingOutcome.Truncated);
+        await EndedAsync(broken, RecordingOutcome.Truncated, RecordingFault.ShortOfTheWindow);
+
+        ReservationAwaitingOutcome awaiting = Assert.IsType<ReservationAwaitingOutcome>(
+            await AwaitingOutcomeAsync(broken.Id));
+
+        Assert.False(awaiting.StoppedOnlyByHand);
+    }
+
+    [Fact]
+    public async Task BrRd012AFailedReservationStoppedOnlyByHandStillAwaitsItsOutcomeAndSaysSo()
+    {
+        Reservation failed = await SettledAsync(RecordingOutcome.Failed);
+        await EndedAsync(failed, RecordingOutcome.Failed, RecordingFault.StoppedByHand);
+
+        ReservationAwaitingOutcome awaiting = Assert.IsType<ReservationAwaitingOutcome>(
+            await AwaitingOutcomeAsync(failed.Id));
+
+        Assert.True(awaiting.StoppedOnlyByHand);
+    }
+
     private static async Task<NpgsqlConnection> OpenAsync(CarinaDbContext context)
     {
         var connection = new NpgsqlConnection(context.Database.GetConnectionString());
@@ -1172,6 +1222,41 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         }
 
         return begun;
+    }
+
+    private async Task<Reservation> SettledAsync(RecordingOutcome outcome)
+    {
+        Reservation settled = ReservationFixtures.Rehydrated(ReservationState.Scheduled);
+        await AddAsync(settled);
+        await ClaimedAndSettledAsync(settled.Id, Now, outcome);
+
+        return settled;
+    }
+
+    private async Task EndedAsync(Reservation reservation, RecordingOutcome outcome, params RecordingFault[] faults)
+    {
+        await RecordedAsync(reservation, settled: false);
+
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        IRecordingRepository repository = Recordings(writing);
+        Recording held = Assert.Single(await repository.ListForReservationAsync(reservation.Id, Cancel));
+
+        foreach (RecordingFault fault in faults)
+        {
+            held.Note(new OutcomeDetail(fault, null, string.Empty, reservation.EffectiveEndAt));
+        }
+
+        held.Abort(reservation.EffectiveEndAt);
+        held.Settle(outcome, 1_000_000, reservation.EffectiveEndAt);
+        await repository.SaveAsync(held, Cancel);
+    }
+
+    private async Task<ReservationAwaitingOutcome?> AwaitingOutcomeAsync(ReservationId id)
+    {
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        return (await Reservations(reading).ListAwaitingOutcomeAsync(Now, Cancel))
+            .SingleOrDefault(awaiting => awaiting.Reservation.Id.Equals(id));
     }
 
     private static IRecordingDirectory Directories(AsyncServiceScope scope)

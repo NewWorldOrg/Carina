@@ -262,8 +262,9 @@ internal sealed class HeldReservations(IAtomicWrite? write = null, HeldOutcomes?
                                       || !outcomes.Held.Any(outcome =>
                                           outcome.ReservationId.Equals(reservation.Id)
                                           && ReservationOutcomeKinds.Settling.Contains(outcome.Kind)))
-                .Where(reservation => reservation.RecordingOutcome
-                                          is RecordingOutcome.Failed or RecordingOutcome.Truncated
+                .Where(reservation => reservation.RecordingOutcome is RecordingOutcome.Failed
+                                      || (reservation.RecordingOutcome is RecordingOutcome.Truncated
+                                          && !StoppedOnlyByHandAgainst.Contains(reservation.Id))
                                       || (reservation.RecordingOutcome is RecordingOutcome.Complete
                                           && LeftScrambledAgainst.Contains(reservation.Id))
                                       || (reservation.RecordingOutcome is null
@@ -275,12 +276,15 @@ internal sealed class HeldReservations(IAtomicWrite? write = null, HeldOutcomes?
                 .Select(reservation => new ReservationAwaitingOutcome(
                     reservation,
                     RecordedAgainst.Contains(reservation.Id),
-                    LeftScrambledAgainst.Contains(reservation.Id))),
+                    LeftScrambledAgainst.Contains(reservation.Id),
+                    StoppedOnlyByHandAgainst.Contains(reservation.Id))),
         ]);
 
     public HashSet<ReservationId> RecordedAgainst { get; } = [];
 
     public HashSet<ReservationId> LeftScrambledAgainst { get; } = [];
+
+    public HashSet<ReservationId> StoppedOnlyByHandAgainst { get; } = [];
 
     public Task<IReadOnlyList<Reservation>> ListClaimedOverAsync(
         ReservationWindow window,

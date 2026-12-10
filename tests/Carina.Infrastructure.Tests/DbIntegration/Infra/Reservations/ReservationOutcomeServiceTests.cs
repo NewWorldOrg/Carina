@@ -180,6 +180,53 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
     }
 
     [Fact]
+    public async Task BrRd012ARecordingCutShortOnlyByHandIsNotWrittenDownAsAFailure()
+    {
+        DateTime opens = LongBefore.AddHours(120);
+        Reservation stopped = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens,
+            outcome: RecordingOutcome.Truncated);
+        await EndedAsync(stopped, opens, RecordingOutcome.Truncated, RecordingFault.StoppedByHand);
+
+        Assert.DoesNotContain(
+            (await RecordingAsync(opens.AddHours(2))).Recorded,
+            recorded => recorded.Reservation.Equals(stopped.Id));
+        Assert.Empty(await ForAsync(stopped.Id));
+        Assert.Equal(ReservationState.Scheduled, await StateOfAsync(stopped.Id));
+    }
+
+    [Fact]
+    public async Task BrRd012ARecordingStoppedByHandWithAGapStillLandsAsAFailureOfTheRecording()
+    {
+        DateTime opens = LongBefore.AddHours(124);
+        Reservation stopped = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens,
+            outcome: RecordingOutcome.Truncated);
+        await EndedAsync(
+            stopped,
+            opens,
+            RecordingOutcome.Truncated,
+            RecordingFault.StoppedByHand,
+            RecordingFault.ShortOfTheWindow);
+
+        Assert.Contains(
+            new ReservationOutcomeRecord(stopped.Id, ReservationOutcomeKind.RecordingFailure),
+            (await RecordingAsync(opens.AddHours(2))).Recorded);
+
+        ReservationOutcome held = Assert.Single(await ForAsync(stopped.Id));
+
+        Assert.Equal(ReservationOutcomeKind.RecordingFailure, held.Kind);
+        Assert.Equal(RecordingOutcome.Truncated, held.RecordingOutcome);
+        Assert.Equal([RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow], held.Faults);
+    }
+
+    [Fact]
     public async Task ARecordingThatCameOutWholeAndClearIsNotWrittenDown()
     {
         DateTime opens = LongBefore.AddHours(28);
@@ -498,9 +545,16 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
             Cancel);
     }
 
-    private async Task<Recording> EndedWholeAsync(
+    private Task<Recording> EndedWholeAsync(
         Reservation reservation,
         DateTime from,
+        params RecordingFault[] faults)
+        => EndedAsync(reservation, from, RecordingOutcome.Complete, faults);
+
+    private async Task<Recording> EndedAsync(
+        Reservation reservation,
+        DateTime from,
+        RecordingOutcome outcome,
         params RecordingFault[] faults)
     {
         await WritingAsync(reservation, from);
@@ -516,7 +570,7 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
         }
 
         recording.Abort(reservation.EffectiveEndAt);
-        recording.Settle(RecordingOutcome.Complete, 1_200_000, reservation.EffectiveEndAt);
+        recording.Settle(outcome, 1_200_000, reservation.EffectiveEndAt);
         await recordings.SaveAsync(recording, Cancel);
 
         return recording;
