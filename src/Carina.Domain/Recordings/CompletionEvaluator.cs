@@ -47,7 +47,7 @@ public static class CompletionEvaluator
     private static double CoverageOf(RecordingEvidence evidence)
         => evidence.Promised > TimeSpan.Zero
             ? (double)evidence.Written.Ticks / evidence.Promised.Ticks
-            : 1.0;
+            : 1;
 
     private static void WeighTheFile(
         RecordingEvidence evidence,
