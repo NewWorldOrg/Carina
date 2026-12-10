@@ -85,6 +85,46 @@ public sealed class NoticeSourceTests
         Assert.Equal([told], endings);
     }
 
+    [Theory(DisplayName = "BR-ND-016: a recording cut short only because it was stopped by hand is told of only as having started, by neither the recording nor its reservation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARecordingCutShortOnlyByHandIsNotToldOfAsCutShort(bool reserved)
+    {
+        RecordingNoticeSource recording = Recording(reserved, RecordingOutcome.Truncated) with
+        {
+            Faults = [RecordingFault.StoppedByHand],
+        };
+
+        Assert.Equal([NoticeKind.RecordingStarted], recording.Happenings().Select(happening => happening.Kind));
+        Assert.Empty(EndingsOf(reserved, RecordingOutcome.Truncated, [RecordingFault.StoppedByHand]));
+    }
+
+    [Theory(DisplayName = "BR-ND-016: a recording stopped by hand that also had a hole, lost its driver or came out light is told of once as cut short")]
+    [InlineData(false, RecordingFault.ShortOfTheWindow)]
+    [InlineData(true, RecordingFault.ShortOfTheWindow)]
+    [InlineData(false, RecordingFault.DriverLost)]
+    [InlineData(true, RecordingFault.DriverLost)]
+    [InlineData(true, RecordingFault.LighterThanTheStream)]
+    public void ARecordingStoppedByHandWithAnotherReasonIsToldOfAsCutShort(bool reserved, RecordingFault another)
+    {
+        IReadOnlyList<NoticeKind> endings = EndingsOf(
+            reserved,
+            RecordingOutcome.Truncated,
+            [RecordingFault.StoppedByHand, another]);
+
+        Assert.Equal([NoticeKind.RecordingTruncated], endings);
+    }
+
+    [Theory(DisplayName = "BR-ND-016: a recording stopped by hand that failed is told of as failed, even when stopping by hand is all it says")]
+    [InlineData(false, NoticeKind.RecordingFailed)]
+    [InlineData(true, NoticeKind.ReservationMissed)]
+    public void ARecordingStoppedByHandThatFailedIsToldOfAsFailed(bool reserved, NoticeKind told)
+    {
+        IReadOnlyList<NoticeKind> endings = EndingsOf(reserved, RecordingOutcome.Failed, [RecordingFault.StoppedByHand]);
+
+        Assert.Equal([told], endings);
+    }
+
     [Theory(DisplayName = "BR-ND-005: the outcome of a reservation is told of by its kind")]
     [InlineData(ReservationOutcomeKind.Competing, NoticeKind.ReservationCompeting)]
     [InlineData(ReservationOutcomeKind.Missed, NoticeKind.ReservationMissed)]
@@ -244,6 +284,25 @@ public sealed class NoticeSourceTests
             [],
             null,
             []);
+
+    private static IReadOnlyList<NoticeKind> EndingsOf(
+        bool reserved,
+        RecordingOutcome outcome,
+        IReadOnlyList<RecordingFault> faults)
+    {
+        RecordingNoticeSource recording = Recording(reserved, outcome) with { Faults = faults };
+        IEnumerable<NoticeHappening> ofTheReservation = reserved
+            ? (Outcome(ReservationOutcomeKind.RecordingFailure) with { Recorded = outcome, Faults = faults }).Happenings()
+            : [];
+
+        return
+        [
+            .. recording.Happenings()
+                .Concat(ofTheReservation)
+                .Select(happening => happening.Kind)
+                .Where(kind => kind is not NoticeKind.RecordingStarted),
+        ];
+    }
 
     private static bool FailsItsReservation(RecordingOutcome outcome, bool leftScrambled)
         => outcome is RecordingOutcome.Failed or RecordingOutcome.Truncated

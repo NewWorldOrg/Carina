@@ -184,6 +184,63 @@ public sealed class NotificationIntakeRoundTests(RepositoryDatabase database)
         Assert.Empty(await ledgers.NoticesOfAsync(outcome.Value));
     }
 
+    [Theory(DisplayName = "BR-ND-016: a recording cut short only because it was stopped by hand is told of only as having started, however many looks see it")]
+    [InlineData(false, 30)]
+    [InlineData(true, 31)]
+    public async Task ARecordingCutShortOnlyByHandIsNeverToldOfAsCutShort(bool reserved, int day)
+    {
+        DateTime now = await ADayOfItsOwnAsync(day);
+        NotificationDestinationId destination = await ledgers.DestinationAsync("Somewhere", now);
+        await ledgers.RuleAsync("Usual", now, NotificationRule.UsualEvents, [destination]);
+        ReservationId reservation = ReservationId.New();
+        RecordingId recording = await ledgers.RecordingBeganAsync(now.AddMinutes(-20), reserved ? reservation : null);
+        await ledgers.RecordingStoppedByHandAsync(recording, RecordingOutcome.Truncated, now.AddMinutes(-5), []);
+        ReservationOutcomeId outcome = await ledgers.OutcomeAsync(
+            ReservationOutcomeKind.RecordingFailure,
+            now.AddMinutes(-5),
+            reservation,
+            recordingOutcome: RecordingOutcome.Truncated,
+            faults: [RecordingFault.StoppedByHand]);
+
+        NotificationIntake first = await LookAsync(now);
+        NotificationIntake second = await LookAsync(now + BetweenLooks);
+
+        Assert.Equal(1, first.Taken);
+        Assert.Equal(0, first.Queued);
+        Assert.Equal(0, second.Taken);
+        Assert.Equal([NoticeKind.RecordingStarted], await ledgers.KindsOfAsync(recording.Value));
+        Assert.Empty(await ledgers.NoticesOfAsync(reservation.Value));
+        Assert.Empty(await ledgers.NoticesOfAsync(outcome.Value));
+    }
+
+    [Theory(DisplayName = "BR-ND-016: a recording stopped by hand that also had a hole or lost its driver is told of once as cut short")]
+    [InlineData(RecordingFault.ShortOfTheWindow, 32)]
+    [InlineData(RecordingFault.DriverLost, 33)]
+    public async Task ARecordingStoppedByHandWithAnotherReasonIsToldOfOnceAsCutShort(RecordingFault another, int day)
+    {
+        DateTime now = await ADayOfItsOwnAsync(day);
+        NotificationDestinationId destination = await ledgers.DestinationAsync("Somewhere", now);
+        await ledgers.RuleAsync("Usual", now, NotificationRule.UsualEvents, [destination]);
+        ReservationId reservation = ReservationId.New();
+        RecordingId recording = await ledgers.RecordingBeganAsync(now.AddMinutes(-20), reservation);
+        await ledgers.RecordingStoppedByHandAsync(recording, RecordingOutcome.Truncated, now.AddMinutes(-5), [another]);
+        await ledgers.OutcomeAsync(
+            ReservationOutcomeKind.RecordingFailure,
+            now.AddMinutes(-5),
+            reservation,
+            recordingOutcome: RecordingOutcome.Truncated,
+            faults: [RecordingFault.StoppedByHand, another]);
+
+        await LookAsync(now);
+        await LookAsync(now + BetweenLooks);
+
+        Assert.Equal(
+            [NoticeKind.RecordingStarted, NoticeKind.RecordingTruncated],
+            await ledgers.KindsOfAsync(recording.Value));
+        Assert.Single(await ledgers.DeliveriesOfAsync(recording.Value, NoticeKind.RecordingTruncated));
+        Assert.Empty(await ledgers.NoticesOfAsync(reservation.Value));
+    }
+
     [Fact(DisplayName = "BR-ND-005: a recording that ran its length but stayed scrambled, with a reservation, is told of once as not recorded")]
     public async Task ARecordingThatStayedScrambledWithAReservationIsToldOfOnceAsNotRecorded()
     {
