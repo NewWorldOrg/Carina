@@ -137,6 +137,28 @@ internal sealed class NoticeLedgers(RepositoryDatabase database)
         await context.SaveChangesAsync(Cancel);
     }
 
+    public async Task RecordingStoppedByHandAsync(
+        RecordingId id,
+        RecordingOutcome outcome,
+        DateTime at,
+        IReadOnlyList<RecordingFault> alsoNoted)
+    {
+        await using CarinaDbContext context = database.Open();
+        Recording recording = await context.FindAsync<Recording>([id], Cancel)
+            ?? throw new InvalidOperationException("The recording to stop was never written.");
+
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "stopped from the library", at));
+        recording.Abort(at);
+
+        foreach (RecordingFault fault in alsoNoted)
+        {
+            recording.Note(new OutcomeDetail(fault, null, string.Empty, at));
+        }
+
+        recording.Settle(outcome, outcome is RecordingOutcome.Failed ? 0 : 1_200_000, at);
+        await context.SaveChangesAsync(Cancel);
+    }
+
     public async Task RecordingEndedScrambledAsync(RecordingId id, DateTime at)
     {
         await using CarinaDbContext context = database.Open();
