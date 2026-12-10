@@ -534,14 +534,15 @@ internal static class RecordingStreamFixture
         Recording recording,
         SessionStopReason reason = SessionStopReason.EndTimeReached,
         string? failureTitle = null,
-        DateTime? endsAt = null)
+        DateTime? endsAt = null,
+        DateTime? openedAt = null)
         => DriverCall<SessionSnapshot>.Reached(
             new SessionSnapshot(
                 RecordingSessions.Named(recording.Id),
                 SessionPurpose.Recording,
                 "adapter1",
                 SessionState.Stopped,
-                Airs,
+                openedAt ?? Airs,
                 endsAt)
             {
                 RecordingId = recording.Id.Wire,

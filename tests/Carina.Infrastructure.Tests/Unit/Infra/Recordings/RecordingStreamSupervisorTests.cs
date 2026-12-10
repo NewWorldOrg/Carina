@@ -2638,7 +2638,7 @@ public sealed class RecordingStreamSupervisorTests
     [Fact(DisplayName = "BR-KD-029: a recording stopped by hand with nothing missing before the stop ends truncated with only the reason it was given")]
     public async Task ARecordingStoppedByHandWithNothingMissingKeepsOnlyTheReasonItWasGiven()
     {
-        Recording read = await StoppedByHandAndWatched(TimeSpan.FromSeconds(1750), 3_300_000_000);
+        Recording read = await StoppedByHandAndWatched(TimeSpan.FromSeconds(1750), Airs.AddMinutes(29), 3_300_000_000);
 
         Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
         OutcomeDetail kept = Assert.Single(read.OutcomeDetail);
@@ -2649,7 +2649,7 @@ public sealed class RecordingStreamSupervisorTests
     [Fact(DisplayName = "BR-KD-029: a recording stopped by hand keeps the reason it was given and gains the hole the judgement found before the stop")]
     public async Task ARecordingStoppedByHandKeepsTheReasonItWasGivenAndGainsTheHoleFoundBeforeTheStop()
     {
-        Recording read = await StoppedByHandAndWatched(TimeSpan.FromSeconds(1200), 2_300_000_000);
+        Recording read = await StoppedByHandAndWatched(TimeSpan.FromSeconds(1200), Airs.AddMinutes(28), 2_400_000_000);
 
         Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
         Assert.Equal(
@@ -2658,10 +2658,81 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal("the wrong programme", read.OutcomeDetail[0].Note);
     }
 
-    private static async Task<Recording> StoppedByHandAndWatched(TimeSpan written, long weighs)
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand near the start of its window and before the next watch is not left short by the wait for that watch")]
+    public async Task ARecordingStoppedByHandBeforeTheNextWatchIsNotLeftShortByTheWait()
+    {
+        Recording read = await StoppedByHandBetweenWatches(Airs.AddSeconds(15.3), Airs, 30_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Equal([RecordingFault.StoppedByHand], read.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+        Assert.Equal(TimeSpan.FromSeconds(15), read.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand whose last write cannot be read is counted to the stop")]
+    public async Task ARecordingStoppedByHandWhoseLastWriteCannotBeReadIsCountedToTheStop()
+    {
+        Recording read = await StoppedByHandBetweenWatches(null, Airs, 30_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Equal([RecordingFault.StoppedByHand], read.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a file that stopped growing before the stop by hand still leaves a hole")]
+    public async Task AFileThatStoppedGrowingBeforeTheStopByHandStillLeavesAHole()
+    {
+        Recording read = await StoppedByHandBetweenWatches(Airs.AddSeconds(10), Airs, 20_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Equal(
+            [RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow],
+            read.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-KD-029: the time between sessions before a stop by hand still leaves a hole")]
+    public async Task TheTimeBetweenSessionsBeforeAStopByHandStillLeavesAHole()
+    {
+        Recording read = await StoppedByHandBetweenWatches(Airs.AddSeconds(15.3), Airs.AddSeconds(12), 16_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Equal(
+            [RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow],
+            read.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+        Assert.Equal(TimeSpan.FromSeconds(8), read.Written);
+    }
+
+    private static async Task<Recording> StoppedByHandBetweenWatches(
+        DateTime? lastWritten,
+        DateTime sessionOpened,
+        long weighs)
+    {
+        Recording recording = InFlight();
+        recording.Wrote(TimeSpan.FromSeconds(5));
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, Airs.AddSeconds(5), Airs);
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", Airs.AddSeconds(15)));
+        recording.Abort(Airs.AddSeconds(15));
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] = Over(
+            recording,
+            SessionStopReason.Requested,
+            openedAt: sessionOpened);
+
+        await Supervisor(
+                ledger,
+                driver,
+                new WatchClock(Airs.AddSeconds(16)),
+                new WeighedFiles { Weighs = weighs, LastWritten = lastWritten })
+            .WatchAsync(Cancel);
+
+        return ledger.Read(recording.Id);
+    }
+
+    private static async Task<Recording> StoppedByHandAndWatched(TimeSpan written, DateTime counted, long weighs)
     {
         Recording recording = InFlight();
         recording.Wrote(written);
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, counted, Airs);
         recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", Airs.AddMinutes(29)));
         recording.Abort(Airs.AddMinutes(29));
         var ledger = new StreamLedger();

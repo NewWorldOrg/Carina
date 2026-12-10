@@ -194,6 +194,7 @@ public sealed class RecordingService(
                 RecordingFailure.NotBeingWritten);
         }
 
+        DateTime asked = clock.GetUtcNow().UtcDateTime;
         DriverCall<SessionSnapshot> stopped = await driver.StopSessionAsync(
             writing.SessionId,
             reason.Value,
@@ -220,7 +221,6 @@ public sealed class RecordingService(
             reason.Value,
             writing.SessionId.Value);
 
-        DateTime asked = clock.GetUtcNow().UtcDateTime;
         RecordingHalt halt = await recordings.HaltAsync(id, reason, asked, cancellationToken);
 
         if (halt is RecordingHalt.Written)

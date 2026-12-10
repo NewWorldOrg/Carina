@@ -88,6 +88,7 @@ public sealed class RecordingStreamSupervisorTests(RepositoryDatabase database) 
 
         Recording recording = Begin(6204, reservation.Id);
         recording.Wrote(TimeSpan.FromSeconds(610));
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, Airs.AddMinutes(10), Airs);
         recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", Airs.AddMinutes(10)));
         recording.Abort(Airs.AddMinutes(10));
         await Add(recording);

@@ -2061,7 +2061,7 @@ public sealed class RecordingTests
                 "Abort", "Acquire", "Adopt", "Caption", "Conclude", "DataBroadcastAgain", "DataBroadcastFailed",
                 "DataBroadcastTaken", "Descrambled", "Erased", "Extend", "FailOnAFullDisk", "Illustrate", "Interrupt", "Measure",
                 "Missed", "Note", "NoteEndUndecided", "Prechecked", "ReachedItsEnd", "Resume", "Settle", "SettleOnWhatWasLeft",
-                "Wrote",
+                "Wrote", "WroteUntilStoppedByHand",
             ],
             offered);
         Assert.Equal(offered.Length, Declared(BindingFlags.Public | BindingFlags.Instance).Count(Changes));
@@ -3074,6 +3074,69 @@ public sealed class RecordingTests
 
         Assert.Equal(RecordingOutcome.Truncated, recording.Outcome);
         Assert.DoesNotContain(RecordingFault.ShortOfTheWindow, recording.OutcomeDetail.Select(detail => detail.Fault));
+    }
+
+    [Fact(DisplayName = "BR-KD-029: what the driver wrote after the last watch and before a stop by hand is counted")]
+    public void WhatTheDriverWroteAfterTheLastWatchAndBeforeAStopByHandIsCounted()
+    {
+        Recording recording = CountedThenStoppedByHand(Now.AddSeconds(5), Now.AddSeconds(15));
+
+        recording.WroteUntilStoppedByHand(Now, Now.AddSeconds(15.3));
+
+        Assert.Equal(TimeSpan.FromSeconds(15), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a file that stopped growing before the stop by hand is counted only as far as its last write")]
+    public void AFileThatStoppedGrowingBeforeTheStopIsCountedOnlyAsFarAsItsLastWrite()
+    {
+        Recording recording = CountedThenStoppedByHand(Now.AddSeconds(5), Now.AddSeconds(15));
+
+        recording.WroteUntilStoppedByHand(Now, Now.AddSeconds(10));
+
+        Assert.Equal(TimeSpan.FromSeconds(10), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a file whose last write cannot be read is counted to the stop by hand")]
+    public void AFileWhoseLastWriteCannotBeReadIsCountedToTheStopByHand()
+    {
+        Recording recording = CountedThenStoppedByHand(Now.AddSeconds(5), Now.AddSeconds(15));
+
+        recording.WroteUntilStoppedByHand(Now, null);
+
+        Assert.Equal(TimeSpan.FromSeconds(15), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: the time between sessions before a stop by hand is not counted as written")]
+    public void TheTimeBetweenSessionsBeforeAStopByHandIsNotCountedAsWritten()
+    {
+        Recording recording = CountedThenStoppedByHand(Now.AddSeconds(5), Now.AddSeconds(15));
+
+        recording.WroteUntilStoppedByHand(Now.AddSeconds(12), Now.AddSeconds(15.3));
+
+        Assert.Equal(TimeSpan.FromSeconds(8), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand already counted past adds nothing")]
+    public void AStopByHandAlreadyCountedPastAddsNothing()
+    {
+        Recording recording = CountedThenStoppedByHand(Now.AddSeconds(20), Now.AddSeconds(15));
+
+        recording.WroteUntilStoppedByHand(Now, Now.AddSeconds(21));
+
+        Assert.Equal(TimeSpan.FromSeconds(20), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording nobody stopped by hand is not counted on past its last watch")]
+    public void ARecordingNobodyStoppedByHandIsNotCountedOnPastItsLastWatch()
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Wrote(TimeSpan.FromSeconds(5));
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, Now.AddSeconds(5), Now);
+        recording.Abort(Now.AddSeconds(15));
+
+        recording.WroteUntilStoppedByHand(Now, Now.AddSeconds(15));
+
+        Assert.Equal(TimeSpan.FromSeconds(5), recording.Written);
     }
 
     [Fact(DisplayName = "BR-KD-029: a recording stopped by hand that nothing concluded is settled on what its file holds, as before")]
@@ -4162,6 +4225,17 @@ public sealed class RecordingTests
     [Fact]
     public void AnEndNobodyAnnouncedSaysNothingAboutWhichTunerWasUsed()
         => Assert.DoesNotContain(RecordingFault.EndStillUndecided, RecordingFaults.ThatReachedTheTuner);
+
+    private static Recording CountedThenStoppedByHand(DateTime counted, DateTime asked)
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Wrote(counted - Now);
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, counted, Now);
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", asked));
+        recording.Abort(asked);
+
+        return recording;
+    }
 
     private static Recording StoppedByHand(DateTime asked, TimeSpan written)
     {
