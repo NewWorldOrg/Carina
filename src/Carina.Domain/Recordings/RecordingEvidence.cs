@@ -10,7 +10,8 @@ public sealed record RecordingEvidence
         DateTime windowStart,
         DateTime windowEnd,
         DateTime? abortedAt,
-        QualityLevel leftScrambled = QualityLevel.Unmeasured)
+        QualityLevel leftScrambled = QualityLevel.Unmeasured,
+        DateTime? stoppedByHandAt = null)
     {
         if (fileSizeBytes is < 0)
         {
@@ -43,6 +44,7 @@ public sealed record RecordingEvidence
                 nameof(leftScrambled),
                 leftScrambled,
                 "What was left scrambled is read at one of the four levels.");
+        StoppedByHandAt = UtcTimes.Optional(stoppedByHandAt, nameof(stoppedByHandAt));
     }
 
     public long? FileSizeBytes { get; }
@@ -57,5 +59,19 @@ public sealed record RecordingEvidence
 
     public QualityLevel LeftScrambled { get; }
 
+    public DateTime? StoppedByHandAt { get; }
+
     public TimeSpan Window => WindowEnd - WindowStart;
+
+    public bool CutShortByHand => StoppedByHandAt < WindowEnd;
+
+    public TimeSpan Promised => HeldUntil - WindowStart;
+
+    private DateTime HeldUntil => StoppedByHandAt switch
+    {
+        null => WindowEnd,
+        { } stopped when stopped >= WindowEnd => WindowEnd,
+        { } stopped when stopped <= WindowStart => WindowStart,
+        { } stopped => stopped,
+    };
 }

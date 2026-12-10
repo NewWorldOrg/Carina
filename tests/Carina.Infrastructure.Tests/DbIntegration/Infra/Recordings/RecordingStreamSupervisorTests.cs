@@ -79,6 +79,42 @@ public sealed class RecordingStreamSupervisorTests(RepositoryDatabase database) 
         Assert.Equal("Truncated", await Projected(reservation.Id));
     }
 
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand with nothing missing before the stop is kept truncated with only the reason it was given")]
+    public async Task ARecordingStoppedByHandWithNothingMissingIsKeptTruncatedWithOnlyItsReason()
+    {
+        Reservation reservation = Plan(6204);
+        await Add(reservation);
+        await Claim(reservation.Id);
+
+        Recording recording = Begin(6204, reservation.Id);
+        recording.Wrote(TimeSpan.FromSeconds(610));
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, Airs.AddMinutes(10), Airs);
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", Airs.AddMinutes(10)));
+        recording.Abort(Airs.AddMinutes(10));
+        await Add(recording);
+
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] = Over(recording, SessionStopReason.Requested);
+
+        RecordingWatch watch = await Supervisor(
+                driver,
+                new WeighedFiles { Weighs = 1_150_000_000 },
+                new WatchClock(Airs.AddMinutes(11)),
+                recording.Id,
+                null)
+            .WatchAsync(Cancel);
+
+        await using CarinaDbContext reader = database.Open();
+        Recording read = await reader.Set<Recording>().SingleAsync(row => row.Id == recording.Id);
+        OutcomeDetail kept = Assert.Single(read.OutcomeDetail);
+
+        Assert.Equal(1, watch.Settled);
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Equal(RecordingFault.StoppedByHand, kept.Fault);
+        Assert.Equal("the wrong programme", kept.Note);
+        Assert.Equal("Truncated", await Projected(reservation.Id));
+    }
+
     [Fact]
     public async Task TheEndTheDriverWasToldAboutReachesTheRowAndLetsItStandComplete()
     {

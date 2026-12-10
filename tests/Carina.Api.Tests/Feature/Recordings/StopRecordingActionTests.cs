@@ -271,6 +271,23 @@ public sealed class StopRecordingActionTests
         Assert.Null(recording.AbortedAt);
     }
 
+    [Fact(DisplayName = "BR-KD-029: a stop by hand is kept at the moment it was asked of the driver, however long the driver took to answer")]
+    public async Task AStopByHandIsKeptAtTheMomentItWasAskedOfTheDriver()
+    {
+        await using var feature = new RecordingFeature();
+        Recording recording = feature.Held();
+        feature.Driver.Writing(Session, recording.Id.Wire);
+        feature.Driver.WhileStopping = () => feature.Clock.Now = feature.Clock.Now.AddSeconds(5);
+
+        (HttpStatusCode status, _) = await feature.PostAsync(
+            $"/api/recordings/{recording.Id.Wire}/stop",
+            new { reason = "the wrong programme" });
+
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Equal(RecordingFeature.Noon.AddMinutes(30), recording.AbortedAt);
+        Assert.Equal(RecordingFeature.Noon.AddMinutes(30), Assert.Single(recording.OutcomeDetail).NoticedAt);
+    }
+
     [Fact]
     public async Task AStopIsNotAskedForOfARecordingNobodyHas()
     {

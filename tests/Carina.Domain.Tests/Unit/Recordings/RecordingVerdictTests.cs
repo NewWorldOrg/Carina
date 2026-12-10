@@ -121,6 +121,33 @@ public sealed class RecordingVerdictTests
         Assert.Equal("faults", refusal.ParamName);
     }
 
+    [Fact(DisplayName = "BR-KD-029: a verdict on a recording cut short by hand is truncated without naming a fault of its own")]
+    public void AVerdictCutShortByHandIsTruncatedWithoutNamingAFaultOfItsOwn()
+    {
+        RecordingVerdict verdict = RecordingVerdict.Of(RecordingOutcome.Truncated, 1.0, [], cutShortByHand: true);
+
+        Assert.Empty(verdict.Faults);
+        Assert.True(verdict.CutShortByHand);
+    }
+
+    [Fact]
+    public void AVerdictThatFailedAndNamesNothingIsRefusedEvenWhenCutShortByHand()
+    {
+        ArgumentException refusal = Assert.Throws<ArgumentException>(
+            () => RecordingVerdict.Of(RecordingOutcome.Failed, 0.1, [], cutShortByHand: true));
+
+        Assert.Equal("faults", refusal.ParamName);
+    }
+
+    [Fact]
+    public void ACompleteVerdictIsNeverCutShortByHand()
+    {
+        ArgumentException refusal = Assert.Throws<ArgumentException>(
+            () => RecordingVerdict.Of(RecordingOutcome.Complete, 1.0, [], cutShortByHand: true));
+
+        Assert.Equal("cutShortByHand", refusal.ParamName);
+    }
+
     [Fact]
     public void AVerdictThatEndedCompleteMayNameNothing()
         => Assert.Empty(RecordingVerdict.Of(RecordingOutcome.Complete, 1.0, []).Faults);

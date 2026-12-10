@@ -614,6 +614,10 @@ public sealed class RecordingStreamSupervisor(
         }
 
         long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        DateTime? lastWritten = await weigher.LastWrittenAsync(
+            recording.OutputRoot,
+            recording.FileName,
+            cancellationToken);
         QualityBands bands = await BandsAsync(now, cancellationToken);
         RecordingOutcome outcome = RecordingOutcome.Failed;
         string faults = string.Empty;
@@ -635,6 +639,7 @@ public sealed class RecordingStreamSupervisor(
                     loaded.ReachedItsEnd(session.EndsAt?.UtcDateTime, now);
                 }
 
+                loaded.WroteUntilStoppedByHand(session.StartedAt.UtcDateTime, lastWritten);
                 last?.LastInto(loaded, now);
                 loaded.Conclude(weighed, bitrate, bands, now);
                 outcome = loaded.Outcome ?? outcome;

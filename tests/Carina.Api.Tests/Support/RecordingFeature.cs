@@ -36,6 +36,8 @@ internal sealed class WritingDriver : IDriverClient
 
     public DriverProblem? RefusesToStop { get; set; }
 
+    public Action? WhileStopping { get; set; }
+
     public WritingDriver Writing(SessionId session, string recordingId)
     {
         sessions.Add(new SessionSnapshot(
@@ -73,6 +75,7 @@ internal sealed class WritingDriver : IDriverClient
             return Task.FromResult(DriverCall<SessionSnapshot>.Refused(problem));
         }
 
+        WhileStopping?.Invoke();
         Stopped.Add((sessionId, reason));
         sessions.RemoveAll(session => session.SessionId == sessionId);
 
@@ -317,7 +320,7 @@ internal sealed class RecordingFeature : IAsyncDisposable
                 services.AddSingleton<IRecordingEncodes>(Encodes);
                 services.AddSingleton<IPlaybackPositionRepository>(Positions);
                 services.AddSingleton(new RecordingDeletions(longestDeletion));
-                services.AddSingleton<TimeProvider>(new FixedTimeProvider(Noon.AddMinutes(30)));
+                services.AddSingleton<TimeProvider>(Clock);
                 services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
@@ -346,6 +349,8 @@ internal sealed class RecordingFeature : IAsyncDisposable
     public HeldQualityThresholdChanges ThresholdChanges { get; } = new();
 
     public WritingDriver Driver { get; } = new();
+
+    public MovingClock Clock { get; } = new(Noon.AddMinutes(30));
 
     public ScriptedRemaker Remaker { get; }
 

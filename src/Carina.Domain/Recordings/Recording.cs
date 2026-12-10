@@ -586,6 +586,25 @@ public sealed class Recording
         WrittenDurationMs += (long)written.TotalMilliseconds;
     }
 
+    public void WroteUntilStoppedByHand(DateTime sessionOpenedAt, DateTime? lastWritten)
+    {
+        RefuseUnlessInFlight();
+        DateTime opened = UtcTimes.Required(sessionOpenedAt, nameof(sessionOpenedAt));
+
+        if (FirstAskedToStopByHandAt() is not { } asked)
+        {
+            return;
+        }
+
+        DateTime from = opened > CountedUntil ? opened : CountedUntil;
+        DateTime until = StoppedWritingAt(lastWritten, asked);
+
+        if (until > from)
+        {
+            Wrote(until - from);
+        }
+    }
+
     public void Illustrate(ThumbnailState thumbnailState, ThumbnailFault? thumbnailFault = null)
     {
         RefuseAThumbnailForAFailure(Outcome, thumbnailState);
@@ -936,7 +955,8 @@ public sealed class Recording
                 ExpectedWindowStart,
                 ExpectedWindowEnd,
                 AbortedAt,
-                LeftScrambledAs(bands)),
+                LeftScrambledAs(bands),
+                FirstAskedToStopByHandAt()),
             bitrate,
             CompletionTolerance.Default);
 
@@ -965,6 +985,12 @@ public sealed class Recording
             Abort(reached);
         }
     }
+
+    private DateTime? FirstAskedToStopByHandAt()
+        => outcomeDetail
+            .Where(detail => detail.Fault is RecordingFault.StoppedByHand)
+            .Select(detail => (DateTime?)detail.NoticedAt)
+            .Min();
 
     private QualityLevel LeftScrambledAs(QualityBands bands)
         => RecordingQuality.Of(Counters, ScrambledPackets, MissedMs, bands).Scrambled;

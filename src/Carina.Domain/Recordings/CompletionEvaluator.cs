@@ -12,7 +12,7 @@ public static class CompletionEvaluator
         ArgumentNullException.ThrowIfNull(tolerance);
 
         List<RecordingFault> faults = [];
-        double coverage = (double)evidence.Written.Ticks / evidence.Window.Ticks;
+        double coverage = CoverageOf(evidence);
 
         if (evidence.FileSizeBytes is null)
         {
@@ -37,8 +37,17 @@ public static class CompletionEvaluator
 
         faults.AddRange(RecordingFaults.OfWhatWasLeftScrambled(evidence.LeftScrambled));
 
-        return RecordingVerdict.Of(Decide(faults, coverage, tolerance), coverage, faults);
+        return RecordingVerdict.Of(
+            Decide(faults, coverage, tolerance, evidence.CutShortByHand),
+            coverage,
+            faults,
+            evidence.CutShortByHand);
     }
+
+    private static double CoverageOf(RecordingEvidence evidence)
+        => evidence.Promised > TimeSpan.Zero
+            ? (double)evidence.Written.Ticks / evidence.Promised.Ticks
+            : 1;
 
     private static void WeighTheFile(
         RecordingEvidence evidence,
@@ -68,7 +77,8 @@ public static class CompletionEvaluator
     private static RecordingOutcome Decide(
         IReadOnlyList<RecordingFault> faults,
         double coverage,
-        CompletionTolerance tolerance)
+        CompletionTolerance tolerance,
+        bool cutShortByHand)
     {
         if (faults.Contains(RecordingFault.NothingLanded)
             || faults.Contains(RecordingFault.SizeUnobserved)
@@ -78,6 +88,11 @@ public static class CompletionEvaluator
         }
 
         if (faults.Contains(RecordingFault.StoppedUnasked))
+        {
+            return RecordingOutcome.Truncated;
+        }
+
+        if (cutShortByHand)
         {
             return RecordingOutcome.Truncated;
         }
