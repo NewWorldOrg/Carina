@@ -936,7 +936,8 @@ public sealed class Recording
                 ExpectedWindowStart,
                 ExpectedWindowEnd,
                 AbortedAt,
-                LeftScrambledAs(bands)),
+                LeftScrambledAs(bands),
+                FirstAskedToStopByHandAt()),
             bitrate,
             CompletionTolerance.Default);
 
@@ -965,6 +966,12 @@ public sealed class Recording
             Abort(reached);
         }
     }
+
+    private DateTime? FirstAskedToStopByHandAt()
+        => outcomeDetail
+            .Where(detail => detail.Fault is RecordingFault.StoppedByHand)
+            .Select(detail => (DateTime?)detail.NoticedAt)
+            .Min();
 
     private QualityLevel LeftScrambledAs(QualityBands bands)
         => RecordingQuality.Of(Counters, ScrambledPackets, MissedMs, bands).Scrambled;

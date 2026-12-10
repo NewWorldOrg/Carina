@@ -2991,6 +2991,104 @@ public sealed class RecordingTests
         Assert.NotEqual(RecordingOutcome.Complete, unasked.Outcome);
     }
 
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand with nothing missing before the stop ends truncated with only the reason it was given")]
+    public void ARecordingStoppedByHandWithNothingMissingEndsTruncatedWithOnlyItsReason()
+    {
+        Recording recording = StoppedByHand(Now.AddMinutes(15), TimeSpan.FromMinutes(20));
+
+        recording.Conclude(2_300_000_000, ExpectedBitrate.Terrestrial, AsShipped, HalfAnHourLater);
+
+        Assert.Equal(RecordingOutcome.Truncated, recording.Outcome);
+        OutcomeDetail kept = Assert.Single(recording.OutcomeDetail);
+        Assert.Equal(RecordingFault.StoppedByHand, kept.Fault);
+        Assert.Equal("the wrong programme", kept.Note);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand before half its window is not failed for its length")]
+    public void ARecordingStoppedByHandBeforeHalfItsWindowIsNotFailed()
+    {
+        Recording recording = StoppedByHand(Now.AddMinutes(5), TimeSpan.FromMinutes(10));
+
+        recording.Conclude(1_150_000_000, ExpectedBitrate.Terrestrial, AsShipped, HalfAnHourLater);
+
+        Assert.Equal(RecordingOutcome.Truncated, recording.Outcome);
+        Assert.Equal([RecordingFault.StoppedByHand], recording.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand that lost more than half of what came before the stop fails")]
+    public void ARecordingStoppedByHandThatLostMoreThanHalfBeforeTheStopFails()
+    {
+        Recording recording = StoppedByHand(Now.AddMinutes(15), TimeSpan.FromMinutes(9));
+
+        recording.Conclude(1_040_000_000, ExpectedBitrate.Terrestrial, AsShipped, HalfAnHourLater);
+
+        Assert.Equal(RecordingOutcome.Failed, recording.Outcome);
+        Assert.Equal(
+            [RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow],
+            recording.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-KD-029: the hole a lost driver left before a stop by hand still counts against the recording")]
+    public void TheHoleALostDriverLeftBeforeAStopByHandStillCounts()
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Wrote(TimeSpan.FromMinutes(7));
+        recording.Interrupt(RecordingFault.DriverLost, Now.AddMinutes(2));
+        recording.Resume(Now.AddMinutes(10));
+        recording.Wrote(TimeSpan.FromMinutes(5));
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", Now.AddMinutes(15)));
+        recording.Abort(Now.AddMinutes(15));
+
+        recording.Conclude(1_400_000_000, ExpectedBitrate.Terrestrial, AsShipped, HalfAnHourLater);
+
+        Assert.Equal(RecordingOutcome.Truncated, recording.Outcome);
+        Assert.Equal(
+            [RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow],
+            recording.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+        Assert.Equal(RecordingFault.DriverLost, Assert.Single(recording.Interruptions).Fault);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand asked after the window had closed is judged as an ordinary end")]
+    public void AStopByHandAskedAfterTheWindowHadClosedIsJudgedAsAnOrdinaryEnd()
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Wrote(TimeSpan.FromMinutes(60));
+        recording.Abort(recording.ExpectedWindowEnd);
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "too late", Now.AddMinutes(56)));
+        recording.Abort(Now.AddMinutes(56));
+
+        recording.Conclude(6_800_000_000, ExpectedBitrate.Terrestrial, AsShipped, AnHourLater);
+
+        Assert.Equal(RecordingOutcome.Complete, recording.Outcome);
+        Assert.Equal([RecordingFault.StoppedByHand], recording.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-KD-029: the window of a stop by hand is measured to the first time a stop was asked for")]
+    public void TheWindowOfAStopByHandIsMeasuredToTheFirstTimeAStopWasAskedFor()
+    {
+        Recording recording = StoppedByHand(Now.AddMinutes(15), TimeSpan.FromMinutes(20));
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "asked again", Now.AddMinutes(25)));
+        recording.Abort(Now.AddMinutes(25));
+
+        recording.Conclude(2_300_000_000, ExpectedBitrate.Terrestrial, AsShipped, HalfAnHourLater);
+
+        Assert.Equal(RecordingOutcome.Truncated, recording.Outcome);
+        Assert.DoesNotContain(RecordingFault.ShortOfTheWindow, recording.OutcomeDetail.Select(detail => detail.Fault));
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand that nothing concluded is settled on what its file holds, as before")]
+    public void ARecordingStoppedByHandThatNothingConcludedIsSettledOnWhatItsFileHolds()
+    {
+        Recording recording = StoppedByHand(Now.AddMinutes(15), TimeSpan.FromMinutes(20));
+
+        recording.SettleOnWhatWasLeft(false, 2_300_000_000, AsShipped, HalfAnHourLater);
+
+        Assert.Equal(RecordingOutcome.Truncated, recording.Outcome);
+        Assert.Equal(
+            [RecordingFault.StoppedByHand, RecordingFault.LeftRunningUnwatched],
+            recording.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+    }
+
     [Fact(DisplayName = "BR-KS-001: a recording the driver ended at the end it was holding is read as stopped there by this side")]
     public void ARecordingEndedAtItsHeldEndIsReadAsStoppedThere()
     {
@@ -4064,4 +4162,14 @@ public sealed class RecordingTests
     [Fact]
     public void AnEndNobodyAnnouncedSaysNothingAboutWhichTunerWasUsed()
         => Assert.DoesNotContain(RecordingFault.EndStillUndecided, RecordingFaults.ThatReachedTheTuner);
+
+    private static Recording StoppedByHand(DateTime asked, TimeSpan written)
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Wrote(written);
+        recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", asked));
+        recording.Abort(asked);
+
+        return recording;
+    }
 }

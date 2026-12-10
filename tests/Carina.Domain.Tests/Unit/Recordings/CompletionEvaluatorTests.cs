@@ -751,6 +751,208 @@ public sealed class CompletionEvaluatorTests
         Assert.Equal(0.5, verdict.Coverage, 12);
     }
 
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand with nothing missing before the stop is truncated and names nothing of its own")]
+    public void ARecordingStoppedByHandWithNothingMissingIsTruncatedAndNamesNothingOfItsOwn()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(400), Start.AddSeconds(400));
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Empty(verdict.Faults);
+        Assert.True(verdict.CutShortByHand);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand before half its window is not failed for its length")]
+    public void ARecordingStoppedByHandBeforeHalfItsWindowIsNotFailedForItsLength()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(100), Start.AddSeconds(100));
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Empty(verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: coverage of a recording stopped by hand is measured up to the moment the stop was asked for")]
+    public void CoverageOfARecordingStoppedByHandIsMeasuredUpToTheStop()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(300), Start.AddSeconds(400));
+
+        Assert.Equal(0.75, verdict.Coverage, 12);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a hole before the stop by hand is named as a window left short")]
+    public void AHoleBeforeTheStopByHandIsNamedAsAWindowLeftShort()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(300), Start.AddSeconds(400));
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Equal([RecordingFault.ShortOfTheWindow], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a hole before the stop by hand that leaves less than half is a failure")]
+    public void AHoleBeforeTheStopByHandThatLeavesLessThanHalfIsAFailure()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(150), Start.AddSeconds(400));
+
+        Assert.Equal(RecordingOutcome.Failed, verdict.Outcome);
+        Assert.Equal([RecordingFault.ShortOfTheWindow], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: the stretch before a stop by hand covered to exactly the passing mark names no hole")]
+    public void TheStretchBeforeAStopByHandCoveredToExactlyThePassingMarkNamesNoHole()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(398), Start.AddSeconds(400));
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Empty(verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a millisecond short of the passing mark before a stop by hand is a window left short")]
+    public void AMillisecondShortOfThePassingMarkBeforeAStopByHandIsAWindowLeftShort()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromMilliseconds(397_999), Start.AddSeconds(400));
+
+        Assert.Equal([RecordingFault.ShortOfTheWindow], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: the stretch before a stop by hand covered to exactly the floor is truncated")]
+    public void TheStretchBeforeAStopByHandCoveredToExactlyTheFloorIsTruncated()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(200), Start.AddSeconds(400));
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a millisecond below the floor before a stop by hand is a failure")]
+    public void AMillisecondBelowTheFloorBeforeAStopByHandIsAFailure()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromMilliseconds(199_999), Start.AddSeconds(400));
+
+        Assert.Equal(RecordingOutcome.Failed, verdict.Outcome);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand before the window began leaves nothing of the window to measure")]
+    public void AStopByHandBeforeTheWindowBeganLeavesNothingOfTheWindowToMeasure()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(3), Start.AddSeconds(-5));
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Empty(verdict.Faults);
+        Assert.Equal(1.0, verdict.Coverage, 12);
+        Assert.True(verdict.CutShortByHand);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand at the moment the window began names no hole")]
+    public void AStopByHandAtTheMomentTheWindowBeganNamesNoHole()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(3), Start);
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.DoesNotContain(RecordingFault.ShortOfTheWindow, verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand after the window ended cut nothing short and is judged as an ordinary end")]
+    public void AStopByHandAfterTheWindowEndedIsJudgedAsAnOrdinaryEnd()
+    {
+        RecordingVerdict verdict = ByHand(CompletionFactory.WholeWindow, End.AddSeconds(60));
+
+        Assert.Equal(RecordingOutcome.Complete, verdict.Outcome);
+        Assert.Empty(verdict.Faults);
+        Assert.False(verdict.CutShortByHand);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand at the moment the window ended is judged as an ordinary end")]
+    public void AStopByHandAtTheMomentTheWindowEndedIsJudgedAsAnOrdinaryEnd()
+    {
+        RecordingVerdict verdict = ByHand(CompletionFactory.WholeWindow, End);
+
+        Assert.Equal(RecordingOutcome.Complete, verdict.Outcome);
+        Assert.False(verdict.CutShortByHand);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a stop by hand after the window ended does not excuse a hole in the window")]
+    public void AStopByHandAfterTheWindowEndedDoesNotExcuseAHoleInTheWindow()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(400), End.AddSeconds(60));
+
+        Assert.Equal(RecordingOutcome.Failed, verdict.Outcome);
+        Assert.Equal([RecordingFault.ShortOfTheWindow], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: an empty file stopped by hand is still a failure")]
+    public void AnEmptyFileStoppedByHandIsStillAFailure()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(400), Start.AddSeconds(400), bytes: 0);
+
+        Assert.Equal(RecordingOutcome.Failed, verdict.Outcome);
+        Assert.Equal([RecordingFault.NothingLanded], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a file nobody weighed stopped by hand is still a failure")]
+    public void AFileNobodyWeighedStoppedByHandIsStillAFailure()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(400), Start.AddSeconds(400), bytes: null);
+
+        Assert.Equal(RecordingOutcome.Failed, verdict.Outcome);
+        Assert.Equal([RecordingFault.SizeUnobserved], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a file too light for what was written before a stop by hand is still named")]
+    public void AFileTooLightBeforeAStopByHandIsStillNamed()
+    {
+        RecordingVerdict verdict = ByHand(TimeSpan.FromSeconds(400), Start.AddSeconds(400), bytes: 500_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Equal([RecordingFault.LighterThanTheStream], verdict.Faults);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a file left scrambled before a stop by hand is still named")]
+    public void AFileLeftScrambledBeforeAStopByHandIsStillNamed()
+    {
+        RecordingVerdict verdict = CompletionFactory.JudgeBy(
+            new RecordingEvidence(
+                1_000_000_000,
+                TimeSpan.FromSeconds(400),
+                Start,
+                End,
+                Start.AddSeconds(400),
+                QualityLevel.Warning,
+                Start.AddSeconds(400)),
+            CompletionTolerance.Default);
+
+        Assert.Equal(RecordingOutcome.Truncated, verdict.Outcome);
+        Assert.Equal([RecordingFault.ScramblingUnresolved], verdict.Faults);
+    }
+
+    [Fact]
+    public void ARecordingNobodyStoppedByHandIsNotCutShortByHand()
+        => Assert.False(CompletionFactory.Judge(written: TimeSpan.FromSeconds(400)).CutShortByHand);
+
+    [Fact]
+    public void AStopByHandOnALocalClockIsRefused()
+    {
+        ArgumentException refusal = Assert.Throws<ArgumentException>(() => new RecordingEvidence(
+            1,
+            CompletionFactory.WholeWindow,
+            Start,
+            End,
+            Start.AddSeconds(400),
+            QualityLevel.Unmeasured,
+            DateTime.SpecifyKind(Start.AddSeconds(400), DateTimeKind.Local)));
+
+        Assert.Equal("stoppedByHandAt", refusal.ParamName);
+    }
+
+    private static RecordingVerdict ByHand(TimeSpan written, DateTime stoppedAt, long? bytes = -1)
+        => CompletionFactory.JudgeBy(
+            new RecordingEvidence(
+                bytes is -1 ? (long)(written.TotalSeconds * 2_500_000) : bytes,
+                written,
+                Start,
+                End,
+                stoppedAt,
+                QualityLevel.Unmeasured,
+                stoppedAt),
+            CompletionTolerance.Default);
+
     private static RecordingEvidence Evidence(DateTime windowStart, DateTime windowEnd)
         => new(
             CompletionFactory.TypicalBytes,

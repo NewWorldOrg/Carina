@@ -2635,11 +2635,33 @@ public sealed class RecordingStreamSupervisorTests
         Assert.True(ledger.Read(recording.Id).IsInFlight);
     }
 
-    [Fact]
-    public async Task ARecordingStoppedByHandKeepsTheReasonItWasGivenAndGainsTheOnesTheJudgementFound()
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand with nothing missing before the stop ends truncated with only the reason it was given")]
+    public async Task ARecordingStoppedByHandWithNothingMissingKeepsOnlyTheReasonItWasGiven()
+    {
+        Recording read = await StoppedByHandAndWatched(TimeSpan.FromSeconds(1750), 3_300_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        OutcomeDetail kept = Assert.Single(read.OutcomeDetail);
+        Assert.Equal(RecordingFault.StoppedByHand, kept.Fault);
+        Assert.Equal("the wrong programme", kept.Note);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand keeps the reason it was given and gains the hole the judgement found before the stop")]
+    public async Task ARecordingStoppedByHandKeepsTheReasonItWasGivenAndGainsTheHoleFoundBeforeTheStop()
+    {
+        Recording read = await StoppedByHandAndWatched(TimeSpan.FromSeconds(1200), 2_300_000_000);
+
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Equal(
+            [RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow],
+            read.OutcomeDetail.Select(detail => detail.Fault).ToArray());
+        Assert.Equal("the wrong programme", read.OutcomeDetail[0].Note);
+    }
+
+    private static async Task<Recording> StoppedByHandAndWatched(TimeSpan written, long weighs)
     {
         Recording recording = InFlight();
-        recording.Wrote(TimeSpan.FromSeconds(1750));
+        recording.Wrote(written);
         recording.Note(new OutcomeDetail(RecordingFault.StoppedByHand, null, "the wrong programme", Airs.AddMinutes(29)));
         recording.Abort(Airs.AddMinutes(29));
         var ledger = new StreamLedger();
@@ -2647,18 +2669,12 @@ public sealed class RecordingStreamSupervisorTests
 
         await Supervisor(
                 ledger,
-                Concluded(recording),
+                Concluded(recording, SessionStopReason.Requested),
                 new WatchClock(Ended),
-                new WeighedFiles { Weighs = 3_300_000_000 })
+                new WeighedFiles { Weighs = weighs })
             .WatchAsync(Cancel);
 
-        Recording read = ledger.Read(recording.Id);
-
-        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
-        Assert.Equal(
-            [RecordingFault.StoppedByHand, RecordingFault.ShortOfTheWindow],
-            read.OutcomeDetail.Select(detail => detail.Fault).ToArray());
-        Assert.Equal("the wrong programme", read.OutcomeDetail[0].Note);
+        return ledger.Read(recording.Id);
     }
 
     private static WatchedDriver Concluded(
