@@ -50,7 +50,7 @@ public sealed class EncodeDispatchTests
         Assert.Equal(2, firstTime.Attempt);
         Assert.Equal(Now, firstTime.QueuedAt);
         Assert.Equal(EncodeJobStatus.Failed, lastTime.Status);
-        Assert.Equal(EncodeFailure.TimedOut, lastTime.Failure!.Failure);
+        Assert.Equal(EncodeFailure.Interrupted, lastTime.Failure!.Failure);
         Assert.Equal(EncodeJobStatus.Queued, waiting.Status);
         Assert.Equal(EncodeJob.FirstAttempt, waiting.Attempt);
         Assert.Equal(
@@ -93,7 +93,7 @@ public sealed class EncodeDispatchTests
         Assert.Equal($"saved {left.Id.Wire} Queued", held.Moves[0]);
     }
 
-    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running on its last attempt while this process runs none is given up at a look with a warning, as timed out")]
+    [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running on its last attempt while this process runs none is given up at a look with a warning, as interrupted")]
     public async Task AJobHeldAsRunningOnItsLastAttemptIsGivenUpAtALook()
     {
         HeldEncodeJobs held = new();
@@ -106,7 +106,7 @@ public sealed class EncodeDispatchTests
 
         Assert.Equal(EncodeClaimStanding.NothingWaiting, look.Standing);
         Assert.Equal(EncodeJobStatus.Failed, left.Status);
-        Assert.Equal(EncodeFailure.TimedOut, left.Failure!.Failure);
+        Assert.Equal(EncodeFailure.Interrupted, left.Failure!.Failure);
         Assert.Contains("while the process ran no job", left.Failure.Note, StringComparison.Ordinal);
         HeardLine line = Assert.Single(restart.Saying("stood as running in the ledger"));
         Assert.Equal(LogLevel.Warning, line.Level);
@@ -167,7 +167,7 @@ public sealed class EncodeDispatchTests
         Assert.Equal(2, waiting.Attempt);
     }
 
-    [Fact(DisplayName = "a job whose run throws on its last attempt is given up as timed out")]
+    [Fact(DisplayName = "a job whose run throws on its last attempt is given up as interrupted")]
     public async Task AJobWhoseRunThrowsOnItsLastAttemptIsGivenUp()
     {
         var held = new HeldEncodeJobs();
@@ -177,7 +177,7 @@ public sealed class EncodeDispatchTests
         EncodeLook look = await Dispatch(held, new EncodeSettings { MostAttempts = 1 }).LookAsync(Cancel);
 
         Assert.Equal(EncodeJobStatus.Failed, look.Ended);
-        Assert.Equal(EncodeFailure.TimedOut, waiting.Failure!.Failure);
+        Assert.Equal(EncodeFailure.Interrupted, waiting.Failure!.Failure);
     }
 
     [Fact(DisplayName = "a job whose run throws with attempts left says so once as a warning that carries what was thrown, the job, the attempt that was discarded and the one it waits for")]

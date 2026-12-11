@@ -286,7 +286,7 @@ public sealed class EncodeJobTests
         Assert.Null(job.Failure);
     }
 
-    [Fact(DisplayName = "a job on its last attempt when the process comes up is given up as timed out, not put back")]
+    [Fact(DisplayName = "a job on its last attempt when the process comes up is given up as interrupted, not put back")]
     public void AJobOnItsLastAttemptWhenTheProcessComesUpIsGivenUp()
     {
         EncodeJob job = EncodeJob.Rehydrate(
@@ -313,7 +313,7 @@ public sealed class EncodeJobTests
         Assert.Equal(EncodeRecovery.GivenUp, recovery);
         Assert.Equal(EncodeJobStatus.Failed, job.Status);
         Assert.Equal(3, job.Attempt);
-        Assert.Equal(EncodeFailure.TimedOut, job.Failure!.Failure);
+        Assert.Equal(EncodeFailure.Interrupted, job.Failure!.Failure);
         Assert.Contains("attempt 3 of the 3", job.Failure.Note, StringComparison.Ordinal);
         Assert.Equal(Ended, job.EndedAt);
     }
@@ -340,7 +340,7 @@ public sealed class EncodeJobTests
 
         Assert.Equal(EncodeRecovery.GivenUp, recovery);
         Assert.Equal(EncodeJobStatus.Failed, job.Status);
-        Assert.Equal(EncodeFailure.TimedOut, job.Failure!.Failure);
+        Assert.Equal(EncodeFailure.Interrupted, job.Failure!.Failure);
         Assert.Contains("the run threw InvalidOperationException", job.Failure.Note, StringComparison.Ordinal);
         Assert.Contains("attempt 1 of the 1", job.Failure.Note, StringComparison.Ordinal);
         Assert.DoesNotContain("found running", job.Failure.Note, StringComparison.Ordinal);
@@ -370,7 +370,7 @@ public sealed class EncodeJobTests
 
         Assert.Equal(EncodeRecovery.GivenUp, recovery);
         Assert.Equal(EncodeJobStatus.Failed, job.Status);
-        Assert.Equal(EncodeFailure.TimedOut, job.Failure!.Failure);
+        Assert.Equal(EncodeFailure.Interrupted, job.Failure!.Failure);
         Assert.Contains("while the process ran no job", job.Failure.Note, StringComparison.Ordinal);
         Assert.Contains("attempt 1 of the 1", job.Failure.Note, StringComparison.Ordinal);
         Assert.DoesNotContain("when the process came up", job.Failure.Note, StringComparison.Ordinal);
@@ -436,8 +436,8 @@ public sealed class EncodeJobTests
         Assert.Equal(Ended, job.Failure.NoticedAt);
     }
 
-    [Fact(DisplayName = "the eight reasons a job fails for are these and no other")]
-    public void TheEightReasonsAJobFailsForAreTheseAndNoOther()
+    [Fact(DisplayName = "the nine reasons a job fails for are these and no other")]
+    public void TheNineReasonsAJobFailsForAreTheseAndNoOther()
     {
         Assert.Equal(
             [
@@ -449,6 +449,7 @@ public sealed class EncodeJobTests
                 EncodeFailure.DestinationCollision,
                 EncodeFailure.HeadTooFar,
                 EncodeFailure.EndingNotKept,
+                EncodeFailure.Interrupted,
             ],
             Enum.GetValues<EncodeFailure>());
     }

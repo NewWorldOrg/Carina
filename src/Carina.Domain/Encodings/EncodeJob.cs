@@ -579,7 +579,7 @@ public sealed class EncodeJob
 
         if (Attempt >= mostAttempts)
         {
-            Fail(EncodeFailure.TimedOut, whyItIsGivenUp, at);
+            Fail(EncodeFailure.Interrupted, whyItIsGivenUp, at);
 
             return EncodeRecovery.GivenUp;
         }
