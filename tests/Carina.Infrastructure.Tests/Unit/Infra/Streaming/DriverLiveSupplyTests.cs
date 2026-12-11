@@ -659,6 +659,47 @@ public sealed class DriverLiveSupplyTests
         Assert.Same(cause, told.Thrown);
     }
 
+    [Fact(DisplayName = "a session started without replacing the one left, because the driver refused to say what it can do, leaves the same warning")]
+    public async Task ASessionStartedWithoutReplacingBecauseTheDriverRefusedToSayIsSaidAsAWarning()
+    {
+        SessionId left = SessionId.Parse("live-left");
+
+        driver.RefusingHealth = new DriverProblem("The driver is not ready", ["what the driver said."]);
+
+        LiveSupplyStart opened = await Supply().OpenAsync(Network, Service, left, CancellationToken.None);
+
+        Assert.True(opened.Flowing, opened.Note);
+
+        StartSessionRequest started = Assert.Single(driver.Started);
+
+        Assert.Null(started.ReplacesSessionId);
+
+        WrittenLine told = Assert.Single(written.Kept);
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.StartsWith("The driver could not be asked whether it replaces the live session live-left", told.Text, StringComparison.Ordinal);
+        Assert.Equal(left.Value, told.Value("SessionId"));
+        Assert.Equal(started.SessionId.Value, told.Value("Started"));
+    }
+
+    [Fact(DisplayName = "a start that throws after the driver could not be asked about replacing still leaves the unasked question for debugging, with what broke the asking")]
+    public async Task AStartThatThrowsAfterTheDriverCouldNotBeAskedLeavesTheQuestionForDebugging()
+    {
+        IOException cause = new("the socket was not there.");
+
+        driver.HealthUnreachable = true;
+        driver.UnreachableBecause = cause;
+        driver.ThrowOnStart = new InvalidOperationException("nothing here knows this one");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Supply().OpenAsync(Network, Service, SessionId.Parse("live-left"), CancellationToken.None));
+
+        WrittenLine told = Assert.Single(written.At(LogLevel.Debug), line => line.Text.Contains("replaces the live session", StringComparison.Ordinal));
+
+        Assert.StartsWith("The driver could not be asked whether it replaces the live session live-left", told.Text, StringComparison.Ordinal);
+        Assert.Same(cause, told.Thrown);
+    }
+
     [Fact(DisplayName = "a driver that answers and does not replace sessions is started on without a word about replacing")]
     public async Task ADriverThatDoesNotReplaceSessionsIsStartedOnWithoutAWord()
     {

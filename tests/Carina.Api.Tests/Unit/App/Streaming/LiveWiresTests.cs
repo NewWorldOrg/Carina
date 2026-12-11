@@ -273,6 +273,28 @@ public sealed class LiveWiresTests
         Assert.Equal(bool.TrueString, told.Only("Closed"));
     }
 
+    [Fact(DisplayName = "a stop of the session left that is called off before the longest wait has passed is not said to have run out of time")]
+    public async Task AStopCalledOffBeforeTheLongestWaitIsNotSaidToHaveRunOutOfTime()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        TaskCompletionSource calledOff = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        held.Seated(Watched);
+        held.Dispose();
+        calledOff.SetCanceled();
+        sessions.StoppingHeld = calledOff;
+
+        Assert.Null(await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience));
+
+        SaidLine told = Assert.Single(said.Everything);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Contains("was called off before", told.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("had not closed", told.Text, StringComparison.Ordinal);
+        Assert.Equal(Left.Value, told.Only("Wire"));
+        Assert.Equal(Watched.ToString(), told.Only("Key"));
+        Assert.Equal(LongestWait.ToString(), told.Only("Limit"));
+    }
+
     [Fact(DisplayName = "replacing a wire that closes and whose session stops in time says nothing, and so does the asking wire being cancelled")]
     public async Task AReplacingThatGoesAsMeantSaysNothing()
     {

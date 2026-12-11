@@ -199,6 +199,38 @@ public sealed class LoggingBuilderExtensionsTests
         Assert.True(loggers.CreateLogger("Microsoft.AspNetCore.Server.Kestrel.Connections").IsEnabled(LogLevel.Warning));
     }
 
+    [Theory(DisplayName = "FR-003: a default level stricter than warnings is not loosened for the framework")]
+    [InlineData(LogLevel.Error)]
+    [InlineData(LogLevel.None)]
+    public void ADefaultLevelStricterThanWarningsHoldsForTheFrameworkToo(LogLevel asked)
+    {
+        using ServiceProvider provider = new ServiceCollection()
+            .AddLogging(logging => logging
+                .AddProvider(new Hearing())
+                .AddFilter((string?)null, asked)
+                .KeepRequestLinesOut())
+            .BuildServiceProvider();
+        ILogger framework = provider.GetRequiredService<ILoggerFactory>().CreateLogger("Microsoft.AspNetCore.Server.Kestrel.Connections");
+
+        Assert.False(framework.IsEnabled(LogLevel.Warning));
+        Assert.Equal(asked is LogLevel.Error, framework.IsEnabled(LogLevel.Error));
+    }
+
+    [Fact(DisplayName = "FR-003: a minimum level stricter than warnings is not loosened for the framework")]
+    public void AMinimumLevelStricterThanWarningsHoldsForTheFrameworkToo()
+    {
+        using ServiceProvider provider = new ServiceCollection()
+            .AddLogging(logging => logging
+                .AddProvider(new Hearing())
+                .SetMinimumLevel(LogLevel.Error)
+                .KeepRequestLinesOut())
+            .BuildServiceProvider();
+        ILogger framework = provider.GetRequiredService<ILoggerFactory>().CreateLogger("Microsoft.AspNetCore.Server.Kestrel.Connections");
+
+        Assert.False(framework.IsEnabled(LogLevel.Warning));
+        Assert.True(framework.IsEnabled(LogLevel.Error));
+    }
+
     private static ServiceProvider WithNothingConfigured()
         => new ServiceCollection()
             .AddLogging(logging => logging

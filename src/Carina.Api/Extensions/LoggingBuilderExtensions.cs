@@ -73,7 +73,7 @@ public static class LoggingBuilderExtensions
     {
         if (!options.Rules.Any(SaysHowMuchOfTheFrameworkIsWritten))
         {
-            options.Rules.Insert(0, new LoggerFilterRule(null, TheFramework, LogLevel.Warning, null));
+            options.Rules.Insert(0, new LoggerFilterRule(null, TheFramework, AtMostWarnings(WrittenByDefault(options)), null));
         }
 
         LoggerFilterRule[] loosening = [.. options.Rules.Where(NamesTheRequestPath)];
@@ -97,6 +97,10 @@ public static class LoggingBuilderExtensions
             }
         }
     }
+
+    private static LogLevel WrittenByDefault(LoggerFilterOptions options)
+        => options.Rules.LastOrDefault(rule => rule is { ProviderName: null, CategoryName: null, Filter: null })?.LogLevel
+           ?? options.MinLevel;
 
     private static bool SaysHowMuchOfTheFrameworkIsWritten(LoggerFilterRule rule)
         => rule is { ProviderName: null, CategoryName: { } category }

@@ -71,15 +71,13 @@ public sealed class DriverLiveSupply(
         }
         catch (Exception)
         {
+            SayIfTheReplacementWasNotAsked(health, replacing, sessionId, null);
             await LetGoAsync(sessionId, NeverAnsweredBecause);
 
             throw;
         }
 
-        if (replacing is { } left && health is { Outcome: DriverCallOutcome.Unreachable })
-        {
-            SayTheReplacementWasNotAsked(health, left, sessionId, started);
-        }
+        SayIfTheReplacementWasNotAsked(health, replacing, sessionId, started);
 
         if (!started.TryGetValue(out SessionSnapshot? session))
         {
@@ -239,19 +237,24 @@ public sealed class DriverLiveSupply(
     private static bool Replaces(DriverCall<DriverHello> health)
         => health.TryGetValue(out DriverHello? hello) && hello.Supports(DriverCapabilities.SessionReplacement);
 
-    private void SayTheReplacementWasNotAsked(
-        DriverCall<DriverHello> health,
-        SessionId replacing,
+    private void SayIfTheReplacementWasNotAsked(
+        DriverCall<DriverHello>? health,
+        SessionId? replacing,
         SessionId fresh,
-        DriverCall<SessionSnapshot> started)
+        DriverCall<SessionSnapshot>? started)
     {
-        if (!started.TryGetValue(out SessionSnapshot? session) || session.State is SessionState.Failed)
+        if (replacing is not { } left || health is null or { Outcome: DriverCallOutcome.Reached })
+        {
+            return;
+        }
+
+        if (started is null || !started.TryGetValue(out SessionSnapshot? session) || session.State is SessionState.Failed)
         {
             logger.LogDebug(
                 health.Cause,
                 "The driver could not be asked whether it replaces the live session {SessionId} ({Failure}); "
-                + "the start that followed without replacing it did not go through either, and its refusal says why",
-                replacing.Value,
+                + "the start that followed without replacing it did not go through either, and what stopped it is said where it is answered",
+                left.Value,
                 health.Failure);
 
             return;
@@ -262,7 +265,7 @@ public sealed class DriverLiveSupply(
             "The driver could not be asked whether it replaces the live session {SessionId} ({Failure}), and the live session "
             + "{Started} was started without replacing it: the driver was not told which session this one follows. "
             + "The viewer is served by the session started, and the replacement is not asked for again.",
-            replacing.Value,
+            left.Value,
             health.Failure,
             fresh.Value);
     }

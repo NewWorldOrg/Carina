@@ -63,6 +63,19 @@ public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock, 
                 ? await sessions.StopIfNobodyIsWatchingAsync(left, leash.Token)
                 : null;
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !deadline.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "Wire {Wire} on {Key} was asked to close for the wire that replaces it, and the wait for it to close and for the "
+                + "session it left to stop was called off before {Limit} had passed (wire closed: {Closed}). The new wire is seated "
+                + "and the session left is not stopped here; it ends by its own linger once nobody watches it.",
+                replaced.Value,
+                leaving.Key?.ToString(),
+                settings.LongestWaitForTheSessionLeftToStop,
+                leaving.IsGone);
+
+            return null;
+        }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(
