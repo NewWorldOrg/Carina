@@ -80,10 +80,14 @@ public static class LiveWire
                 context.RequestAborted)
             : null;
 
-        using LiveWires.Held held = wires.Hold(LiveWireRequest.WireOf(context.Request.Query), viewer, context.RequestAborted);
+        LiveWireId? wire = LiveWireRequest.WireOf(context.Request.Query);
+
+        using LiveWires.Held held = wires.Hold(wire, viewer, context.RequestAborted);
 
         if (await SeatedAsync(context, sessions, onAir, asked, held, letGoOnTheDriver) is not { } seated)
         {
+            wires.ReplacedBeforeSeated(wire, asked);
+
             return;
         }
 

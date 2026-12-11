@@ -76,7 +76,7 @@ internal sealed class LiveKestrelHost : IAsyncDisposable
     }
 
     private Task CarryAsync(HttpContext context)
-        => LiveWire.Invoke(context, seating, new HeldSoundOnAir(), noted, settings, app.Lifetime, TimeProvider.System, new AlreadyChosen(LiveEncoder.Software), new LiveWires(new LiveSessionSettings(), TimeProvider.System));
+        => LiveWire.Invoke(context, seating, new HeldSoundOnAir(), noted, settings, app.Lifetime, TimeProvider.System, new AlreadyChosen(LiveEncoder.Software), new LiveWires(new LiveSessionSettings(), TimeProvider.System, NullLogger<LiveWires>.Instance));
 
     private Uri ResolveWire()
     {

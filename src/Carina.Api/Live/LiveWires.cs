@@ -5,7 +5,7 @@ using SessionId = Puppis.Contracts.SessionId;
 
 namespace Carina.Api.Live;
 
-public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock)
+public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock, ILogger<LiveWires> logger)
 {
     private readonly Lock gate = new();
 
@@ -65,8 +65,28 @@ public sealed class LiveWires(LiveSessionSettings settings, TimeProvider clock)
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            logger.LogWarning(
+                "Wire {Wire} on {Key} was asked to close for the wire that replaces it, and after {Limit} it had not closed or the "
+                + "session it left had not stopped (wire closed: {Closed}). The new wire is seated without waiting further and "
+                + "the session left is not stopped here; it ends by its own linger once nobody watches it.",
+                replaced.Value,
+                leaving.Key?.ToString(),
+                settings.LongestWaitForTheSessionLeftToStop,
+                leaving.IsGone);
+
             return null;
         }
+    }
+
+    public void ReplacedBeforeSeated(LiveWireId? wire, LiveSessionKey asked)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+
+        logger.LogDebug(
+            "Wire {Wire} asking for {Key} was replaced by another before it was seated and is answered as a conflict; "
+            + "the wire that replaced it carries on.",
+            wire?.Value,
+            asked.ToString());
     }
 
     private Held? Taken(LiveWireId replaced, Subject? viewer)

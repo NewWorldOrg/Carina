@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 
 using Carina.Api.Live;
 using Carina.Api.Tests.Support;
+using Carina.Domain.Channels;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Streaming;
 using Carina.TestSupport;
@@ -18,6 +19,10 @@ namespace Carina.Api.Tests.Unit.App.Streaming;
 public sealed class LiveWireTests
 {
     private static readonly DateTimeOffset Opened = new(2026, 9, 13, 4, 0, 0, TimeSpan.Zero);
+
+    private const string Wire = "00112233445566778899aabbccddeeff";
+
+    private static readonly LiveChannelKey Elsewhere = new(new NetworkId(32736), new ServiceId(1032));
 
     [Fact]
     public async Task ASocketThatIsAlreadyGoneWhenItIsListenedToEndsAsTheViewerLeaving()
@@ -114,6 +119,30 @@ public sealed class LiveWireTests
         Assert.Empty(told.Thrown);
     }
 
+    [Fact(DisplayName = "a wire replaced before it was seated is answered as a conflict and leaves one line at debug naming the wire and what it asked for, because that is how a replaced wire ends")]
+    public async Task AWireReplacedBeforeItWasSeatedIsAnsweredAsAConflictAndSaidAtDebug()
+    {
+        RecordedStartup said = new();
+        LiveWires wires = new(new LiveSessionSettings(), Clock, said.For<LiveWires>());
+        WaitingToBeSeated waiting = new();
+        SeatingAt sessions = new(waiting);
+        HttpContext asking = Asking(new ScriptedWebSocket(), $"&{LiveWireRequest.Wire}={Wire}");
+
+        Task invoked = LiveWire.Invoke(asking, sessions, new HeldSoundOnAir(), Ledger(), Impatient(), Running, Clock, new AlreadyChosen(LiveEncoder.Software), wires);
+
+        await waiting.Asked.WaitAsync(Eventually.Patience);
+        await wires.ReplaceAsync(new LiveWireId(Wire), null, Elsewhere, sessions, CancellationToken.None);
+        await invoked.WaitAsync(Eventually.Patience);
+
+        Assert.Equal(StatusCodes.Status409Conflict, asking.Response.StatusCode);
+        SaidLine told = Assert.Single(said.Everything);
+        Assert.Equal(LogLevel.Debug, told.Level);
+        Assert.Empty(told.Thrown);
+        Assert.Contains("replaced by another before it was seated", told.Text, StringComparison.Ordinal);
+        Assert.Equal(Wire, told.Only("Wire"));
+        Assert.Contains("32736", told.Only("Key"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task HowLongAWireLastedIsWrittenDownEvenWhenCarryingItThrew()
     {
@@ -137,19 +166,35 @@ public sealed class LiveWireTests
 
     private static TimeProvider Clock => new HandTurnedClock(Opened);
 
-    private static LiveWires Wires() => new(new LiveSessionSettings(), Clock);
+    private static LiveWires Wires() => new(new LiveSessionSettings(), Clock, NullLogger<LiveWires>.Instance);
 
     private static IHostApplicationLifetime Running => new NotStopping();
 
-    private static HttpContext Asking(WebSocket socket)
+    private static HttpContext Asking(WebSocket socket, string also = "")
     {
         DefaultHttpContext context = new();
 
         context.Request.Path = LiveWire.Path;
-        context.Request.QueryString = new QueryString("?network=32736&service=1024&profile=720p30");
+        context.Request.QueryString = new QueryString($"?network=32736&service=1024&profile=720p30{also}");
         context.Features.Set<IHttpWebSocketFeature>(new Accepting(socket));
 
         return context;
+    }
+
+    private sealed class WaitingToBeSeated : ILiveWireSource
+    {
+        private readonly TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Asked => asked.Task;
+
+        public async ValueTask<ILiveViewing?> JoinAsync(CancellationToken cancellationToken)
+        {
+            asked.TrySetResult();
+
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+            return null;
+        }
     }
 
     private sealed class Accepting(WebSocket socket) : IHttpWebSocketFeature
