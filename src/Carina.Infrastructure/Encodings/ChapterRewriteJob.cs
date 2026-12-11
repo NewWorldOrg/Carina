@@ -33,6 +33,17 @@ public sealed class ChapterRewriteJob(
 
     private readonly Dictionary<EncodeJobId, DateTime> failedAt = [];
 
+    public int FailuresRemembered
+    {
+        get
+        {
+            lock (gate)
+            {
+                return failedAt.Count;
+            }
+        }
+    }
+
     public async Task<ChapterRewriteLook> LookAsync(CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
@@ -87,7 +98,12 @@ public sealed class ChapterRewriteJob(
 
         lock (gate)
         {
-            return [.. failedAt.Where(failed => failed.Value > since).Select(failed => failed.Key)];
+            foreach (EncodeJobId longAgo in failedAt.Where(failed => failed.Value <= since).Select(failed => failed.Key).ToArray())
+            {
+                failedAt.Remove(longAgo);
+            }
+
+            return [.. failedAt.Keys];
         }
     }
 

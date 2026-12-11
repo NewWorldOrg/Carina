@@ -139,7 +139,11 @@ public sealed class ReducedCopyImports(
                     .Order(StringComparer.Ordinal),
             ];
 
-            unlisted = false;
+            if (unlisted)
+            {
+                unlisted = false;
+                logger.LogInformation("The reduced copies under {Shelf} can be listed again; they are looked for and imported from now on.", shelf);
+            }
 
             return directories;
         }

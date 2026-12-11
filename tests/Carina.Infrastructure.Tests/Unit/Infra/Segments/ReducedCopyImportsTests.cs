@@ -102,6 +102,35 @@ public sealed class ReducedCopyImportsTests : IDisposable
         Assert.Equal(nowhere, line.Value("Shelf"));
     }
 
+    [Fact(DisplayName = "a shelf that can be listed again after it could not says so once, and a shelf that was always listed says nothing of it")]
+    public async Task AShelfThatCanBeListedAgainSaysSoOnce()
+    {
+        string late = Path.Combine(shelf.Root, "late");
+        HeardOf<ReducedCopyImports> always = new();
+        ReducedCopyImports imports = Over(late, heard);
+
+        await imports.ClaimNextAsync(Cancel);
+        Directory.CreateDirectory(late);
+        await imports.ClaimNextAsync(Cancel);
+        await imports.ClaimNextAsync(Cancel);
+        await Over(late, always).ClaimNextAsync(Cancel);
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Information], heard.Saying("listed").Select(line => line.Level));
+        HeardLine back = heard.Saying("listed")[1];
+        Assert.Contains("can be listed again", back.Text, StringComparison.Ordinal);
+        Assert.Null(back.Thrown);
+        Assert.Equal(late, back.Value("Shelf"));
+        Assert.Empty(always.Saying("listed"));
+    }
+
+    private ReducedCopyImports Over(string from, HeardOf<ReducedCopyImports> said)
+        => new(
+            new LearningImportSettings { ImportFrom = from },
+            new HeldImporter(Records(), DateTime.UnixEpoch),
+            Records(),
+            TimeProvider.System,
+            said);
+
     private ReducedCopyImports Imports(Func<string, ReducedCopyRead>? reader = null)
         => new(
             new LearningImportSettings { ImportFrom = shelf.Root },
