@@ -39,6 +39,7 @@ internal static class NoticeVocabulary
         [EncodeFailure.DestinationCollision] = "出力先の衝突",
         [EncodeFailure.HeadTooFar] = "頭出しが遠すぎる",
         [EncodeFailure.EndingNotKept] = "結果を記録できず",
+        [EncodeFailure.Interrupted] = "中断",
     };
 
     private static readonly IReadOnlyDictionary<EncodeCodec, string> Codecs = new Dictionary<EncodeCodec, string>

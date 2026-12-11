@@ -19,6 +19,8 @@ public enum EncodeFailure
     HeadTooFar = 7,
 
     EndingNotKept = 8,
+
+    Interrupted = 9,
 }
 
 public static class EncodeFailures

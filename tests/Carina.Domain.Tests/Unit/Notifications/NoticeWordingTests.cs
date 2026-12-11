@@ -319,6 +319,16 @@ public sealed class NoticeWordingTests
         Assert.Equal("https://screens.example/settings/encode", words.Link);
     }
 
+    [Theory(DisplayName = "an encode given up after its runs were cut short is worded as interrupted, apart from one that stalled")]
+    [InlineData(EncodeFailure.Interrupted, "中断")]
+    [InlineData(EncodeFailure.TimedOut, "タイムアウト")]
+    public void AnEncodeCutShortIsWordedApartFromOneThatStalled(EncodeFailure failure, string said)
+    {
+        NoticeWords words = Worded(Encode(failure), NoticeKind.EncodeFailed);
+
+        Assert.Equal($"{Programme}\n形式: H.265\n理由: {said}", words.Body);
+    }
+
     [Fact(DisplayName = "BR-ND-006: reception falling below a threshold is worded with the measure, what it was measured on, the value and the threshold")]
     public void ReceptionFallingBelowAThresholdIsWorded()
     {
