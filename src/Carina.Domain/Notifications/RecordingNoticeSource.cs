@@ -36,14 +36,9 @@ public sealed record RecordingNoticeSource(
         => outcome is RecordingOutcome.Failed
             || (outcome is RecordingOutcome.Complete && Faults.Contains(RecordingFault.ScramblingUnresolved));
 
-    private bool CutShortOnlyByHand(RecordingOutcome outcome)
-        => outcome is RecordingOutcome.Truncated
-            && Faults.Count > 0
-            && Faults.All(fault => fault is RecordingFault.StoppedByHand);
-
     private NoticeHappening? Settled()
     {
-        if (Outcome is not { } outcome || SettledAt is not { } settledAt || CutShortOnlyByHand(outcome))
+        if (Outcome is not { } outcome || SettledAt is not { } settledAt || RecordingFaults.CutShortOnlyByHand(outcome, Faults))
         {
             return null;
         }

@@ -20,4 +20,27 @@ public sealed class RecordingFaultsTests
         => Assert.Equal(
             [RecordingFault.DiskExhausted, RecordingFault.NothingLanded],
             RecordingFaults.OfAFullDisk(0));
+
+    [Fact]
+    public void ARecordingTruncatedWithNothingButTheStopByHandWasCutShortOnlyByHand()
+        => Assert.True(RecordingFaults.CutShortOnlyByHand(RecordingOutcome.Truncated, [RecordingFault.StoppedByHand]));
+
+    [Theory]
+    [InlineData(RecordingFault.ShortOfTheWindow)]
+    [InlineData(RecordingFault.DriverLost)]
+    [InlineData(RecordingFault.LeftRunningUnwatched)]
+    public void ARecordingStoppedByHandAndCutShortByAnythingElseWasNotCutShortOnlyByHand(RecordingFault another)
+        => Assert.False(
+            RecordingFaults.CutShortOnlyByHand(RecordingOutcome.Truncated, [RecordingFault.StoppedByHand, another]));
+
+    [Fact]
+    public void ARecordingTruncatedWithNothingNotedAgainstItWasNotCutShortOnlyByHand()
+        => Assert.False(RecordingFaults.CutShortOnlyByHand(RecordingOutcome.Truncated, []));
+
+    [Theory]
+    [InlineData(RecordingOutcome.Complete)]
+    [InlineData(RecordingOutcome.Failed)]
+    [InlineData(null)]
+    public void ARecordingStoppedByHandThatDidNotEndTruncatedWasNotCutShortOnlyByHand(RecordingOutcome? outcome)
+        => Assert.False(RecordingFaults.CutShortOnlyByHand(outcome, [RecordingFault.StoppedByHand]));
 }
