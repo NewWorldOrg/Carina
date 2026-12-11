@@ -1,9 +1,16 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Channels;
 using Carina.Domain.Notifications;
 using Carina.Domain.Programmes;
+
+using Microsoft.Extensions.Logging;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -46,7 +53,7 @@ public sealed class CreateNotificationWatchActionTests
     {
         await using NotificationFeature feature = new();
         Guid livingRoom = await feature.RegisteredAsync();
-        Guid study = await feature.RegisteredAsync("書斎", NotificationFeature.DiscordUrl);
+        Guid study = await feature.RegisteredAsync("Elsewhere", NotificationFeature.DiscordUrl);
         Guid turnedOff = await feature.RegisteredAsync("玄関");
         await feature.PatchAsync(NotificationFeature.OneOf(turnedOff), new { enabled = false });
         string programme = feature.Announced(4001, Starts);
@@ -75,6 +82,30 @@ public sealed class CreateNotificationWatchActionTests
         Assert.Equal(ProgrammeWatchState.Waiting, held.State);
     }
 
+    [Fact(DisplayName = "Asking to be told of a programme is said once as a milestone naming the row, the broadcast, its start, the minutes and how many destinations, and a refused asking says nothing")]
+    public async Task AskingIsSaidOnce()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        await feature.RegisteredAsync();
+        await feature.RegisteredAsync("Elsewhere", NotificationFeature.DiscordUrl);
+        string programme = feature.Announced(4001, Starts);
+
+        Guid id = await feature.AskedAsync(programme, Starts);
+        (HttpStatusCode again, _) = await feature.PostAsync(NotificationFeature.Watches, new { programme, programmeStartsAt = Starts });
+
+        Assert.Equal(HttpStatusCode.Conflict, again);
+        SaidLine said = Assert.Single(heard.By<NotificationWatchService>());
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Contains("was asked for", said.Text, StringComparison.Ordinal);
+        Assert.Equal(id.ToString(), said.Only("Watch"));
+        Assert.Equal("4001", said.Only("EventId"));
+        Assert.Equal("2", said.Only("Destinations"));
+        Assert.Equal("3", said.Only("LeadMinutes"));
+        Assert.Contains(Starts.ToString("o", CultureInfo.InvariantCulture), said.Text, StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "BR-NT-005: A programme asked to be told of without minutes takes the minutes the settings hold")]
     public async Task AProgrammeAskedWithoutMinutesTakesTheMinutesOfTheSettings()
     {
@@ -96,7 +127,7 @@ public sealed class CreateNotificationWatchActionTests
     {
         await using NotificationFeature feature = new();
         await feature.RegisteredAsync();
-        Guid study = await feature.RegisteredAsync("書斎", NotificationFeature.DiscordUrl);
+        Guid study = await feature.RegisteredAsync("Elsewhere", NotificationFeature.DiscordUrl);
         string programme = feature.Announced(4001, Starts);
 
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync(
@@ -374,7 +405,7 @@ public sealed class CreateNotificationWatchActionTests
     {
         await using NotificationFeature feature = new();
         await feature.RegisteredAsync();
-        await feature.RegisteredAsync("書斎", NotificationFeature.DiscordUrl);
+        await feature.RegisteredAsync("Elsewhere", NotificationFeature.DiscordUrl);
         string programme = feature.Announced(4001, Starts);
         List<string> answered = [];
 

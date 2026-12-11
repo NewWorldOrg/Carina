@@ -250,7 +250,7 @@ public sealed class NotificationDestinationService(
 
         byte[] sample = NoticePayload.For(held.Target, NoticeTone.Informative, TrialTitle, TrialBody, links.To(Screen));
 
-        return Tried(await dispatch.SendAsync(held.Id, webhook, sample, cancellationToken));
+        return Tried(held, await dispatch.SendAsync(held.Id, webhook, sample, cancellationToken));
     }
 
     private async Task<ServiceResult<NoticeTrialOutcome, NotificationFailure>> TryBrowserAsync(
@@ -279,11 +279,30 @@ public sealed class NotificationDestinationService(
 
         PushMessage sample = messages.Trying(subscription, TrialTitle, TrialBody, Screen);
 
-        return Tried(await dispatch.SendAsync(held.Id, subscription, sample, cancellationToken));
+        return Tried(held, await dispatch.SendAsync(held.Id, subscription, sample, cancellationToken));
     }
 
-    private static ServiceResult<NoticeTrialOutcome, NotificationFailure> Tried(NoticeAnswer answer)
-        => ServiceResult<NoticeTrialOutcome, NotificationFailure>.Success(new NoticeTrialOutcome(answer.IsTaken, answer.Failure));
+    private ServiceResult<NoticeTrialOutcome, NotificationFailure> Tried(NotificationDestination held, NoticeAnswer answer)
+    {
+        if (answer.Failure is { } failure)
+        {
+            logger.LogWarning(
+                "A trial did not reach {Target} destination {Destination}: {Failure} (status {Status}, obstacle {Obstacle}, thrown {Thrown}). "
+                + "A trial is sent once and leaves the destination as it was.",
+                held.Target,
+                held.Id.Value,
+                failure,
+                answer.Status,
+                answer.Obstacle,
+                answer.Thrown);
+        }
+        else
+        {
+            logger.LogInformation("A trial reached {Target} destination {Destination}.", held.Target, held.Id.Value);
+        }
+
+        return ServiceResult<NoticeTrialOutcome, NotificationFailure>.Success(new NoticeTrialOutcome(answer.IsTaken, answer.Failure));
+    }
 
     private bool Admits(NotificationDestinationId id) => dispatch.HasRoomFor(id) && trials.Admit(id);
 

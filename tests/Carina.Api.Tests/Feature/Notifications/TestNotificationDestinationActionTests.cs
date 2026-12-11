@@ -1,12 +1,15 @@
 using System.Buffers.Text;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Notifications;
 using Carina.Infrastructure.Notifications;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Carina.Api.Tests.Feature.Notifications;
@@ -433,6 +436,77 @@ public sealed class TestNotificationDestinationActionTests
         Assert.Equal(HttpStatusCode.TooManyRequests, second);
         Assert.Equal(HttpStatusCode.OK, third);
         Assert.Equal(2, feature.End.Heard.Count);
+    }
+
+    [Fact(DisplayName = "A trial the other end takes is said once as a milestone, naming the destination and its kind and nothing of its address")]
+    public async Task ATrialThatIsTakenIsSaid()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid id = await feature.RegisteredAsync();
+
+        await feature.PostAsync(NotificationFeature.TrialOf(id));
+
+        SaidLine said = Assert.Single(heard.By<NotificationDestinationService>(), line => line.Text.Contains("trial", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Equal(id.ToString(), said.Only("Destination"));
+        Assert.Equal(nameof(WebhookTarget.Slack), said.Only("Target"));
+        Assert.All(LettersOfAnAddress, letters => Assert.False(Carries(said, letters)));
+    }
+
+    [Theory(DisplayName = "A trial the other end does not take is said once as a warning, naming the destination, its kind, the failure and the status answered, and nothing of its address")]
+    [InlineData(500, nameof(NoticeFailure.ServerFailed))]
+    [InlineData(404, nameof(NoticeFailure.Rejected))]
+    [InlineData(429, nameof(NoticeFailure.RateLimited))]
+    public async Task ATrialThatIsNotTakenIsSaid(int answered, string failure)
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid id = await feature.RegisteredAsync();
+        feature.End.Status = answered;
+
+        await feature.PostAsync(NotificationFeature.TrialOf(id));
+
+        SaidLine said = Assert.Single(heard.By<NotificationDestinationService>(), line => line.Text.Contains("trial", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, said.Level);
+        Assert.Equal(id.ToString(), said.Only("Destination"));
+        Assert.Equal(nameof(WebhookTarget.Slack), said.Only("Target"));
+        Assert.Equal(failure, said.Only("Failure"));
+        Assert.Equal(answered.ToString(CultureInfo.InvariantCulture), said.Only("Status"));
+        Assert.All(LettersOfAnAddress, letters => Assert.False(Carries(said, letters)));
+    }
+
+    [Fact(DisplayName = "A trial that cannot connect is said as a warning that names the obstacle and what was thrown")]
+    public async Task ATrialThatCannotConnectIsSaid()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid id = await feature.RegisteredAsync();
+        feature.Network.Refuses = true;
+
+        await feature.PostAsync(NotificationFeature.TrialOf(id));
+
+        SaidLine said = Assert.Single(heard.By<NotificationDestinationService>(), line => line.Text.Contains("trial", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, said.Level);
+        Assert.Equal(nameof(NoticeFailure.Unreachable), said.Only("Failure"));
+        Assert.Equal(nameof(NoticeObstacle.CouldNotConnect), said.Only("Obstacle"));
+        Assert.Contains(nameof(System.Net.Sockets.SocketException), said.Only("Thrown"), StringComparison.Ordinal);
+        Assert.All(LettersOfAnAddress, letters => Assert.False(Carries(said, letters)));
+    }
+
+    [Fact(DisplayName = "A trial refused for coming too soon says nothing, because nothing was sent")]
+    public async Task ATrialRefusedForComingTooSoonSaysNothing()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        Guid id = await feature.RegisteredAsync();
+
+        await feature.PostAsync(NotificationFeature.TrialOf(id));
+        (HttpStatusCode second, _) = await feature.PostAsync(NotificationFeature.TrialOf(id));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, second);
+        Assert.Single(heard.By<NotificationDestinationService>(), line => line.Text.Contains("trial", StringComparison.Ordinal));
     }
 
     private static bool Carries(SaidLine line, string letters)
