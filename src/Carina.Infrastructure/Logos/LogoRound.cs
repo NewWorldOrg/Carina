@@ -103,6 +103,7 @@ public sealed class LogoRound(
 
     private async Task KeepAsync(BroadcastStream transport, LogoVisitResult visit, CancellationToken abort)
     {
+        bool cameToNothing = TellIfItCameToNothing(transport, visit);
         LogosWritten written = await writer.WriteAsync(visit, abort);
 
         await visits.RecordAsync(
@@ -112,35 +113,12 @@ public sealed class LogoRound(
             clock.GetUtcNow().UtcDateTime,
             abort);
 
-        if (visit.Ending is VisitEnding.DriverUnreachable)
+        if (cameToNothing)
         {
-            TellTheSweepStops(transport, visit);
-
             return;
         }
 
-        Guid subject = StreamSubject.Of(transport.NetworkId, transport.TransportStreamId);
-
-        if (visit.Outcome is LogoVisitOutcome.NoLock or LogoVisitOutcome.Interrupted)
-        {
-            bool news = told.IsNews(VisitTrouble, subject, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause));
-
-            logger.Log(
-                news ? LogLevel.Warning : LogLevel.Debug,
-                visit.Cause,
-                "A logo sweep of {NetworkId}-{TransportStreamId} ended as {Outcome}: {Reason}. It kept {Pictures} picture(s) "
-                + "and is tried again after {Retry}.",
-                transport.NetworkId.Value,
-                transport.TransportStreamId.Value,
-                visit.Outcome,
-                Clause.WithoutFullStop(visit.Reason ?? "the visit gave no reason"),
-                written.Pictures,
-                visit.Outcome is LogoVisitOutcome.Interrupted ? settings.BetweenSweeps : settings.BeforeRetrying);
-
-            return;
-        }
-
-        told.Cleared(VisitTrouble, subject);
+        told.Cleared(VisitTrouble, StreamSubject.Of(transport.NetworkId, transport.TransportStreamId));
         logger.LogInformation(
             "A logo sweep of {NetworkId}-{TransportStreamId} ended as {Outcome} with {Pictures} picture(s)"
             + " for {Stations} station(s), and {NoPicture} station(s) that broadcast none.",
@@ -150,6 +128,38 @@ public sealed class LogoRound(
             written.Pictures,
             written.Stations,
             written.NoPicture);
+    }
+
+    private bool TellIfItCameToNothing(BroadcastStream transport, LogoVisitResult visit)
+    {
+        if (visit.Ending is VisitEnding.DriverUnreachable)
+        {
+            TellTheSweepStops(transport, visit);
+
+            return true;
+        }
+
+        if (visit.Outcome is not (LogoVisitOutcome.NoLock or LogoVisitOutcome.Interrupted))
+        {
+            return false;
+        }
+
+        Guid subject = StreamSubject.Of(transport.NetworkId, transport.TransportStreamId);
+        bool news = told.IsNews(VisitTrouble, subject, VisitStanding.Of(visit.Outcome, visit.Ending, visit.Cause));
+
+        logger.Log(
+            news ? LogLevel.Warning : LogLevel.Debug,
+            visit.Cause,
+            "A logo sweep of {NetworkId}-{TransportStreamId} ended as {Outcome}: {Reason}. It gathered {Pictures} picture(s) "
+            + "and is tried again after {Retry}.",
+            transport.NetworkId.Value,
+            transport.TransportStreamId.Value,
+            visit.Outcome,
+            Clause.WithoutFullStop(visit.Reason ?? "the visit gave no reason"),
+            visit.Logos.Count,
+            visit.Outcome is LogoVisitOutcome.Interrupted ? settings.BetweenSweeps : settings.BeforeRetrying);
+
+        return true;
     }
 
     private void TellIfTheDriverStartsVisitsAgain(LogoVisitResult visit)

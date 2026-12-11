@@ -16,7 +16,8 @@ public sealed class NotificationWatchService(
     ProgrammeWatchDomainService watching,
     INotificationRuleRepository rules,
     IAtomicWrite writes,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<NotificationWatchService> logger)
 {
     private const string UnknownProgramme = "The guide holds no programme of that name starting then.";
 
@@ -58,7 +59,7 @@ public sealed class NotificationWatchService(
             return Refused(considered.Refusal ?? ProgrammeWatchRefusal.NoSuchProgramme);
         }
 
-        return await writes.AllOrNothingAsync(
+        ServiceResult<ProgrammeWatch, NotificationFailure> answer = await writes.AllOrNothingAsync(
             async inner =>
             {
                 await rules.TakeTurnAsync(inner);
@@ -66,6 +67,22 @@ public sealed class NotificationWatchService(
                 return await AskInTurnAsync(candidate, asked.Destinations, inner);
             },
             cancellationToken);
+
+        if (answer is { IsSuccess: true, Data: { } watch })
+        {
+            logger.LogInformation(
+                "Programme watch {Watch} was asked for: the programme of network {NetworkId}, service {ServiceId}, event {EventId} "
+                + "starting at {StartsAt:o} is told of {LeadMinutes} minute(s) before it begins, to {Destinations} destination(s).",
+                watch.Id.Value,
+                watch.NetworkId.Value,
+                watch.ServiceId.Value,
+                watch.EventId.Value,
+                watch.StartsAt,
+                watch.LeadMinutes,
+                watch.Destinations.Count);
+        }
+
+        return answer;
     }
 
     public async Task<ServiceResult<ProgrammeWatch, NotificationFailure>> WithdrawAsync(
@@ -74,7 +91,7 @@ public sealed class NotificationWatchService(
     {
         ArgumentNullException.ThrowIfNull(id);
 
-        return await writes.AllOrNothingAsync(
+        Withdrawing withdrawing = await writes.AllOrNothingAsync(
             async inner =>
             {
                 await rules.TakeTurnAsync(inner);
@@ -82,6 +99,13 @@ public sealed class NotificationWatchService(
                 return await WithdrawInTurnAsync(id, inner);
             },
             cancellationToken);
+
+        if (withdrawing.Withdrawal is ProgrammeWatchWithdrawal.Withdrawn)
+        {
+            logger.LogInformation("Programme watch {Watch} was withdrawn; the programme is not told of.", id.Value);
+        }
+
+        return withdrawing.Answer;
     }
 
     private static ServiceResult<ProgrammeWatch, NotificationFailure> Failure(string message, NotificationFailure failure)
@@ -122,20 +146,18 @@ public sealed class NotificationWatchService(
         return ServiceResult<ProgrammeWatch, NotificationFailure>.Success(watch);
     }
 
-    private async Task<ServiceResult<ProgrammeWatch, NotificationFailure>> WithdrawInTurnAsync(
-        ProgrammeWatchId id,
-        CancellationToken cancellationToken)
+    private async Task<Withdrawing> WithdrawInTurnAsync(ProgrammeWatchId id, CancellationToken cancellationToken)
     {
         if (await watches.FindAsync(id, cancellationToken) is not { } held)
         {
-            return Failure(Unknown, NotificationFailure.NoSuchWatch);
+            return new Withdrawing(Failure(Unknown, NotificationFailure.NoSuchWatch), null);
         }
 
         ProgrammeWatchWithdrawal withdrawal = held.Withdraw(Now());
 
         if (withdrawal is ProgrammeWatchWithdrawal.Settled)
         {
-            return Failure(Settled, NotificationFailure.NotWaiting);
+            return new Withdrawing(Failure(Settled, NotificationFailure.NotWaiting), withdrawal);
         }
 
         if (withdrawal is ProgrammeWatchWithdrawal.Withdrawn)
@@ -143,8 +165,10 @@ public sealed class NotificationWatchService(
             await watches.SaveAsync(held, cancellationToken);
         }
 
-        return ServiceResult<ProgrammeWatch, NotificationFailure>.Success(held);
+        return new Withdrawing(ServiceResult<ProgrammeWatch, NotificationFailure>.Success(held), withdrawal);
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
+
+    private sealed record Withdrawing(ServiceResult<ProgrammeWatch, NotificationFailure> Answer, ProgrammeWatchWithdrawal? Withdrawal);
 }

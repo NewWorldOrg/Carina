@@ -59,6 +59,55 @@ public sealed class CollectionBoostTests
         Assert.Equal(BoostRefusal.TooSoonAfterTheLastOne, boost.MayStart().Refusal);
     }
 
+    [Fact(DisplayName = "a boost that starts a walk says so once as a milestone, with its id, how many streams it was asked for and its limit, before anything the walk says")]
+    public async Task ABoostThatStartsAWalkSaysSo()
+    {
+        var held = new HoldingStreams([Stream()]);
+        var lines = new WrittenLines();
+        var settings = new CollectionSettings { BetweenBoosts = TimeSpan.Zero };
+        await using ServiceProvider provider = Provider(held);
+        using var boost = new CollectionBoost(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            settings,
+            TimeProvider.System,
+            lines.For<CollectionBoost>());
+
+        held.Release();
+
+        BoostStarted? started = await boost.StartAsync(_ => true, Cancel);
+
+        await boost.Settled;
+
+        WrittenLine began = lines.Kept[0];
+
+        Assert.Equal(LogLevel.Information, began.Level);
+        Assert.Null(began.Thrown);
+        Assert.Contains("started over", began.Text, StringComparison.Ordinal);
+        Assert.Equal(started!.BoostId, began.Value("BoostId"));
+        Assert.Equal(1, began.Value("Streams"));
+        Assert.Equal(settings.LongestBoost, began.Value("Limit"));
+        Assert.Single(lines.Saying("started over"));
+    }
+
+    [Fact(DisplayName = "a boost that matches nothing walks nothing and says nothing")]
+    public async Task ABoostThatMatchesNothingSaysNothing()
+    {
+        var held = new HoldingStreams([Stream()]);
+        var lines = new WrittenLines();
+        await using ServiceProvider provider = Provider(held);
+        using var boost = new CollectionBoost(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            new CollectionSettings(),
+            TimeProvider.System,
+            lines.For<CollectionBoost>());
+
+        held.Release();
+
+        await boost.StartAsync(_ => false, Cancel);
+
+        Assert.Empty(lines.Kept);
+    }
+
     [Fact(DisplayName = "a boost that fails is one error with the exception and the boost's id, and the next one may start")]
     public async Task ABoostThatFailsIsOneErrorWithTheException()
     {
@@ -77,7 +126,7 @@ public sealed class CollectionBoostTests
 
         await boost.Settled;
 
-        WrittenLine failed = Assert.Single(lines.Kept);
+        WrittenLine failed = Assert.Single(lines.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
 
         Assert.Equal(LogLevel.Error, failed.Level);
         Assert.StartsWith("Boost ", failed.Text, StringComparison.Ordinal);
@@ -110,7 +159,7 @@ public sealed class CollectionBoostTests
 
         await boost.Settled;
 
-        WrittenLine ranOut = Assert.Single(lines.Kept);
+        WrittenLine ranOut = Assert.Single(lines.At(LogLevel.Warning, LogLevel.Error, LogLevel.Critical));
 
         Assert.Equal(LogLevel.Warning, ranOut.Level);
         Assert.Null(ranOut.Thrown);

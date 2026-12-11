@@ -100,6 +100,10 @@ public sealed class ChannelScanOrchestrator : IChannelScanOrchestrator
 
         if (start.Started is not { } run)
         {
+            logger.LogInformation(
+                "A scan was not started because scan {ScanRunId} is still running; only one runs at a time.",
+                start.AlreadyRunning?.Value);
+
             return ScanOutcome.RefusedBecauseOneIsRunning(start.AlreadyRunning);
         }
 

@@ -356,6 +356,33 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         Assert.DoesNotContain(lines.Starting("A logo sweep of"), line => line.Level >= LogLevel.Warning);
     }
 
+    [Fact(DisplayName = "a visit that came to nothing says why before it is written down, so a store that fails then does not take the reason with it")]
+    public async Task AVisitThatCameToNothingSaysWhyEvenWhenWritingItDownFails()
+    {
+        int network = BroadcastIds.NextNetwork();
+        await SeedAsync(network, SomeServiceId, SilentServiceId);
+        var driver = new ScriptedDriverClient();
+        var lines = new WrittenLines();
+
+        driver.Script(Tuned(27), new ChannelScript
+        {
+            State = SessionState.Failed,
+            FailureTitle = SessionRefusalTitles.NoLock,
+            FailureCause = "the tuner never locked",
+        });
+
+        await using ServiceProvider provider = Provider(network, driver, log: lines, visits: new VisitsThatCannotBeWrittenDown());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => WalkedAsync(provider, Streams(network, 1)[0]));
+
+        WrittenLine swept = Assert.Single(lines.Starting("A logo sweep of"));
+
+        Assert.Equal(LogLevel.Warning, swept.Level);
+        Assert.Equal(LogoVisitOutcome.NoLock, swept.Value("Outcome"));
+        Assert.Equal("the tuner never locked", swept.Value("Reason"));
+        Assert.Equal(0, swept.Value("Pictures"));
+    }
+
     [Fact(DisplayName = "a logo sweep that fails is one error with the exception")]
     public async Task ALogoSweepThatFailsIsOneErrorWithTheException()
     {
@@ -488,7 +515,8 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
         TimeProvider? clock = null,
         IDriverSignals? signals = null,
         ILoggerProvider? log = null,
-        IBroadcastStreamDirectory? directory = null)
+        IBroadcastStreamDirectory? directory = null,
+        ILogoVisitRepository? visits = null)
     {
         IBroadcastStreamDirectory offered = directory ?? new OfferedTransports(Streams(network, transports));
 
@@ -498,6 +526,11 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
             {
                 replace.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug));
                 replace.AddSingleton(log);
+            }
+
+            if (visits is not null)
+            {
+                replace.AddSingleton(visits);
             }
 
             replace.AddSingleton(offered);
@@ -566,6 +599,20 @@ public sealed class LogoCollectorTests(RepositoryDatabase database) : IAsyncLife
             .Bytes);
 
         return stream.ToArray();
+    }
+
+    private sealed class VisitsThatCannotBeWrittenDown : ILogoVisitRepository
+    {
+        public Task<IReadOnlyList<LogoVisit>> ListAsync(CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<LogoVisit>>([]);
+
+        public Task RecordAsync(
+            NetworkId networkId,
+            TransportStreamId transportStreamId,
+            LogoVisitOutcome outcome,
+            DateTime at,
+            CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The visit could not be written down.");
     }
 
     private sealed class TransportsThatCannotBeListed : IBroadcastStreamDirectory

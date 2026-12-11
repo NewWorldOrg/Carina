@@ -213,9 +213,11 @@ public sealed class CollectNowActionTests
         SaidLine stops = Assert.Single(
             feature.Heard.Everything,
             line => line.Text.StartsWith("The driver could not be reached to start a guide visit", StringComparison.Ordinal));
-        SaidLine summary = Assert.Single(
-            feature.Heard.Everything,
-            line => line.Text.StartsWith("Boost ", StringComparison.Ordinal));
+        SaidLine[] boost = [.. feature.Heard.Everything.Where(line => line.Text.StartsWith("Boost ", StringComparison.Ordinal))];
+        SaidLine summary = boost[^1];
+
+        Assert.Equal(2, boost.Length);
+        Assert.Equal((LogLevel.Information, "3"), (boost[0].Level, boost[0].Only("Streams")));
 
         Assert.Equal(LogLevel.Warning, stops.Level);
         Assert.Contains("the made-up socket was not there", stops.Thrown, StringComparison.Ordinal);

@@ -21,10 +21,13 @@ public static class LoggingBuilderExtensions
         "System.Net.Http",
     ];
 
+    public const string TheFramework = "Microsoft.AspNetCore";
+
     public static readonly IReadOnlyList<string> CategoriesWithNothingToRead =
     [
         "Microsoft.AspNetCore.Routing.EndpointMiddleware",
         "Microsoft.AspNetCore.Mvc.Infrastructure",
+        "Microsoft.AspNetCore.Mvc.StatusCodeResult",
         "Microsoft.EntityFrameworkCore.Database.Command",
         "Microsoft.AspNetCore.Cors.Infrastructure.CorsMiddleware",
     ];
@@ -68,6 +71,11 @@ public static class LoggingBuilderExtensions
 
     private static void KeepRequestLinesOut(LoggerFilterOptions options)
     {
+        if (!options.Rules.Any(SaysHowMuchOfTheFrameworkIsWritten))
+        {
+            options.Rules.Insert(0, new LoggerFilterRule(null, TheFramework, AtMostWarnings(WrittenByDefault(options)), null));
+        }
+
         LoggerFilterRule[] loosening = [.. options.Rules.Where(NamesTheRequestPath)];
         string?[] providers =
         [
@@ -89,6 +97,14 @@ public static class LoggingBuilderExtensions
             }
         }
     }
+
+    private static LogLevel WrittenByDefault(LoggerFilterOptions options)
+        => options.Rules.LastOrDefault(rule => rule is { ProviderName: null, CategoryName: null, Filter: null })?.LogLevel
+           ?? options.MinLevel;
+
+    private static bool SaysHowMuchOfTheFrameworkIsWritten(LoggerFilterRule rule)
+        => rule is { ProviderName: null, CategoryName: { } category }
+           && TheFramework.StartsWith(category.TrimEnd('*'), StringComparison.OrdinalIgnoreCase);
 
     private static bool NamesTheRequestPath(LoggerFilterRule rule)
         => rule.CategoryName is { } category

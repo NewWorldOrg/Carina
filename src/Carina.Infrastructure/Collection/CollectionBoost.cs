@@ -68,6 +68,12 @@ public sealed class CollectionBoost(
 
             CancellationTokenSource deadline = new(settings.LongestBoost, clock);
 
+            logger.LogInformation(
+                "Boost {BoostId} started over {Streams} stream(s); it stops after {Limit} at the latest.",
+                boostId,
+                asked.Length,
+                settings.LongestBoost);
+
             walking = deadline;
             walk = Task.Run(() => WalkAsync(boostId, asked, deadline), CancellationToken.None);
 

@@ -86,6 +86,29 @@ public sealed class ChapterRewriteJobTests : IDisposable
         Assert.Equal(1, (await job.LookAsync(Cancel)).Round!.Read);
     }
 
+    [Fact(DisplayName = "a failure is remembered for the day it passes the artefact over and is let go of at the first look after that day")]
+    public async Task AFailureIsLetGoOfOnceItsDayHasPassed()
+    {
+        EncodeJob failing = harness.Stood(Recorded, [], [1, 2, 3]);
+        harness.Awaiting(failing, SegmentDetectionState.Marked, null, Span(0, 300, SegmentKind.Programme), Span(300, 360, SegmentKind.Break), Span(360, Recorded.TotalSeconds, SegmentKind.Programme));
+        harness.Encodes.Standing("exit 1");
+        ChapterRewriteJob job = Job();
+
+        await job.LookAsync(Cancel);
+        await job.LookAsync(Cancel);
+
+        Assert.Equal(1, job.FailuresRemembered);
+
+        File.Delete(harness.Encodes.ArtefactPathOf(failing));
+        ((HandTurnedClock)harness.Encodes.Clock).Turn(ChapterRewrite.OncePer);
+
+        ChapterRewriteRound later = (await job.LookAsync(Cancel)).Round!;
+
+        Assert.Empty(later.Failed);
+        Assert.Empty(harness.Worklist.Asked[^1].PassedOver);
+        Assert.Equal(0, job.FailuresRemembered);
+    }
+
     [Fact(DisplayName = "a look that only passed artefacts over sums itself up at debug, and one that failed an artefact sums itself up as information")]
     public async Task ALookThatChangedNothingSumsItselfUpAtDebug()
     {

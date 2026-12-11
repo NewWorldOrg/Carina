@@ -1267,6 +1267,23 @@ public sealed class ChannelScanOrchestratorTests
         Assert.Empty(harness.Runs.Runs);
     }
 
+    [Fact(DisplayName = "a scan asked for while another is running is refused and said once as a milestone that names the one running")]
+    public async Task AScanRefusedBecauseOneIsRunningIsSaid()
+    {
+        var harness = new ScanHarness(new ScriptedDriverClient());
+        ScanRun running = ScanRun.Start(ScanRunId.New(), null, harness.Clock.GetUtcNow().UtcDateTime);
+        harness.Runs.Runs.Add(running);
+
+        ScanOutcome outcome = await harness.Orchestrator.RunAsync(ScanScope.Over([Channel53]), Cancel);
+
+        Assert.Equal(running.Id, outcome.AlreadyRunning);
+        WrittenLine refused = Assert.Single(harness.Lines.Kept);
+        Assert.Equal(LogLevel.Information, refused.Level);
+        Assert.Null(refused.Thrown);
+        Assert.Contains("was not started", refused.Text, StringComparison.Ordinal);
+        Assert.Equal(running.Id.Value, refused.Value("ScanRunId"));
+    }
+
     [Fact]
     public async Task TheWholeRangeOfASystemIsWalkedWhenNoTargetsAreNamed()
     {

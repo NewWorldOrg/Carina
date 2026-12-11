@@ -5,6 +5,8 @@ using Carina.Domain.Channels;
 using Carina.Domain.Streaming;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
+
 using SessionId = Puppis.Contracts.SessionId;
 
 namespace Carina.Api.Tests.Unit.App.Streaming;
@@ -30,13 +32,16 @@ public sealed class LiveWiresTests
 
     private readonly SeatingAt sessions = new(new HeldLiveSource());
 
+    private readonly RecordedStartup said = new();
+
     private readonly LiveWires wires;
 
     public LiveWiresTests()
     {
         wires = new LiveWires(
             new LiveSessionSettings(linger: Linger, longestWaitForTheSessionLeftToStop: LongestWait),
-            clock);
+            clock,
+            said.For<LiveWires>());
     }
 
     [Fact]
@@ -223,6 +228,90 @@ public sealed class LiveWiresTests
 
         Assert.Null(await replacing.WaitAsync(Eventually.Patience));
         Assert.Empty(sessions.Stopping);
+    }
+
+    [Fact(DisplayName = "a wire that does not close within the longest wait leaves one warning naming the wire, what it was on, the limit and that it had not closed")]
+    public async Task AWireThatDoesNotGoWithinTheLongestWaitIsSaidAsAWarning()
+    {
+        using LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+
+        held.Seated(Watched);
+
+        Task<SessionId?> replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+
+        clock.Turn(LongestWait);
+        await replacing.WaitAsync(Eventually.Patience);
+
+        SaidLine told = Assert.Single(said.Everything);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Empty(told.Thrown);
+        Assert.Equal(Left.Value, told.Only("Wire"));
+        Assert.Equal(Watched.ToString(), told.Only("Key"));
+        Assert.Equal(LongestWait.ToString(), told.Only("Limit"));
+        Assert.Equal(bool.FalseString, told.Only("Closed"));
+    }
+
+    [Fact(DisplayName = "a session left that does not stop within the longest wait leaves one warning that says the wire itself had closed")]
+    public async Task ASessionThatDoesNotStopWithinTheLongestWaitIsSaidAsAWarning()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        TaskCompletionSource never = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        held.Seated(Watched);
+        held.Dispose();
+        sessions.StoppingHeld = never;
+
+        Task<SessionId?> replacing = wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+
+        await Eventually.Happens(() => sessions.Stopping.Count is 1, "the session left is asked to stop");
+        clock.Turn(LongestWait);
+        await replacing.WaitAsync(Eventually.Patience);
+
+        SaidLine told = Assert.Single(said.Everything);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(Left.Value, told.Only("Wire"));
+        Assert.Equal(bool.TrueString, told.Only("Closed"));
+    }
+
+    [Fact(DisplayName = "a stop of the session left that is called off before the longest wait has passed is not said to have run out of time")]
+    public async Task AStopCalledOffBeforeTheLongestWaitIsNotSaidToHaveRunOutOfTime()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        TaskCompletionSource calledOff = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        held.Seated(Watched);
+        held.Dispose();
+        calledOff.SetCanceled();
+        sessions.StoppingHeld = calledOff;
+
+        Assert.Null(await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None).WaitAsync(Eventually.Patience));
+
+        SaidLine told = Assert.Single(said.Everything);
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Contains("was called off before", told.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("had not closed", told.Text, StringComparison.Ordinal);
+        Assert.Equal(Left.Value, told.Only("Wire"));
+        Assert.Equal(Watched.ToString(), told.Only("Key"));
+        Assert.Equal(LongestWait.ToString(), told.Only("Limit"));
+    }
+
+    [Fact(DisplayName = "replacing a wire that closes and whose session stops in time says nothing, and so does the asking wire being cancelled")]
+    public async Task AReplacingThatGoesAsMeantSaysNothing()
+    {
+        LiveWires.Held held = wires.Hold(Left, Viewer, CancellationToken.None);
+        using LiveWires.Held other = wires.Hold(Unknown, Viewer, CancellationToken.None);
+        using CancellationTokenSource asking = new();
+
+        held.Seated(Watched);
+        held.Dispose();
+        other.Seated(Watched);
+
+        await wires.ReplaceAsync(Left, Viewer, Elsewhere, sessions, CancellationToken.None);
+        Task cancelled = wires.ReplaceAsync(Unknown, Viewer, Elsewhere, sessions, asking.Token);
+        await asking.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Eventually.Patience));
+
+        Assert.Empty(said.Everything);
     }
 
     [Fact]

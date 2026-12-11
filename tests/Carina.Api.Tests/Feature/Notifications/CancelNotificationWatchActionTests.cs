@@ -1,9 +1,15 @@
 using System.Net;
 using System.Text.Json;
 
+using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Channels;
 using Carina.Domain.Notifications;
 using Carina.Domain.Programmes;
+
+using Microsoft.Extensions.Logging;
+
+using EventId = Carina.Domain.Programmes.EventId;
 
 namespace Carina.Api.Tests.Feature.Notifications;
 
@@ -52,6 +58,24 @@ public sealed class CancelNotificationWatchActionTests
         Assert.Equal(NotificationFeature.Noon.AddMinutes(5), repeated.GetProperty("data").GetProperty("changedAt").GetDateTime());
         ProgrammeWatch held = Assert.Single(feature.HeldWatches.Watches);
         Assert.Equal(ProgrammeWatchState.Cancelled, held.State);
+    }
+
+    [Fact(DisplayName = "Withdrawing a programme that waits is said once as a milestone naming its row, and withdrawing it again says nothing more")]
+    public async Task WithdrawingIsSaidOnce()
+    {
+        RecordedStartup heard = new();
+        await using NotificationFeature feature = new(heard: heard);
+        await feature.RegisteredAsync();
+        Guid id = await feature.AskedAsync(feature.Announced(4001, Starts), Starts);
+
+        await feature.DeleteAsync(NotificationFeature.WatchOf(id));
+        await feature.DeleteAsync(NotificationFeature.WatchOf(id));
+        await feature.DeleteAsync(NotificationFeature.WatchOf(Guid.NewGuid()));
+
+        SaidLine said = Assert.Single(heard.By<NotificationWatchService>(), line => line.Text.Contains("withdrawn", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Information, said.Level);
+        Assert.Empty(said.Thrown);
+        Assert.Equal(id.ToString(), said.Only("Watch"));
     }
 
     [Theory(DisplayName = "BR-NS-003: A programme already told of, or let go by, is not withdrawn")]

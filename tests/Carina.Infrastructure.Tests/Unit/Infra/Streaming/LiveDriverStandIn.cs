@@ -40,6 +40,8 @@ internal sealed class LiveDriverStandIn : IDriverClient
 
     public bool HealthUnreachable { get; set; }
 
+    public DriverProblem? RefusingHealth { get; set; }
+
     public DriverProblem? RefusingToStart { get; set; }
 
     public SessionState StateOnStart { get; set; } = SessionState.Active;
@@ -101,6 +103,11 @@ internal sealed class LiveDriverStandIn : IDriverClient
         lock (gate)
         {
             HealthAsked++;
+        }
+
+        if (RefusingHealth is { } refusal)
+        {
+            return Task.FromResult(DriverCall<DriverHello>.Refused(refusal));
         }
 
         return Task.FromResult(Unreachable || HealthUnreachable
