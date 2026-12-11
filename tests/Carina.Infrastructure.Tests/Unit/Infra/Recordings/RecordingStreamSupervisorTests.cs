@@ -2700,6 +2700,31 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal(TimeSpan.FromSeconds(8), read.Written);
     }
 
+    [Theory]
+    [InlineData(1750, 29, 3_300_000_000L, LogLevel.Information, "StoppedByHand")]
+    [InlineData(1200, 28, 2_400_000_000L, LogLevel.Warning, "StoppedByHand, ShortOfTheWindow")]
+    public async Task TheEndOfARecordingStoppedByHandIsAWarningOnlyWhenSomethingElseCutItShort(
+        int secondsWritten,
+        int minutesCounted,
+        long weighs,
+        LogLevel level,
+        string noted)
+    {
+        WrittenLines log = new();
+
+        Recording read = await StoppedByHandAndWatched(
+            TimeSpan.FromSeconds(secondsWritten),
+            Airs.AddMinutes(minutesCounted),
+            weighs,
+            log.For<RecordingStreamSupervisor>());
+
+        WrittenLine ended = Assert.Single(log.Kept);
+        Assert.Equal(level, ended.Level);
+        Assert.Equal(read.Id.Wire, ended.Value("Recording"));
+        Assert.Equal(RecordingOutcome.Truncated, ended.Value("Outcome"));
+        Assert.Equal(noted, ended.Value("Faults"));
+    }
+
     private static async Task<Recording> StoppedByHandBetweenWatches(
         DateTime? lastWritten,
         DateTime sessionOpened,
@@ -2728,7 +2753,11 @@ public sealed class RecordingStreamSupervisorTests
         return ledger.Read(recording.Id);
     }
 
-    private static async Task<Recording> StoppedByHandAndWatched(TimeSpan written, DateTime counted, long weighs)
+    private static async Task<Recording> StoppedByHandAndWatched(
+        TimeSpan written,
+        DateTime counted,
+        long weighs,
+        ILogger<RecordingStreamSupervisor>? logger = null)
     {
         Recording recording = InFlight();
         recording.Wrote(written);
@@ -2742,7 +2771,8 @@ public sealed class RecordingStreamSupervisorTests
                 ledger,
                 Concluded(recording, SessionStopReason.Requested),
                 new WatchClock(Ended),
-                new WeighedFiles { Weighs = weighs })
+                new WeighedFiles { Weighs = weighs },
+                logger: logger)
             .WatchAsync(Cancel);
 
         return ledger.Read(recording.Id);

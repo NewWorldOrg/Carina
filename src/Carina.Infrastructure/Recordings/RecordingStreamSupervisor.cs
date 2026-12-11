@@ -624,6 +624,7 @@ public sealed class RecordingStreamSupervisor(
         string breaks = string.Empty;
         int gaps = 0;
         double missedSeconds = 0;
+        bool cutShortOnlyByHand = false;
 
         bool settled = await ApplyAsync(
             recording.Id,
@@ -647,6 +648,9 @@ public sealed class RecordingStreamSupervisor(
                 breaks = string.Join(", ", loaded.Interruptions.Select(interruption => interruption.Fault).Distinct());
                 gaps = loaded.Gaps.Count;
                 missedSeconds = Math.Round(TimeSpan.FromMilliseconds(loaded.MissedMs).TotalSeconds, 1);
+                cutShortOnlyByHand = RecordingFaults.CutShortOnlyByHand(
+                    loaded.Outcome,
+                    [.. loaded.OutcomeDetail.Select(detail => detail.Fault)]);
 
                 return true;
             },
@@ -664,7 +668,7 @@ public sealed class RecordingStreamSupervisor(
             outcome switch
             {
                 RecordingOutcome.Failed => LogLevel.Error,
-                RecordingOutcome.Truncated => LogLevel.Warning,
+                RecordingOutcome.Truncated when !cutShortOnlyByHand => LogLevel.Warning,
                 _ => LogLevel.Information,
             },
             "Recording {Recording} ended {Outcome} against a file of {Bytes} byte(s) with {Gaps} gap(s) of {MissedSeconds} second(s) in all; broken off by: {Breaks}; noted against it: {Faults}.",

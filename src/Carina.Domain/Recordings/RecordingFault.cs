@@ -91,6 +91,11 @@ public static class RecordingFaults
         RecordingFault.ScramblingUnresolved,
     ];
 
+    public static bool CutShortOnlyByHand(RecordingOutcome? outcome, IReadOnlyCollection<RecordingFault> faults)
+        => outcome is RecordingOutcome.Truncated
+            && faults.Count > 0
+            && faults.All(fault => fault is RecordingFault.StoppedByHand);
+
     public static IReadOnlyList<RecordingFault> OfTheFileAsWeighed(long? fileSizeBytes)
         => fileSizeBytes switch
         {
