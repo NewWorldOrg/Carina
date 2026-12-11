@@ -48,7 +48,8 @@ public sealed class DriverLiveSupply(
         }
 
         TuneParams tune = tuning.Typed();
-        SessionId? replaced = await ReplaceableAsync(replacing, cancellationToken);
+        DriverCall<DriverHello>? health = replacing is null ? null : await driver.GetHealthAsync(cancellationToken);
+        SessionId? replaced = health is not null && Replaces(health) ? replacing : null;
         SessionId sessionId = LiveSessions.Fresh();
 
         leases.Take(sessionId);
@@ -73,6 +74,11 @@ public sealed class DriverLiveSupply(
             await LetGoAsync(sessionId, NeverAnsweredBecause);
 
             throw;
+        }
+
+        if (replacing is { } left && health is { Outcome: DriverCallOutcome.Unreachable })
+        {
+            SayTheReplacementWasNotAsked(health, left, sessionId, started);
         }
 
         if (!started.TryGetValue(out SessionSnapshot? session))
@@ -230,28 +236,35 @@ public sealed class DriverLiveSupply(
         }
     }
 
-    private async Task<SessionId?> ReplaceableAsync(SessionId? replacing, CancellationToken cancellationToken)
+    private static bool Replaces(DriverCall<DriverHello> health)
+        => health.TryGetValue(out DriverHello? hello) && hello.Supports(DriverCapabilities.SessionReplacement);
+
+    private void SayTheReplacementWasNotAsked(
+        DriverCall<DriverHello> health,
+        SessionId replacing,
+        SessionId fresh,
+        DriverCall<SessionSnapshot> started)
     {
-        if (replacing is null)
-        {
-            return null;
-        }
-
-        DriverCall<DriverHello> health = await driver.GetHealthAsync(cancellationToken);
-
-        if (health.Outcome is DriverCallOutcome.Unreachable)
+        if (!started.TryGetValue(out SessionSnapshot? session) || session.State is SessionState.Failed)
         {
             logger.LogDebug(
                 health.Cause,
                 "The driver could not be asked whether it replaces the live session {SessionId} ({Failure}); "
-                + "a session is started without replacing it",
+                + "the start that followed without replacing it did not go through either, and its refusal says why",
                 replacing.Value,
                 health.Failure);
+
+            return;
         }
 
-        return health.TryGetValue(out DriverHello? hello) && hello.Supports(DriverCapabilities.SessionReplacement)
-            ? replacing
-            : null;
+        logger.LogWarning(
+            health.Cause,
+            "The driver could not be asked whether it replaces the live session {SessionId} ({Failure}), and the live session "
+            + "{Started} was started without replacing it: the driver was not told which session this one follows. "
+            + "The viewer is served by the session started, and the replacement is not asked for again.",
+            replacing.Value,
+            health.Failure,
+            fresh.Value);
     }
 
     private async Task LetGoAsync(SessionId session, string because, LogLevel whenItCannotBeReached = LogLevel.Warning)
