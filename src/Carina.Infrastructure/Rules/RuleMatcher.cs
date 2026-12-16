@@ -216,7 +216,7 @@ public sealed class RuleMatcher(
         return ProgrammeSearchMatching.Matches(ProgrammeMatch.Of(primary.Programme), search, at) ? primary : target;
     }
 
-    public async Task<int> ShadowedByAsync(
+    public async Task<IReadOnlyList<ProgrammeMatch>> ShadowedByAsync(
         Rule rule,
         IReadOnlyList<ProgrammeMatch> programmes,
         CancellationToken cancellationToken)
@@ -226,15 +226,18 @@ public sealed class RuleMatcher(
 
         if (ProgrammeSearchQuery.Read(rule.Query.Value) is not { } asked)
         {
-            return 0;
+            return [];
         }
 
         DateTime at = clock.GetUtcNow().UtcDateTime;
         ProgrammeSearchBounds bounds = await scope.ReadAsync(cancellationToken);
         ProgrammeSearch bound = bounds.Bound(asked);
 
-        return programmes.Count(programme =>
-            programme.IsShadow && ProgrammeSearchMatching.MatchesBesideBeingAShadow(programme, bound, at));
+        return
+        [
+            .. programmes.Where(programme =>
+                programme.IsShadow && ProgrammeSearchMatching.MatchesBesideBeingAShadow(programme, bound, at)),
+        ];
     }
 
     private static List<RuleMatch> Takes(

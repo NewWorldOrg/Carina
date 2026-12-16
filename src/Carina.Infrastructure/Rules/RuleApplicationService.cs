@@ -26,7 +26,7 @@ public sealed record RuleApplicationRun(
 
 public sealed record RuleRehearsal(
     IReadOnlyList<RuleMatch> Taking,
-    int Shadowed,
+    IReadOnlyList<ProgrammeMatch> Shadowed,
     IReadOnlyList<Reservation> Making,
     IReadOnlyList<Reservation> Withdrawing,
     IReadOnlyList<Reservation> Sweeping,
