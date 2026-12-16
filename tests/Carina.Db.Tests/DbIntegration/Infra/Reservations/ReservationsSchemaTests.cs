@@ -414,6 +414,100 @@ public sealed class ReservationsSchemaTests(MigratedScratchDatabase database)
                 """));
     }
 
+    [Theory]
+    [InlineData(70031, "Scheduled", null, "ended_without = 'Missed', ended_without_at = now()")]
+    [InlineData(70032, "Missed", null, "ended_without = 'Missed'")]
+    [InlineData(70033, "Missed", null, "ended_without_at = now()")]
+    [InlineData(70034, "Missed", null, "ended_without = 'TuneFailure', ended_without_at = now()")]
+    [InlineData(70035, "Missed", null, "ended_without = 'Lost', ended_without_at = now()")]
+    [InlineData(
+        70036,
+        "Missed",
+        null,
+        "ended_without = 'Missed', ended_without_at = now(), ended_without_recorded_instead = gen_random_uuid(), "
+        + "ended_without_recorded_instead_title = 'A programme'")]
+    [InlineData(
+        70037,
+        "Missed",
+        null,
+        "ended_without = 'Competing', ended_without_at = now(), ended_without_recorded_instead = gen_random_uuid()")]
+    [InlineData(
+        70038,
+        "Missed",
+        null,
+        "ended_without = 'TuneFailure', ended_without_tune_failure = 'NoLock', "
+        + "ended_without_gave_up_because = 'AttemptsSpent', ended_without_at = now()")]
+    [InlineData(
+        70039,
+        "Missed",
+        null,
+        "ended_without = 'RecordingFailure', ended_without_gave_up_because = 'NotTransient', ended_without_at = now()")]
+    [InlineData(70040, "Missed", null, "ended_without_tune_failure = 'NoLock'")]
+    [InlineData(70041, "Scheduled", "'Complete'", "ended_without = 'RecordingFailure', ended_without_at = now()")]
+    [InlineData(70042, "Scheduled", "'Failed'", "ended_without = 'Missed', ended_without_at = now()")]
+    public async Task Fr2AnEndingTheReservationCannotHaveIsRefusedByTheDatabaseItself(
+        int networkId,
+        string state,
+        string? recordingOutcome,
+        string ending)
+    {
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        Guid id = await Reserve(
+            connection,
+            networkId,
+            4001,
+            Airs,
+            state,
+            startedAt: recordingOutcome is null ? null : Claimed,
+            recordingOutcome: recordingOutcome);
+
+        PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(
+            () => Execute(connection, $"UPDATE reservation SET {ending} WHERE id = '{id}'"));
+
+        Assert.Equal(PostgresErrorCodes.CheckViolation, refusal.SqlState);
+        Assert.Equal("ck_reservation_ended_without", refusal.ConstraintName);
+    }
+
+    [Theory]
+    [InlineData(
+        70051,
+        "Missed",
+        null,
+        "ended_without = 'Competing', ended_without_at = now(), ended_without_recorded_instead = gen_random_uuid(), "
+        + "ended_without_recorded_instead_title = 'A programme'")]
+    [InlineData(
+        70052,
+        "Missed",
+        null,
+        "ended_without = 'TuneFailure', ended_without_tune_failure = 'StreamMismatch', "
+        + "ended_without_gave_up_because = 'NotTransient', ended_without_at = now()")]
+    [InlineData(
+        70053,
+        "Missed",
+        null,
+        "ended_without = 'RecordingFailure', ended_without_gave_up_because = 'BroadcastOver', ended_without_at = now()")]
+    [InlineData(70054, "Scheduled", "'Failed'", "ended_without = 'RecordingFailure', ended_without_at = now()")]
+    public async Task Fr2AnEndingTheReservationCanHaveIsKept(
+        int networkId,
+        string state,
+        string? recordingOutcome,
+        string ending)
+    {
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        Guid id = await Reserve(
+            connection,
+            networkId,
+            4001,
+            Airs,
+            state,
+            startedAt: recordingOutcome is null ? null : Claimed,
+            recordingOutcome: recordingOutcome);
+
+        await Execute(connection, $"UPDATE reservation SET {ending} WHERE id = '{id}'");
+
+        Assert.NotNull(await Scalar(connection, $"SELECT ended_without FROM reservation WHERE id = '{id}'"));
+    }
+
     private static string Because(string state, string? cancelledBecause)
         => cancelledBecause ?? (state is "Cancelled" ? "'ByHand'" : "NULL");
 

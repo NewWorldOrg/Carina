@@ -70,6 +70,31 @@ public sealed class ReservationConfiguration : IEntityTypeConfiguration<Reservat
                 OR (recording_outcome IN ('Complete', 'Truncated', 'Failed') AND started_at IS NOT NULL)
                 """);
             table.HasCheckConstraint(
+                "ck_reservation_ended_without",
+                $"""
+                (ended_without IS NULL OR ended_without IN ({Vocabulary<ReservationEndingKind>()}))
+                AND (ended_without_tune_failure IS NULL OR ended_without_tune_failure IN ({Vocabulary<TuneFailureKind>()}))
+                AND (ended_without_gave_up_because IS NULL
+                     OR ended_without_gave_up_because IN ({Vocabulary<RetryGiveUp>()}))
+                AND ((ended_without IS NULL) = (ended_without_at IS NULL))
+                AND (ended_without IS NOT NULL
+                     OR (ended_without_tune_failure IS NULL AND ended_without_gave_up_because IS NULL
+                         AND ended_without_recorded_instead IS NULL))
+                AND (ended_without IS DISTINCT FROM '{ReservationEndingKind.TuneFailure}'
+                     OR ended_without_tune_failure IS NOT NULL)
+                AND (ended_without_gave_up_because IS NULL
+                     OR ended_without = CASE ended_without_gave_up_because
+                         WHEN '{RetryGiveUp.NotTransient}' THEN '{ReservationEndingKind.TuneFailure}'
+                         ELSE '{ReservationEndingKind.RecordingFailure}'
+                     END)
+                AND (ended_without_recorded_instead IS NULL OR ended_without = '{ReservationEndingKind.Competing}')
+                AND ((ended_without_recorded_instead IS NULL) = (ended_without_recorded_instead_title IS NULL))
+                AND (ended_without IS NULL
+                     OR (recording_outcome IS NULL AND state = '{ReservationState.Missed}')
+                     OR (recording_outcome = '{RecordingOutcome.Failed}'
+                         AND ended_without = '{ReservationEndingKind.RecordingFailure}'))
+                """);
+            table.HasCheckConstraint(
                 "ck_reservation_margins",
                 $"margin_before BETWEEN 0 AND {(int)Margin.Longest.TotalSeconds} "
                 + $"AND margin_after BETWEEN 0 AND {(int)Margin.Longest.TotalSeconds}");
@@ -221,6 +246,34 @@ public sealed class ReservationConfiguration : IEntityTypeConfiguration<Reservat
                 .HasConversion<string>()
                 .HasMaxLength(32)
                 .HasColumnName("recording_outcome"));
+
+        builder.ComplexProperty(reservation => reservation.EndedWithout, ending =>
+        {
+            ending.Property(detail => detail.Kind)
+                .HasConversion<string>()
+                .HasColumnName("ended_without")
+                .HasMaxLength(32);
+
+            ending.Property(detail => detail.TuneFailure)
+                .HasConversion<string>()
+                .HasColumnName("ended_without_tune_failure")
+                .HasMaxLength(32);
+
+            ending.Property(detail => detail.GaveUpBecause)
+                .HasConversion<string>()
+                .HasColumnName("ended_without_gave_up_because")
+                .HasMaxLength(32);
+
+            ending.Property(detail => detail.RecordedInstead)
+                .HasColumnName("ended_without_recorded_instead");
+
+            ending.Property(detail => detail.RecordedInsteadTitle)
+                .HasColumnName("ended_without_recorded_instead_title")
+                .HasMaxLength(Reservation.NameMaxLength);
+
+            ending.Property(detail => detail.At)
+                .HasColumnName("ended_without_at");
+        });
 
         builder.Ignore(reservation => reservation.Programme);
         builder.Ignore(reservation => reservation.EffectiveStartAt);

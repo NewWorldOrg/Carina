@@ -2,6 +2,7 @@ using Carina.Api.Common;
 using Carina.Api.Responder.Epg;
 using Carina.Api.Services;
 using Carina.Domain.Base;
+using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
@@ -57,6 +58,28 @@ public sealed record ReservationReceptionResponder(bool Unavailable, DateTime? S
 
 public sealed record ReservationBroadcastGroupResponder(string? Key, BroadcastGroupRole Role);
 
+public sealed record ReservationRecordedInsteadResponder(Guid Id, string Title);
+
+public sealed record ReservationEndedWithoutResponder(
+    ReservationEndingKind Kind,
+    TuneFailureKind? TuneFailure,
+    RetryGiveUp? GaveUpBecause,
+    ReservationRecordedInsteadResponder? RecordedInstead,
+    DateTime At)
+{
+    public static ReservationEndedWithoutResponder? Of(ReservationEnding? ending)
+        => ending is null
+            ? null
+            : new ReservationEndedWithoutResponder(
+                ending.Kind,
+                ending.TuneFailure,
+                ending.GaveUpBecause,
+                ending is { RecordedInstead: { } id, RecordedInsteadTitle: { } title }
+                    ? new ReservationRecordedInsteadResponder(id, title)
+                    : null,
+                ending.At);
+}
+
 public sealed record ReservationResponder(
     Guid Id,
     ReservationProgrammeResponder Programme,
@@ -72,7 +95,8 @@ public sealed record ReservationResponder(
     ReservationDivergenceResponder Epg,
     ReservationBroadcastGroupResponder BroadcastGroup,
     ReservationCancellation? Cancellation,
-    DateTime CreatedAt)
+    DateTime CreatedAt,
+    ReservationEndedWithoutResponder? EndedWithout)
 {
     public static ReservationResponder Of(Reservation reservation)
     {
@@ -118,7 +142,8 @@ public sealed record ReservationResponder(
                 reservation.BroadcastGroupKey?.Value,
                 reservation.BroadcastGroupRole),
             reservation.Cancellation,
-            reservation.CreatedAt);
+            reservation.CreatedAt,
+            ReservationEndedWithoutResponder.Of(reservation.EndedWithout));
     }
 }
 

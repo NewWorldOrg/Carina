@@ -58,6 +58,12 @@ public sealed class ReservationOutcomeService(
                         continue;
                     }
 
+                    IReadOnlyList<Guid> instead =
+                        kind is ReservationOutcomeKind.Competing ? RecordedInstead.Of(reservation, claimed) : [];
+                    IReadOnlyList<ReservationOutcome> lines = kind is ReservationOutcomeKind.Missed
+                        ? await outcomes.ListForReservationAsync(reservation.Id, token)
+                        : [];
+
                     await outcomes.AddAsync(
                         ReservationOutcome.Record(
                             ReservationOutcomeId.New(),
@@ -68,7 +74,7 @@ public sealed class ReservationOutcomeService(
                             kind is ReservationOutcomeKind.RecordingFailure
                                 ? await ledger.WhyItFailedAsync(reservation.Id, token)
                                 : [],
-                            kind is ReservationOutcomeKind.Competing ? RecordedInstead.Of(reservation, claimed) : [],
+                            instead,
                             at),
                         token);
 
@@ -82,7 +88,15 @@ public sealed class ReservationOutcomeService(
                         {
                             reservation.Miss();
                         }
+                    }
 
+                    if (ReservationEnding.Of(reservation, kind, lines, FirstOf(instead, claimed), at) is { } ending)
+                    {
+                        reservation.EndWithout(ending);
+                    }
+
+                    if (settling || reservation.EndedWithout is not null)
+                    {
                         moved.Add(reservation);
                     }
 
@@ -105,6 +119,9 @@ public sealed class ReservationOutcomeService(
 
         return run;
     }
+
+    private static Reservation? FirstOf(IReadOnlyList<Guid> instead, IReadOnlyList<Reservation> claimed)
+        => instead.Count is 0 ? null : claimed.FirstOrDefault(won => won.Id.Value == instead[0]);
 
     private IReadOnlyList<Judged> Judging(IReadOnlyList<ReservationAwaitingOutcome> awaiting, DateTime at)
         =>

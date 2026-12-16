@@ -1,4 +1,5 @@
 using Carina.Domain.Base;
+using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
@@ -119,6 +120,58 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         Assert.Equal("A programme", found.SnapshotName);
         Assert.Equal(ReservationState.Scheduled, found.State);
         Assert.False(found.IsPinned);
+    }
+
+    [Fact]
+    public async Task Fr2AReservationComesBackSayingWhyItEndedWithoutARecordingAndWhatWasRecordedInstead()
+    {
+        Reservation won = ReservationFixtures.Planned();
+        Reservation lost = ReservationFixtures.Planned();
+        Reservation refused = ReservationFixtures.Planned();
+        await AddAsync(won, lost, refused);
+
+        await using (AsyncServiceScope writing = container.CreateAsyncScope())
+        {
+            IReservationRepository repository = Reservations(writing);
+            Reservation losing = (await repository.FindAsync(lost.Id, Cancel))!;
+            Reservation refusing = (await repository.FindAsync(refused.Id, Cancel))!;
+
+            losing.Miss();
+            losing.EndWithout(new ReservationEnding(
+                ReservationEndingKind.Competing,
+                null,
+                null,
+                won.Id.Value,
+                won.SnapshotName,
+                Now));
+            refusing.Miss();
+            refusing.EndWithout(new ReservationEnding(
+                ReservationEndingKind.RecordingFailure,
+                TuneFailureKind.NoData,
+                RetryGiveUp.AttemptsSpent,
+                null,
+                null,
+                Now.AddMinutes(1)));
+
+            await repository.SaveAllAsync([losing, refusing], Cancel);
+        }
+
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        IReservationRepository reading = Reservations(scope);
+
+        Assert.Equal(
+            new ReservationEnding(ReservationEndingKind.Competing, null, null, won.Id.Value, won.SnapshotName, Now),
+            (await reading.FindAsync(lost.Id, Cancel))!.EndedWithout);
+        Assert.Equal(
+            new ReservationEnding(
+                ReservationEndingKind.RecordingFailure,
+                TuneFailureKind.NoData,
+                RetryGiveUp.AttemptsSpent,
+                null,
+                null,
+                Now.AddMinutes(1)),
+            (await reading.FindAsync(refused.Id, Cancel))!.EndedWithout);
+        Assert.Null((await reading.FindAsync(won.Id, Cancel))!.EndedWithout);
     }
 
     [Fact]

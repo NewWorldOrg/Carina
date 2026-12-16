@@ -3698,6 +3698,38 @@ namespace Carina.Db.Migrations
                         .HasColumnType("xid")
                         .HasColumnName("xmin");
 
+                    b.ComplexProperty(typeof(Dictionary<string, object>), "EndedWithout", "Carina.Domain.Reservations.Reservation.EndedWithout#ReservationEnding", b1 =>
+                        {
+                            b1.Property<DateTime>("At")
+                                .HasColumnType("timestamp with time zone")
+                                .HasColumnName("ended_without_at");
+
+                            b1.Property<string>("GaveUpBecause")
+                                .HasMaxLength(32)
+                                .HasColumnType("character varying(32)")
+                                .HasColumnName("ended_without_gave_up_because");
+
+                            b1.Property<string>("Kind")
+                                .IsRequired()
+                                .HasMaxLength(32)
+                                .HasColumnType("character varying(32)")
+                                .HasColumnName("ended_without");
+
+                            b1.Property<Guid?>("RecordedInstead")
+                                .HasColumnType("uuid")
+                                .HasColumnName("ended_without_recorded_instead");
+
+                            b1.Property<string>("RecordedInsteadTitle")
+                                .HasMaxLength(512)
+                                .HasColumnType("character varying(512)")
+                                .HasColumnName("ended_without_recorded_instead_title");
+
+                            b1.Property<string>("TuneFailure")
+                                .HasMaxLength(32)
+                                .HasColumnType("character varying(32)")
+                                .HasColumnName("ended_without_tune_failure");
+                        });
+
                     b.HasKey("Id")
                         .HasName("pk_reservation");
 
@@ -3726,6 +3758,8 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_reservation_cancellation", "(cancelled_because IS NULL OR cancelled_because IN ('ByHand', 'ProgrammeGone', 'SameBroadcast'))\nAND (state = 'Cancelled') = (cancelled_because IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_reservation_divergence", "epg_diverged = (jsonb_array_length(epg_diverged_detail) > 0)\nAND (acknowledged_at IS NULL OR epg_diverged OR epg_missing)");
+
+                            t.HasCheckConstraint("ck_reservation_ended_without", "(ended_without IS NULL OR ended_without IN ('Competing', 'Missed', 'TuneFailure', 'RecordingFailure'))\nAND (ended_without_tune_failure IS NULL OR ended_without_tune_failure IN ('NoLock', 'NoData', 'IncompletePsi', 'StreamMismatch'))\nAND (ended_without_gave_up_because IS NULL\n     OR ended_without_gave_up_because IN ('NotTransient', 'PrecheckFailed', 'CandidateNeedsAttention', 'BroadcastOver', 'AttemptsSpent'))\nAND ((ended_without IS NULL) = (ended_without_at IS NULL))\nAND (ended_without IS NOT NULL\n     OR (ended_without_tune_failure IS NULL AND ended_without_gave_up_because IS NULL\n         AND ended_without_recorded_instead IS NULL))\nAND (ended_without IS DISTINCT FROM 'TuneFailure'\n     OR ended_without_tune_failure IS NOT NULL)\nAND (ended_without_gave_up_because IS NULL\n     OR ended_without = CASE ended_without_gave_up_because\n         WHEN 'NotTransient' THEN 'TuneFailure'\n         ELSE 'RecordingFailure'\n     END)\nAND (ended_without_recorded_instead IS NULL OR ended_without = 'Competing')\nAND ((ended_without_recorded_instead IS NULL) = (ended_without_recorded_instead_title IS NULL))\nAND (ended_without IS NULL\n     OR (recording_outcome IS NULL AND state = 'Missed')\n     OR (recording_outcome = 'Failed'\n         AND ended_without = 'RecordingFailure'))");
 
                             t.HasCheckConstraint("ck_reservation_margins", "margin_before BETWEEN 0 AND 3600 AND margin_after BETWEEN 0 AND 3600");
 

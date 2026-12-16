@@ -1,4 +1,5 @@
 using Carina.Domain.Base;
+using Carina.Domain.Channels;
 using Carina.Domain.Events;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
@@ -77,6 +78,103 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
         Assert.Empty(await ForAsync(elsewhere.Id));
         Assert.Equal(ReservationState.Missed, await StateOfAsync(lost.Id));
         Assert.Equal(ReservationState.Scheduled, await StateOfAsync(won.Id));
+    }
+
+    [Fact]
+    public async Task Fr2WhatLostTheContestSaysOnItsOwnRowWhatWasRecordedInstead()
+    {
+        DateTime opens = LongBefore.AddHours(300);
+        Reservation lost = await LaidDownAsync(ReservationState.Conflict, opens, opens.AddHours(1));
+        Reservation won = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens,
+            outcome: RecordingOutcome.Complete);
+
+        await RecordingAsync(opens.AddHours(2));
+
+        ReservationEnding ending = (await EndingOfAsync(lost.Id))!;
+
+        Assert.Equal(ReservationEndingKind.Competing, ending.Kind);
+        Assert.Equal(won.Id.Value, ending.RecordedInstead);
+        Assert.Equal(won.SnapshotName, ending.RecordedInsteadTitle);
+        Assert.Equal(opens.AddHours(2), ending.At);
+        Assert.Null(await EndingOfAsync(won.Id));
+    }
+
+    [Fact]
+    public async Task Fr2AReservationWhoseStartTheTunerRefusedSaysOnItsOwnRowThatItEndedAtTheTuner()
+    {
+        DateTime opens = LongBefore.AddHours(310);
+        Reservation refused = await LaidDownAsync(ReservationState.Scheduled, opens, opens.AddHours(1));
+
+        await using (AsyncServiceScope scope = container.CreateAsyncScope())
+        {
+            await Outcomes(scope).AddAsync(
+                ReservationOutcome.Record(
+                    ReservationOutcomeId.New(),
+                    refused,
+                    ReservationOutcomeKind.TuneFailure,
+                    TuneFailureKind.StreamMismatch,
+                    null,
+                    [RecordingFault.TuneFailed],
+                    [],
+                    opens),
+                Cancel);
+            await Outcomes(scope).AddAsync(
+                ReservationOutcome.RecordGivingUp(
+                    ReservationOutcomeId.New(),
+                    refused,
+                    RetryGiveUp.NotTransient,
+                    TuneFailureKind.StreamMismatch,
+                    opens.AddMinutes(1)),
+                Cancel);
+        }
+
+        await RecordingAsync(opens.AddHours(2));
+
+        ReservationEnding ending = (await EndingOfAsync(refused.Id))!;
+
+        Assert.Equal(ReservationEndingKind.TuneFailure, ending.Kind);
+        Assert.Equal(TuneFailureKind.StreamMismatch, ending.TuneFailure);
+        Assert.Equal(RetryGiveUp.NotTransient, ending.GaveUpBecause);
+        Assert.Equal(ReservationState.Missed, await StateOfAsync(refused.Id));
+    }
+
+    [Fact]
+    public async Task Fr2ARecordingThatCameToNothingSaysSoOnTheRowOfItsReservationWithoutMovingIt()
+    {
+        DateTime opens = LongBefore.AddHours(320);
+        Reservation broke = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens,
+            outcome: RecordingOutcome.Failed);
+
+        await RecordingAsync(opens.AddHours(2));
+
+        Assert.Equal(ReservationEndingKind.RecordingFailure, (await EndingOfAsync(broke.Id))!.Kind);
+        Assert.Equal(ReservationState.Scheduled, await StateOfAsync(broke.Id));
+        Assert.Equal(ReservationStanding.Failed, await StandingOfAsync(broke.Id));
+    }
+
+    [Fact]
+    public async Task Fr2ARecordingCutShortStillLeftSomethingToWatchSoItsReservationSaysNothingOfEndingWithout()
+    {
+        DateTime opens = LongBefore.AddHours(330);
+        Reservation cut = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens,
+            outcome: RecordingOutcome.Truncated);
+
+        Assert.Contains(
+            new ReservationOutcomeRecord(cut.Id, ReservationOutcomeKind.RecordingFailure),
+            (await RecordingAsync(opens.AddHours(2))).Recorded);
+        Assert.Null(await EndingOfAsync(cut.Id));
     }
 
     [Fact]
@@ -506,6 +604,13 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
         await using AsyncServiceScope scope = container.CreateAsyncScope();
 
         return (await Reservations(scope).FindAsync(id, Cancel))!.State;
+    }
+
+    private async Task<ReservationEnding?> EndingOfAsync(ReservationId id)
+    {
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        return (await Reservations(scope).FindAsync(id, Cancel))!.EndedWithout;
     }
 
     private async Task<ReservationStanding> StandingOfAsync(ReservationId id)

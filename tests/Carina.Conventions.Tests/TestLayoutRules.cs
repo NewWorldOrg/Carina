@@ -81,6 +81,7 @@ public static class TestLayoutRules
         new("Recordings", "src/Carina.Infrastructure/Configuration/RecordingRetryOptions.cs"),
         new("Recordings", "src/Carina.Infrastructure/Persistence/Configurations/RecordingGuards.cs"),
         new("Reservations", "src/Carina.Db/Migrations/20260928091011_AReservationStandsAsideForTheSameBroadcast.cs"),
+        new("Reservations", "src/Carina.Db/Migrations/20261216030347_AReservationSaysWhyItEndedWithoutARecording.cs"),
         new("Segments", "src/Carina.Api/Responder/Segments/SegmentStatusResponder.cs"),
         new("Segments", "src/Carina.Api/Services/SegmentStatusService.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261018181106_SkipButtonsAreOfferedFromAThresholdTheSettingsKeep.cs"),
