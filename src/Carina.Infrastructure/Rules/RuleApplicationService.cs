@@ -24,9 +24,11 @@ public sealed record RuleApplicationRun(
     int Rules = 0,
     TimeSpan Took = default);
 
+public sealed record RuleShadow(ProgrammeMatch Programme, bool AlreadyReserved);
+
 public sealed record RuleRehearsal(
     IReadOnlyList<RuleMatch> Taking,
-    IReadOnlyList<ProgrammeMatch> Shadowed,
+    IReadOnlyList<RuleShadow> Shadowed,
     IReadOnlyList<Reservation> Making,
     IReadOnlyList<Reservation> Withdrawing,
     IReadOnlyList<Reservation> Sweeping,
@@ -178,9 +180,19 @@ public sealed class RuleApplicationService(
             at,
             cancellationToken);
 
+        List<RuleShadow> shadowed = [];
+
+        foreach (ProgrammeMatch shadow in await matcher.ShadowedByAsync(draft, guide, cancellationToken))
+        {
+            var reference = new ProgrammeRef(shadow.NetworkId, shadow.ServiceId, shadow.EventId, shadow.StartsAt);
+            RuleProgrammeTaking taken = await ruleTaking.TakingAsync(reference, at, cancellationToken);
+
+            shadowed.Add(new RuleShadow(shadow, taken.Already is not null));
+        }
+
         return new RuleRehearsal(
             taking,
-            await matcher.ShadowedByAsync(draft, guide, cancellationToken),
+            shadowed,
             making,
             rehearsed.Withdrawing,
             rehearsed.Sweeping,

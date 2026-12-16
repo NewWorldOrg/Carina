@@ -80,9 +80,11 @@ public sealed record RulePreviewTakeResponder(
     AllocationVerdict? Verdict,
     bool ExcludedAsShadow)
 {
-    public static RulePreviewTakeResponder Shadow(ProgrammeMatch programme)
+    public static RulePreviewTakeResponder Shadow(RuleShadow shadow)
     {
-        ArgumentNullException.ThrowIfNull(programme);
+        ArgumentNullException.ThrowIfNull(shadow);
+
+        ProgrammeMatch programme = shadow.Programme;
 
         return new RulePreviewTakeResponder(
             Naming(programme),
@@ -92,7 +94,7 @@ public sealed record RulePreviewTakeResponder(
             programme.StartsAt,
             programme.EndsAt,
             programme.Name,
-            false,
+            shadow.AlreadyReserved,
             null,
             true);
     }

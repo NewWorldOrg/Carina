@@ -215,6 +215,26 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
     }
 
     [Fact]
+    public async Task Fr2AReservationNoTunerWasFreeForIsLeftAloneUntilTheMarginAfterItsEndHasRunOut()
+    {
+        DateTime opens = LongBefore.AddHours(370);
+        DateTime ends = opens.AddHours(1);
+        Reservation refused = await LaidDownAsync(ReservationState.Scheduled, opens, ends);
+        await RunAsync($"UPDATE reservation SET margin_after = 600 WHERE id = '{refused.Id.Value}'");
+        await RefusedForASeatAsync(refused, [], opens);
+
+        Assert.DoesNotContain(
+            (await RecordingAsync(ends.AddMinutes(9))).Recorded,
+            record => record.Reservation.Equals(refused.Id));
+        Assert.Equal(ReservationState.Scheduled, await StateOfAsync(refused.Id));
+
+        Assert.Contains(
+            new ReservationOutcomeRecord(refused.Id, ReservationOutcomeKind.Competing),
+            (await RecordingAsync(ends.AddMinutes(10))).Recorded);
+        Assert.Equal(ReservationState.Missed, await StateOfAsync(refused.Id));
+    }
+
+    [Fact]
     public async Task Fr2AReservationNoTunerWasFreeForWithNothingReservedOnTheTunersLandsAsLostWithoutNamingAnything()
     {
         DateTime opens = LongBefore.AddHours(350);

@@ -55,6 +55,9 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         Reservation refusedForASeatWhileOthersRan = Planned();
         Reservation refusedForASeatStillToAir = Planned(airs: StillToAir);
         Reservation refusedForASeatThenRecorded = Planned();
+        Reservation refusedForASeatInsideItsMargin = Planned(
+            airs: DateTime.UtcNow.AddMinutes(-70),
+            marginAfter: Margin.OfSeconds((int)Margin.Longest.TotalSeconds));
 
         foreach (Reservation settled in new[] { lost, lostToWhatIsGone, gaveUpAtTheTuner, gaveUpOtherwise, refusedByTheTuner, missed })
         {
@@ -69,7 +72,7 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
                      {
                          won, lost, lostToWhatIsGone, gaveUpAtTheTuner, gaveUpOtherwise, refusedByTheTuner, missed,
                          failed, cutShort, refusedForASeat, refusedForASeatWhileOthersRan, refusedForASeatStillToAir,
-                         refusedForASeatThenRecorded,
+                         refusedForASeatThenRecorded, refusedForASeatInsideItsMargin,
                      })
             {
                 await reservations.AddAsync(reservation, Cancel);
@@ -101,7 +104,8 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
                          refusedForASeat,
                          refusedForASeatWhileOthersRan,
                          refusedForASeatStillToAir,
-                         refusedForASeatThenRecorded))
+                         refusedForASeatThenRecorded,
+                         refusedForASeatInsideItsMargin))
             {
                 await outcomes.AddAsync(line, Cancel);
             }
@@ -135,6 +139,8 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         Assert.Equal("Scheduled", await StateAsync(reading, refusedForASeatStillToAir));
         Assert.Null(await EndingAsync(reading, refusedForASeatThenRecorded));
         Assert.Equal("Scheduled", await StateAsync(reading, refusedForASeatThenRecorded));
+        Assert.Null(await EndingAsync(reading, refusedForASeatInsideItsMargin));
+        Assert.Equal("Scheduled", await StateAsync(reading, refusedForASeatInsideItsMargin));
         Assert.Null(await EndingAsync(reading, won));
         Assert.Equal(
             Settled,
@@ -156,7 +162,8 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         Reservation refusedForASeat,
         Reservation refusedForASeatWhileOthersRan,
         Reservation refusedForASeatStillToAir,
-        Reservation refusedForASeatThenRecorded)
+        Reservation refusedForASeatThenRecorded,
+        Reservation refusedForASeatInsideItsMargin)
     {
         yield return Line(lost, ReservationOutcomeKind.Competing, Settled, recordedInstead: [won.Id.Value]);
         yield return Line(lostToWhatIsGone, ReservationOutcomeKind.Competing, Settled, recordedInstead: [Guid.NewGuid()]);
@@ -196,6 +203,7 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         yield return RefusedForASeat(refusedForASeatWhileOthersRan, Airs, []);
         yield return RefusedForASeat(refusedForASeatStillToAir, StillToAir, []);
         yield return RefusedForASeat(refusedForASeatThenRecorded, Airs, []);
+        yield return RefusedForASeat(refusedForASeatInsideItsMargin, refusedForASeatInsideItsMargin.StartAt, []);
     }
 
     private static ReservationOutcome RefusedForASeat(Reservation reservation, DateTime at, IReadOnlyList<Guid> recordedInstead)
@@ -272,7 +280,7 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         return read is DBNull ? null : read;
     }
 
-    private static Reservation Planned(string name = "A programme", DateTime? airs = null)
+    private static Reservation Planned(string name = "A programme", DateTime? airs = null, Margin? marginAfter = null)
     {
         ProgrammeRef programme = new(
             new NetworkId(32001),
@@ -289,7 +297,7 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
             programme.StartsAt.AddHours(1),
             true,
             Margin.None,
-            Margin.None,
+            marginAfter ?? Margin.None,
             new ProgrammeSnapshot(
                 name,
                 "What it is about",

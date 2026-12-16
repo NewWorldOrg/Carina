@@ -90,6 +90,22 @@ public sealed class PreviewRulesActionTests
     }
 
     [Fact]
+    public async Task Fr5AShadowAlreadyReservedSaysSoInThePreviewAsATakeWould()
+    {
+        await using var feature = new RuleFeature();
+        DateTime opens = RuleFeature.Noon.AddHours(3);
+        feature.Announced(1, "hill walking", startsAt: opens);
+        feature.Booked(feature.Announced(2, "hill walking", RuleFeature.Alongside, opens, shadow: true));
+
+        (_, JsonElement body) = await feature.PostAsync("/api/rules/preview", new { query = "keyword=hill" });
+        JsonElement shadow = body.GetProperty("data").GetProperty("takes").EnumerateArray()
+            .Single(take => take.GetProperty("excludedAsShadow").GetBoolean());
+
+        Assert.Equal($"{RuleFeature.Network}-{RuleFeature.Alongside}-2", shadow.GetProperty("programme").GetString());
+        Assert.True(shadow.GetProperty("alreadyReserved").GetBoolean());
+    }
+
+    [Fact]
     public async Task Fr5APreviewAnswersEveryProgrammeTheDraftTakesWithoutCuttingTheList()
     {
         await using var feature = new RuleFeature(seats: 40);

@@ -966,7 +966,9 @@ public sealed class RuleApplicationServiceTests
 
         Assert.NotNull(rehearsed);
         Assert.Single(rehearsed.Taking);
-        Assert.Equal(2, Assert.Single(rehearsed.Shadowed).EventId.Value);
+        RuleShadow shadow = Assert.Single(rehearsed.Shadowed);
+        Assert.Equal(2, shadow.Programme.EventId.Value);
+        Assert.False(shadow.AlreadyReserved);
     }
 
     [Fact]
