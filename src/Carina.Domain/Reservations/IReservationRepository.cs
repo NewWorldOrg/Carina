@@ -9,7 +9,8 @@ public sealed record ReservationAwaitingOutcome(
     Reservation Reservation,
     bool Recorded,
     bool LeftScrambled,
-    bool StoppedOnlyByHand);
+    bool StoppedOnlyByHand,
+    bool RefusedForASeat = false);
 
 public enum ReservationDiscard
 {

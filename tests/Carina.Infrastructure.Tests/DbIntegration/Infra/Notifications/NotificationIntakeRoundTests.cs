@@ -7,6 +7,7 @@ using Carina.Domain.Reservations;
 using Carina.Infrastructure.Notifications;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Repositories;
+using Carina.Infrastructure.Reservations;
 using Carina.Infrastructure.Tests.Notifications;
 
 using Microsoft.EntityFrameworkCore;
@@ -627,6 +628,41 @@ public sealed class NotificationIntakeRoundTests(RepositoryDatabase database)
         Assert.Equal([NoticeKind.ProgrammeMoved], await ledgers.KindsOfAsync(moved.Value));
     }
 
+    [Theory(DisplayName = "Fr2: a reservation no tuner was free for at its start is told of once, before and after it is settled as lost")]
+    [InlineData(true, 41)]
+    [InlineData(false, 42)]
+    public async Task Fr2AReservationNoTunerWasFreeForIsToldOfOnceBeforeAndAfterItIsSettled(bool lookedBeforeSettling, int day)
+    {
+        DateTime now = (await ADayOfItsOwnAsync(day)).AddHours(7).AddMinutes(13);
+        ReservationId winner = await ledgers.ReservationIsPlannedAsync("Another made-up programme", now.AddMinutes(-50));
+        ReservationId refused = await ledgers.ReservationIsPlannedAsync(
+            NoticeLedgers.ProgrammeName,
+            now.AddMinutes(-25),
+            now.AddMinutes(-15));
+        ReservationOutcomeId seat = await ledgers.OutcomeAsync(
+            RecordingStartFailure.NoTunerWasFree.Kind,
+            now.AddMinutes(-25),
+            refused,
+            faults: [RecordingStartFailure.NoTunerWasFree.Fault],
+            recordedInstead: [winner.Value]);
+
+        if (lookedBeforeSettling)
+        {
+            await LookAsync(now.AddMinutes(-24));
+        }
+
+        Assert.Contains(
+            new ReservationOutcomeRecord(refused, ReservationOutcomeKind.Competing),
+            (await SettleAsync(now)).Recorded);
+        await LookAsync(now);
+        await LookAsync(now + BetweenLooks);
+
+        Notice told = Assert.Single(await ledgers.NoticesOfAsync(seat.Value));
+        Assert.Equal(NoticeKind.ReservationCompeting, told.Kind);
+        Assert.Contains("Another made-up programme", told.Body, StringComparison.Ordinal);
+        Assert.Empty(await ledgers.NoticesOfAsync(refused.Value));
+    }
+
     [Fact(DisplayName = "An encode is told of when it starts and when it fails, by the programme and the format")]
     public async Task AnEncodeIsToldOfWhenItStartsAndWhenItFails()
     {
@@ -713,6 +749,15 @@ public sealed class NotificationIntakeRoundTests(RepositoryDatabase database)
         await using AsyncServiceScope scope = services.CreateAsyncScope();
 
         return await scope.ServiceProvider.GetRequiredService<NotificationIntakeRound>().TakeAsync(Cancel);
+    }
+
+    private async Task<ReservationOutcomeRun> SettleAsync(DateTime now)
+    {
+        await using ServiceProvider services = database.Infrastructure(replace =>
+            replace.AddSingleton<TimeProvider>(new StoppedClock(now)));
+        await using AsyncServiceScope scope = services.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<ReservationOutcomeService>().RecordAsync(Cancel);
     }
 
     private sealed class ArtefactsThatWeigh(long? bytes) : IEncodeArtefactWeigher

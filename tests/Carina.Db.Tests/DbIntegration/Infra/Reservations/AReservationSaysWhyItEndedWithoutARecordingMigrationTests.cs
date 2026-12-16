@@ -27,6 +27,8 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
 
     private static readonly DateTime Settled = Airs.AddHours(2);
 
+    private static readonly DateTime StillToAir = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     private static int eventId = 4000;
@@ -50,6 +52,9 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         Reservation failed = Planned();
         Reservation cutShort = Planned();
         Reservation refusedForASeat = Planned();
+        Reservation refusedForASeatWhileOthersRan = Planned();
+        Reservation refusedForASeatStillToAir = Planned(airs: StillToAir);
+        Reservation refusedForASeatThenRecorded = Planned();
 
         foreach (Reservation settled in new[] { lost, lostToWhatIsGone, gaveUpAtTheTuner, gaveUpOtherwise, refusedByTheTuner, missed })
         {
@@ -63,7 +68,8 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
             foreach (Reservation reservation in new[]
                      {
                          won, lost, lostToWhatIsGone, gaveUpAtTheTuner, gaveUpOtherwise, refusedByTheTuner, missed,
-                         failed, cutShort, refusedForASeat,
+                         failed, cutShort, refusedForASeat, refusedForASeatWhileOthersRan, refusedForASeatStillToAir,
+                         refusedForASeatThenRecorded,
                      })
             {
                 await reservations.AddAsync(reservation, Cancel);
@@ -75,6 +81,7 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
             await RecordedAsync(settling, won, "Complete");
             await RecordedAsync(settling, failed, "Failed");
             await RecordedAsync(settling, cutShort, "Truncated");
+            await RecordedAsync(settling, refusedForASeatThenRecorded, "Complete");
         }
 
         await using (CarinaDbContext writing = CarinaDbContextFactory.Create(Scratch()))
@@ -91,7 +98,10 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
                          missed,
                          failed,
                          cutShort,
-                         refusedForASeat))
+                         refusedForASeat,
+                         refusedForASeatWhileOthersRan,
+                         refusedForASeatStillToAir,
+                         refusedForASeatThenRecorded))
             {
                 await outcomes.AddAsync(line, Cancel);
             }
@@ -110,7 +120,21 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         Assert.Equal("Missed||||", await EndingAsync(reading, missed));
         Assert.Equal("RecordingFailure||||", await EndingAsync(reading, failed));
         Assert.Null(await EndingAsync(reading, cutShort));
-        Assert.Null(await EndingAsync(reading, refusedForASeat));
+        Assert.Equal($"Competing|||{won.Id.Value}|What was recorded instead", await EndingAsync(reading, refusedForASeat));
+        Assert.Equal("Missed", await StateAsync(reading, refusedForASeat));
+        Assert.Equal(
+            Airs,
+            DateTime.SpecifyKind(
+                (DateTime)(await ScalarAsync(
+                    reading,
+                    $"SELECT ended_without_at FROM reservation WHERE id = '{refusedForASeat.Id.Value}'"))!,
+                DateTimeKind.Utc));
+        Assert.Equal("Competing||||", await EndingAsync(reading, refusedForASeatWhileOthersRan));
+        Assert.Equal("Missed", await StateAsync(reading, refusedForASeatWhileOthersRan));
+        Assert.Null(await EndingAsync(reading, refusedForASeatStillToAir));
+        Assert.Equal("Scheduled", await StateAsync(reading, refusedForASeatStillToAir));
+        Assert.Null(await EndingAsync(reading, refusedForASeatThenRecorded));
+        Assert.Equal("Scheduled", await StateAsync(reading, refusedForASeatThenRecorded));
         Assert.Null(await EndingAsync(reading, won));
         Assert.Equal(
             Settled,
@@ -129,7 +153,10 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         Reservation missed,
         Reservation failed,
         Reservation cutShort,
-        Reservation refusedForASeat)
+        Reservation refusedForASeat,
+        Reservation refusedForASeatWhileOthersRan,
+        Reservation refusedForASeatStillToAir,
+        Reservation refusedForASeatThenRecorded)
     {
         yield return Line(lost, ReservationOutcomeKind.Competing, Settled, recordedInstead: [won.Id.Value]);
         yield return Line(lostToWhatIsGone, ReservationOutcomeKind.Competing, Settled, recordedInstead: [Guid.NewGuid()]);
@@ -165,8 +192,22 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         yield return Line(failed, ReservationOutcomeKind.RecordingFailure, Settled, RecordingOutcome.Failed);
         yield return Line(cutShort, ReservationOutcomeKind.RecordingFailure, Settled, RecordingOutcome.Truncated);
 
-        yield return Line(refusedForASeat, ReservationOutcomeKind.Competing, Airs, recordedInstead: [won.Id.Value]);
+        yield return RefusedForASeat(refusedForASeat, Airs, [won.Id.Value]);
+        yield return RefusedForASeat(refusedForASeatWhileOthersRan, Airs, []);
+        yield return RefusedForASeat(refusedForASeatStillToAir, StillToAir, []);
+        yield return RefusedForASeat(refusedForASeatThenRecorded, Airs, []);
     }
+
+    private static ReservationOutcome RefusedForASeat(Reservation reservation, DateTime at, IReadOnlyList<Guid> recordedInstead)
+        => ReservationOutcome.Record(
+            ReservationOutcomeId.New(),
+            reservation,
+            RecordingStartFailure.NoTunerWasFree.Kind,
+            null,
+            null,
+            [RecordingStartFailure.NoTunerWasFree.Fault],
+            recordedInstead,
+            at);
 
     private static ReservationOutcome Line(
         Reservation reservation,
@@ -220,6 +261,9 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
             WHERE id = '{reservation.Id.Value}'
             """);
 
+    private static async Task<string?> StateAsync(NpgsqlConnection connection, Reservation reservation)
+        => (string?)await ScalarAsync(connection, $"SELECT state FROM reservation WHERE id = '{reservation.Id.Value}'");
+
     private static async Task<object?> ScalarAsync(NpgsqlConnection connection, string sql)
     {
         await using var reading = new NpgsqlCommand(sql, connection);
@@ -228,13 +272,13 @@ public sealed class AReservationSaysWhyItEndedWithoutARecordingMigrationTests
         return read is DBNull ? null : read;
     }
 
-    private static Reservation Planned(string name = "A programme")
+    private static Reservation Planned(string name = "A programme", DateTime? airs = null)
     {
         ProgrammeRef programme = new(
             new NetworkId(32001),
             new ServiceId(1024),
             new EventId(Interlocked.Increment(ref eventId)),
-            Airs);
+            airs ?? Airs);
 
         return Reservation.Plan(
             ReservationId.New(),

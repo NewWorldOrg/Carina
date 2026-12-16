@@ -173,13 +173,17 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
                                 && EF.Functions.JsonContains(recording.OutcomeDetail, ScramblingUnresolved));
         IQueryable<Recording> stoppedByHand = context.Set<Recording>()
             .Where(Holding(RecordingFault.StoppedByHand));
+        IQueryable<ReservationOutcome> refusedForASeat = context.Set<ReservationOutcome>()
+            .Where(outcome => outcome.Kind == ReservationOutcomeKind.Competing);
         IQueryable<Recording> brokenBesideTheHand = context.Set<Recording>()
             .Where(AnyOf.Matching<Recording, RecordingFault>(FaultsBesideTheHand, Holding));
 
         return await context.Set<Reservation>()
             .Where(reservation => !context.Set<ReservationOutcome>()
-                .Any(outcome => outcome.ReservationId == reservation.Id
-                                && ReservationOutcomeKinds.Settling.Contains(outcome.Kind)))
+                                      .Any(outcome => outcome.ReservationId == reservation.Id
+                                                      && ReservationOutcomeKinds.Settling.Contains(outcome.Kind))
+                                  || (reservation.RecordingOutcome == null
+                                      && refusedForASeat.Any(outcome => outcome.ReservationId == reservation.Id)))
             .Where(reservation => reservation.RecordingOutcome == RecordingOutcome.Failed
                                   || (reservation.RecordingOutcome == RecordingOutcome.Truncated
                                       && (!stoppedByHand.Any(recording => recording.ReservationId == reservation.Id)
@@ -198,7 +202,8 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
                 context.Set<Recording>().Any(recording => recording.ReservationId == reservation.Id),
                 leftScrambled.Any(recording => recording.ReservationId == reservation.Id),
                 stoppedByHand.Any(recording => recording.ReservationId == reservation.Id)
-                && !brokenBesideTheHand.Any(recording => recording.ReservationId == reservation.Id)))
+                && !brokenBesideTheHand.Any(recording => recording.ReservationId == reservation.Id),
+                refusedForASeat.Any(outcome => outcome.ReservationId == reservation.Id)))
             .ToListAsync(cancellationToken);
     }
 

@@ -58,25 +58,33 @@ public sealed class ReservationOutcomeService(
                         continue;
                     }
 
-                    IReadOnlyList<Guid> instead =
-                        kind is ReservationOutcomeKind.Competing ? RecordedInstead.Of(reservation, claimed) : [];
-                    IReadOnlyList<ReservationOutcome> lines = kind is ReservationOutcomeKind.Missed
+                    IReadOnlyList<ReservationOutcome> lines = settling
                         ? await outcomes.ListForReservationAsync(reservation.Id, token)
                         : [];
+                    ReservationOutcome? refusal = kind is ReservationOutcomeKind.Competing
+                        ? lines.FirstOrDefault(line => line.Kind is ReservationOutcomeKind.Competing)
+                        : null;
+                    IReadOnlyList<Guid> instead = refusal?.RecordedInstead
+                                                  ?? (kind is ReservationOutcomeKind.Competing
+                                                      ? RecordedInstead.Of(reservation, claimed)
+                                                      : []);
 
-                    await outcomes.AddAsync(
-                        ReservationOutcome.Record(
-                            ReservationOutcomeId.New(),
-                            reservation,
-                            kind,
-                            null,
-                            kind is ReservationOutcomeKind.RecordingFailure ? reservation.RecordingOutcome : null,
-                            kind is ReservationOutcomeKind.RecordingFailure
-                                ? await ledger.WhyItFailedAsync(reservation.Id, token)
-                                : [],
-                            instead,
-                            at),
-                        token);
+                    if (refusal is null)
+                    {
+                        await outcomes.AddAsync(
+                            ReservationOutcome.Record(
+                                ReservationOutcomeId.New(),
+                                reservation,
+                                kind,
+                                null,
+                                kind is ReservationOutcomeKind.RecordingFailure ? reservation.RecordingOutcome : null,
+                                kind is ReservationOutcomeKind.RecordingFailure
+                                    ? await ledger.WhyItFailedAsync(reservation.Id, token)
+                                    : [],
+                                instead,
+                                at),
+                            token);
+                    }
 
                     if (settling)
                     {
@@ -90,7 +98,9 @@ public sealed class ReservationOutcomeService(
                         }
                     }
 
-                    if (ReservationEnding.Of(reservation, kind, lines, FirstOf(instead, claimed), at) is { } ending)
+                    Reservation? won = await FirstOfAsync(instead, claimed, token);
+
+                    if (ReservationEnding.Of(reservation, kind, lines, won, refusal?.OccurredAt ?? at) is { } ending)
                     {
                         reservation.EndWithout(ending);
                     }
@@ -120,8 +130,19 @@ public sealed class ReservationOutcomeService(
         return run;
     }
 
-    private static Reservation? FirstOf(IReadOnlyList<Guid> instead, IReadOnlyList<Reservation> claimed)
-        => instead.Count is 0 ? null : claimed.FirstOrDefault(won => won.Id.Value == instead[0]);
+    private async Task<Reservation?> FirstOfAsync(
+        IReadOnlyList<Guid> instead,
+        IReadOnlyList<Reservation> claimed,
+        CancellationToken cancellationToken)
+    {
+        if (instead.Count is 0)
+        {
+            return null;
+        }
+
+        return claimed.FirstOrDefault(won => won.Id.Value == instead[0])
+               ?? await reservations.FindAsync(new ReservationId(instead[0]), cancellationToken);
+    }
 
     private IReadOnlyList<Judged> Judging(IReadOnlyList<ReservationAwaitingOutcome> awaiting, DateTime at)
         =>
@@ -135,7 +156,8 @@ public sealed class ReservationOutcomeService(
                         one.LeftScrambled,
                         one.StoppedOnlyByHand,
                         settings.Grace,
-                        at)))
+                        at,
+                        one.RefusedForASeat)))
                 .Where(pair => pair.Kind is not null)
                 .Select(pair => new Judged(pair.Reservation, pair.Kind!.Value))
                 .OrderBy(judged => judged.Reservation.EffectiveStartAt)

@@ -178,6 +178,78 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
     }
 
     [Fact]
+    public async Task Fr2AReservationNoTunerWasFreeForAtItsStartLandsAsLostToWhatWasRecordedInstead()
+    {
+        DateTime opens = LongBefore.AddHours(340);
+        Reservation refused = await LaidDownAsync(ReservationState.Scheduled, opens, opens.AddHours(1));
+        Reservation won = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens.AddMinutes(-30),
+            opens.AddMinutes(30),
+            claimedAt: opens.AddMinutes(-30),
+            outcome: RecordingOutcome.Complete);
+        await RefusedForASeatAsync(refused, [won.Id.Value], opens);
+
+        Assert.DoesNotContain(
+            (await RecordingAsync(opens.AddMinutes(30))).Recorded,
+            record => record.Reservation.Equals(refused.Id));
+        Assert.Null(await EndingOfAsync(refused.Id));
+        Assert.Equal(ReservationState.Scheduled, await StateOfAsync(refused.Id));
+
+        Assert.Contains(
+            new ReservationOutcomeRecord(refused.Id, ReservationOutcomeKind.Competing),
+            (await RecordingAsync(opens.AddHours(2))).Recorded);
+
+        ReservationEnding ending = (await EndingOfAsync(refused.Id))!;
+
+        Assert.Equal(ReservationEndingKind.Competing, ending.Kind);
+        Assert.Equal(won.Id.Value, ending.RecordedInstead);
+        Assert.Equal(won.SnapshotName, ending.RecordedInsteadTitle);
+        Assert.Equal(opens, ending.At);
+        Assert.Equal(ReservationState.Missed, await StateOfAsync(refused.Id));
+        Assert.Equal(ReservationStanding.Missed, await StandingOfAsync(refused.Id));
+        Assert.Equal(ReservationOutcomeKind.Competing, Assert.Single(await ForAsync(refused.Id)).Kind);
+        Assert.DoesNotContain(
+            (await RecordingAsync(opens.AddHours(3))).Recorded,
+            record => record.Reservation.Equals(refused.Id));
+    }
+
+    [Fact]
+    public async Task Fr2AReservationNoTunerWasFreeForWithNothingReservedOnTheTunersLandsAsLostWithoutNamingAnything()
+    {
+        DateTime opens = LongBefore.AddHours(350);
+        Reservation refused = await LaidDownAsync(ReservationState.Scheduled, opens, opens.AddHours(1));
+        await RefusedForASeatAsync(refused, [], opens);
+
+        await RecordingAsync(opens.AddHours(2));
+
+        ReservationEnding ending = (await EndingOfAsync(refused.Id))!;
+
+        Assert.Equal(ReservationEndingKind.Competing, ending.Kind);
+        Assert.Null(ending.RecordedInstead);
+        Assert.Equal(ReservationState.Missed, await StateOfAsync(refused.Id));
+    }
+
+    [Fact]
+    public async Task Fr2AReservationRecordedOnARetryAfterNoTunerWasFreeIsLeftToItsRecording()
+    {
+        DateTime opens = LongBefore.AddHours(360);
+        Reservation recorded = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens.AddMinutes(5),
+            outcome: RecordingOutcome.Complete);
+        await RefusedForASeatAsync(recorded, [], opens);
+
+        Assert.DoesNotContain(
+            (await RecordingAsync(opens.AddHours(2))).Recorded,
+            record => record.Reservation.Equals(recorded.Id));
+        Assert.Null(await EndingOfAsync(recorded.Id));
+        Assert.Equal(ReservationState.Scheduled, await StateOfAsync(recorded.Id));
+    }
+
+    [Fact]
     public async Task AReservationNothingClaimedLandsAsMissedAndStopsSayingItIsSecured()
     {
         DateTime opens = LongBefore.AddHours(10);
@@ -589,6 +661,23 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
 
         await Outcomes(scope).AddAsync(
             ReservationOutcome.Record(ReservationOutcomeId.New(), reservation, kind, null, null, [], [], at),
+            Cancel);
+    }
+
+    private async Task RefusedForASeatAsync(Reservation reservation, IReadOnlyList<Guid> recordedInstead, DateTime at)
+    {
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+
+        await Outcomes(scope).AddAsync(
+            ReservationOutcome.Record(
+                ReservationOutcomeId.New(),
+                reservation,
+                RecordingStartFailure.NoTunerWasFree.Kind,
+                null,
+                null,
+                [RecordingStartFailure.NoTunerWasFree.Fault],
+                recordedInstead,
+                at),
             Cancel);
     }
 

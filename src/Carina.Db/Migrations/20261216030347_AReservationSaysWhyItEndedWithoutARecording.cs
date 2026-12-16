@@ -54,6 +54,21 @@ public partial class AReservationSaysWhyItEndedWithoutARecording : Migration
 
         migrationBuilder.Sql(
             """
+            UPDATE reservation AS refused
+            SET state = 'Missed'
+            WHERE refused.state IN ('Scheduled', 'Conflict')
+              AND refused.recording_outcome IS NULL
+              AND refused.started_at IS NULL
+              AND refused.end_at + make_interval(secs => refused.margin_after) <= now()
+              AND EXISTS (
+                  SELECT 1
+                  FROM reservation_outcome AS seat
+                  WHERE seat.reservation_id = refused.id
+                    AND seat.kind = 'Competing')
+            """);
+
+        migrationBuilder.Sql(
+            """
             UPDATE reservation AS lost
             SET ended_without = 'Competing',
                 ended_without_at = settled.occurred_at,

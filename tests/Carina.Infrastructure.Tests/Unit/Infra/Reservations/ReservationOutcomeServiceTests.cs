@@ -21,7 +21,7 @@ public sealed class ReservationOutcomeServiceTests
     private static readonly DateTime AfterItAll = Opens.AddHours(3);
 
     public static TheoryData<ReservationOutcomeKind> WhatSettlesAReservation =>
-        [.. ReservationOutcomeKinds.Settling];
+        [.. ReservationOutcomeKinds.Settling.Where(kind => kind is not ReservationOutcomeKind.Competing)];
 
     public static TheoryData<ReservationOutcomeKind> WhatIsOnlyNotedOnTheWay =>
         [.. ReservationOutcomeKinds.AlongTheWay];
@@ -435,6 +435,23 @@ public sealed class ReservationOutcomeServiceTests
         Assert.Empty((await Run(held)).Recorded);
         Assert.Equal(ReservationState.Scheduled, waiting.State);
         Assert.Equal([settled], [.. held.Outcomes.Held.Select(outcome => outcome.Kind)]);
+    }
+
+    [Fact]
+    public async Task Fr2AReservationNoTunerWasFreeForAtItsStartIsSettledAsLostWithoutASecondLine()
+    {
+        Reservation waiting = ReservationFixtures.Rehydrated(ReservationState.Scheduled, startAt: Opens);
+        Held held = Standing(AfterItAll, waiting);
+        held.Outcomes.Standing(Noted(waiting, ReservationOutcomeKind.Competing));
+
+        Assert.Equal(
+            [new ReservationOutcomeRecord(waiting.Id, ReservationOutcomeKind.Competing)],
+            (await Run(held)).Recorded);
+        Assert.Equal(ReservationState.Missed, waiting.State);
+        Assert.Equal(ReservationEndingKind.Competing, waiting.EndedWithout?.Kind);
+        Assert.Equal(waiting.EffectiveStartAt, waiting.EndedWithout?.At);
+        Assert.Equal([ReservationOutcomeKind.Competing], [.. held.Outcomes.Held.Select(outcome => outcome.Kind)]);
+        Assert.Empty((await Run(held)).Recorded);
     }
 
     private static ReservationOutcome Noted(Reservation reservation, ReservationOutcomeKind kind)

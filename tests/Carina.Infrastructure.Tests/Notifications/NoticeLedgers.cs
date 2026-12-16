@@ -171,10 +171,11 @@ internal sealed class NoticeLedgers(RepositoryDatabase database)
         await context.SaveChangesAsync(Cancel);
     }
 
-    public async Task<ReservationId> ReservationIsPlannedAsync(string name, DateTime startsAt)
+    public async Task<ReservationId> ReservationIsPlannedAsync(string name, DateTime startsAt, DateTime? endsAt = null)
     {
         Reservation reservation = ReservationFixtures.Planned(
             programme: ReservationFixtures.Programme(ReservationFixtures.NextEventId(), NamedService, startsAt),
+            endAt: endsAt,
             snapshot: ReservationFixtures.Snapshot(name));
 
         await using CarinaDbContext context = database.Open();
