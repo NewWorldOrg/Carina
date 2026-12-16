@@ -49,6 +49,8 @@ public interface IProgrammeRepository : IAnnouncedProgrammes
         int rows,
         CancellationToken cancellationToken);
 
+    Task<IReadOnlySet<ProgrammeId>> ListSupersededAsync(CancellationToken cancellationToken);
+
     Task<int> ForgetEverythingAsync(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<Programme>> ListGroupedAsync(CancellationToken cancellationToken);

@@ -147,6 +147,11 @@ public sealed class HeldProgrammes : IProgrammeRepository
                 && programme.ServiceId.Value == serviceId)
             .Max(programme => (DateTime?)(programme.EndsAt ?? programme.StartsAt)));
 
+    public HashSet<ProgrammeId> Superseded { get; } = [];
+
+    public Task<IReadOnlySet<ProgrammeId>> ListSupersededAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlySet<ProgrammeId>>(Superseded);
+
     public Task<IReadOnlyList<Programme>> ListAfterAsync(
         long revision,
         int rows,

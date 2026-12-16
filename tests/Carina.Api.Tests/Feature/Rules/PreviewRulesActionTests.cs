@@ -106,6 +106,23 @@ public sealed class PreviewRulesActionTests
     }
 
     [Fact]
+    public async Task APreviewLeavesOutAProgrammeALaterOneReplacedAsTheSearchDoes()
+    {
+        await using var feature = new RuleFeature();
+        Programme replaced = feature.Announced(1, "hill walking");
+        feature.Announced(2, "hill walking");
+        feature.Programmes.Superseded.Add(replaced.Id);
+
+        (_, JsonElement body) = await feature.PostAsync("/api/rules/preview", new { query = "keyword=hill" });
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(1, data.GetProperty("matched").GetInt32());
+        Assert.Equal(
+            $"{RuleFeature.Network}-{RuleFeature.Listed}-2",
+            data.GetProperty("takes").EnumerateArray().Single().GetProperty("programme").GetString());
+    }
+
+    [Fact]
     public async Task Fr5APreviewAnswersEveryProgrammeTheDraftTakesWithoutCuttingTheList()
     {
         await using var feature = new RuleFeature(seats: 40);

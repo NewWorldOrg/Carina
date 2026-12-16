@@ -128,7 +128,9 @@ public sealed class RuleApplicationService(
         DateTime at = Moment();
         (IReadOnlyList<Programme> carried, _) = await ReadAsync(0, cancellationToken);
         BroadcastGroupResolver groups = BroadcastGroupResolver.Of(await programmes.ListGroupedAsync(cancellationToken));
-        IReadOnlyList<Programme> read = Alongside(carried, groups);
+        IReadOnlyList<Programme> read = Standing(
+            Alongside(carried, groups),
+            await programmes.ListSupersededAsync(cancellationToken));
         IReadOnlyList<ProgrammeMatch> guide = ProgrammeSearchMatching.Layered(
             [.. read.Where(programme => programme.IsStillToComeAt(at))],
             []);
@@ -236,7 +238,9 @@ public sealed class RuleApplicationService(
         IReadOnlyList<Rule> enabled = await rules.ListEnabledByPrecedenceAsync(cancellationToken);
         (IReadOnlyList<Programme> carried, long revision) = await ReadAsync(from, cancellationToken);
         BroadcastGroupResolver groups = BroadcastGroupResolver.Of(await programmes.ListGroupedAsync(cancellationToken));
-        IReadOnlyList<Programme> read = Alongside(carried, groups);
+        IReadOnlyList<Programme> read = Standing(
+            Alongside(carried, groups),
+            await programmes.ListSupersededAsync(cancellationToken));
 
         RuleMatchRun run = await matcher.AgainstAsync(
             enabled,
@@ -447,6 +451,11 @@ public sealed class RuleApplicationService(
             .. groups.MembersAlongside(held).Where(member => !held.Contains(member.Id)),
         ];
     }
+
+    private static IReadOnlyList<Programme> Standing(
+        IReadOnlyList<Programme> read,
+        IReadOnlySet<ProgrammeId> superseded)
+        => [.. read.Where(programme => !superseded.Contains(programme.Id))];
 
     private static DateTime Provisionally(DateTime startsAt)
         => startsAt + Reservation.ProvisionalLengthWhenTheEndIsNotAnnounced;
