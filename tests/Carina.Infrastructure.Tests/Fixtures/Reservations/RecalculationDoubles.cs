@@ -118,6 +118,9 @@ internal sealed class WatchedProgrammes : IProgrammeRepository
             : held.ListAfterAsync(revision, rows, cancellationToken);
     }
 
+    public Task<IReadOnlySet<ProgrammeId>> ListSupersededAsync(CancellationToken cancellationToken)
+        => held.ListSupersededAsync(cancellationToken);
+
     public Task<int> ForgetEverythingAsync(CancellationToken cancellationToken)
         => held.ForgetEverythingAsync(cancellationToken);
 

@@ -878,6 +878,23 @@ public sealed class ProgrammeRepositoryTests(MigratedRepositoryDatabase database
     }
 
     [Fact]
+    public async Task WhatAReplacementHeardLaterCoversIsListedAsSupersededForTheRules()
+    {
+        int network = BroadcastIds.NextNetwork();
+        await SupersededProgrammes.KeepAsync(
+            container,
+            ReplacedSchedule.On(network, SupersededProgrammes.Service, SupersededProgrammes.Start),
+            []);
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        IReadOnlySet<ProgrammeId> superseded = await ProgrammesIn(reading).ListSupersededAsync(Cancel);
+
+        Assert.Equal(
+            ReplacedSchedule.Replaced,
+            [.. superseded.Where(id => id.NetworkId.Value == network).Select(id => id.EventId.Value).Order()]);
+    }
+
+    [Fact]
     public async Task AProgrammeTheReplacementSupersededHasNoDetailYetIsStillReadForReservations()
     {
         int network = BroadcastIds.NextNetwork();

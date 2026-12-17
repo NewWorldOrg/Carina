@@ -84,6 +84,8 @@ public sealed class Reservation
 
     public RecordingOutcome? RecordingOutcome { get; private set; }
 
+    public ReservationEnding? EndedWithout { get; private set; }
+
     public DateTime CreatedAt { get; private set; }
 
     public ProgrammeRef Programme => new(NetworkId, ServiceId, EventId, ProgrammeStartsAt);
@@ -178,7 +180,8 @@ public sealed class Reservation
         DateTime? receptionUnavailableSince,
         DateTime createdAt,
         ReservationCancellation? cancellation = null,
-        bool encodeWhenRecorded = true)
+        bool encodeWhenRecorded = true,
+        ReservationEnding? endedWithout = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(programme);
@@ -223,6 +226,14 @@ public sealed class Reservation
             throw new ArgumentException(
                 "A recording outcome belongs to a reservation that was claimed.",
                 nameof(recordingOutcome));
+        }
+
+        if (endedWithout is not null && !MayEndWithout(state, recordingOutcome, endedWithout.Kind))
+        {
+            throw new ArgumentException(
+                "A reservation says why it ended without a recording only once it was missed with nothing recorded, "
+                + "or once the recording it began came to nothing.",
+                nameof(endedWithout));
         }
 
         if (epgDiverged != (epgDivergences.Count > 0))
@@ -281,6 +292,7 @@ public sealed class Reservation
             Cancellation = cancellation,
             StartedAt = UtcTimes.Optional(startedAt, nameof(startedAt)),
             RecordingOutcome = recordingOutcome,
+            EndedWithout = endedWithout,
             EpgDiverged = epgDiverged,
             EpgDivergences = epgDivergences,
             EpgMissing = epgMissing,
@@ -484,6 +496,25 @@ public sealed class Reservation
         State = ReservationState.Missed;
     }
 
+    public void EndWithout(ReservationEnding ending)
+    {
+        ArgumentNullException.ThrowIfNull(ending);
+
+        if (EndedWithout is not null)
+        {
+            throw new InvalidOperationException("A reservation says once why it ended without a recording.");
+        }
+
+        if (!MayEndWithout(State, RecordingOutcome, ending.Kind))
+        {
+            throw new InvalidOperationException(
+                "A reservation ends without a recording once it was missed with nothing recorded, or once the "
+                + "recording it began came to nothing.");
+        }
+
+        EndedWithout = ending;
+    }
+
     public void Reprioritise(Priority priority)
     {
         ArgumentNullException.ThrowIfNull(priority);
@@ -678,6 +709,14 @@ public sealed class Reservation
 
         return EffectiveEndAt <= at ? ReservationRevisionRefusal.AlreadyOver : null;
     }
+
+    private static bool MayEndWithout(
+        ReservationState state,
+        RecordingOutcome? recordingOutcome,
+        ReservationEndingKind kind)
+        => recordingOutcome is null
+            ? state is ReservationState.Missed
+            : recordingOutcome is Recordings.RecordingOutcome.Failed && kind is ReservationEndingKind.RecordingFailure;
 
     private static Margin WholeSecondsBetween(DateTime at, DateTime head)
         => Margin.OfSeconds((int)Math.Floor((head - at).TotalSeconds));

@@ -225,6 +225,90 @@ public sealed class ReservationTests
     }
 
     [Fact]
+    public void Fr2AMissedReservationSaysOnceWhyItEndedWithoutARecording()
+    {
+        Reservation reservation = ReservationFactory.Planned();
+        ReservationEnding ending = new(ReservationEndingKind.Missed, null, null, null, null, ReservationFactory.Now);
+
+        Assert.Throws<InvalidOperationException>(() => reservation.EndWithout(ending));
+
+        reservation.Miss();
+        reservation.EndWithout(ending);
+
+        Assert.Equal(ending, reservation.EndedWithout);
+        Assert.Throws<InvalidOperationException>(() => reservation.EndWithout(ending));
+    }
+
+    [Fact]
+    public void Fr2AReservationWhoseRecordingCameToNothingEndsOnlyAsAFailureToRecord()
+    {
+        Reservation failed = ReservationFactory.Rehydrated(
+            ReservationState.Scheduled,
+            ReservationFactory.Now,
+            RecordingOutcome.Failed);
+
+        Assert.Throws<InvalidOperationException>(
+            () => failed.EndWithout(
+                new ReservationEnding(ReservationEndingKind.Missed, null, null, null, null, ReservationFactory.Now)));
+
+        failed.EndWithout(
+            new ReservationEnding(ReservationEndingKind.RecordingFailure, null, null, null, null, ReservationFactory.Now));
+
+        Assert.Equal(ReservationEndingKind.RecordingFailure, failed.EndedWithout!.Kind);
+    }
+
+    [Theory]
+    [InlineData(RecordingOutcome.Complete)]
+    [InlineData(RecordingOutcome.Truncated)]
+    public void Fr2AReservationARecordingCameOfDoesNotEndWithoutOne(RecordingOutcome outcome)
+    {
+        Reservation recorded = ReservationFactory.Rehydrated(ReservationState.Scheduled, ReservationFactory.Now, outcome);
+
+        Assert.Throws<InvalidOperationException>(
+            () => recorded.EndWithout(
+                new ReservationEnding(ReservationEndingKind.RecordingFailure, null, null, null, null, ReservationFactory.Now)));
+        Assert.Null(recorded.EndedWithout);
+    }
+
+    [Fact]
+    public void Fr2AReservationStillInTheRunningIsNotReadBackAsHavingEndedWithoutARecording()
+    {
+        ProgrammeRef programme = ReservationFactory.Programme();
+
+        Assert.Throws<ArgumentException>(
+            () => Reservation.Rehydrate(
+                ReservationId.New(),
+                programme,
+                null,
+                Priority.Default,
+                programme.StartsAt,
+                programme.StartsAt.AddHours(1),
+                true,
+                Margin.None,
+                Margin.None,
+                ReservationFactory.Snapshot(),
+                null,
+                BroadcastGroupRole.Standalone,
+                ReservationState.Scheduled,
+                null,
+                null,
+                false,
+                [],
+                false,
+                null,
+                false,
+                null,
+                ReservationFactory.Now,
+                endedWithout: new ReservationEnding(
+                    ReservationEndingKind.Missed,
+                    null,
+                    null,
+                    null,
+                    null,
+                    ReservationFactory.Now)));
+    }
+
+    [Fact]
     public void AReservationOffersNoWayToWriteWhatRecordingOwns()
     {
         foreach (string name in new[] { nameof(Reservation.StartedAt), nameof(Reservation.RecordingOutcome) })

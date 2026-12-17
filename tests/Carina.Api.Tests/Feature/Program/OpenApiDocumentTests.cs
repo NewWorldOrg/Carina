@@ -587,6 +587,41 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(properties["instead"]!.ToJsonString(), properties["displaced"]!.ToJsonString());
     }
 
+    [Fact(DisplayName = "FR-2: a reservation describes why it ended without a recording, in the vocabularies the ledger already speaks")]
+    public async Task Fr2AReservationDescribesWhyItEndedWithoutARecording()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+        JsonNode reservation = schemas["ReservationResponder"]!;
+        JsonNode ended = schemas["ReservationEndedWithoutResponder"]!;
+        JsonNode instead = schemas["ReservationRecordedInsteadResponder"]!;
+        string[] kinds = [.. schemas["ReservationEndingKind"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>())];
+
+        Assert.Contains("endedWithout", reservation["required"]!.AsArray().Select(name => name!.GetValue<string>()));
+        Assert.Contains(
+            "/ReservationEndedWithoutResponder",
+            reservation["properties"]!["endedWithout"]!.ToJsonString(),
+            StringComparison.Ordinal);
+        Assert.Equal(
+            ["kind", "tuneFailure", "gaveUpBecause", "recordedInstead", "at"],
+            ended["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(["competing", "missed", "tuneFailure", "recordingFailure"], kinds);
+        Assert.Contains("/TuneFailureKind", ended["properties"]!["tuneFailure"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("/RetryGiveUp", ended["properties"]!["gaveUpBecause"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal("date-time", ended["properties"]!["at"]!["format"]!.GetValue<string>());
+        Assert.Equal(["id", "title"], instead["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+    }
+
+    [Fact(DisplayName = "FR-5: a take of the preview says whether it was left out as a shadow")]
+    public async Task Fr5ATakeOfThePreviewSaysWhetherItWasLeftOutAsAShadow()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode take = document["components"]!["schemas"]!["RulePreviewTakeResponder"]!;
+
+        Assert.Equal("boolean", take["properties"]!["excludedAsShadow"]!["type"]!.GetValue<string>());
+        Assert.Contains("excludedAsShadow", take["required"]!.AsArray().Select(name => name!.GetValue<string>()));
+    }
+
     [Fact(DisplayName = "a recording on the quality list is described with its gaps judged in the vocabulary its measures are")]
     public async Task ARecordingOnTheQualityListIsDescribedWithItsGapsJudged()
     {

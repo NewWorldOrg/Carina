@@ -58,6 +58,12 @@ public static class SupersededProgrammes
         WHERE {StandsIn("programme")}
         """;
 
+    public static readonly string OutOfStandingSql = $"""
+        SELECT programme.*
+        FROM programme
+        WHERE {Key("programme")} = ANY (ARRAY({Sql}))
+        """;
+
     public static string StandsIn(string table)
         => $"{Key(table)} <> ALL (ARRAY({Sql}))";
 

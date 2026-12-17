@@ -1,4 +1,5 @@
 using Carina.Api.Services;
+using Carina.Domain.Programmes;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
 using Carina.Infrastructure.Reservations;
@@ -76,7 +77,35 @@ public sealed record RulePreviewTakeResponder(
     DateTime? EndsAt,
     string Name,
     bool AlreadyReserved,
-    AllocationVerdict? Verdict);
+    AllocationVerdict? Verdict,
+    bool ExcludedAsShadow)
+{
+    public static RulePreviewTakeResponder Shadow(RuleShadow shadow)
+    {
+        ArgumentNullException.ThrowIfNull(shadow);
+
+        ProgrammeMatch programme = shadow.Programme;
+
+        return new RulePreviewTakeResponder(
+            Naming(programme),
+            programme.NetworkId.Value,
+            programme.ServiceId.Value,
+            programme.EventId.Value,
+            programme.StartsAt,
+            programme.EndsAt,
+            programme.Name,
+            shadow.AlreadyReserved,
+            null,
+            true);
+    }
+
+    public static string Naming(ProgrammeMatch programme)
+    {
+        ArgumentNullException.ThrowIfNull(programme);
+
+        return $"{programme.NetworkId.Value}-{programme.ServiceId.Value}-{programme.EventId.Value}";
+    }
+}
 
 public sealed record RulePreviewResponder(
     IReadOnlyList<RulePreviewTakeResponder> Takes,
@@ -102,14 +131,17 @@ public sealed record RulePreviewResponder(
                     reservation.ProgrammeStartsAt));
 
         return new RulePreviewResponder(
-            [.. rehearsal.Taking.Select(take => Took(take, making, rehearsal.Settled))],
+            [
+                .. rehearsal.Taking.Select(take => Took(take, making, rehearsal.Settled)),
+                .. rehearsal.Shadowed.Select(RulePreviewTakeResponder.Shadow),
+            ],
             rehearsal.Taking.Count,
             rehearsal.Making.Count,
             rehearsal.Taking.Count - rehearsal.Making.Count,
             rehearsal.Making.Count(reservation => Verdict(reservation, rehearsal.Settled)
                 is AllocationVerdict.Contended),
             rehearsal.Settled.Settled ? rehearsal.Settled.Plan.Contended.Count : 0,
-            rehearsal.Shadowed,
+            rehearsal.Shadowed.Count,
             rehearsal.Settled.Settled ? rehearsal.Settled.SeatsLeftOut : 0,
             rehearsal.Moved);
     }
@@ -126,7 +158,7 @@ public sealed record RulePreviewResponder(
             take.Programme.StartsAt);
 
         return new RulePreviewTakeResponder(
-            $"{take.Programme.NetworkId.Value}-{take.Programme.ServiceId.Value}-{take.Programme.EventId.Value}",
+            RulePreviewTakeResponder.Naming(take.Programme),
             take.Programme.NetworkId.Value,
             take.Programme.ServiceId.Value,
             take.Programme.EventId.Value,
@@ -134,7 +166,8 @@ public sealed record RulePreviewResponder(
             take.Programme.EndsAt,
             take.Programme.Name,
             !making.ContainsKey(naming),
-            making.TryGetValue(naming, out Reservation? proposed) ? Verdict(proposed, settled) : null);
+            making.TryGetValue(naming, out Reservation? proposed) ? Verdict(proposed, settled) : null,
+            false);
     }
 
     private static AllocationVerdict? Verdict(Reservation proposed, SchedulingRun settled)
@@ -158,7 +191,7 @@ public sealed record RuleImpactResponder(
             rehearsal.Withdrawing.Count,
             rehearsal.Sweeping.Count,
             rehearsal.ChangingHands.Count,
-            rehearsal.Shadowed,
+            rehearsal.Shadowed.Count,
             rehearsal.Moved);
     }
 }

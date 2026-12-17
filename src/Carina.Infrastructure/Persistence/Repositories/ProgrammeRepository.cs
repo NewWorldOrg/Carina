@@ -265,6 +265,15 @@ public sealed class ProgrammeRepository(CarinaDbContext context) : IProgrammeRep
             .Take(rows)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlySet<ProgrammeId>> ListSupersededAsync(CancellationToken cancellationToken)
+    {
+        List<Programme> superseded = await context.Set<Programme>()
+            .FromSqlRaw(SupersededProgrammes.OutOfStandingSql)
+            .ToListAsync(cancellationToken);
+
+        return superseded.Select(programme => programme.Id).ToHashSet();
+    }
+
     public async Task<int> ForgetEverythingAsync(CancellationToken cancellationToken)
         => await context.Set<Programme>().ExecuteDeleteAsync(cancellationToken);
 

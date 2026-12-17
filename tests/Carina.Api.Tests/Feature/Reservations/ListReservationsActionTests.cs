@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.Channels;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
@@ -213,6 +214,78 @@ public sealed class ListReservationsActionTests
             only.TryGetProperty("state", out JsonElement raw),
             $"A reservation answers with one state, and this one also said state={raw}.");
     }
+
+    [Fact]
+    public async Task Fr2AReservationThatEndedWithoutARecordingSaysWhyAndWhatWasRecordedInstead()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation won = feature.Booked(
+            4001,
+            startsAt: Noon.AddHours(-3),
+            startedAt: Noon.AddHours(-3),
+            outcome: RecordingOutcome.Complete,
+            name: "What was recorded instead");
+        Reservation lost = feature.Booked(4002, startsAt: Noon.AddHours(-3), state: ReservationState.Missed);
+        lost.EndWithout(new ReservationEnding(
+            ReservationEndingKind.Competing,
+            null,
+            null,
+            won.Id.Value,
+            won.SnapshotName,
+            Noon.AddHours(-1)));
+
+        (HttpStatusCode status, JsonElement body) = await feature.GetAsync("/api/reservations");
+        JsonElement ended = ItemOf(body, lost);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("competing", ended.GetProperty("kind").GetString());
+        Assert.Equal(JsonValueKind.Null, ended.GetProperty("tuneFailure").ValueKind);
+        Assert.Equal(JsonValueKind.Null, ended.GetProperty("gaveUpBecause").ValueKind);
+        Assert.Equal(won.Id.Value.ToString(), ended.GetProperty("recordedInstead").GetProperty("id").GetString());
+        Assert.Equal("What was recorded instead", ended.GetProperty("recordedInstead").GetProperty("title").GetString());
+        Assert.Equal(Noon.AddHours(-1), ended.GetProperty("at").GetDateTime().ToUniversalTime());
+    }
+
+    [Fact]
+    public async Task Fr2AReservationThatGaveUpAtTheTunerSaysWhichFailureAndWhyItGaveUp()
+    {
+        await using var feature = new ReservationFeature();
+        Reservation refused = feature.Booked(4001, startsAt: Noon.AddHours(-3), state: ReservationState.Missed);
+        refused.EndWithout(new ReservationEnding(
+            ReservationEndingKind.TuneFailure,
+            TuneFailureKind.NoLock,
+            RetryGiveUp.NotTransient,
+            null,
+            null,
+            Noon));
+
+        (_, JsonElement body) = await feature.GetAsync("/api/reservations");
+        JsonElement ended = ItemOf(body, refused);
+
+        Assert.Equal("tuneFailure", ended.GetProperty("kind").GetString());
+        Assert.Equal("noLock", ended.GetProperty("tuneFailure").GetString());
+        Assert.Equal("notTransient", ended.GetProperty("gaveUpBecause").GetString());
+        Assert.Equal(JsonValueKind.Null, ended.GetProperty("recordedInstead").ValueKind);
+    }
+
+    [Fact]
+    public async Task Fr2AReservationThatHasNotEndedWithoutARecordingSaysNothingOfOne()
+    {
+        await using var feature = new ReservationFeature();
+        feature.Booked(4001);
+        feature.Booked(4002, startsAt: Noon.AddHours(-3), startedAt: Noon.AddHours(-3), outcome: RecordingOutcome.Truncated);
+
+        (_, JsonElement body) = await feature.GetAsync("/api/reservations");
+
+        Assert.All(
+            body.GetProperty("data").GetProperty("items").EnumerateArray(),
+            item => Assert.Equal(JsonValueKind.Null, item.GetProperty("endedWithout").ValueKind));
+    }
+
+    private static JsonElement ItemOf(JsonElement body, Reservation reservation)
+        => body.GetProperty("data").GetProperty("items").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == reservation.Id.Value.ToString())
+            .GetProperty("endedWithout");
 
     private static string Standing(JsonElement reservation)
         => reservation.GetProperty("standing").GetString()!;

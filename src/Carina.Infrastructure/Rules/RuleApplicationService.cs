@@ -24,9 +24,11 @@ public sealed record RuleApplicationRun(
     int Rules = 0,
     TimeSpan Took = default);
 
+public sealed record RuleShadow(ProgrammeMatch Programme, bool AlreadyReserved);
+
 public sealed record RuleRehearsal(
     IReadOnlyList<RuleMatch> Taking,
-    int Shadowed,
+    IReadOnlyList<RuleShadow> Shadowed,
     IReadOnlyList<Reservation> Making,
     IReadOnlyList<Reservation> Withdrawing,
     IReadOnlyList<Reservation> Sweeping,
@@ -126,7 +128,9 @@ public sealed class RuleApplicationService(
         DateTime at = Moment();
         (IReadOnlyList<Programme> carried, _) = await ReadAsync(0, cancellationToken);
         BroadcastGroupResolver groups = BroadcastGroupResolver.Of(await programmes.ListGroupedAsync(cancellationToken));
-        IReadOnlyList<Programme> read = Alongside(carried, groups);
+        IReadOnlyList<Programme> read = Standing(
+            Alongside(carried, groups),
+            await programmes.ListSupersededAsync(cancellationToken));
         IReadOnlyList<ProgrammeMatch> guide = ProgrammeSearchMatching.Layered(
             [.. read.Where(programme => programme.IsStillToComeAt(at))],
             []);
@@ -178,9 +182,19 @@ public sealed class RuleApplicationService(
             at,
             cancellationToken);
 
+        List<RuleShadow> shadowed = [];
+
+        foreach (ProgrammeMatch shadow in await matcher.ShadowedByAsync(draft, guide, cancellationToken))
+        {
+            var reference = new ProgrammeRef(shadow.NetworkId, shadow.ServiceId, shadow.EventId, shadow.StartsAt);
+            RuleProgrammeTaking taken = await ruleTaking.TakingAsync(reference, at, cancellationToken);
+
+            shadowed.Add(new RuleShadow(shadow, taken.Already is not null));
+        }
+
         return new RuleRehearsal(
             taking,
-            await matcher.ShadowedByAsync(draft, guide, cancellationToken),
+            shadowed,
             making,
             rehearsed.Withdrawing,
             rehearsed.Sweeping,
@@ -224,7 +238,9 @@ public sealed class RuleApplicationService(
         IReadOnlyList<Rule> enabled = await rules.ListEnabledByPrecedenceAsync(cancellationToken);
         (IReadOnlyList<Programme> carried, long revision) = await ReadAsync(from, cancellationToken);
         BroadcastGroupResolver groups = BroadcastGroupResolver.Of(await programmes.ListGroupedAsync(cancellationToken));
-        IReadOnlyList<Programme> read = Alongside(carried, groups);
+        IReadOnlyList<Programme> read = Standing(
+            Alongside(carried, groups),
+            await programmes.ListSupersededAsync(cancellationToken));
 
         RuleMatchRun run = await matcher.AgainstAsync(
             enabled,
@@ -435,6 +451,11 @@ public sealed class RuleApplicationService(
             .. groups.MembersAlongside(held).Where(member => !held.Contains(member.Id)),
         ];
     }
+
+    private static IReadOnlyList<Programme> Standing(
+        IReadOnlyList<Programme> read,
+        IReadOnlySet<ProgrammeId> superseded)
+        => [.. read.Where(programme => !superseded.Contains(programme.Id))];
 
     private static DateTime Provisionally(DateTime startsAt)
         => startsAt + Reservation.ProvisionalLengthWhenTheEndIsNotAnnounced;

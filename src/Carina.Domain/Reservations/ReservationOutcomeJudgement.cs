@@ -10,7 +10,8 @@ public static class ReservationOutcomeJudgement
         bool leftScrambled,
         bool stoppedOnlyByHand,
         TimeSpan grace,
-        DateTime at)
+        DateTime at,
+        bool refusedForASeat = false)
     {
         ArgumentNullException.ThrowIfNull(reservation);
 
@@ -42,6 +43,7 @@ public static class ReservationOutcomeJudgement
 
         return reservation.State switch
         {
+            ReservationState.Scheduled when refusedForASeat => ReservationOutcomeKind.Competing,
             ReservationState.Scheduled => ReservationOutcomeKind.Missed,
             ReservationState.Conflict => ReservationOutcomeKind.Competing,
             _ => null,

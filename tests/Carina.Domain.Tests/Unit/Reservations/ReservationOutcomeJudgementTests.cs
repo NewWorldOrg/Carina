@@ -137,6 +137,40 @@ public sealed class ReservationOutcomeJudgementTests
                 LongWindowCloses));
 
     [Fact]
+    public void Fr2AReservationNoTunerWasFreeForAtItsStartLostTheContestOnceItsWindowCloses()
+    {
+        Reservation reservation = Held(ReservationState.Scheduled, null, null);
+
+        Assert.Null(
+            ReservationOutcomeJudgement.Of(reservation, false, false, false, Grace, LongWindowCloses.AddSeconds(-1), true));
+        Assert.Equal(
+            ReservationOutcomeKind.Competing,
+            ReservationOutcomeJudgement.Of(reservation, false, false, false, Grace, LongWindowCloses, true));
+        Assert.Equal(
+            ReservationOutcomeKind.Competing,
+            ReservationOutcomeJudgement.Of(
+                Held(ReservationState.Conflict, null, null),
+                false,
+                false,
+                false,
+                Grace,
+                LongWindowCloses,
+                true));
+    }
+
+    [Fact]
+    public void Fr2ARecordingThatCameOfAReservationAfterItsStartWasRefusedIsWhatSettlesIt()
+        => Assert.Null(
+            ReservationOutcomeJudgement.Of(
+                Held(ReservationState.Scheduled, Opens, RecordingOutcome.Complete),
+                true,
+                false,
+                false,
+                Grace,
+                LongWindowCloses,
+                true));
+
+    [Fact]
     public void BeingLeftScrambledSaysNothingOfAReservationNoRecordingHasSettled()
         => Assert.Equal(
             ReservationOutcomeKind.Missed,

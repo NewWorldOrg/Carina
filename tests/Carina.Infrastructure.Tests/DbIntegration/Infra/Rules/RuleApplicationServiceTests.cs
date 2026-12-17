@@ -37,6 +37,12 @@ public sealed class RuleApplicationServiceTests(RepositoryDatabase database) : I
 
     private const int ListedElsewhere = 3149;
 
+    private static readonly DateTime Replaced = Now.AddDays(40);
+
+    private static readonly DateTime HeardBefore = Now.AddDays(-2);
+
+    private static readonly DateTime HeardSince = Now.AddHours(-1);
+
     private readonly List<ServiceProvider> standingIn = [];
 
     private readonly ServiceProvider container = database.Infrastructure();
@@ -294,6 +300,65 @@ public sealed class RuleApplicationServiceTests(RepositoryDatabase database) : I
         Assert.NotNull(await ReadRuleAsync(staying.Id));
     }
 
+    [Fact]
+    public async Task ARuleTakesTheProgrammeThatReplacedAnOlderOneAndNotTheOneItReplaced()
+    {
+        Rule rule = Written(0x91, "keyword=heath");
+        Programme old = await SownAsync(9901, "an old heath walk", Replaced, HeardBefore);
+        Programme replacing = await SownAsync(9902, "a new heath walk", Replaced, HeardSince);
+        await VisitedAsync(VisitOutcome.Complete);
+        await AddAsync(rule);
+
+        await using (AsyncServiceScope scope = StandingInTunedToTheListedService())
+        {
+            RuleRehearsal rehearsed = (await Applying(scope).RehearsedAsync(rule, Cancel))!;
+
+            Assert.Equal([replacing.EventId.Value], [.. rehearsed.Taking.Select(take => take.Programme.EventId.Value)]);
+
+            RuleApplicationRun run = await Applying(scope).EverythingAsync(Cancel);
+
+            Assert.Contains(run.Made, made => made.EventId.Equals(replacing.EventId));
+            Assert.DoesNotContain(run.Made, made => made.EventId.Equals(old.EventId));
+        }
+
+        Assert.NotNull(await FindAsync(replacing));
+        Assert.Null(await FindAsync(old));
+    }
+
+    [Fact]
+    public async Task WhatARuleReservedForAProgrammeSinceReplacedIsWithdrawnButNotWhatIsRecordingOrWasMadeByHand()
+    {
+        Rule rule = Written(0x92, "keyword=fen");
+        Programme withdrawn = await SownAsync(9911, "an old fen walk", Replaced.AddHours(3), HeardBefore);
+        await SownAsync(9912, "a new fen walk", Replaced.AddHours(3), HeardSince);
+        Programme recorded = await SownAsync(9913, "an old fen ride", Replaced.AddHours(6), HeardBefore);
+        await SownAsync(9914, "a new fen ride", Replaced.AddHours(6), HeardSince);
+        Programme byHand = await SownAsync(9915, "an old fen sail", Replaced.AddHours(9), HeardBefore);
+        await SownAsync(9916, "a new fen sail", Replaced.AddHours(9), HeardSince);
+        Reservation leaving = Standing(withdrawn, rule.Id);
+        Reservation recording = Standing(recorded, rule.Id);
+        Reservation madeByHand = Standing(byHand, null);
+        await VisitedAsync(VisitOutcome.Complete);
+        await AddAsync(rule);
+        await AddAsync(leaving);
+        await AddAsync(recording);
+        await ClaimedAsync(recording);
+        await AddAsync(madeByHand);
+
+        await using (AsyncServiceScope scope = StandingInTunedToTheListedService())
+        {
+            RuleApplicationRun run = await Applying(scope).EverythingAsync(Cancel);
+
+            Assert.Contains(run.Withdrawn, gone => gone.Id.Equals(leaving.Id));
+            Assert.DoesNotContain(run.Withdrawn, gone => gone.Id.Equals(recording.Id));
+            Assert.DoesNotContain(run.Withdrawn, gone => gone.Id.Equals(madeByHand.Id));
+        }
+
+        Assert.Null(await FindAsync(leaving.Id));
+        Assert.Equal(rule.Id, (await FindAsync(recording.Id))!.RuleId);
+        Assert.Equal(ReservationState.Scheduled, (await FindAsync(madeByHand.Id))!.State);
+    }
+
     private AsyncServiceScope StandingInTunedToTheListedService()
     {
         TuningByService tuning = new();
@@ -317,9 +382,13 @@ public sealed class RuleApplicationServiceTests(RepositoryDatabase database) : I
     private static RuleApplicationService Applying(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<RuleApplicationService>();
 
-    private async Task<Programme> SownAsync(int carried, string name, DateTime? startsAt = null)
+    private async Task<Programme> SownAsync(
+        int carried,
+        string name,
+        DateTime? startsAt = null,
+        DateTime? lastHeardAt = null)
     {
-        Programme programme = Sown(carried, name, revision: 0, startsAt: startsAt);
+        Programme programme = Sown(carried, name, revision: 0, startsAt: startsAt, lastHeardAt: lastHeardAt);
 
         await using AsyncServiceScope scope = container.CreateAsyncScope();
         await Programmes(scope).AddAsync(programme, Cancel);
@@ -327,7 +396,12 @@ public sealed class RuleApplicationServiceTests(RepositoryDatabase database) : I
         return programme;
     }
 
-    private static Programme Sown(int carried, string name, long revision = 1, DateTime? startsAt = null)
+    private static Programme Sown(
+        int carried,
+        string name,
+        long revision = 1,
+        DateTime? startsAt = null,
+        DateTime? lastHeardAt = null)
         => Programme.Rehydrate(
             new ProgrammeId(new NetworkId(Network), new ServiceId(Listed), new EventId(carried)),
             new TransportStreamId(Carried),
@@ -337,9 +411,10 @@ public sealed class RuleApplicationServiceTests(RepositoryDatabase database) : I
             "what it is about",
             false,
             Now,
-            revision: revision);
+            revision: revision,
+            lastHeardAt: lastHeardAt);
 
-    private static Reservation Standing(Programme programme, RuleId ruleId)
+    private static Reservation Standing(Programme programme, RuleId? ruleId)
         => Reservation.Rehydrate(
             ReservationId.New(),
             new ProgrammeRef(programme.NetworkId, programme.ServiceId, programme.EventId, programme.StartsAt),

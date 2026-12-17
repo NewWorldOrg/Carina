@@ -261,7 +261,8 @@ internal sealed class HeldReservations(IAtomicWrite? write = null, HeldOutcomes?
                 .Where(reservation => outcomes is null
                                       || !outcomes.Held.Any(outcome =>
                                           outcome.ReservationId.Equals(reservation.Id)
-                                          && ReservationOutcomeKinds.Settling.Contains(outcome.Kind)))
+                                          && ReservationOutcomeKinds.Settling.Contains(outcome.Kind))
+                                      || (reservation.RecordingOutcome is null && RefusedForASeat(reservation)))
                 .Where(reservation => reservation.RecordingOutcome is RecordingOutcome.Failed
                                       || (reservation.RecordingOutcome is RecordingOutcome.Truncated
                                           && !StoppedOnlyByHandAgainst.Contains(reservation.Id))
@@ -277,8 +278,14 @@ internal sealed class HeldReservations(IAtomicWrite? write = null, HeldOutcomes?
                     reservation,
                     RecordedAgainst.Contains(reservation.Id),
                     LeftScrambledAgainst.Contains(reservation.Id),
-                    StoppedOnlyByHandAgainst.Contains(reservation.Id))),
+                    StoppedOnlyByHandAgainst.Contains(reservation.Id),
+                    RefusedForASeat(reservation))),
         ]);
+
+    private bool RefusedForASeat(Reservation reservation)
+        => outcomes is not null
+           && outcomes.Held.Any(outcome =>
+               outcome.ReservationId.Equals(reservation.Id) && outcome.Kind is ReservationOutcomeKind.Competing);
 
     public HashSet<ReservationId> RecordedAgainst { get; } = [];
 
