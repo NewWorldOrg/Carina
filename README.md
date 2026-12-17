@@ -8,7 +8,7 @@
 
 ## 動かす
 
-イメージは `ghcr.io/newworldorg/carina:v2.6.1` です。
+イメージは `ghcr.io/newworldorg/carina:v2.7.0` です。
 driver とは同じボリュームのソケット(`/run/carina/driver.sock`)でつながり、app を入れ替えても録画は止まりません。
 
 ### イメージの役割
