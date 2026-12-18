@@ -1,4 +1,5 @@
 using Carina.Domain.Encodings;
+using Carina.Domain.Recordings;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Configurations;
 
@@ -52,6 +53,61 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
         Assert.Equal(1, await Context(reading).Set<EncodeAutoRun>().CountAsync(Cancel));
     }
 
+    [Fact(DisplayName = "the set that was chosen is read back as it was written, and a row settled without one holds none")]
+    public async Task TheSetThatWasChosenIsReadBackAsItWasWritten()
+    {
+        await ClearAsync();
+        var chosen = new EncodeSetChosen(
+            EncodeCodec.H265,
+            EncodeEncoderChoice.Nvenc,
+            EncodeResolution.FullHd,
+            Deinterlace.EveryField,
+            new OutputRoot("encodes"));
+
+        await SaveAsync(EncodeAutoRun.Settled(true, 2, Settled));
+        EncodeSetChosen bare = await ChosenAsync();
+        await SaveAsync(EncodeAutoRun.Settled(true, 2, chosen, Settled.AddHours(1)));
+
+        Assert.Equal(new EncodeSetChosen(null, null, null, null, null), bare);
+        Assert.Equal(chosen, await ChosenAsync());
+    }
+
+    [Fact(DisplayName = "a writer that knows only the switch and the cap leaves the chosen set as it stood")]
+    public async Task AWriterThatKnowsOnlyTheSwitchAndTheCapLeavesTheChosenSetAsItStood()
+    {
+        await ClearAsync();
+        var chosen = new EncodeSetChosen(EncodeCodec.H264, EncodeEncoderChoice.Software, EncodeResolution.Hd, Deinterlace.Leave, new OutputRoot("encodes"));
+        await SaveAsync(EncodeAutoRun.Settled(true, 2, chosen, Settled));
+
+        await RunAsync($"INSERT INTO {EncodeAutoRunConfiguration.TableName} (id, automatically, most_cores, updated_at) "
+            + "VALUES (1, false, 3, now()) ON CONFLICT (id) DO UPDATE SET automatically = EXCLUDED.automatically, "
+            + "most_cores = EXCLUDED.most_cores, updated_at = EXCLUDED.updated_at");
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        EncodeAutoRun? held = await AutoRuns(reading).ReadAsync(Cancel);
+        Assert.NotNull(held);
+        Assert.Equal((false, 3), (held.Automatically, held.MostCores));
+        Assert.Equal(chosen, held.Chosen);
+    }
+
+    [Theory(DisplayName = "the table itself refuses a chosen value that is none of those named")]
+    [InlineData("codec = 'AV1'", "ck_encode_auto_run_codec")]
+    [InlineData("encoder = 'QuickSync'", "ck_encode_auto_run_encoder")]
+    [InlineData("resolution = 'Cinema'", "ck_encode_auto_run_resolution")]
+    [InlineData("deinterlace = 'Guess'", "ck_encode_auto_run_deinterlace")]
+    [InlineData("output_root = '../encodes'", "ck_encode_auto_run_output_root")]
+    [InlineData("output_root = ''", "ck_encode_auto_run_output_root")]
+    public async Task TheTableItselfRefusesAChosenValueThatIsNoneOfThoseNamed(string assignment, string refusedBy)
+    {
+        await ClearAsync();
+        await SaveAsync(EncodeAutoRun.Settled(true, 2, Settled));
+
+        Assert.Equal(
+            refusedBy,
+            (await Assert.ThrowsAsync<PostgresException>(
+                () => RunAsync($"UPDATE {EncodeAutoRunConfiguration.TableName} SET {assignment}"))).ConstraintName);
+    }
+
     [Fact(DisplayName = "the table itself refuses a second row and a cap the domain would not allow")]
     public async Task TheTableItselfRefusesASecondRowAndACapTheDomainWouldNotAllow()
     {
@@ -99,6 +155,14 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
         Assert.Contains(
             (held.Automatically, held.MostCores, held.UpdatedAt),
             settling.Select(autoRun => (autoRun.Automatically, autoRun.MostCores, autoRun.UpdatedAt)));
+    }
+
+    private async Task<EncodeSetChosen> ChosenAsync()
+    {
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        EncodeAutoRun? held = await AutoRuns(reading).ReadAsync(Cancel);
+
+        return Assert.IsType<EncodeAutoRun>(held).Chosen;
     }
 
     private async Task SaveAsync(EncodeAutoRun autoRun)

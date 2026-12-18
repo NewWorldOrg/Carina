@@ -30,4 +30,12 @@ public static class EncodeShapes
                 nameof(encoder),
                 encoder,
                 "A picture is encoded by the processor or by one of the cards named here.");
+
+    public static EncodeEncoderChoice Named(EncodeEncoderChoice encoder)
+        => Enum.IsDefined(encoder)
+            ? encoder
+            : throw new ArgumentOutOfRangeException(
+                nameof(encoder),
+                encoder,
+                "An encoder is left to the machine or is one of those named here.");
 }

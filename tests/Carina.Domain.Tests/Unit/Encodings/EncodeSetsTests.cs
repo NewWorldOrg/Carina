@@ -1,0 +1,218 @@
+using Carina.Domain.Encodings;
+using Carina.Domain.Machines;
+using Carina.Domain.Recordings;
+
+namespace Carina.Domain.Tests.Unit.Encodings;
+
+[Trait("Category", "Unit")]
+public sealed class EncodeSetsTests
+{
+    private static readonly DateTime Noon = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+
+    private static readonly OutputRoot Encodes = new("encodes");
+
+    private static readonly OutputRoot Elsewhere = new("elsewhere");
+
+    private static readonly MachineCapabilities WithACard = MachineCapabilities.Of(
+        CardStanding.Usable,
+        [Faculty.EncodeH264OnTheProcessor, Faculty.EncodeH264OnTheCard, Faculty.EncodeH265OnTheCard],
+        string.Empty);
+
+    private static readonly MachineCapabilities ProcessorOnly = MachineCapabilities.Of(
+        CardStanding.NodeMissing,
+        [Faculty.EncodeH264OnTheProcessor],
+        string.Empty);
+
+    private static readonly EncodeSetGround Ground = new(WithACard, CardKind.Nvenc, [Encodes, Elsewhere]);
+
+    [Fact(DisplayName = "a machine nobody has chosen for and that holds no row stands on the defaults and the first root it holds")]
+    public void AMachineNobodyHasChosenForStandsOnTheDefaults()
+    {
+        EncodeSet set = EncodeSets.Resolved(null, EncodeSets.Pointed([], []), Ground);
+
+        Assert.Equal(new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes), set);
+    }
+
+    [Fact(DisplayName = "a machine that cannot make H.265 defaults to H.264, and one that holds no root has nowhere")]
+    public void AMachineThatCannotMakeH265DefaultsToH264()
+    {
+        EncodeSet set = EncodeSets.Resolved(null, EncodeSets.Pointed([], []), new EncodeSetGround(ProcessorOnly, CardKind.Vaapi, []));
+
+        Assert.Equal(EncodeCodec.H264, set.Codec);
+        Assert.Null(set.OutputRoot);
+    }
+
+    [Fact(DisplayName = "what nobody chose is read from the newest destination still offered and the profile it encodes with")]
+    public void WhatNobodyChoseIsReadFromTheNewestDestinationStillOffered()
+    {
+        EncodeProfile older = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-3));
+        EncodeProfile newer = Profile(EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryFrame, Noon.AddDays(-2));
+        EncodeDestination first = Destination(Encodes, older.Id, Noon.AddDays(-3));
+        EncodeDestination second = Destination(Elsewhere, newer.Id, Noon.AddDays(-2));
+        EncodeDestination gone = Destination(Encodes, older.Id, Noon.AddDays(-1));
+        gone.Retire(Noon);
+
+        EncodeSetPointer pointed = EncodeSets.Pointed([first, second, gone], [older, newer]);
+        EncodeSet set = EncodeSets.Resolved(null, pointed, Ground);
+
+        Assert.Same(second, pointed.Destination);
+        Assert.Same(newer, pointed.Profile);
+        Assert.Equal(new EncodeSet(EncodeCodec.H264, EncodeEncoderChoice.Auto, EncodeResolution.Hd, Deinterlace.EveryFrame, Elsewhere), set);
+    }
+
+    [Fact(DisplayName = "what was chosen stands over what the rows say, one choice at a time")]
+    public void WhatWasChosenStandsOverWhatTheRowsSay()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryFrame, Noon.AddDays(-2));
+        EncodeDestination destination = Destination(Elsewhere, profile.Id, Noon.AddDays(-2));
+        var chosen = new EncodeSetChosen(EncodeCodec.H265, EncodeEncoderChoice.Nvenc, null, null, Encodes);
+
+        EncodeSet set = EncodeSets.Resolved(chosen, EncodeSets.Pointed([destination], [profile]), Ground);
+
+        Assert.Equal(new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Nvenc, EncodeResolution.Hd, Deinterlace.EveryFrame, Encodes), set);
+    }
+
+    [Fact(DisplayName = "the rates in use are the pointed profile's, and the defaults where no profile stands")]
+    public void TheRatesInUseAreThePointedProfiles()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryFrame, Noon.AddDays(-2), 23, 27);
+        EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
+
+        EncodeRate carried = EncodeSets.Rate(EncodeSets.Pointed([destination], [profile]));
+        EncodeRate unmeasured = EncodeSets.Rate(EncodeSets.Pointed([], []));
+
+        Assert.Equal((23, 27), (carried.RateFactor.RateFactor, carried.Quantiser.Quantiser));
+        Assert.Equal(
+            (EncodeProfileDefaults.RateFactor, EncodeProfileDefaults.Quantiser),
+            (unmeasured.RateFactor.RateFactor, unmeasured.Quantiser.Quantiser));
+    }
+
+    [Fact(DisplayName = "rows that already say what the set says are kept, and nothing is written")]
+    public void RowsThatAlreadyAgreeAreKept()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2));
+        EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [profile], Noon));
+
+        Assert.Same(profile, agreed.Rows.Profile);
+        Assert.Same(destination, agreed.Rows.Destination);
+        Assert.False(agreed.Writes);
+    }
+
+    [Fact(DisplayName = "a changed codec writes a new profile with the rates of the one before, a destination that names it, and retires both rows before")]
+    public void AChangedCodecWritesANewProfileAndRetiresTheRowsBefore()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2), 23, 27);
+        EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [profile], Noon));
+
+        Assert.Same(agreed.Rows.Profile, agreed.NewProfile);
+        Assert.Same(agreed.Rows.Destination, agreed.NewDestination);
+        Assert.NotEqual(profile.Id, agreed.Rows.Profile.Id);
+        Assert.Equal(EncodeCodec.H265, agreed.Rows.Profile.Codec);
+        Assert.Equal((23, 27), (agreed.Rows.Profile.SoftwareRateControl.RateFactor, agreed.Rows.Profile.VaapiRateControl.Quantiser));
+        Assert.Equal(Noon, agreed.Rows.Profile.DefinedAt);
+        Assert.Equal(agreed.Rows.Profile.Id, agreed.Rows.Destination.DefaultProfileId);
+        Assert.Equal(Encodes, agreed.Rows.Destination.OutputRoot);
+        Assert.Equal([profile], agreed.ProfilesRetired);
+        Assert.Equal([destination], agreed.DestinationsRetired);
+        Assert.Equal(Noon, profile.RetiredAt);
+        Assert.Equal(Noon, destination.RetiredAt);
+    }
+
+    [Fact(DisplayName = "a changed output root keeps the profile and writes a destination only")]
+    public void AChangedOutputRootKeepsTheProfile()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2));
+        EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Elsewhere);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [profile], Noon));
+
+        Assert.Same(profile, agreed.Rows.Profile);
+        Assert.Null(agreed.NewProfile);
+        Assert.Equal(Elsewhere, Assert.IsType<EncodeDestination>(agreed.NewDestination).OutputRoot);
+        Assert.Empty(agreed.ProfilesRetired);
+        Assert.Equal([destination], agreed.DestinationsRetired);
+        Assert.False(profile.IsRetired);
+    }
+
+    [Fact(DisplayName = "a machine with no row gets a profile on the default rates and a destination")]
+    public void AMachineWithNoRowGetsBoth()
+    {
+        var set = new EncodeSet(EncodeCodec.H264, EncodeEncoderChoice.Auto, EncodeResolution.FullHd, Deinterlace.Leave, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [], [], Noon));
+
+        Assert.True(agreed.Writes);
+        Assert.Equal(EncodeResolution.FullHd, agreed.Rows.Profile.Resolution);
+        Assert.Equal(Deinterlace.Leave, agreed.Rows.Profile.Deinterlace);
+        Assert.Equal(EncodeProfileDefaults.RateFactor, agreed.Rows.Profile.SoftwareRateControl.RateFactor);
+        Assert.Equal(EncodeProfileDefaults.Quantiser, agreed.Rows.Profile.VaapiRateControl.Quantiser);
+    }
+
+    [Fact(DisplayName = "every other destination and profile still offered is retired, so one of each is left")]
+    public void EveryOtherRowStillOfferedIsRetired()
+    {
+        EncodeProfile kept = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2));
+        EncodeProfile spare = Profile(EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.Leave, Noon.AddDays(-5));
+        EncodeDestination older = Destination(Elsewhere, spare.Id, Noon.AddDays(-5));
+        EncodeDestination newest = Destination(Encodes, kept.Id, Noon.AddDays(-2));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [older, newest], [spare, kept], Noon));
+
+        Assert.Same(kept, agreed.Rows.Profile);
+        Assert.Same(newest, agreed.Rows.Destination);
+        Assert.Equal([spare], agreed.ProfilesRetired);
+        Assert.Equal([older], agreed.DestinationsRetired);
+        Assert.True(agreed.Writes);
+    }
+
+    [Fact(DisplayName = "BR-ED2-015: a profile that was retired is not taken up again: a set that says the same gets a new row")]
+    public void ARetiredProfileIsNotTakenUpAgain()
+    {
+        EncodeProfile retired = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2));
+        EncodeDestination destination = Destination(Encodes, retired.Id, Noon.AddDays(-2));
+        retired.Retire(Noon.AddDays(-1));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [retired], Noon));
+
+        Assert.NotEqual(retired.Id, agreed.Rows.Profile.Id);
+        Assert.Empty(agreed.ProfilesRetired);
+        Assert.Equal([destination], agreed.DestinationsRetired);
+    }
+
+    [Fact(DisplayName = "a set with nowhere to put an artefact agrees with no rows, and none is written")]
+    public void ASetWithNowhereAgreesWithNoRows()
+    {
+        var set = new EncodeSet(EncodeCodec.H264, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, null);
+
+        Assert.Null(EncodeSets.Agreed(set, [], [], Noon));
+    }
+
+    private static EncodeProfile Profile(
+        EncodeCodec codec,
+        EncodeResolution resolution,
+        Deinterlace deinterlace,
+        DateTime at,
+        int rateFactor = 20,
+        int quantiser = 26)
+        => EncodeProfile.Define(
+            EncodeProfileId.New(),
+            new EncodeLabel("Viewing"),
+            codec,
+            resolution,
+            deinterlace,
+            new ConstantRateFactor(rateFactor),
+            new ConstantQuantiser(quantiser),
+            at);
+
+    private static EncodeDestination Destination(OutputRoot root, EncodeProfileId profile, DateTime at)
+        => EncodeDestination.Define(EncodeDestinationId.New(), new EncodeLabel("Shelf"), root, profile, at);
+}

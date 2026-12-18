@@ -10,17 +10,15 @@ using Puppis.Contracts;
 
 namespace Carina.Api.Services;
 
-public sealed record EncodeJobDraft(
-    RecordingId RecordingId,
-    EncodeProfileId? ProfileId,
-    EncodeDestinationId DestinationId,
-    bool MakeItAgain);
+public sealed record EncodeJobDraft(RecordingId RecordingId, bool MakeItAgain);
 
 public sealed record EncodeJobView(EncodeJob Job, TimeSpan? QuietFor, bool Stalled, bool WaitingForAViewer);
 
 public sealed class EncodeJobService(
     IEncodeJobRepository jobs,
     EncodeQueueDomainService queue,
+    EncodeSetDomainService sets,
+    EncodeSetGroundReader ground,
     IStrayProgrammes strays,
     EncodeScratchCleaner cleaner,
     EncodeSettings settings,
@@ -56,8 +54,20 @@ public sealed class EncodeJobService(
     {
         ArgumentNullException.ThrowIfNull(draft);
 
+        EncodeSetAgreement? agreed = await sets.AgreeAsync(await ground.ReadAsync(cancellationToken), Now(), cancellationToken);
+
+        if (agreed is null)
+        {
+            return Failure(
+                "This process holds no output root for writing, so there is nowhere to put an artefact and nothing is queued.",
+                EncodingFailure.NowhereToPutAnArtefact);
+        }
+
+        Told(agreed);
+
         EncodeQueueing queueing = await queue.QueueAsync(
-            new EncodeJobAsked(draft.RecordingId, draft.ProfileId, draft.DestinationId, draft.MakeItAgain),
+            new EncodeJobAsked(draft.RecordingId, draft.MakeItAgain),
+            agreed.Rows,
             Now(),
             cancellationToken);
 
@@ -102,7 +112,7 @@ public sealed class EncodeJobService(
         }
 
         ServiceResult<EncodeJobView, EncodingFailure> queued = await QueueAsync(
-            new EncodeJobDraft(job.RecordingId, job.ProfileId, job.DestinationId, job.MakesItAgain),
+            new EncodeJobDraft(job.RecordingId, job.MakesItAgain),
             id,
             cancellationToken);
 
@@ -152,6 +162,20 @@ public sealed class EncodeJobService(
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
             Seen(job, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
+    }
+
+    private void Told(EncodeSetAgreement agreed)
+    {
+        if (!agreed.Writes)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "What the settings say was written down as profile {Profile} and destination {Destination} before queueing; {Retired} row(s) that said otherwise were retired.",
+            agreed.Rows.Profile.Id.Wire,
+            agreed.Rows.Destination.Id.Wire,
+            agreed.ProfilesRetired.Count + agreed.DestinationsRetired.Count);
     }
 
     private void Told(EncodeJob queued, EncodeJobId? again)
@@ -210,12 +234,6 @@ public sealed class EncodeJobService(
     private static ServiceResult<EncodeJobView, EncodingFailure> Refused(EncodeJobDraft draft, EncodeQueueing queueing)
         => queueing.Refusal switch
         {
-            EncodeQueueRefusal.NoSuchDestination => Failure(
-                $"No destination {draft.DestinationId.Wire} is defined.",
-                EncodingFailure.NoSuchDestination),
-            EncodeQueueRefusal.DestinationRetired => Failure(EncodeSaying.NotOffered(queueing.Destination!), EncodingFailure.AlreadyRetired),
-            EncodeQueueRefusal.NoSuchProfile => Failure($"No profile {queueing.ProfileId!.Wire} is defined.", EncodingFailure.NoSuchProfile),
-            EncodeQueueRefusal.ProfileRetired => Failure(EncodeSaying.NotOffered(queueing.Profile!), EncodingFailure.AlreadyRetired),
             EncodeQueueRefusal.NoSuchRecording => Failure(
                 $"The ledger holds no recording {draft.RecordingId.Wire}.",
                 EncodingFailure.NoSuchRecording),

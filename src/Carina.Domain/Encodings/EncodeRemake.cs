@@ -30,6 +30,9 @@ public sealed record EncodeRate
         return new EncodeRate(profile.SoftwareRateControl, profile.VaapiRateControl);
     }
 
+    public static EncodeRate Unmeasured()
+        => new(new ConstantRateFactor(EncodeProfileDefaults.RateFactor), new ConstantQuantiser(EncodeProfileDefaults.Quantiser));
+
     public EncodeRate Coarser()
         => new(
             new ConstantRateFactor(Math.Min(RateFactor.RateFactor + RemakeCoarser, ConstantRateFactor.Coarsest)),

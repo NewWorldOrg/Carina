@@ -125,4 +125,48 @@ public sealed class EncodeAutoRunTests
         => Assert.Equal(
             taken,
             new EncodeAutoRunStanding(true, mostCores, true, Noon).CoresARunTakes(new MachineSettings { Cores = machineCores }));
+
+    [Fact(DisplayName = "the one row keeps the choices of the set, and a row settled without them keeps none")]
+    public void TheOneRowKeepsTheChoicesOfTheSet()
+    {
+        var chosen = new EncodeSetChosen(EncodeCodec.H265, EncodeEncoderChoice.Nvenc, EncodeResolution.Hd, Deinterlace.Leave, new OutputRoot("encodes"));
+
+        Assert.Equal(chosen, EncodeAutoRun.Settled(true, 2, chosen, Noon).Chosen);
+        Assert.Equal(new EncodeSetChosen(null, null, null, null, null), EncodeAutoRun.Settled(true, 2, Noon).Chosen);
+    }
+
+    [Fact(DisplayName = "the one row refuses a choice that is none of those named")]
+    public void TheOneRowRefusesAChoiceThatIsNoneOfThoseNamed()
+        => Assert.Throws<ArgumentOutOfRangeException>(
+            () => EncodeAutoRun.Settled(true, 2, new EncodeSetChosen(null, (EncodeEncoderChoice)99, null, null, null), Noon));
+
+    [Fact(DisplayName = "a machine nobody chose an encoder for leaves it to the machine, and one that was chosen for says which")]
+    public void TheStandingSaysWhichEncoderWasChosen()
+    {
+        var chosen = new EncodeSetChosen(null, EncodeEncoderChoice.Software, null, null, null);
+
+        Assert.Equal(EncodeEncoderChoice.Auto, EncodeAutoRunStanding.Over(null, new EncodeSettings(), SixCores).Encoder);
+        Assert.Equal(
+            EncodeEncoderChoice.Auto,
+            EncodeAutoRunStanding.Over(EncodeAutoRun.Settled(true, 2, Noon), new EncodeSettings(), SixCores).Encoder);
+        Assert.Equal(
+            EncodeEncoderChoice.Software,
+            EncodeAutoRunStanding.Over(EncodeAutoRun.Settled(true, 2, chosen, Noon), new EncodeSettings(), SixCores).Encoder);
+    }
+
+    [Theory]
+    [InlineData(EncodeEncoderChoice.Auto, EncodeEncoder.Vaapi, CardKind.Vaapi, EncodeEncoder.Vaapi)]
+    [InlineData(EncodeEncoderChoice.Auto, EncodeEncoder.Software, CardKind.Nvenc, EncodeEncoder.Software)]
+    [InlineData(EncodeEncoderChoice.Software, EncodeEncoder.Nvenc, CardKind.Nvenc, EncodeEncoder.Software)]
+    [InlineData(EncodeEncoderChoice.Nvenc, EncodeEncoder.Software, CardKind.Nvenc, EncodeEncoder.Nvenc)]
+    [InlineData(EncodeEncoderChoice.Vaapi, EncodeEncoder.Software, CardKind.Vaapi, EncodeEncoder.Vaapi)]
+    [InlineData(EncodeEncoderChoice.Vaapi, EncodeEncoder.Software, CardKind.Nvenc, EncodeEncoder.Software)]
+    public void ARunAsksForTheChosenEncoderAndForTheDeployedOneWhenLeftToTheMachine(
+        EncodeEncoderChoice chosen,
+        EncodeEncoder deployed,
+        CardKind card,
+        EncodeEncoder asked)
+        => Assert.Equal(
+            asked,
+            new EncodeAutoRunStanding(true, 2, true, Noon) { Encoder = chosen }.Asks(deployed, new MachineSettings { Card = card }));
 }

@@ -49,6 +49,7 @@ public sealed class EncodeRerunsTests
     [InlineData(EncodingFailure.AlreadyRetired, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.StillTheDefault, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.TheLastOne, EncodeRerunOutcome.Refused)]
+    [InlineData(EncodingFailure.NowhereToPutAnArtefact, EncodeRerunOutcome.Refused)]
     public void EveryWayTheQueueCanRefuseReadsAsAnOutcomeOfTheRow(EncodingFailure failure, EncodeRerunOutcome outcome)
         => Assert.Equal(outcome, EncodeReruns.Outcome(failure));
 
@@ -74,6 +75,7 @@ public sealed class EncodeRerunsTests
             EncodingFailure.AlreadyRetired,
             EncodingFailure.StillTheDefault,
             EncodingFailure.TheLastOne,
+            EncodingFailure.NowhereToPutAnArtefact,
         ];
 
         Assert.Equal(named.Order(), Enum.GetValues<EncodingFailure>().Order());

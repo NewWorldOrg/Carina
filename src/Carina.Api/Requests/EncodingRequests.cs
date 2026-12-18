@@ -71,4 +71,14 @@ public sealed record PutEncodeSettingsRequest
     public bool? Automatically { get; init; }
 
     public int? MostCores { get; init; }
+
+    public EncodeCodec? Codec { get; init; }
+
+    public EncodeEncoderChoice? Encoder { get; init; }
+
+    public EncodeResolution? Resolution { get; init; }
+
+    public Deinterlace? Deinterlace { get; init; }
+
+    public string? OutputRoot { get; init; }
 }

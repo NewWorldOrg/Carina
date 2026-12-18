@@ -2,11 +2,14 @@ using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
+using Carina.Domain.Integrity;
+using Carina.Domain.Machines;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Logs;
+using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -152,6 +155,15 @@ public sealed class EncodeIntakeJobTests
             services.AddScoped<IEncodeDestinationRepository>(_ => Destinations);
             services.AddScoped<IEncodeProfileRepository>(_ => Profiles);
             services.AddScoped<IEncodeAutoRunReader>(_ => AutoRun);
+            services.AddScoped<IEncodeAutoRunRepository>(_ => new HeldEncodeAutoRun());
+            services.AddScoped<IAtomicWrite>(_ => new UnguardedWrites());
+            services.AddScoped<IMachineCapabilityReader>(_ => new AskedMachine());
+            services.AddSingleton(new MachineSettings());
+            services.AddSingleton(new EncodePlaces(
+                new IntegritySettings(),
+                new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("encodes"), "/srv/encodes")] }));
+            services.AddScoped<EncodeSetDomainService>();
+            services.AddScoped<EncodeSetGroundReader>();
             services.AddScoped<IAppEventPublisher>(_ => Events);
             services.AddScoped<TimeProvider>(_ => Clock);
             services.AddLogging();

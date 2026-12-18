@@ -14,10 +14,6 @@ public sealed class EncodeQueueDomainServiceTests
 
     private readonly HeldEncodeJobs jobs = new();
 
-    private readonly HeldEncodeProfiles profiles = new();
-
-    private readonly HeldEncodeDestinations destinations = new();
-
     private readonly HeldRecordings recordings = new();
 
     private readonly EncodeProfile profile;
@@ -31,17 +27,17 @@ public sealed class EncodeQueueDomainServiceTests
         profile = Profile();
         destination = Destination(profile.Id);
         recording = Ended(RecordingOutcome.Complete);
-        profiles.Profiles.Add(profile);
-        destinations.Destinations.Add(destination);
         recordings.Recordings.Add(recording);
     }
 
-    private EncodeQueueDomainService Service => new(jobs, profiles, destinations, recordings);
+    private EncodeQueueDomainService Service => new(jobs, recordings);
 
-    [Fact(DisplayName = "a recording that has ended is queued with the destination's own profile when none is named, to the destination's output root")]
+    private EncodeSetRows Rows => new(profile, destination);
+
+    [Fact(DisplayName = "a recording that has ended is queued with the profile and the destination it is handed, to the destination's output root")]
     public async Task ARecordingIsQueuedWithTheDestinationsOwnProfile()
     {
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
 
         Assert.Null(queueing.Refusal);
         EncodeJob queued = Assert.IsType<EncodeJob>(queueing.Job);
@@ -60,54 +56,9 @@ public sealed class EncodeQueueDomainServiceTests
     {
         jobs.Jobs.Add(Completed(recording.Id));
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(makeItAgain: true), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(makeItAgain: true), Rows, At, Cancel);
 
         Assert.True(Assert.IsType<EncodeJob>(queueing.Job).MakesItAgain);
-    }
-
-    [Fact(DisplayName = "a destination that is not defined is refused, before anything else is read")]
-    public async Task AnUndefinedDestinationIsRefused()
-    {
-        EncodeQueueing queueing = await Service.QueueAsync(
-            new EncodeJobAsked(RecordingId.New(), EncodeProfileId.New(), EncodeDestinationId.New(), false),
-            At,
-            Cancel);
-
-        Assert.Equal(EncodeQueueRefusal.NoSuchDestination, queueing.Refusal);
-        Assert.Null(queueing.Job);
-    }
-
-    [Fact(DisplayName = "BR-ED2-015: a retired destination takes no new job, and is handed back to be named")]
-    public async Task ARetiredDestinationTakesNoNewJob()
-    {
-        destination.Retire(At.AddDays(-1));
-
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
-
-        Assert.Equal(EncodeQueueRefusal.DestinationRetired, queueing.Refusal);
-        Assert.Same(destination, queueing.Destination);
-    }
-
-    [Fact(DisplayName = "a profile that is not defined is refused, naming the profile the destination would have used")]
-    public async Task AnUndefinedProfileIsRefused()
-    {
-        profiles.Profiles.Clear();
-
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
-
-        Assert.Equal(EncodeQueueRefusal.NoSuchProfile, queueing.Refusal);
-        Assert.Equal(profile.Id, queueing.ProfileId);
-    }
-
-    [Fact(DisplayName = "BR-ED2-015: a retired profile encodes nothing again, and is handed back to be named")]
-    public async Task ARetiredProfileEncodesNothingAgain()
-    {
-        profile.Retire(At.AddDays(-1));
-
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
-
-        Assert.Equal(EncodeQueueRefusal.ProfileRetired, queueing.Refusal);
-        Assert.Same(profile, queueing.Profile);
     }
 
     [Fact(DisplayName = "a recording the ledger does not hold is refused")]
@@ -115,7 +66,7 @@ public sealed class EncodeQueueDomainServiceTests
     {
         recordings.Recordings.Clear();
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
 
         Assert.Equal(EncodeQueueRefusal.NoSuchRecording, queueing.Refusal);
     }
@@ -126,7 +77,7 @@ public sealed class EncodeQueueDomainServiceTests
         recordings.Recordings.Clear();
         recordings.Recordings.Add(Begun(recording.Id));
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
 
         Assert.Equal(EncodeQueueRefusal.RecordingStillBeingWritten, queueing.Refusal);
     }
@@ -137,7 +88,7 @@ public sealed class EncodeQueueDomainServiceTests
         recordings.Recordings.Clear();
         recordings.Recordings.Add(Ended(RecordingOutcome.Failed, recording.Id));
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
 
         Assert.Equal(EncodeQueueRefusal.RecordingFailed, queueing.Refusal);
     }
@@ -148,8 +99,8 @@ public sealed class EncodeQueueDomainServiceTests
         EncodeJob waiting = Queued(recording.Id);
         jobs.Jobs.Add(waiting);
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
-        EncodeQueueing again = await Service.QueueAsync(Asked(makeItAgain: true), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
+        EncodeQueueing again = await Service.QueueAsync(Asked(makeItAgain: true), Rows, At, Cancel);
 
         Assert.Equal(EncodeQueueRefusal.AlreadyInTheQueue, queueing.Refusal);
         Assert.Same(waiting, queueing.Earlier);
@@ -163,7 +114,7 @@ public sealed class EncodeQueueDomainServiceTests
         EncodeJob latest = Completed(recording.Id);
         jobs.Jobs.AddRange([older, latest]);
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
 
         Assert.Equal(EncodeQueueRefusal.AlreadyEncoded, queueing.Refusal);
         Assert.Same(latest, queueing.Earlier);
@@ -176,13 +127,13 @@ public sealed class EncodeQueueDomainServiceTests
         calledOff.Cancel(At.AddHours(-1));
         jobs.Jobs.Add(calledOff);
 
-        EncodeQueueing queueing = await Service.QueueAsync(Asked(), At, Cancel);
+        EncodeQueueing queueing = await Service.QueueAsync(Asked(), Rows, At, Cancel);
 
         Assert.NotNull(queueing.Job);
     }
 
     private EncodeJobAsked Asked(bool makeItAgain = false)
-        => new(recording.Id, null, destination.Id, makeItAgain);
+        => new(recording.Id, makeItAgain);
 
     private EncodeJob Queued(RecordingId id)
         => EncodeJob.Queue(EncodeJobId.New(), id, profile.Id, destination.Id, destination.OutputRoot, At.AddHours(-2));
