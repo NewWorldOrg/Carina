@@ -26,6 +26,12 @@ public sealed class PutEncodeSettingsAction(EncodeAutoRunService autoRun) : Cont
         ServiceResult<EncodeAutoRunReading> settled = await autoRun.SettleAsync(
             request?.Automatically,
             request?.MostCores,
+            new EncodeSetDraft(
+                request?.Codec,
+                request?.Encoder,
+                request?.Resolution,
+                request?.Deinterlace,
+                request?.OutputRoot),
             cancellationToken);
 
         return settled.Data is { } standing

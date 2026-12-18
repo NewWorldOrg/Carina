@@ -28,22 +28,8 @@ public sealed class QueueEncodeJobAction(EncodeJobService jobs) : ControllerBase
             return BadRequest(BaseResponder<EncodeJobResponder>.Error("recordingId: " + RecordingIdText.Description));
         }
 
-        if (EncodingIdText.Destination(request?.DestinationId) is not { } destination)
-        {
-            return BadRequest(BaseResponder<EncodeJobResponder>.Error("destinationId: " + EncodingIdText.Description));
-        }
-
-        if (request?.ProfileId is { } named && EncodingIdText.Profile(named) is null)
-        {
-            return BadRequest(BaseResponder<EncodeJobResponder>.Error("profileId: " + EncodingIdText.Description));
-        }
-
         ServiceResult<EncodeJobView, EncodingFailure> queued = await jobs.QueueAsync(
-            new EncodeJobDraft(
-                recording,
-                EncodingIdText.Profile(request?.ProfileId),
-                destination,
-                request?.MakeItAgain ?? false),
+            new EncodeJobDraft(recording, request?.MakeItAgain ?? false),
             cancellationToken);
 
         return queued.IsSuccess

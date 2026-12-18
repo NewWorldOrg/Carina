@@ -64,9 +64,9 @@ internal sealed class EncodingFeature : IAsyncDisposable
 
     private readonly RecordingStore shelf = new();
 
-    public EncodingFeature(EncodeEncoder prefer = EncodeEncoder.Software, MachineCapabilities? can = null)
+    public EncodingFeature(EncodeEncoder prefer = EncodeEncoder.Software, MachineCapabilities? can = null, bool holdsARoot = true)
     {
-        Settings = new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, shelf.Root)], Prefer = prefer };
+        Settings = new EncodeSettings { OutputRoots = holdsARoot ? [new StorageRootPath(Encodes, shelf.Root)] : [], Prefer = prefer };
         Driver.Roots.Add(new StorageRootDto { Name = Primary.Value, FreeBytes = 900, TotalBytes = 1_000, Writable = true });
 
         Built = factory
@@ -84,6 +84,7 @@ internal sealed class EncodingFeature : IAsyncDisposable
                 services.AddSingleton<IEncodeDestinationRepository>(Destinations);
                 services.AddSingleton<IEncodeScratchLedger>(Scratch);
                 services.AddSingleton<IEncodeAutoRunRepository>(AutoRun);
+                services.AddSingleton<IAtomicWrite, UnguardedWrites>();
                 services.AddSingleton(Machine);
                 services.AddSingleton<IStrayProgrammes>(Strays);
                 services.AddSingleton<Carina.Domain.Streaming.ITranscodeBudget>(Transcoders);

@@ -37,6 +37,8 @@ public enum EncodingFailure
     StillTheDefault = 16,
 
     TheLastOne = 17,
+
+    NowhereToPutAnArtefact = 18,
 }
 
 public static class EncodeRefusals
@@ -63,6 +65,26 @@ public static class EncodeRefusals
         EncodeRefusal.OutputRootNotHeld =>
             "outputRoot: a root this process holds for writing; the roots the recordings are read from take no artefact.",
         EncodeRefusal.DefaultProfileUnknown => "defaultProfileId: the id of a profile that is defined and still offered.",
+        _ => throw new ArgumentOutOfRangeException(nameof(refusal), refusal, "A save is refused for one of the reasons named."),
+    };
+
+    public static string Describe(IReadOnlyList<EncodeSetRefusal> refusals)
+    {
+        ArgumentNullException.ThrowIfNull(refusals);
+
+        return string.Join(" ", refusals.Select(Describe));
+    }
+
+    public static string Describe(EncodeSetRefusal refusal) => refusal switch
+    {
+        EncodeSetRefusal.CodecUnknown => Describe(EncodeRefusal.CodecUnknown),
+        EncodeSetRefusal.EncoderUnknown => $"encoder: one of {string.Join(", ", Enum.GetNames<EncodeEncoderChoice>())}.",
+        EncodeSetRefusal.ResolutionUnknown => Describe(EncodeRefusal.ResolutionUnknown),
+        EncodeSetRefusal.DeinterlaceUnknown => Describe(EncodeRefusal.DeinterlaceUnknown),
+        EncodeSetRefusal.EncoderNotOffered => "encoder: one of the encoders this machine offers.",
+        EncodeSetRefusal.CodecNotOffered => "codec: one of the codecs this machine offers.",
+        EncodeSetRefusal.CodecNotOfferedByTheEncoder => "codec: one of the codecs the chosen encoder offers on this machine.",
+        EncodeSetRefusal.OutputRootNotOffered => Describe(EncodeRefusal.OutputRootNotHeld),
         _ => throw new ArgumentOutOfRangeException(nameof(refusal), refusal, "A save is refused for one of the reasons named."),
     };
 }

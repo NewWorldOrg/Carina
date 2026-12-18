@@ -113,17 +113,12 @@ public sealed class MigrationCarriageDomainServiceTests
     {
         carrier.Standing = MigrationRootStanding.NotEmpty;
         carrier.WouldCarry = MigrationCarryStanding.WouldCrossAMount;
-        bench.Destinations.Destinations.Add(EncodeDestination.Define(
-            EncodeDestinationId.New(),
-            new EncodeLabel("Elsewhere"),
-            new OutputRoot("elsewhere"),
-            bench.Profile.Id,
-            Began));
+        bench.Encodes.Held = [];
 
         MigrationCarried carried = await CarriedAsync(MigrationPass.Rehearsal);
 
         Assert.Equal(MigrationRootStanding.NotEmpty, carried.NewRoot);
-        Assert.Equal(EncodeUnaskedStanding.MoreThanOneIsOffered, carried.WhereEncodesGo);
+        Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, carried.WhereEncodesGo);
         Assert.Equal(MigrationCarryStanding.WouldCrossAMount, carried.Carrying);
         Assert.Empty(journal.Steps);
         Assert.Empty(recordings.Written);
@@ -393,32 +388,81 @@ public sealed class MigrationCarriageDomainServiceTests
         Assert.Empty(bench.Jobs.Jobs);
     }
 
-    [Fact]
-    public async Task ARunForRealStopsBeforeItCarriesAnythingWhenNothingSaysWhereEncodesGo()
+    [Fact(DisplayName = "a run for real stops before it carries anything when this process holds no output root to encode into")]
+    public async Task ARunForRealStopsBeforeItCarriesAnythingWhenNoOutputRootIsHeld()
     {
-        bench.Destinations.Destinations.Clear();
+        bench.Encodes.Held = [];
 
         MigrationCarryRefusedException stopped = await Assert.ThrowsAsync<MigrationCarryRefusedException>(
             () => CarryAsync(MigrationPass.ForReal));
 
-        Assert.Contains("exactly one destination", stopped.Message, StringComparison.Ordinal);
+        Assert.Contains("no output root this process holds", stopped.Message, StringComparison.Ordinal);
         Assert.Empty(journal.Steps);
         Assert.Empty(recordings.Written);
+        Assert.Single(bench.Profiles.Profiles);
+        Assert.Single(bench.Destinations.Destinations);
     }
 
-    [Fact]
-    public async Task ARunForRealStopsWhenMoreThanOneDestinationIsOfferedBecauseItDoesNotGuess()
+    [Fact(DisplayName = "a run for real stops when the settings name an output root this process no longer holds")]
+    public async Task ARunForRealStopsWhenTheSettingsNameARootNoLongerHeld()
     {
-        bench.Destinations.Destinations.Add(EncodeDestination.Define(
-            EncodeDestinationId.New(),
-            new EncodeLabel("Elsewhere"),
-            new OutputRoot("elsewhere"),
-            bench.Profile.Id,
-            Began));
+        bench.Encodes.Held = [new OutputRoot("elsewhere")];
 
         await Assert.ThrowsAsync<MigrationCarryRefusedException>(() => CarryAsync(MigrationPass.ForReal));
 
         Assert.Empty(recordings.Written);
+        Assert.Empty(bench.Jobs.Jobs);
+        Assert.Single(bench.Destinations.Destinations);
+    }
+
+    [Fact(DisplayName = "a run for real on a machine nobody settled writes the rows the settings say and queues with them")]
+    public async Task ARunForRealOnAMachineNobodySettledWritesTheRowsAndQueuesWithThem()
+    {
+        bench.Profiles.Profiles.Clear();
+        bench.Destinations.Destinations.Clear();
+
+        await CarryAsync(MigrationPass.ForReal);
+
+        EncodeJob queued = Assert.Single(bench.Jobs.Jobs);
+        EncodeProfile profile = Assert.Single(bench.Profiles.Profiles);
+        EncodeDestination destination = Assert.Single(bench.Destinations.Destinations);
+
+        Assert.Equal(profile.Id, queued.ProfileId);
+        Assert.Equal(destination.Id, queued.DestinationId);
+        Assert.Equal(new OutputRoot("encodes"), queued.OutputRoot);
+    }
+
+    [Fact(DisplayName = "a rehearsal on a machine nobody settled writes no row and says where encodes go is settled")]
+    public async Task ARehearsalOnAMachineNobodySettledWritesNoRow()
+    {
+        bench.Profiles.Profiles.Clear();
+        bench.Destinations.Destinations.Clear();
+
+        MigrationCarried carried = await CarriedAsync(MigrationPass.Rehearsal);
+
+        Assert.Equal(EncodeUnaskedStanding.Settled, carried.WhereEncodesGo);
+        Assert.Empty(bench.Profiles.Profiles);
+        Assert.Empty(bench.Destinations.Destinations);
+    }
+
+    [Fact(DisplayName = "a run for real with more than one destination offered queues into the newest, as every other queueing does")]
+    public async Task ARunForRealWithMoreThanOneDestinationOfferedQueuesIntoTheNewest()
+    {
+        EncodeDestination newest = EncodeDestination.Define(
+            EncodeDestinationId.New(),
+            new EncodeLabel("Elsewhere"),
+            new OutputRoot("elsewhere"),
+            bench.Profile.Id,
+            Began.AddMinutes(1));
+        bench.Destinations.Destinations.Add(newest);
+
+        await CarryAsync(MigrationPass.ForReal);
+
+        EncodeJob queued = Assert.Single(bench.Jobs.Jobs);
+
+        Assert.Equal(newest.Id, queued.DestinationId);
+        Assert.Equal(bench.Profile.Id, queued.ProfileId);
+        Assert.True(bench.Destination.IsRetired);
     }
 
     [Fact]

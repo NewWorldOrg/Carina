@@ -62,23 +62,115 @@ public sealed class QueueEncodeJobActionTests
         Assert.Equal(EncodeJobStatus.Queued, Assert.Single(feature.Jobs.Jobs).Status);
     }
 
-    [Fact]
-    public async Task AJobNamesTheProfileItWasAskedForOverTheDestinationsDefault()
+    [Fact(DisplayName = "a job is queued with what the settings say, whatever profile or destination the request names")]
+    public async Task AJobIsQueuedWithWhatTheSettingsSay()
     {
         await using var feature = new EncodingFeature();
         EncodeProfile usual = feature.Defined();
-        EncodeProfile asked = feature.Defined("Sharper");
+        EncodeProfile other = feature.Defined("Sharper");
         EncodeDestination destination = feature.Placed(usual);
         Recording recording = feature.Recorded();
 
-        (_, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            profileId = asked.Id.Value,
-            destinationId = destination.Id.Value,
+            profileId = other.Id.Value,
+            destinationId = Guid.NewGuid(),
         });
 
-        Assert.Equal(asked.Id.Value, body.GetProperty("data").GetProperty("profileId").GetGuid());
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.Equal(usual.Id.Value, body.GetProperty("data").GetProperty("profileId").GetGuid());
+        Assert.Equal(destination.Id, Assert.Single(feature.Jobs.Jobs).DestinationId);
+    }
+
+    [Fact(DisplayName = "a job asked for with the recording alone is queued with the profile and the destination the settings say, written down when none stood")]
+    public async Task AJobAskedForWithTheRecordingAloneIsQueued()
+    {
+        await using var feature = new EncodingFeature();
+        Recording recording = feature.Recorded();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
+
+        EncodeProfile profile = Assert.Single(feature.Profiles.Profiles);
+        EncodeDestination destination = Assert.Single(feature.Destinations.Destinations);
+        EncodeJob job = Assert.Single(feature.Jobs.Jobs);
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.Equal(profile.Id.Value, body.GetProperty("data").GetProperty("profileId").GetGuid());
+        Assert.Equal((profile.Id, destination.Id, EncodingFeature.Encodes), (job.ProfileId, job.DestinationId, job.OutputRoot));
+        Assert.Equal(profile.Id, destination.DefaultProfileId);
+    }
+
+    [Fact(DisplayName = "a job asked for after the settings changed is queued with the profile written for the change")]
+    public async Task AJobAskedForAfterTheSettingsChangedUsesTheProfileWrittenForTheChange()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile before = feature.Defined();
+        feature.Placed(before);
+        Recording recording = feature.Recorded();
+
+        await feature.PutAsync("/api/encoding/settings", new { automatically = true, mostCores = 2, resolution = "hd" });
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
+
+        EncodeProfile written = Assert.Single(feature.Profiles.Profiles, profile => !profile.IsRetired);
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.NotEqual(before.Id, written.Id);
+        Assert.Equal(EncodeResolution.Hd, written.Resolution);
+        Assert.Equal(written.Id.Value, body.GetProperty("data").GetProperty("profileId").GetGuid());
+    }
+
+    [Fact(DisplayName = "a process that holds no output root queues nothing and says there is nowhere to put an artefact")]
+    public async Task AProcessThatHoldsNoOutputRootQueuesNothing()
+    {
+        await using var feature = new EncodingFeature(holdsARoot: false);
+        Recording recording = feature.Recorded();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("nowhere to put an artefact", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(feature.Jobs.Jobs);
+        Assert.Empty(feature.Profiles.Profiles);
+    }
+
+    [Fact(DisplayName = "a recording the ledger does not hold is not found, even by a process that holds no output root")]
+    public async Task ARecordingTheLedgerDoesNotHoldIsNotFoundByAProcessThatHoldsNoOutputRoot()
+    {
+        await using var feature = new EncodingFeature(holdsARoot: false);
+
+        (HttpStatusCode status, _) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = RecordingId.New().Wire });
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+    }
+
+    [Fact(DisplayName = "a request that is refused for its recording writes no profile and no destination")]
+    public async Task ARequestRefusedForItsRecordingWritesNoRow()
+    {
+        await using var feature = new EncodingFeature();
+        Recording writing = feature.Recorded(outcome: null);
+
+        (HttpStatusCode missing, _) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = RecordingId.New().Wire });
+        (HttpStatusCode unfinished, _) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = writing.Id.Wire });
+
+        Assert.Equal(HttpStatusCode.NotFound, missing);
+        Assert.Equal(HttpStatusCode.Conflict, unfinished);
+        Assert.Empty(feature.Profiles.Profiles);
+        Assert.Empty(feature.Destinations.Destinations);
+    }
+
+    [Fact(DisplayName = "settings that name a root this process no longer holds queue nothing, and no row is written for that root")]
+    public async Task SettingsThatNameARootNoLongerHeldQueueNothing()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeDestination gone = feature.Placed(feature.Defined(), new OutputRoot("gone"));
+        Recording recording = feature.Recorded();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("nowhere to put an artefact", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(feature.Jobs.Jobs);
+        Assert.Equal([gone], feature.Destinations.Destinations);
+        Assert.False(gone.IsRetired);
     }
 
     [Fact]
@@ -291,9 +383,7 @@ public sealed class QueueEncodeJobActionTests
     [Theory]
     [InlineData("""{"destinationId":"0f8fad5b-d9cb-469f-a165-70867728950e"}""", "recordingId")]
     [InlineData("""{"recordingId":"not-an-id","destinationId":"0f8fad5b-d9cb-469f-a165-70867728950e"}""", "recordingId")]
-    [InlineData("""{"recordingId":"1872e6a880e94ac6a8f93f740239ef00"}""", "destinationId")]
-    [InlineData("""{"recordingId":"1872e6a880e94ac6a8f93f740239ef00","destinationId":"00000000-0000-0000-0000-000000000000"}""", "destinationId")]
-    [InlineData("""{"recordingId":"1872e6a880e94ac6a8f93f740239ef00","destinationId":"0f8fad5b-d9cb-469f-a165-70867728950e","profileId":"00000000-0000-0000-0000-000000000000"}""", "profileId")]
+    [InlineData("{}", "recordingId")]
     public async Task AJobAskedForWithoutNamingWhatItNeedsIsRefusedNamingTheField(string json, string field)
     {
         await using var feature = new EncodingFeature();

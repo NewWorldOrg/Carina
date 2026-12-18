@@ -25,10 +25,22 @@ public sealed class EncodeAutoRun
 
     public int MostCores { get; private set; }
 
+    public EncodeCodec? Codec { get; private set; }
+
+    public EncodeEncoderChoice? Encoder { get; private set; }
+
+    public EncodeResolution? Resolution { get; private set; }
+
+    public Deinterlace? Deinterlace { get; private set; }
+
+    public OutputRoot? OutputRoot { get; private set; }
+
     public DateTime UpdatedAt { get; private set; }
 
-    public static EncodeAutoRun Settled(bool automatically, int mostCores, DateTime at)
-        => Rehydrate(TheOnlyRow, automatically, mostCores, at);
+    public EncodeSetChosen Chosen => new(Codec, Encoder, Resolution, Deinterlace, OutputRoot);
+
+    public static EncodeAutoRun Settled(bool automatically, int mostCores, EncodeSetChosen chosen, DateTime at)
+        => Rehydrate(TheOnlyRow, automatically, mostCores, at, chosen);
 
     public static int CoresOn(MachineSettings machine)
     {
@@ -40,7 +52,12 @@ public sealed class EncodeAutoRun
     public static bool Fits(int mostCores, MachineSettings machine)
         => mostCores >= FewestCores && mostCores <= CoresOn(machine);
 
-    public static EncodeAutoRun Rehydrate(int id, bool automatically, int mostCores, DateTime updatedAt)
+    public static EncodeAutoRun Rehydrate(
+        int id,
+        bool automatically,
+        int mostCores,
+        DateTime updatedAt,
+        EncodeSetChosen? chosen = null)
     {
         Counted(mostCores);
 
@@ -49,6 +66,11 @@ public sealed class EncodeAutoRun
             Id = id,
             Automatically = automatically,
             MostCores = mostCores,
+            Codec = chosen?.Codec is { } codec ? EncodeShapes.Named(codec) : null,
+            Encoder = chosen?.Encoder is { } encoder ? EncodeShapes.Named(encoder) : null,
+            Resolution = chosen?.Resolution is { } resolution ? EncodeShapes.Named(resolution) : null,
+            Deinterlace = chosen?.Deinterlace is { } deinterlace ? EncodeShapes.Named(deinterlace) : null,
+            OutputRoot = chosen?.OutputRoot,
             UpdatedAt = UtcTimes.Required(updatedAt, nameof(updatedAt)),
         };
     }
@@ -62,6 +84,8 @@ public sealed class EncodeAutoRun
 
 public sealed record EncodeAutoRunStanding(bool Automatically, int MostCores, bool Stored, DateTime? UpdatedAt)
 {
+    public EncodeEncoderChoice Encoder { get; init; } = EncodeEncoderChoice.Auto;
+
     public static EncodeAutoRunStanding Over(EncodeAutoRun? held, EncodeSettings deployed, MachineSettings machine)
     {
         ArgumentNullException.ThrowIfNull(deployed);
@@ -70,7 +94,10 @@ public sealed record EncodeAutoRunStanding(bool Automatically, int MostCores, bo
 
         return held is null
             ? new EncodeAutoRunStanding(deployed.Automatically, Within(deployed.MostCores, cap), false, null)
-            : new EncodeAutoRunStanding(held.Automatically, Within(held.MostCores, cap), true, held.UpdatedAt);
+            : new EncodeAutoRunStanding(held.Automatically, Within(held.MostCores, cap), true, held.UpdatedAt)
+            {
+                Encoder = held.Encoder ?? EncodeEncoderChoice.Auto,
+            };
     }
 
     public int CoresARunTakes(MachineSettings machine)
@@ -78,6 +105,13 @@ public sealed record EncodeAutoRunStanding(bool Automatically, int MostCores, bo
         ArgumentNullException.ThrowIfNull(machine);
 
         return Math.Min(MostCores, machine.Cores);
+    }
+
+    public EncodeEncoder Asks(EncodeEncoder deployed, MachineSettings machine)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+
+        return EncodeEncoders.Asked(Encoder, deployed, machine.Card);
     }
 
     private static int Within(int mostCores, int cap) => Math.Clamp(mostCores, EncodeAutoRun.FewestCores, cap);

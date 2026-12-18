@@ -271,6 +271,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CandidateScoreRound>();
         services.AddScoped<EncodeDefinitionDomainService>();
         services.AddScoped<EncodeQueueDomainService>();
+        services.AddScoped<EncodeSetDomainService>();
+        services.AddScoped<EncodeSetGroundReader>();
         services.AddScoped<RecordingEncodeDomainService>();
         services.AddScoped<ArtefactRewriteDomainService>();
         services.AddScoped<EncodeCaptionTrackDomainService>();
