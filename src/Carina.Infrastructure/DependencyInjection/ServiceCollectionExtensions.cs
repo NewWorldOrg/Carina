@@ -269,7 +269,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<QualitySignalRollupRound>();
         services.AddScoped<QualityThresholdMeasureRound>();
         services.AddScoped<CandidateScoreRound>();
-        services.AddScoped<EncodeDefinitionDomainService>();
         services.AddScoped<EncodeQueueDomainService>();
         services.AddScoped<EncodeSetDomainService>();
         services.AddScoped<EncodeSetGroundReader>();

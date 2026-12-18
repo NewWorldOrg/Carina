@@ -23,8 +23,8 @@ public sealed class QueueEncodeJobActionTests
         EncodeDestination destination = feature.Placed(profile);
         Recording recording = feature.Recorded();
 
-        await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire, destinationId = destination.Id.Value });
-        await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire, destinationId = destination.Id.Value });
+        await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
+        await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
 
         SaidLine line = Assert.Single(feature.Heard.By<EncodeJobService>());
         Assert.Equal(LogLevel.Information, line.Level);
@@ -43,7 +43,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
         JsonElement job = body.GetProperty("data");
 
@@ -53,6 +52,8 @@ public sealed class QueueEncodeJobActionTests
         Assert.Equal(recording.Id.Wire, job.GetProperty("recordingId").GetString());
         Assert.Equal(profile.Id.Value, job.GetProperty("profileId").GetGuid());
         Assert.Equal("encodes", job.GetProperty("outputRoot").GetString());
+        Assert.Equal("h264", job.GetProperty("codec").GetString());
+        Assert.Equal(JsonValueKind.Null, job.GetProperty("encoder").ValueKind);
         Assert.Equal(JsonValueKind.Null, job.GetProperty("route").ValueKind);
         Assert.Equal(JsonValueKind.Null, job.GetProperty("headway").ValueKind);
         Assert.Equal(JsonValueKind.Null, job.GetProperty("quietForSeconds").ValueKind);
@@ -60,27 +61,6 @@ public sealed class QueueEncodeJobActionTests
         Assert.Equal(JsonValueKind.Null, job.GetProperty("failure").ValueKind);
         Assert.Equal(JsonValueKind.Null, job.GetProperty("timeline").ValueKind);
         Assert.Equal(EncodeJobStatus.Queued, Assert.Single(feature.Jobs.Jobs).Status);
-    }
-
-    [Fact(DisplayName = "a job is queued with what the settings say, whatever profile or destination the request names")]
-    public async Task AJobIsQueuedWithWhatTheSettingsSay()
-    {
-        await using var feature = new EncodingFeature();
-        EncodeProfile usual = feature.Defined();
-        EncodeProfile other = feature.Defined("Sharper");
-        EncodeDestination destination = feature.Placed(usual);
-        Recording recording = feature.Recorded();
-
-        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
-        {
-            recordingId = recording.Id.Wire,
-            profileId = other.Id.Value,
-            destinationId = Guid.NewGuid(),
-        });
-
-        Assert.Equal(HttpStatusCode.Created, status);
-        Assert.Equal(usual.Id.Value, body.GetProperty("data").GetProperty("profileId").GetGuid());
-        Assert.Equal(destination.Id, Assert.Single(feature.Jobs.Jobs).DestinationId);
     }
 
     [Fact(DisplayName = "a job asked for with the recording alone is queued with the profile and the destination the settings say, written down when none stood")]
@@ -141,7 +121,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = RecordingId.New().Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.NotFound, status);
@@ -159,7 +138,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, _) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.Conflict, status);
@@ -176,7 +154,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, _) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.Conflict, status);
@@ -195,7 +172,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.Conflict, status);
@@ -218,7 +194,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.Conflict, status);
@@ -231,15 +206,13 @@ public sealed class QueueEncodeJobActionTests
         await using var feature = new EncodingFeature();
         EncodeProfile first = feature.Defined();
         EncodeProfile another = feature.Defined("Smaller");
-        EncodeDestination destination = feature.Placed(first);
+        EncodeDestination destination = feature.Placed(another);
         Recording recording = feature.Recorded();
         feature.Completed(recording, first, destination);
 
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
-            profileId = another.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.Conflict, status);
@@ -259,7 +232,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
             makeItAgain = true,
         });
 
@@ -288,7 +260,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
             makeItAgain = false,
         });
 
@@ -309,7 +280,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
             makeItAgain = true,
         });
 
@@ -332,7 +302,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, _) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal(HttpStatusCode.Created, status);
@@ -340,8 +309,7 @@ public sealed class QueueEncodeJobActionTests
     }
 
     [Theory]
-    [InlineData("""{"destinationId":"0f8fad5b-d9cb-469f-a165-70867728950e"}""", "recordingId")]
-    [InlineData("""{"recordingId":"not-an-id","destinationId":"0f8fad5b-d9cb-469f-a165-70867728950e"}""", "recordingId")]
+    [InlineData("""{"recordingId":"not-an-id"}""", "recordingId")]
     [InlineData("{}", "recordingId")]
     public async Task AJobAskedForWithoutNamingWhatItNeedsIsRefusedNamingTheField(string json, string field)
     {
@@ -382,7 +350,6 @@ public sealed class QueueEncodeJobActionTests
         await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = recording.Id.Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.Equal([AppEventName.EncodeJobs], feature.Events.Signalled);
@@ -399,7 +366,6 @@ public sealed class QueueEncodeJobActionTests
         (HttpStatusCode status, _) = await feature.PostAsync("/api/encoding/jobs", new
         {
             recordingId = RecordingId.New().Wire,
-            destinationId = destination.Id.Value,
         });
 
         Assert.NotEqual(HttpStatusCode.Created, status);

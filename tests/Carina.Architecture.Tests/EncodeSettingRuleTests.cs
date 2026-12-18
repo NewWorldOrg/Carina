@@ -40,10 +40,6 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/EncodeChapter.cs EncodeChapter.StartsAt TimeSpan",
         "/Carina.Domain/Encodings/EncodeChapterChoice.cs EncodeChapterChoice.ModelVersion int",
         "/Carina.Domain/Encodings/EncodeChapterChoice.cs EncodeChapterChoice.Standing SegmentStanding",
-        "/Carina.Domain/Encodings/EncodeDefinitionDomainService.cs EncodeDefinitionRemoval.Fate EncodeDefinitionFate?",
-        "/Carina.Domain/Encodings/EncodeDefinitionDomainService.cs EncodeDefinitionRemoval.NamedBy EncodeDestination?",
-        "/Carina.Domain/Encodings/EncodeDefinitionDomainService.cs EncodeDefinitionRemoval.Refusal EncodeDefinitionRefusal?",
-        "/Carina.Domain/Encodings/EncodeDefinitionDomainService.cs EncodeDefinitionRemoval.Underway EncodeJob?",
         "/Carina.Domain/Encodings/EncodeDestination.cs EncodeDestination.DefaultProfileId EncodeProfileId",
         "/Carina.Domain/Encodings/EncodeDestination.cs EncodeDestination.DefinedAt DateTime",
         "/Carina.Domain/Encodings/EncodeDestination.cs EncodeDestination.Id EncodeDestinationId",
@@ -192,15 +188,6 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/EncodeUnasked.cs EncodeUnasked.Destination EncodeDestination?",
         "/Carina.Domain/Encodings/EncodeUnasked.cs EncodeUnasked.Profile EncodeProfile?",
         "/Carina.Domain/Encodings/EncodeUnasked.cs EncodeUnasked.Standing EncodeUnaskedStanding",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeDestinationDraft.DefaultProfileId EncodeProfileId?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeDestinationDraft.Label string?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeDestinationDraft.OutputRoot string?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Codec EncodeCodec",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Deinterlace Deinterlace",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Label string?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Quantiser int",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.RateFactor int",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Resolution EncodeResolution",
         "/Carina.Domain/Encodings/ICaptionTrackWorklist.cs CaptionTrackSubject.CaptionsMadeAt DateTime",
         "/Carina.Domain/Encodings/ICaptionTrackWorklist.cs CaptionTrackSubject.Job EncodeJob",
         "/Carina.Domain/Encodings/IChapterRewriteWorklist.cs ChapterRewriteSubject.Detection RecordingDetection",
@@ -280,9 +267,6 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/EncodePlan.cs EncodePlan.Note string",
         "/Carina.Domain/Encodings/EncodeSet.cs EncodeSetDraft.OutputRoot string?",
         "/Carina.Domain/Encodings/EncodeSettings.cs EncodeSettings.WorkedIn string?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeDestinationDraft.Label string?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeDestinationDraft.OutputRoot string?",
-        "/Carina.Domain/Encodings/EncodeValidation.cs EncodeProfileDraft.Label string?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Note string",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.SoundsUnread string?",
         "/Carina.Domain/Encodings/SourceLengthReading.cs SourceLengthReading.Note string",
@@ -347,7 +331,7 @@ public sealed class EncodeSettingRuleTests
                 .Select(EncodeSettingRules.Named),
         ];
 
-        Assert.Equal(["Label", "Label", "OutputRoot", "OutputRoot"], typedIn.Order(StringComparer.Ordinal));
+        Assert.Equal(["OutputRoot"], typedIn.Order(StringComparer.Ordinal));
 
         Assert.All(
             AsItStandsToday.Where(Settled).Where(kept => typedIn.Contains(EncodeSettingRules.Named(kept), StringComparer.Ordinal)),

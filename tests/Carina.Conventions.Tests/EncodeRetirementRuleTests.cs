@@ -15,19 +15,17 @@ public sealed class EncodeRetirementRuleTests
         typeof(CommonValueObject<>).Assembly,
     ];
 
-    [Fact(DisplayName = "one place takes a profile out of the ledger, and it is the one that retires a used profile instead")]
-    public void OnlyOnePlaceTakesAProfileOutOfTheLedger()
+    [Fact(DisplayName = "BR-ED2-015: nothing takes a profile out of the ledger, because a profile that no longer stands is retired")]
+    public void NothingTakesAProfileOutOfTheLedger()
     {
-        Assert.Equal(
-            ["Carina.Api.Services.EncodeProfileService.RemoveAsync"],
+        Assert.Empty(
             CallSiteCensus.CallersOf(Production, typeof(IEncodeProfileRepository), nameof(IEncodeProfileRepository.RemoveAsync)));
     }
 
-    [Fact(DisplayName = "one place takes a destination out of the ledger")]
-    public void OnlyOnePlaceTakesADestinationOutOfTheLedger()
+    [Fact(DisplayName = "BR-ED2-015: nothing takes a destination out of the ledger, because a destination that no longer stands is retired")]
+    public void NothingTakesADestinationOutOfTheLedger()
     {
-        Assert.Equal(
-            ["Carina.Api.Services.EncodeDestinationService.RemoveAsync"],
+        Assert.Empty(
             CallSiteCensus.CallersOf(
                 Production,
                 typeof(IEncodeDestinationRepository),

@@ -6,14 +6,6 @@ public sealed record EncodeJobAsked(RecordingId RecordingId, bool MakeItAgain);
 
 public enum EncodeQueueRefusal
 {
-    NoSuchDestination = 1,
-
-    DestinationRetired = 2,
-
-    NoSuchProfile = 3,
-
-    ProfileRetired = 4,
-
     NoSuchRecording = 5,
 
     RecordingStillBeingWritten = 6,
