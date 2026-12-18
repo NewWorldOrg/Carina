@@ -84,6 +84,7 @@ public sealed class RecordingRuleTests
         Assert.Equal(
             [
                 "Carina.Db/Migrations/20260824013352_Recordings.cs",
+                "Carina.Db/Migrations/20261218014822_TheGuardsOfARecordingSearchTheSchemaTheyLiveIn.cs",
                 ReservationRules.GuardDefinition.TrimStart('/'),
             ],
             installing);
