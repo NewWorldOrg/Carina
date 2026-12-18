@@ -71,7 +71,7 @@ public sealed class EncodeSetDomainService(
                 }
 
                 EncodeSet set = asked.Draft.Over(standing);
-                EncodeSetAgreement? agreement = EncodeSets.Agreed(set, placed, defined, at);
+                EncodeSetAgreement? agreement = EncodeSets.Agreed(set, ground.Held, placed, defined, at);
 
                 await rows.SaveAsync(EncodeAutoRun.Settled(asked.Automatically, asked.MostCores, set.AsChosen, at), token);
                 await WriteAsync(agreement, token);
@@ -98,7 +98,7 @@ public sealed class EncodeSetDomainService(
                     (await rows.ReadAsync(token))?.Chosen,
                     EncodeSets.Pointed(placed, defined),
                     ground);
-                EncodeSetAgreement? agreement = EncodeSets.Agreed(set, placed, defined, at);
+                EncodeSetAgreement? agreement = EncodeSets.Agreed(set, ground.Held, placed, defined, at);
 
                 await WriteAsync(agreement, token);
 

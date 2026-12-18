@@ -112,6 +112,47 @@ public sealed class QueueEncodeJobActionTests
         Assert.Empty(feature.Profiles.Profiles);
     }
 
+    [Fact(DisplayName = "a recording the ledger does not hold is not found, even by a process that holds no output root")]
+    public async Task ARecordingTheLedgerDoesNotHoldIsNotFoundByAProcessThatHoldsNoOutputRoot()
+    {
+        await using var feature = new EncodingFeature(holdsARoot: false);
+
+        (HttpStatusCode status, _) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = RecordingId.New().Wire });
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+    }
+
+    [Fact(DisplayName = "a request that is refused for its recording writes no profile and no destination")]
+    public async Task ARequestRefusedForItsRecordingWritesNoRow()
+    {
+        await using var feature = new EncodingFeature();
+        Recording writing = feature.Recorded(outcome: null);
+
+        (HttpStatusCode missing, _) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = RecordingId.New().Wire });
+        (HttpStatusCode unfinished, _) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = writing.Id.Wire });
+
+        Assert.Equal(HttpStatusCode.NotFound, missing);
+        Assert.Equal(HttpStatusCode.Conflict, unfinished);
+        Assert.Empty(feature.Profiles.Profiles);
+        Assert.Empty(feature.Destinations.Destinations);
+    }
+
+    [Fact(DisplayName = "settings that name a root this process no longer holds queue nothing, and no row is written for that root")]
+    public async Task SettingsThatNameARootNoLongerHeldQueueNothing()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeDestination gone = feature.Placed(feature.Defined(), new OutputRoot("gone"));
+        Recording recording = feature.Recorded();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/encoding/jobs", new { recordingId = recording.Id.Wire });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("nowhere to put an artefact", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(feature.Jobs.Jobs);
+        Assert.Equal([gone], feature.Destinations.Destinations);
+        Assert.False(gone.IsRetired);
+    }
+
     [Fact]
     public async Task ARecordingTheLedgerDoesNotHoldIsNotQueued()
     {

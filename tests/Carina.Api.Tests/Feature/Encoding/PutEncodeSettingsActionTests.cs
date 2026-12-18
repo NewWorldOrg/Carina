@@ -4,6 +4,7 @@ using System.Text.Json;
 using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
+using Carina.Domain.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -222,6 +223,39 @@ public sealed class PutEncodeSettingsActionTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(0, feature.AutoRun.Saves);
+    }
+
+    [Fact(DisplayName = "settling without naming a root, while the settings name one this process no longer holds, keeps the choices and writes no row for that root")]
+    public async Task SettlingWithoutARootWhileTheSettingsNameOneNoLongerHeldWritesNoRow()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeDestination gone = feature.Placed(feature.Defined(), new OutputRoot("gone"));
+
+        (HttpStatusCode status, JsonElement body) = await feature.PutAsync(
+            "/api/encoding/settings",
+            new { automatically = true, mostCores = 2, resolution = "hd" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("hd", body.GetProperty("data").GetProperty("resolution").GetString());
+        Assert.Equal("nothingIsDefined", body.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
+        Assert.Equal([gone], feature.Destinations.Destinations);
+        Assert.Single(feature.Profiles.Profiles);
+    }
+
+    [Fact(DisplayName = "choosing a root this process holds, after the settings named one it no longer holds, gives artefacts somewhere to go again")]
+    public async Task ChoosingAHeldRootAfterOneNoLongerHeldSettlesWhereArtefactsGo()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeDestination gone = feature.Placed(feature.Defined(), new OutputRoot("gone"));
+
+        (HttpStatusCode status, JsonElement body) = await feature.PutAsync(
+            "/api/encoding/settings",
+            new { automatically = true, mostCores = 2, outputRoot = "encodes" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("settled", body.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
+        Assert.True(gone.IsRetired);
+        Assert.Equal(EncodingFeature.Encodes, feature.Destinations.Destinations.Single(each => !each.IsRetired).OutputRoot);
     }
 
     [Fact(DisplayName = "the encoder chosen in the settings is the one the next run asks for")]

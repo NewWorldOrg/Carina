@@ -15,8 +15,6 @@ public sealed record EncodeAutoRunReading(
 
 public sealed class EncodeAutoRunService(
     IEncodeAutoRunReader standings,
-    IEncodeDestinationRepository destinations,
-    IEncodeProfileRepository profiles,
     EncodeSetDomainService sets,
     EncodeSetGroundReader ground,
     MachineSettings machine,
@@ -92,13 +90,7 @@ public sealed class EncodeAutoRunService(
         => (agreed?.ProfilesRetired.Count ?? 0) + (agreed?.DestinationsRetired.Count ?? 0);
 
     private async Task<EncodeAutoRunReading> ReadingAsync(EncodeSetStanding set, CancellationToken cancellationToken)
-    {
-        EncodeUnasked unasked = EncodeUnasked.Of(
-            await destinations.ListAsync(cancellationToken),
-            await profiles.ListAsync(cancellationToken));
-
-        return new EncodeAutoRunReading(await standings.ReadAsync(cancellationToken), unasked.Standing, set);
-    }
+        => new(await standings.ReadAsync(cancellationToken), set.WhereArtefactsGo, set);
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 }

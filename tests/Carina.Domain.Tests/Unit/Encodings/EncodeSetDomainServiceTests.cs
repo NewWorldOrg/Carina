@@ -177,4 +177,52 @@ public sealed class EncodeSetDomainServiceTests
         Assert.Empty(profiles.Profiles);
         Assert.Empty(destinations.Destinations);
     }
+
+    [Fact(DisplayName = "rows that name a root this process no longer holds are agreed on by nobody: nothing is written and nothing is retired")]
+    public async Task RowsThatNameARootNoLongerHeldAreNotAgreedOn()
+    {
+        await Service.AgreeAsync(Ground, Noon, Cancel);
+
+        EncodeSetGround moved = Ground with { Held = [Elsewhere] };
+
+        Assert.Null(await Service.AgreeAsync(moved, Noon.AddHours(1), Cancel));
+        Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, (await Service.ReadAsync(moved, Cancel)).WhereArtefactsGo);
+        Assert.Equal(Encodes, Assert.Single(destinations.Destinations).OutputRoot);
+        Assert.False(Assert.Single(destinations.Destinations).IsRetired);
+        Assert.False(Assert.Single(profiles.Profiles).IsRetired);
+    }
+
+    [Fact(DisplayName = "settling without naming a root, while the rows name one no longer held, keeps the choices and writes no destination for that root")]
+    public async Task SettlingWithoutARootWhileTheRowsNameOneNoLongerHeldWritesNoDestination()
+    {
+        await Service.AgreeAsync(Ground, Noon, Cancel);
+
+        EncodeSetSettling settled = await Service.SettleAsync(
+            new EncodeSetAsked(true, 2, Untouched with { Resolution = EncodeResolution.Hd }),
+            Ground with { Held = [Elsewhere] },
+            Noon.AddHours(1),
+            Cancel);
+
+        Assert.Empty(settled.Refusals);
+        Assert.Null(settled.Agreement);
+        Assert.Equal(EncodeResolution.Hd, Assert.IsType<EncodeAutoRun>(await rows.ReadAsync(Cancel)).Resolution);
+        Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, Assert.IsType<EncodeSetStanding>(settled.Standing).WhereArtefactsGo);
+        Assert.Single(destinations.Destinations);
+        Assert.Single(profiles.Profiles);
+    }
+
+    [Fact(DisplayName = "choosing a root that is held, after the rows named one no longer held, writes its destination and retires the one before")]
+    public async Task ChoosingAHeldRootAfterOneNoLongerHeldWritesItsDestination()
+    {
+        await Service.AgreeAsync(Ground, Noon, Cancel);
+
+        EncodeSetSettling settled = await Service.SettleAsync(
+            new EncodeSetAsked(true, 2, Untouched with { OutputRoot = "elsewhere" }),
+            Ground with { Held = [Elsewhere] },
+            Noon.AddHours(1),
+            Cancel);
+
+        Assert.Equal(Elsewhere, Assert.IsType<EncodeSetAgreement>(settled.Agreement).Rows.Destination.OutputRoot);
+        Assert.Equal(Elsewhere, Assert.Single(destinations.Destinations, each => !each.IsRetired).OutputRoot);
+    }
 }

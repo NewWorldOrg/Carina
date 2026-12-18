@@ -90,6 +90,7 @@ public sealed class MigrationBench
             CarriedMigrationFixtures.Began);
         Profiles.Profiles.Add(Profile);
         Destinations.Destinations.Add(Destination);
+        Encodes = new HeldMigrationEncodeSet(new EncodeSetDomainService(AutoRun, Profiles, Destinations, new UnguardedWrites()));
     }
 
     public MigrationJournal Journal { get; } = new();
@@ -108,8 +109,12 @@ public sealed class MigrationBench
 
     public HeldEncodeDestinations Destinations { get; } = new();
 
+    public HeldEncodeAutoRun AutoRun { get; } = new();
+
+    public HeldMigrationEncodeSet Encodes { get; }
+
     public MigrationCarriageDomainService Carriage(IMigrationCarrier carrier, IRecordingRepository recordings)
-        => new(carrier, recordings, Rules, Jobs, Destinations, Profiles, Clock);
+        => new(carrier, recordings, Rules, Jobs, Encodes, Clock);
 }
 
 public sealed class MigrationJournal

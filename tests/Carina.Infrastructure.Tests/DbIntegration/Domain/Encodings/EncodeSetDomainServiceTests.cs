@@ -172,6 +172,59 @@ public sealed class EncodeSetDomainServiceTests(RepositoryDatabase database) : I
         Assert.All(agreed, each => Assert.Equal((profile.Id, destination.Id), (each!.Rows.Profile.Id, each.Rows.Destination.Id)));
     }
 
+    [Fact(DisplayName = "agreeing again in a scope that read the rows before another settled them sees the rows as they now stand and leaves the time they were retired alone")]
+    public async Task AgreeingAgainAfterAnotherSettledSeesTheRowsAsTheyNowStand()
+    {
+        DateTime settledAt = At.AddHours(1);
+        await using AsyncServiceScope queueing = container.CreateAsyncScope();
+        EncodeSetAgreement first = Assert.IsType<EncodeSetAgreement>(await Sets(queueing).AgreeAsync(Ground, At, Cancel));
+
+        await using (AsyncServiceScope settling = container.CreateAsyncScope())
+        {
+            await Sets(settling).SettleAsync(
+                new EncodeSetAsked(true, 2, NothingAsked with { Resolution = EncodeResolution.Hd }),
+                Ground,
+                settledAt,
+                Cancel);
+        }
+
+        EncodeSetAgreement second = Assert.IsType<EncodeSetAgreement>(
+            await Sets(queueing).AgreeAsync(Ground, At.AddHours(2), Cancel));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        IReadOnlyList<EncodeProfile> profiles = await Profiles(reading).ListAsync(Cancel);
+        IReadOnlyList<EncodeDestination> destinations = await Destinations(reading).ListAsync(Cancel);
+        Assert.False(second.Writes);
+        Assert.Equal(EncodeResolution.Hd, second.Rows.Profile.Resolution);
+        Assert.Equal(settledAt, profiles.Single(profile => profile.Id.Equals(first.Rows.Profile.Id)).RetiredAt);
+        Assert.Equal(settledAt, destinations.Single(destination => destination.Id.Equals(first.Rows.Destination.Id)).RetiredAt);
+        Assert.Single(profiles, profile => !profile.IsRetired);
+        Assert.Single(destinations, destination => !destination.IsRetired);
+    }
+
+    [Fact(DisplayName = "a profile written in a scope is retired from that same scope after another scope's settling made it the odd one out")]
+    public async Task ARowWrittenInAScopeIsRetiredFromThatScopeLater()
+    {
+        await using AsyncServiceScope queueing = container.CreateAsyncScope();
+        EncodeSetAgreement first = Assert.IsType<EncodeSetAgreement>(await Sets(queueing).AgreeAsync(Ground, At, Cancel));
+
+        await using (AsyncServiceScope choosing = container.CreateAsyncScope())
+        {
+            await choosing.ServiceProvider.GetRequiredService<IEncodeAutoRunRepository>().SaveAsync(
+                EncodeAutoRun.Settled(true, 2, new EncodeSetChosen(null, null, EncodeResolution.Hd, null, null), At.AddHours(1)),
+                Cancel);
+        }
+
+        EncodeSetAgreement second = Assert.IsType<EncodeSetAgreement>(
+            await Sets(queueing).AgreeAsync(Ground, At.AddHours(2), Cancel));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        IReadOnlyList<EncodeProfile> profiles = await Profiles(reading).ListAsync(Cancel);
+        Assert.Equal(EncodeResolution.Hd, second.Rows.Profile.Resolution);
+        Assert.Equal(At.AddHours(2), profiles.Single(profile => profile.Id.Equals(first.Rows.Profile.Id)).RetiredAt);
+        Assert.Equal(second.Rows.Profile.Id, Assert.Single(profiles, profile => !profile.IsRetired).Id);
+    }
+
     private async Task<EncodeSetSettling> SettleAsync(EncodeSetDraft draft)
     {
         await using AsyncServiceScope writing = container.CreateAsyncScope();

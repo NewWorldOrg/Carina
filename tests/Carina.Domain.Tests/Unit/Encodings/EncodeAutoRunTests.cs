@@ -1,6 +1,7 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
+using Carina.TestSupport;
 
 namespace Carina.Domain.Tests.Unit.Encodings;
 
@@ -14,7 +15,7 @@ public sealed class EncodeAutoRunTests
     [Fact(DisplayName = "the auto-run settles on whether it runs and how many cores a run may take")]
     public void TheAutoRunSettlesOnWhetherItRunsAndHowManyCores()
     {
-        EncodeAutoRun settled = EncodeAutoRun.Settled(false, 3, Noon);
+        EncodeAutoRun settled = UnchosenEncodeAutoRun.Settled(false, 3, Noon);
 
         Assert.Equal(EncodeAutoRun.TheOnlyRow, settled.Id);
         Assert.False(settled.Automatically);
@@ -27,12 +28,12 @@ public sealed class EncodeAutoRunTests
     [InlineData(-1)]
     [InlineData(EncodeAutoRun.MostCoresAnyMachineHas + 1)]
     public void ARunTakesAtLeastOneCoreAndNoMoreThanAnyMachineHas(int cores)
-        => Assert.Throws<ArgumentOutOfRangeException>(() => EncodeAutoRun.Settled(true, cores, Noon));
+        => Assert.Throws<ArgumentOutOfRangeException>(() => UnchosenEncodeAutoRun.Settled(true, cores, Noon));
 
     [Fact]
     public void TheRowIsTimedInUtc()
         => Assert.Throws<ArgumentException>(
-            () => EncodeAutoRun.Settled(true, 2, new DateTime(2026, 9, 14, 12, 0, 0, DateTimeKind.Unspecified)));
+            () => UnchosenEncodeAutoRun.Settled(true, 2, new DateTime(2026, 9, 14, 12, 0, 0, DateTimeKind.Unspecified)));
 
     [Fact(DisplayName = "what the auto-run takes is a recording that completed and one cut short, and nothing narrows it")]
     public void WhatTheAutoRunTakesIsWhatEndedWithAFile()
@@ -64,7 +65,7 @@ public sealed class EncodeAutoRunTests
     public void ASettledRowStandsOverWhatTheMachineWasDeployedWith()
     {
         EncodeAutoRunStanding standing = EncodeAutoRunStanding.Over(
-            EncodeAutoRun.Settled(true, 1, Noon),
+            UnchosenEncodeAutoRun.Settled(true, 1, Noon),
             new EncodeSettings { Automatically = false, MostCores = 4 },
             SixCores);
 
@@ -90,7 +91,7 @@ public sealed class EncodeAutoRunTests
     public void ASettledCapAboveWhatThisMachineHasStandsAsWhatWillRun()
     {
         EncodeAutoRunStanding standing = EncodeAutoRunStanding.Over(
-            EncodeAutoRun.Settled(true, EncodeAutoRun.MostCoresAnyMachineHas, Noon),
+            UnchosenEncodeAutoRun.Settled(true, EncodeAutoRun.MostCoresAnyMachineHas, Noon),
             new EncodeSettings { MostCores = 2 },
             SixCores);
 
@@ -132,7 +133,7 @@ public sealed class EncodeAutoRunTests
         var chosen = new EncodeSetChosen(EncodeCodec.H265, EncodeEncoderChoice.Nvenc, EncodeResolution.Hd, Deinterlace.Leave, new OutputRoot("encodes"));
 
         Assert.Equal(chosen, EncodeAutoRun.Settled(true, 2, chosen, Noon).Chosen);
-        Assert.Equal(new EncodeSetChosen(null, null, null, null, null), EncodeAutoRun.Settled(true, 2, Noon).Chosen);
+        Assert.Equal(new EncodeSetChosen(null, null, null, null, null), UnchosenEncodeAutoRun.Settled(true, 2, Noon).Chosen);
     }
 
     [Fact(DisplayName = "the one row refuses a choice that is none of those named")]
@@ -148,7 +149,7 @@ public sealed class EncodeAutoRunTests
         Assert.Equal(EncodeEncoderChoice.Auto, EncodeAutoRunStanding.Over(null, new EncodeSettings(), SixCores).Encoder);
         Assert.Equal(
             EncodeEncoderChoice.Auto,
-            EncodeAutoRunStanding.Over(EncodeAutoRun.Settled(true, 2, Noon), new EncodeSettings(), SixCores).Encoder);
+            EncodeAutoRunStanding.Over(UnchosenEncodeAutoRun.Settled(true, 2, Noon), new EncodeSettings(), SixCores).Encoder);
         Assert.Equal(
             EncodeEncoderChoice.Software,
             EncodeAutoRunStanding.Over(EncodeAutoRun.Settled(true, 2, chosen, Noon), new EncodeSettings(), SixCores).Encoder);

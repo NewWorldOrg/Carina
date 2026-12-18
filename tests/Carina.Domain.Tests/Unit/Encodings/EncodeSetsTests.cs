@@ -94,7 +94,7 @@ public sealed class EncodeSetsTests
         EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
         var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
 
-        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [profile], Noon));
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [destination], [profile], Noon));
 
         Assert.Same(profile, agreed.Rows.Profile);
         Assert.Same(destination, agreed.Rows.Destination);
@@ -108,7 +108,7 @@ public sealed class EncodeSetsTests
         EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
         var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
 
-        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [profile], Noon));
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [destination], [profile], Noon));
 
         Assert.Same(agreed.Rows.Profile, agreed.NewProfile);
         Assert.Same(agreed.Rows.Destination, agreed.NewDestination);
@@ -131,7 +131,7 @@ public sealed class EncodeSetsTests
         EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
         var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Elsewhere);
 
-        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [profile], Noon));
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [destination], [profile], Noon));
 
         Assert.Same(profile, agreed.Rows.Profile);
         Assert.Null(agreed.NewProfile);
@@ -146,7 +146,7 @@ public sealed class EncodeSetsTests
     {
         var set = new EncodeSet(EncodeCodec.H264, EncodeEncoderChoice.Auto, EncodeResolution.FullHd, Deinterlace.Leave, Encodes);
 
-        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [], [], Noon));
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [], [], Noon));
 
         Assert.True(agreed.Writes);
         Assert.Equal(EncodeResolution.FullHd, agreed.Rows.Profile.Resolution);
@@ -164,7 +164,7 @@ public sealed class EncodeSetsTests
         EncodeDestination newest = Destination(Encodes, kept.Id, Noon.AddDays(-2));
         var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
 
-        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [older, newest], [spare, kept], Noon));
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [older, newest], [spare, kept], Noon));
 
         Assert.Same(kept, agreed.Rows.Profile);
         Assert.Same(newest, agreed.Rows.Destination);
@@ -181,7 +181,7 @@ public sealed class EncodeSetsTests
         retired.Retire(Noon.AddDays(-1));
         var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
 
-        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, [destination], [retired], Noon));
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [destination], [retired], Noon));
 
         Assert.NotEqual(retired.Id, agreed.Rows.Profile.Id);
         Assert.Empty(agreed.ProfilesRetired);
@@ -193,7 +193,37 @@ public sealed class EncodeSetsTests
     {
         var set = new EncodeSet(EncodeCodec.H264, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, null);
 
-        Assert.Null(EncodeSets.Agreed(set, [], [], Noon));
+        Assert.Null(EncodeSets.Agreed(set, Ground.Held, [], [], Noon));
+    }
+
+    [Fact(DisplayName = "a set whose root this process does not hold agrees with no rows, and the rows that stand are neither kept nor retired")]
+    public void ASetWhoseRootIsNotHeldAgreesWithNoRows()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.EveryFrame, Noon.AddDays(-2));
+        EncodeDestination destination = Destination(new OutputRoot("gone"), profile.Id, Noon.AddDays(-1));
+        EncodeSet set = EncodeSets.Resolved(null, EncodeSets.Pointed([destination], [profile]), Ground);
+
+        Assert.Equal(new OutputRoot("gone"), set.OutputRoot);
+        Assert.False(set.GoesInto(Ground.Held));
+        Assert.Null(EncodeSets.Agreed(set, Ground.Held, [destination], [profile], Noon));
+        Assert.False(destination.IsRetired);
+        Assert.False(profile.IsRetired);
+    }
+
+    [Fact(DisplayName = "where artefacts go is settled when the set's root is one this process holds, and nothing is defined when it has none or holds another")]
+    public void WhereArtefactsGoFollowsWhetherTheRootIsHeld()
+    {
+        EncodeSetOffer offer = EncodeSetOffer.On(Ground);
+        EncodeRate rate = EncodeSets.Rate(EncodeSets.Pointed([], []));
+        EncodeSet held = EncodeSets.Resolved(null, EncodeSets.Pointed([], []), Ground);
+
+        Assert.Equal(EncodeUnaskedStanding.Settled, new EncodeSetStanding(held, rate, offer).WhereArtefactsGo);
+        Assert.Equal(
+            EncodeUnaskedStanding.NothingIsDefined,
+            new EncodeSetStanding(held with { OutputRoot = new OutputRoot("gone") }, rate, offer).WhereArtefactsGo);
+        Assert.Equal(
+            EncodeUnaskedStanding.NothingIsDefined,
+            new EncodeSetStanding(held with { OutputRoot = null }, rate, offer).WhereArtefactsGo);
     }
 
     private static EncodeProfile Profile(

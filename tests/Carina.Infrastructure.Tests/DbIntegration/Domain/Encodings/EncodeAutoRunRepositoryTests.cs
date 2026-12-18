@@ -2,6 +2,7 @@ using Carina.Domain.Encodings;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Configurations;
+using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -39,8 +40,8 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
     {
         await ClearAsync();
 
-        await SaveAsync(EncodeAutoRun.Settled(false, 4, Settled));
-        await SaveAsync(EncodeAutoRun.Settled(true, 1, Settled.AddHours(3)));
+        await SaveAsync(UnchosenEncodeAutoRun.Settled(false, 4, Settled));
+        await SaveAsync(UnchosenEncodeAutoRun.Settled(true, 1, Settled.AddHours(3)));
 
         await using AsyncServiceScope reading = container.CreateAsyncScope();
         EncodeAutoRun? held = await AutoRuns(reading).ReadAsync(Cancel);
@@ -64,7 +65,7 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
             Deinterlace.EveryField,
             new OutputRoot("encodes"));
 
-        await SaveAsync(EncodeAutoRun.Settled(true, 2, Settled));
+        await SaveAsync(UnchosenEncodeAutoRun.Settled(true, 2, Settled));
         EncodeSetChosen bare = await ChosenAsync();
         await SaveAsync(EncodeAutoRun.Settled(true, 2, chosen, Settled.AddHours(1)));
 
@@ -100,7 +101,7 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
     public async Task TheTableItselfRefusesAChosenValueThatIsNoneOfThoseNamed(string assignment, string refusedBy)
     {
         await ClearAsync();
-        await SaveAsync(EncodeAutoRun.Settled(true, 2, Settled));
+        await SaveAsync(UnchosenEncodeAutoRun.Settled(true, 2, Settled));
 
         Assert.Equal(
             refusedBy,
@@ -112,7 +113,7 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
     public async Task TheTableItselfRefusesASecondRowAndACapTheDomainWouldNotAllow()
     {
         await ClearAsync();
-        await SaveAsync(EncodeAutoRun.Settled(true, 2, Settled));
+        await SaveAsync(UnchosenEncodeAutoRun.Settled(true, 2, Settled));
 
         Assert.Equal(
             EncodeAutoRunConfiguration.SingleRowCheck,
@@ -135,7 +136,7 @@ public sealed class EncodeAutoRunRepositoryTests(RepositoryDatabase database) : 
         using var gate = new Barrier(Hands);
         EncodeAutoRun[] settling =
         [
-            .. Enumerable.Range(0, Hands).Select(hand => EncodeAutoRun.Settled(hand % 2 is 0, hand + 1, Settled.AddHours(hand))),
+            .. Enumerable.Range(0, Hands).Select(hand => UnchosenEncodeAutoRun.Settled(hand % 2 is 0, hand + 1, Settled.AddHours(hand))),
         ];
 
         await Task.WhenAll(settling.Select(autoRun => Task.Run(async () =>

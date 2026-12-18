@@ -38,30 +38,35 @@ public sealed class GetEncodeSettingsActionTests
             body.GetProperty("data").GetProperty("subject").EnumerateArray().Select(each => each.GetString()));
     }
 
-    [Fact(DisplayName = "a machine offering more than one destination says the auto-run cannot settle where an artefact goes")]
-    public async Task AMachineOfferingMoreThanOneDestinationSaysTheAutoRunCannotSettleWhereAnArtefactGoes()
+    [Fact(DisplayName = "settings that name a root this process no longer holds answer that root and say an artefact has nowhere to go")]
+    public async Task SettingsThatNameARootNoLongerHeldSayAnArtefactHasNowhereToGo()
     {
         await using var feature = new EncodingFeature();
-        EncodeProfile profile = feature.Defined();
-        feature.Placed(profile);
-        feature.Placed(profile, new OutputRoot("elsewhere"));
+        feature.Placed(feature.Defined(), new OutputRoot("gone"));
 
         (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
 
-        Assert.Equal("moreThanOneIsOffered", body.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
+        Assert.Equal("nothingIsDefined", body.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
+        Assert.Equal("gone", body.GetProperty("data").GetProperty("outputRoot").GetString());
     }
 
-    [Fact(DisplayName = "one destination settles where an artefact goes, and a machine with none says nothing is defined")]
-    public async Task OneDestinationSettlesWhereAnArtefactGoesAndNoneSaysNothingIsDefined()
+    [Fact(DisplayName = "a machine that holds a root says where an artefact goes is settled before any row is written, and a process holding none says nothing is defined")]
+    public async Task WhereAnArtefactGoesFollowsTheRootTheSetResolvesTo()
     {
-        await using var nothing = new EncodingFeature();
-        await using var one = new EncodingFeature();
-        one.Placed(one.Defined());
+        await using var nowhere = new EncodingFeature(holdsARoot: false);
+        await using var unwritten = new EncodingFeature();
+        await using var written = new EncodingFeature();
+        written.Placed(written.Defined());
 
-        (_, JsonElement undefined) = await nothing.GetAsync("/api/encoding/settings");
-        (_, JsonElement settled) = await one.PutAsync("/api/encoding/settings", new { automatically = true, mostCores = 2 });
+        (_, JsonElement undefined) = await nowhere.GetAsync("/api/encoding/settings");
+        (_, JsonElement fresh) = await unwritten.GetAsync("/api/encoding/settings");
+        (_, JsonElement settled) = await written.PutAsync("/api/encoding/settings", new { automatically = true, mostCores = 2 });
 
         Assert.Equal("nothingIsDefined", undefined.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
+        Assert.Equal(JsonValueKind.Null, undefined.GetProperty("data").GetProperty("outputRoot").ValueKind);
+        Assert.Equal("settled", fresh.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
+        Assert.Equal("encodes", fresh.GetProperty("data").GetProperty("outputRoot").GetString());
+        Assert.Empty(unwritten.Destinations.Destinations);
         Assert.Equal("settled", settled.GetProperty("data").GetProperty("whereArtefactsGo").GetString());
     }
 
