@@ -4,6 +4,7 @@ using System.Text.Json;
 using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Encodings;
+using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 
 using Microsoft.Extensions.Logging;
@@ -101,8 +102,33 @@ public sealed class RerunEncodeJobsActionTests
         Assert.Equal(recording.Id.Wire, job.GetProperty("recordingId").GetString());
         Assert.Equal(profile.Id.Value, job.GetProperty("profileId").GetGuid());
         Assert.Equal(destination.Id.Value, job.GetProperty("destinationId").GetGuid());
+        Assert.Equal("h264", job.GetProperty("codec").GetString());
+        Assert.Equal(JsonValueKind.Null, job.GetProperty("encoder").ValueKind);
         Assert.False(queued.MakesItAgain);
         Assert.Equal(EncodeJobStatus.Failed, failed.Status);
+    }
+
+    [Fact(DisplayName = "a job run again after the settings changed says the codec of the profile written for the change, not the failed job's")]
+    public async Task AJobRunAgainAfterTheSettingsChangedSaysTheCodecItWillBeMadeWith()
+    {
+        await using var feature = new EncodingFeature(can: MachineCapabilities.Of(
+            CardStanding.NodeMissing,
+            [Faculty.EncodeH264OnTheProcessor, Faculty.EncodeH265OnTheProcessor],
+            string.Empty));
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        EncodeJob failed = feature.Failed(feature.Recorded(), profile, destination);
+        (HttpStatusCode settled, _) = await feature.PutAsync(
+            "/api/encoding/settings",
+            new { automatically = true, mostCores = 2, codec = "h265" });
+
+        (_, JsonElement body) = await feature.PostAsync(Path, new { ids = new[] { failed.Id.Value } });
+        JsonElement job = Assert.Single(body.GetProperty("data").GetProperty("items").EnumerateArray()).GetProperty("job");
+
+        Assert.Equal(HttpStatusCode.OK, settled);
+        Assert.Equal("h265", job.GetProperty("codec").GetString());
+        Assert.Equal(JsonValueKind.Null, job.GetProperty("encoder").ValueKind);
+        Assert.NotEqual(profile.Id.Value, job.GetProperty("profileId").GetGuid());
     }
 
     [Fact(DisplayName = "a failed attempt to make an artefact again is run again as one, so it takes the name over as the person first asked")]

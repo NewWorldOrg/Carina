@@ -92,46 +92,6 @@ public sealed class EncodeProfileTests
         Assert.Equal(At, profile.DefinedAt);
     }
 
-    [Fact(DisplayName = "a change replaces every field the definition was made of")]
-    public void AChangeReplacesEveryFieldTheDefinitionWasMadeOf()
-    {
-        EncodeProfile profile = Standard();
-
-        profile.Revise(
-            new EncodeLabel("Finer"),
-            EncodeCodec.H265,
-            EncodeResolution.Hd,
-            Deinterlace.Leave,
-            new ConstantRateFactor(18),
-            new ConstantQuantiser(20));
-
-        Assert.Equal("Finer", profile.Label.Value);
-        Assert.Equal(EncodeCodec.H265, profile.Codec);
-        Assert.Equal(EncodeResolution.Hd, profile.Resolution);
-        Assert.Equal(Deinterlace.Leave, profile.Deinterlace);
-        Assert.Equal(18, profile.SoftwareRateControl.RateFactor);
-        Assert.Equal(20, profile.VaapiRateControl.Quantiser);
-        Assert.Equal(At, profile.DefinedAt);
-    }
-
-    [Fact(DisplayName = "a change to a codec nobody offers leaves the profile as it stood")]
-    public void AChangeToACodecNobodyOffersLeavesTheProfileAsItStood()
-    {
-        EncodeProfile profile = Standard();
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => profile.Revise(
-            new EncodeLabel("Finer"),
-            (EncodeCodec)7,
-            EncodeResolution.Hd,
-            Deinterlace.Leave,
-            new ConstantRateFactor(18),
-            new ConstantQuantiser(20)));
-
-        Assert.Equal("Standard", profile.Label.Value);
-        Assert.Equal(EncodeCodec.H264, profile.Codec);
-        Assert.Equal(EncodeResolution.AsSource, profile.Resolution);
-    }
-
     [Fact(DisplayName = "a profile that has not been retired says so, and says when once it has")]
     public void AProfileSaysWhenItWasRetired()
     {
@@ -146,19 +106,12 @@ public sealed class EncodeProfileTests
         Assert.Equal(At.AddDays(1), profile.RetiredAt);
     }
 
-    [Fact(DisplayName = "a retired profile is neither changed nor retired a second time")]
-    public void ARetiredProfileIsNeitherChangedNorRetiredASecondTime()
+    [Fact(DisplayName = "a retired profile is not retired a second time")]
+    public void ARetiredProfileIsNotRetiredASecondTime()
     {
         EncodeProfile profile = Standard();
         profile.Retire(At.AddDays(1));
 
-        Assert.Throws<InvalidOperationException>(() => profile.Revise(
-            new EncodeLabel("Finer"),
-            EncodeCodec.H264,
-            EncodeResolution.Hd,
-            Deinterlace.Leave,
-            new ConstantRateFactor(18),
-            new ConstantQuantiser(20)));
         Assert.Throws<InvalidOperationException>(() => profile.Retire(At.AddDays(2)));
         Assert.Equal(At.AddDays(1), profile.RetiredAt);
     }

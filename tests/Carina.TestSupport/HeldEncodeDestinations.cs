@@ -32,11 +32,4 @@ public sealed class HeldEncodeDestinations : IEncodeDestinationRepository
 
         return Task.CompletedTask;
     }
-
-    public Task RemoveAsync(EncodeDestination destination, CancellationToken cancellationToken)
-    {
-        Destinations.Remove(destination);
-
-        return Task.CompletedTask;
-    }
 }

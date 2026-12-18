@@ -191,8 +191,6 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/IChapterRewriteWorklist.cs ChapterRewriteSubject.LastRewrittenAt DateTime?",
         "/Carina.Domain/Encodings/IEncodeJobRepository.cs EncodeClaim.Job EncodeJob?",
         "/Carina.Domain/Encodings/IEncodeJobRepository.cs EncodeClaim.Standing EncodeClaimStanding",
-        "/Carina.Domain/Encodings/IEncodeJobRepository.cs EncodeHold.Any bool",
-        "/Carina.Domain/Encodings/IEncodeJobRepository.cs EncodeHold.Unfinished EncodeJob?",
         "/Carina.Domain/Encodings/IRecordingEncodes.cs EncodesErased.FilesRemoved int",
         "/Carina.Domain/Encodings/IRecordingEncodes.cs EncodesErased.Left IReadOnlyList<EncodeFileName>",
         "/Carina.Domain/Encodings/RecordingEncodeDomainService.cs RecordingEncodeErasure.Ended IReadOnlyList<EncodeJob>",
