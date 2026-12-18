@@ -4,19 +4,19 @@ public static class RecordingGuards
 {
     public const string Functions = """
         CREATE OR REPLACE FUNCTION recording_json_count(entries jsonb) RETURNS integer
-        LANGUAGE sql IMMUTABLE AS $fn$
+        LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT CASE WHEN jsonb_typeof(entries) = 'array' THEN jsonb_array_length(entries) ELSE 0 END;
         $fn$;
 
         CREATE OR REPLACE FUNCTION recording_utc_instant(value text) RETURNS timestamptz
-        LANGUAGE sql IMMUTABLE AS $fn$
+        LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT CASE WHEN value ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$'
                     THEN value::timestamptz
                END;
         $fn$;
 
         CREATE OR REPLACE FUNCTION recording_whole_number(value jsonb, lowest numeric, highest numeric)
-        RETURNS numeric LANGUAGE sql IMMUTABLE AS $fn$
+        RETURNS numeric LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT CASE WHEN jsonb_typeof(value) = 'number'
                      AND (value #>> '{}')::numeric = trunc((value #>> '{}')::numeric)
                      AND (value #>> '{}')::numeric BETWEEN lowest AND highest
@@ -26,7 +26,7 @@ public static class RecordingGuards
 
         CREATE OR REPLACE FUNCTION recording_history_holds(
             entries jsonb, resumes integer, faults text[], began timestamptz)
-        RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
+        RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT jsonb_typeof(entries) = 'array'
            AND COALESCE(bool_and(COALESCE(
                    entry ? 'fault' AND entry ? 'occurredAt' AND entry ? 'resumedAt'
@@ -56,7 +56,7 @@ public static class RecordingGuards
 
         CREATE OR REPLACE FUNCTION recording_reasons_hold(
             entries jsonb, faults text[], tune_failures text[], began timestamptz)
-        RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
+        RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT jsonb_typeof(entries) = 'array'
            AND COALESCE(bool_and(COALESCE(
                    entry ? 'fault' AND entry ? 'tuneFailure' AND entry ? 'note' AND entry ? 'noticedAt'
@@ -75,7 +75,7 @@ public static class RecordingGuards
         $fn$;
 
         CREATE OR REPLACE FUNCTION recording_positions_hold(positions jsonb, dropped bigint, scrambled bigint)
-        RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
+        RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT jsonb_typeof(positions) = 'array'
            AND COALESCE(bool_and(
                    at_second IS NOT NULL AND lost IS NOT NULL AND unresolved IS NOT NULL
@@ -97,7 +97,7 @@ public static class RecordingGuards
         $fn$;
 
         CREATE OR REPLACE FUNCTION recording_reanchors_hold(entries jsonb, wraps_at bigint)
-        RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
+        RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT jsonb_typeof(entries) = 'array'
            AND COALESCE(bool_and(
                    at_second IS NOT NULL AND was IS NOT NULL AND became IS NOT NULL
@@ -116,7 +116,7 @@ public static class RecordingGuards
         $fn$;
 
         CREATE OR REPLACE FUNCTION recording_reasons_name_any(entries jsonb, faults text[])
-        RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
+        RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $fn$
         SELECT COALESCE(bool_or(COALESCE(entry ->> 'fault' = ANY (faults), false)), false)
         FROM jsonb_array_elements(
                  CASE WHEN jsonb_typeof(entries) = 'array' THEN entries ELSE '[]'::jsonb END) AS listed(entry);
@@ -125,7 +125,7 @@ public static class RecordingGuards
 
     public const string Projection = """
         CREATE OR REPLACE FUNCTION recording_projects_its_outcome() RETURNS trigger
-        LANGUAGE plpgsql AS $fn$
+        LANGUAGE plpgsql SET search_path = public, pg_temp AS $fn$
         BEGIN
             IF NEW.reservation_id IS NOT NULL THEN
                 UPDATE reservation
@@ -138,14 +138,14 @@ public static class RecordingGuards
         END;
         $fn$;
 
-        CREATE TRIGGER recording_projects_its_outcome
+        CREATE OR REPLACE TRIGGER recording_projects_its_outcome
         AFTER INSERT OR UPDATE OF recording_outcome ON recording
         FOR EACH ROW EXECUTE FUNCTION recording_projects_its_outcome();
         """;
 
     public const string Immutability = """
         CREATE OR REPLACE FUNCTION recording_keeps_its_reservation() RETURNS trigger
-        LANGUAGE plpgsql AS $fn$
+        LANGUAGE plpgsql SET search_path = public, pg_temp AS $fn$
         BEGIN
             IF OLD.reservation_id IS DISTINCT FROM NEW.reservation_id THEN
                 RAISE EXCEPTION 'a recording keeps the reservation it was started for'
@@ -156,7 +156,7 @@ public static class RecordingGuards
         END;
         $fn$;
 
-        CREATE TRIGGER recording_keeps_its_reservation
+        CREATE OR REPLACE TRIGGER recording_keeps_its_reservation
         BEFORE UPDATE OF reservation_id ON recording
         FOR EACH ROW EXECUTE FUNCTION recording_keeps_its_reservation();
         """;
