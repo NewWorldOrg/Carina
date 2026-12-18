@@ -227,6 +227,27 @@ public sealed class EncodeIntakeTests
         Assert.False(newer.IsRetired);
     }
 
+    [Fact(DisplayName = "a destination that names a root this process no longer holds queues nothing, and is neither followed nor retired")]
+    public async Task ADestinationThatNamesARootNoLongerHeldQueuesNothing()
+    {
+        var machine = new Machine();
+        machine.Recorded(RecordingOutcome.Complete);
+        EncodeDestination gone = EncodeDestination.Define(
+            new EncodeDestinationId(Guid.NewGuid()),
+            new EncodeLabel("A shelf taken away"),
+            new OutputRoot("gone"),
+            machine.Profile.Id,
+            Began.AddMinutes(1));
+        machine.Destinations.Destinations.Add(gone);
+
+        EncodeIntake took = await machine.Round().TakeAsync(Cancel);
+
+        Assert.Empty(machine.Jobs.Jobs);
+        Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, took.Standing);
+        Assert.False(gone.IsRetired);
+        Assert.False(machine.Destination.IsRetired);
+    }
+
     [Fact(DisplayName = "a machine with no profile and no destination writes the ones its settings say and queues with them")]
     public async Task AMachineWithNoRowsWritesTheOnesItsSettingsSay()
     {
@@ -455,7 +476,14 @@ public sealed class EncodeIntakeTests
         private EncodeSettings Holding { get; set; } = WithARoot;
 
         private static EncodeSettings WithARoot
-            => new() { OutputRoots = [new StorageRootPath(new OutputRoot("encodes"), "/srv/encodes")] };
+            => new()
+            {
+                OutputRoots =
+                [
+                    new StorageRootPath(new OutputRoot("encodes"), "/srv/encodes"),
+                    new StorageRootPath(new OutputRoot("elsewhere"), "/srv/elsewhere"),
+                ],
+            };
 
         public void HoldsNoRoot()
         {

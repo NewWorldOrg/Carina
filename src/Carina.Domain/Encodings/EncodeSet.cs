@@ -25,6 +25,13 @@ public sealed record EncodeSet(
 
         return profile.Codec == Codec && profile.Resolution == Resolution && profile.Deinterlace == Deinterlace;
     }
+
+    public bool GoesInto(IReadOnlyList<OutputRoot> held)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+
+        return OutputRoot is { } root && held.Contains(root);
+    }
 }
 
 public enum EncodeSetRefusal
@@ -195,7 +202,11 @@ public sealed record EncodeSetAgreement(
         => NewProfile is not null || NewDestination is not null || ProfilesRetired.Count > 0 || DestinationsRetired.Count > 0;
 }
 
-public sealed record EncodeSetStanding(EncodeSet Set, EncodeRate Rate, EncodeSetOffer Offer);
+public sealed record EncodeSetStanding(EncodeSet Set, EncodeRate Rate, EncodeSetOffer Offer)
+{
+    public EncodeUnaskedStanding WhereArtefactsGo
+        => Set.GoesInto(Offer.OutputRoots) ? EncodeUnaskedStanding.Settled : EncodeUnaskedStanding.NothingIsDefined;
+}
 
 public static class EncodeSets
 {
@@ -241,13 +252,14 @@ public static class EncodeSets
 
     public static EncodeSetAgreement? Agreed(
         EncodeSet set,
+        IReadOnlyList<OutputRoot> held,
         IReadOnlyList<EncodeDestination> destinations,
         IReadOnlyList<EncodeProfile> profiles,
         DateTime at)
     {
         ArgumentNullException.ThrowIfNull(set);
 
-        if (set.OutputRoot is not { } root)
+        if (!set.GoesInto(held) || set.OutputRoot is not { } root)
         {
             return null;
         }
@@ -255,7 +267,7 @@ public static class EncodeSets
         EncodeSetPointer pointed = Pointed(destinations, profiles);
         EncodeProfile? standing = pointed.Profile is { IsRetired: false } offered && set.IsWhatEncodesWith(offered) ? offered : null;
         EncodeProfile profile = standing ?? Written(set, Rate(pointed), at);
-        EncodeDestination? placed = pointed.Destination is { } held && Places(held, root, profile) ? held : null;
+        EncodeDestination? placed = pointed.Destination is { } named && Places(named, root, profile) ? named : null;
         EncodeDestination destination = placed
             ?? EncodeDestination.Define(EncodeDestinationId.New(), new EncodeLabel(root.Value), root, profile.Id, at);
 

@@ -83,7 +83,7 @@ public sealed class MigrationStandingTests
         Assert.All(
             Every(
                 MigrationRootStanding.NotEmpty,
-                EncodeUnaskedStanding.MoreThanOneIsOffered,
+                EncodeUnaskedStanding.NothingIsDefined,
                 MigrationCarryStanding.WouldCrossAMount),
             standing => Assert.True(standing.WouldStopARunForReal));
     }

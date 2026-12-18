@@ -39,9 +39,6 @@ public sealed class EncodeAutoRun
 
     public EncodeSetChosen Chosen => new(Codec, Encoder, Resolution, Deinterlace, OutputRoot);
 
-    public static EncodeAutoRun Settled(bool automatically, int mostCores, DateTime at)
-        => Rehydrate(TheOnlyRow, automatically, mostCores, at);
-
     public static EncodeAutoRun Settled(bool automatically, int mostCores, EncodeSetChosen chosen, DateTime at)
         => Rehydrate(TheOnlyRow, automatically, mostCores, at, chosen);
 

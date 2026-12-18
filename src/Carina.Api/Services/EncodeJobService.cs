@@ -54,27 +54,26 @@ public sealed class EncodeJobService(
     {
         ArgumentNullException.ThrowIfNull(draft);
 
+        EncodeJobAsked asked = new(draft.RecordingId, draft.MakeItAgain);
+        EncodeQueueing admitted = await queue.AdmitAsync(asked, cancellationToken);
+
+        if (admitted.Refusal is not null)
+        {
+            return Refused(draft, admitted);
+        }
+
         EncodeSetAgreement? agreed = await sets.AgreeAsync(await ground.ReadAsync(cancellationToken), Now(), cancellationToken);
 
         if (agreed is null)
         {
             return Failure(
-                "This process holds no output root for writing, so there is nowhere to put an artefact and nothing is queued.",
+                "The encode settings name no output root this process holds for writing, so there is nowhere to put an artefact and nothing is queued.",
                 EncodingFailure.NowhereToPutAnArtefact);
         }
 
         Told(agreed);
 
-        EncodeQueueing queueing = await queue.QueueAsync(
-            new EncodeJobAsked(draft.RecordingId, draft.MakeItAgain),
-            agreed.Rows,
-            Now(),
-            cancellationToken);
-
-        if (queueing.Job is not { } queued)
-        {
-            return Refused(draft, queueing);
-        }
+        EncodeJob queued = EncodeQueueDomainService.Queue(asked, admitted, agreed.Rows, Now());
 
         await jobs.AddAsync(queued, cancellationToken);
 

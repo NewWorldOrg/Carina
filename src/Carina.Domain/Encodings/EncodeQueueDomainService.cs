@@ -27,15 +27,12 @@ public enum EncodeQueueRefusal
 
 public sealed record EncodeQueueing
 {
-    private EncodeQueueing(EncodeJob? job, EncodeQueueRefusal? refusal, Recording? recording, EncodeJob? earlier)
+    private EncodeQueueing(EncodeQueueRefusal? refusal, Recording? recording, EncodeJob? earlier)
     {
-        Job = job;
         Refusal = refusal;
         Recording = recording;
         Earlier = earlier;
     }
-
-    public EncodeJob? Job { get; }
 
     public EncodeQueueRefusal? Refusal { get; }
 
@@ -43,22 +40,17 @@ public sealed record EncodeQueueing
 
     public EncodeJob? Earlier { get; }
 
-    internal static EncodeQueueing Queued(EncodeJob job) => new(job, null, null, null);
+    internal static EncodeQueueing Admitted(Recording recording) => new(null, recording, null);
 
     internal static EncodeQueueing Refused(EncodeQueueRefusal refusal, Recording? recording = null, EncodeJob? earlier = null)
-        => new(null, refusal, recording, earlier);
+        => new(refusal, recording, earlier);
 }
 
 public sealed class EncodeQueueDomainService(IEncodeJobRepository jobs, IRecordingDirectory recordings)
 {
-    public async Task<EncodeQueueing> QueueAsync(
-        EncodeJobAsked asked,
-        EncodeSetRows rows,
-        DateTime at,
-        CancellationToken cancellationToken)
+    public async Task<EncodeQueueing> AdmitAsync(EncodeJobAsked asked, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(asked);
-        ArgumentNullException.ThrowIfNull(rows);
 
         if (await recordings.FindAsync(asked.RecordingId, cancellationToken) is not { } recording)
         {
@@ -82,7 +74,23 @@ public sealed class EncodeQueueDomainService(IEncodeJobRepository jobs, IRecordi
             return EncodeQueueing.Refused(EncodeQueueRefusal.AlreadyEncoded, recording, made);
         }
 
-        return EncodeQueueing.Queued(Queued(asked.MakeItAgain, recording, rows.Profile, rows.Destination, at));
+        return EncodeQueueing.Admitted(recording);
+    }
+
+    public static EncodeJob Queue(EncodeJobAsked asked, EncodeQueueing admitted, EncodeSetRows rows, DateTime at)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+        ArgumentNullException.ThrowIfNull(admitted);
+        ArgumentNullException.ThrowIfNull(rows);
+
+        if (admitted.Refusal is not null || admitted.Recording is not { } recording || !recording.Id.Equals(asked.RecordingId))
+        {
+            throw new ArgumentException(
+                "A job is queued for the recording that was admitted, and this one was refused or is another's.",
+                nameof(admitted));
+        }
+
+        return Queued(asked.MakeItAgain, recording, rows.Profile, rows.Destination, at);
     }
 
     private static EncodeQueueRefusal? Unencodable(Recording recording) => recording.Encodability switch
