@@ -130,7 +130,7 @@ public sealed class CarrySaidTests
         string said = CarrySaid.Of(Report(
             MigrationPass.Rehearsal,
             MigrationRootStanding.NotEmpty,
-            EncodeUnaskedStanding.MoreThanOneIsOffered,
+            EncodeUnaskedStanding.NothingIsDefined,
             MigrationCarryStanding.WouldCrossAMount));
 
         Assert.Contains(
@@ -138,7 +138,7 @@ public sealed class CarrySaidTests
             said,
             StringComparison.Ordinal);
         Assert.Contains(
-            "Before carrying, WhereEncodesGo: MoreThanOneSaysWhereEncodesGo. A run for real stops here.",
+            "Before carrying, WhereEncodesGo: NothingSaysWhereEncodesGo. A run for real stops here.",
             said,
             StringComparison.Ordinal);
         Assert.Contains(

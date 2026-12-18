@@ -9,6 +9,4 @@ public interface IEncodeProfileRepository
     Task AddAsync(EncodeProfile profile, CancellationToken cancellationToken);
 
     Task SaveAsync(EncodeProfile profile, CancellationToken cancellationToken);
-
-    Task RemoveAsync(EncodeProfile profile, CancellationToken cancellationToken);
 }

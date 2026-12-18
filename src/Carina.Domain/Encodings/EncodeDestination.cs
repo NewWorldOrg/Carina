@@ -55,18 +55,6 @@ public sealed class EncodeDestination
         };
     }
 
-    public void Revise(EncodeLabel label, OutputRoot outputRoot, EncodeProfileId defaultProfileId)
-    {
-        ArgumentNullException.ThrowIfNull(label);
-        ArgumentNullException.ThrowIfNull(outputRoot);
-        ArgumentNullException.ThrowIfNull(defaultProfileId);
-        RefuseWhileRetired();
-
-        Label = label;
-        OutputRoot = outputRoot;
-        DefaultProfileId = defaultProfileId;
-    }
-
     public void Retire(DateTime at)
     {
         RefuseWhileRetired();

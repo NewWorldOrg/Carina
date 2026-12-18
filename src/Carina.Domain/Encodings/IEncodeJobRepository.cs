@@ -54,8 +54,6 @@ public sealed record EncodeClaim
     public static EncodeClaim TakenMeanwhile() => new(null, EncodeClaimStanding.TakenMeanwhile);
 }
 
-public sealed record EncodeHold(bool Any, EncodeJob? Unfinished);
-
 public interface IEncodeJobRepository
 {
     Task<EncodeJob?> FindAsync(EncodeJobId id, CancellationToken cancellationToken);
@@ -81,8 +79,4 @@ public interface IEncodeJobRepository
     Task<IReadOnlyList<RecordingId>> ListRecordingsMadeMoreThanOnceAsync(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<EncodeSpell>> RecentSpellsAsync(int most, CancellationToken cancellationToken);
-
-    Task<EncodeHold> HoldOnProfileAsync(EncodeProfileId profileId, CancellationToken cancellationToken);
-
-    Task<EncodeHold> HoldOnDestinationAsync(EncodeDestinationId destinationId, CancellationToken cancellationToken);
 }

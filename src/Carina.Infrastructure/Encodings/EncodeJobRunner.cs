@@ -85,21 +85,23 @@ public sealed class EncodeJobRunner(
                 cancellationToken);
         }
 
-        EncodePlan plan = EncodePlans.For(profile, settings.Prefer, programmes.Card, await machine.ReadAsync(cancellationToken));
+        EncodeAutoRunStanding standing = await autoRun.ReadAsync(cancellationToken);
+        EncodeEncoder asked = standing.Asks(settings.Prefer, programmes);
+        EncodePlan plan = EncodePlans.For(profile, asked, programmes.Card, await machine.ReadAsync(cancellationToken));
 
         if (plan.Encoder is not { } encoder)
         {
             return await RefuseAsync(job, plan.Refused ?? EncodeFailure.CapabilityUnavailable, plan.Note, cancellationToken);
         }
 
-        job.Routed(EncodeRoute.Of(settings.Prefer, plan));
+        job.Routed(EncodeRoute.Of(asked, plan));
 
         if (plan.Swerved is { } swerve)
         {
             logger.LogWarning(
                 "Job {Job} asked for the {Asked} and runs on the {Ran} instead ({Swerve}): {Note}",
                 job.Id.Wire,
-                settings.Prefer,
+                asked,
                 encoder,
                 swerve,
                 plan.Note);
@@ -143,7 +145,7 @@ public sealed class EncodeJobRunner(
         var timeline = new EncodeTimeline(head.Start!.Value, headSkip, whole.Length, null);
         job.Aligned(timeline);
 
-        int cores = (await autoRun.ReadAsync(cancellationToken)).CoresARunTakes(programmes);
+        int cores = standing.CoresARunTakes(programmes);
 
         EncodeChapterChoice choice = await choices.ReadAsync(recording.Id, cancellationToken);
         string? metadata = await ChosenAsync(job, choice, timeline, cancellationToken);

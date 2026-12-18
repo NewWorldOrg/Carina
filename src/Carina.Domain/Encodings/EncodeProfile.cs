@@ -69,31 +69,6 @@ public sealed class EncodeProfile
         };
     }
 
-    public void Revise(
-        EncodeLabel label,
-        EncodeCodec codec,
-        EncodeResolution resolution,
-        Deinterlace deinterlace,
-        ConstantRateFactor softwareRateControl,
-        ConstantQuantiser vaapiRateControl)
-    {
-        ArgumentNullException.ThrowIfNull(label);
-        ArgumentNullException.ThrowIfNull(softwareRateControl);
-        ArgumentNullException.ThrowIfNull(vaapiRateControl);
-        RefuseWhileRetired();
-
-        EncodeCodec named = EncodeShapes.Named(codec);
-        EncodeResolution sized = EncodeShapes.Named(resolution);
-        Deinterlace undone = EncodeShapes.Named(deinterlace);
-
-        Label = label;
-        Codec = named;
-        Resolution = sized;
-        Deinterlace = undone;
-        SoftwareRateControl = softwareRateControl;
-        VaapiRateControl = vaapiRateControl;
-    }
-
     public void Retire(DateTime at)
     {
         RefuseWhileRetired();

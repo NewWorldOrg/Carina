@@ -10,17 +10,16 @@ using Puppis.Contracts;
 
 namespace Carina.Api.Services;
 
-public sealed record EncodeJobDraft(
-    RecordingId RecordingId,
-    EncodeProfileId? ProfileId,
-    EncodeDestinationId DestinationId,
-    bool MakeItAgain);
+public sealed record EncodeJobDraft(RecordingId RecordingId, bool MakeItAgain);
 
-public sealed record EncodeJobView(EncodeJob Job, TimeSpan? QuietFor, bool Stalled, bool WaitingForAViewer);
+public sealed record EncodeJobView(EncodeJob Job, TimeSpan? QuietFor, bool Stalled, bool WaitingForAViewer, EncodeCodec? Codec);
 
 public sealed class EncodeJobService(
     IEncodeJobRepository jobs,
+    IEncodeProfileRepository profiles,
     EncodeQueueDomainService queue,
+    EncodeSetDomainService sets,
+    EncodeSetGroundReader ground,
     IStrayProgrammes strays,
     EncodeScratchCleaner cleaner,
     EncodeSettings settings,
@@ -34,9 +33,11 @@ public sealed class EncodeJobService(
         PaginatedList<EncodeJob> found = await jobs.ListAsync(query, cancellationToken);
         DateTime now = Now();
         bool yielding = await turn.YieldsToAViewerAsync(cancellationToken);
+        Dictionary<EncodeProfileId, EncodeCodec> made = (await profiles.ListAsync(cancellationToken))
+            .ToDictionary(profile => profile.Id, profile => profile.Codec);
 
         return ServiceResult<PaginatedList<EncodeJobView>>.Success(new PaginatedList<EncodeJobView>(
-            [.. found.Items.Select(job => Seen(job, now, yielding))],
+            [.. found.Items.Select(job => Seen(job, now, yielding, made.TryGetValue(job.ProfileId, out EncodeCodec codec) ? codec : null))],
             found.Total,
             found.CurrentPage,
             found.PerPage));
@@ -56,15 +57,26 @@ public sealed class EncodeJobService(
     {
         ArgumentNullException.ThrowIfNull(draft);
 
-        EncodeQueueing queueing = await queue.QueueAsync(
-            new EncodeJobAsked(draft.RecordingId, draft.ProfileId, draft.DestinationId, draft.MakeItAgain),
-            Now(),
-            cancellationToken);
+        EncodeJobAsked asked = new(draft.RecordingId, draft.MakeItAgain);
+        EncodeQueueing admitted = await queue.AdmitAsync(asked, cancellationToken);
 
-        if (queueing.Job is not { } queued)
+        if (admitted.Refusal is not null)
         {
-            return Refused(draft, queueing);
+            return Refused(draft, admitted);
         }
+
+        EncodeSetAgreement? agreed = await sets.AgreeAsync(await ground.ReadAsync(cancellationToken), Now(), cancellationToken);
+
+        if (agreed is null)
+        {
+            return Failure(
+                "The encode settings name no output root this process holds for writing, so there is nowhere to put an artefact and nothing is queued.",
+                EncodingFailure.NowhereToPutAnArtefact);
+        }
+
+        Told(agreed);
+
+        EncodeJob queued = EncodeQueueDomainService.Queue(asked, admitted, agreed.Rows, Now());
 
         await jobs.AddAsync(queued, cancellationToken);
 
@@ -72,7 +84,7 @@ public sealed class EncodeJobService(
         Told(queued, again);
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
-            Seen(queued, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
+            Seen(queued, Now(), await turn.YieldsToAViewerAsync(cancellationToken), agreed.Rows.Profile.Codec));
     }
 
     public async Task<ServiceResult<IReadOnlyList<EncodeRerunRow>>> RerunAsync(IReadOnlyList<EncodeJobId> ids, CancellationToken cancellationToken)
@@ -102,7 +114,7 @@ public sealed class EncodeJobService(
         }
 
         ServiceResult<EncodeJobView, EncodingFailure> queued = await QueueAsync(
-            new EncodeJobDraft(job.RecordingId, job.ProfileId, job.DestinationId, job.MakesItAgain),
+            new EncodeJobDraft(job.RecordingId, job.MakesItAgain),
             id,
             cancellationToken);
 
@@ -151,7 +163,25 @@ public sealed class EncodeJobService(
         }
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
-            Seen(job, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
+            Seen(
+                job,
+                Now(),
+                await turn.YieldsToAViewerAsync(cancellationToken),
+                (await profiles.FindAsync(job.ProfileId, cancellationToken))?.Codec));
+    }
+
+    private void Told(EncodeSetAgreement agreed)
+    {
+        if (!agreed.Writes)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "What the settings say was written down as profile {Profile} and destination {Destination} before queueing; {Retired} row(s) that said otherwise were retired.",
+            agreed.Rows.Profile.Id.Wire,
+            agreed.Rows.Destination.Id.Wire,
+            agreed.ProfilesRetired.Count + agreed.DestinationsRetired.Count);
     }
 
     private void Told(EncodeJob queued, EncodeJobId? again)
@@ -198,24 +228,19 @@ public sealed class EncodeJobService(
             stop.Why);
     }
 
-    private EncodeJobView Seen(EncodeJob job, DateTime now, bool yielding)
+    private EncodeJobView Seen(EncodeJob job, DateTime now, bool yielding, EncodeCodec? codec)
         => new(
             job,
             job.QuietFor(now),
             job.IsStalled(now, settings.StalledAfter),
-            yielding && job.Status is EncodeJobStatus.Queued);
+            yielding && job.Status is EncodeJobStatus.Queued,
+            codec);
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 
     private static ServiceResult<EncodeJobView, EncodingFailure> Refused(EncodeJobDraft draft, EncodeQueueing queueing)
         => queueing.Refusal switch
         {
-            EncodeQueueRefusal.NoSuchDestination => Failure(
-                $"No destination {draft.DestinationId.Wire} is defined.",
-                EncodingFailure.NoSuchDestination),
-            EncodeQueueRefusal.DestinationRetired => Failure(EncodeSaying.NotOffered(queueing.Destination!), EncodingFailure.AlreadyRetired),
-            EncodeQueueRefusal.NoSuchProfile => Failure($"No profile {queueing.ProfileId!.Wire} is defined.", EncodingFailure.NoSuchProfile),
-            EncodeQueueRefusal.ProfileRetired => Failure(EncodeSaying.NotOffered(queueing.Profile!), EncodingFailure.AlreadyRetired),
             EncodeQueueRefusal.NoSuchRecording => Failure(
                 $"The ledger holds no recording {draft.RecordingId.Wire}.",
                 EncodingFailure.NoSuchRecording),

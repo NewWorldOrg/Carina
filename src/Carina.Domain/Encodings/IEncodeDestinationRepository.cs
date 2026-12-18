@@ -9,6 +9,4 @@ public interface IEncodeDestinationRepository
     Task AddAsync(EncodeDestination destination, CancellationToken cancellationToken);
 
     Task SaveAsync(EncodeDestination destination, CancellationToken cancellationToken);
-
-    Task RemoveAsync(EncodeDestination destination, CancellationToken cancellationToken);
 }
