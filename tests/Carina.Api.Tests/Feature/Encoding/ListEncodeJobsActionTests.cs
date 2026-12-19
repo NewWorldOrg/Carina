@@ -35,6 +35,41 @@ public sealed class ListEncodeJobsActionTests
         Assert.Equal(JsonValueKind.Null, readStanding.GetProperty("replacedAt").ValueKind);
     }
 
+    [Fact(DisplayName = "the list says of each job the codec its profile makes and the encoder it ran on, and says no encoder for a job that has not run")]
+    public async Task TheListSaysTheCodecAndTheEncoderEachJobUsed()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile viewing = feature.Defined();
+        EncodeProfile keeping = EncodeProfile.Define(
+            EncodeProfileId.New(),
+            new EncodeLabel("Keeping"),
+            EncodeCodec.H265,
+            EncodeResolution.AsSource,
+            Deinterlace.Leave,
+            new Carina.Domain.Encodings.ConstantRateFactor(22),
+            new Carina.Domain.Encodings.ConstantQuantiser(24),
+            EncodingFeature.Noon.AddHours(-1));
+        feature.Profiles.Profiles.Add(keeping);
+        keeping.Retire(EncodingFeature.Noon.AddMinutes(-50));
+        EncodeDestination destination = feature.Placed(viewing);
+        EncodeJob swerved = feature.Queued(feature.Recorded(), viewing, destination);
+        swerved.Start(EncodingFeature.Noon.AddMinutes(-25));
+        swerved.Routed(new EncodeRoute(EncodeEncoder.Vaapi, EncodeEncoder.Software, EncodeSwerve.TheCardIsOutOfReach));
+        EncodeJob onTheCard = feature.Queued(feature.Recorded(), keeping, destination);
+        onTheCard.Start(EncodingFeature.Noon.AddMinutes(-20));
+        onTheCard.Routed(new EncodeRoute(EncodeEncoder.Nvenc, EncodeEncoder.Nvenc, null));
+        EncodeJob waiting = feature.Queued(feature.Recorded(), viewing, destination);
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/jobs");
+        JsonElement[] items = [.. body.GetProperty("data").GetProperty("items").EnumerateArray()];
+        JsonElement Read(EncodeJob job) => items.Single(item => item.GetProperty("id").GetGuid() == job.Id.Value);
+
+        Assert.Equal(("h264", "software"), (Read(swerved).GetProperty("codec").GetString(), Read(swerved).GetProperty("encoder").GetString()));
+        Assert.Equal(("h265", "nvenc"), (Read(onTheCard).GetProperty("codec").GetString(), Read(onTheCard).GetProperty("encoder").GetString()));
+        Assert.Equal("h264", Read(waiting).GetProperty("codec").GetString());
+        Assert.Equal(JsonValueKind.Null, Read(waiting).GetProperty("encoder").ValueKind);
+    }
+
     [Fact(DisplayName = "the list says of each job where it stands, how it ran, how far it got, how long it has been quiet, whether that is a stall, and why it failed")]
     public async Task TheListSaysWhereEachJobStands()
     {

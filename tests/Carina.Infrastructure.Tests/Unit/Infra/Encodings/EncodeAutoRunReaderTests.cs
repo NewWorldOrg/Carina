@@ -31,7 +31,7 @@ public sealed class EncodeAutoRunReaderTests
     public async Task ASettledRowIsWhatTheReaderAnswers()
     {
         var rows = new HeldEncodeAutoRun();
-        await rows.SaveAsync(EncodeAutoRun.Settled(true, 1, Settled), Cancel);
+        await rows.SaveAsync(UnchosenEncodeAutoRun.Settled(true, 1, Settled), Cancel);
 
         EncodeAutoRunStanding standing = await Reader(rows, new EncodeSettings { Automatically = false, MostCores = 3 }).ReadAsync(Cancel);
 
@@ -53,7 +53,7 @@ public sealed class EncodeAutoRunReaderTests
     public async Task ASettledCapLargerThanThisMachineIsAnsweredAsWhatWillRun()
     {
         var rows = new HeldEncodeAutoRun();
-        await rows.SaveAsync(EncodeAutoRun.Settled(true, EncodeAutoRun.MostCoresAnyMachineHas, Settled), Cancel);
+        await rows.SaveAsync(UnchosenEncodeAutoRun.Settled(true, EncodeAutoRun.MostCoresAnyMachineHas, Settled), Cancel);
 
         EncodeAutoRunStanding standing = await Reader(rows, new EncodeSettings { MostCores = 2 }).ReadAsync(Cancel);
 
@@ -69,7 +69,7 @@ public sealed class EncodeAutoRunReaderTests
 
         Assert.True((await reader.ReadAsync(Cancel)).Automatically);
 
-        await rows.SaveAsync(EncodeAutoRun.Settled(false, 2, Settled), Cancel);
+        await rows.SaveAsync(UnchosenEncodeAutoRun.Settled(false, 2, Settled), Cancel);
 
         Assert.False((await reader.ReadAsync(Cancel)).Automatically);
     }

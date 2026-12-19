@@ -566,6 +566,47 @@ public sealed class EncodeJobRunnerTests
         Assert.Equal("/dev/dri/renderD129", handed[Array.IndexOf(handed, "-vaapi_device") + 1]);
     }
 
+    [Fact(DisplayName = "a run on a machine deployed for the card goes to the processor once the processor was chosen in the settings, and is written down as asked for there")]
+    public async Task ARunGoesToTheProcessorOnceTheProcessorWasChosen()
+    {
+        using var harness = new EncodeHarness();
+        harness.Settings = harness.Settings with { Prefer = EncodeEncoder.Vaapi };
+        harness.Machine.Can = MachineCapabilities.Of(
+            CardStanding.Usable,
+            [Faculty.EncodeH264OnTheProcessor, Faculty.EncodeH264OnTheCard, Faculty.DecodeAribCaptions],
+            "the card answered");
+        harness.AutoRun.Standing = harness.AutoRun.Standing with { Encoder = EncodeEncoderChoice.Software };
+        string arguments = harness.Room.Under("arguments");
+        harness.Standing($"printf '%s\\n' \"$@\" > \"{arguments}\"; printf 'the picture' > \"$destination\"");
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(job, Cancel);
+
+        string[] handed = File.ReadAllLines(arguments);
+        Assert.Contains("libx264", handed);
+        Assert.DoesNotContain("h264_vaapi", handed);
+        Assert.Equal(new EncodeRoute(EncodeEncoder.Software, EncodeEncoder.Software, null), job.Route);
+    }
+
+    [Fact(DisplayName = "a run on a machine deployed for the processor goes to the card once the card was chosen in the settings")]
+    public async Task ARunGoesToTheCardOnceTheCardWasChosen()
+    {
+        using var harness = new EncodeHarness();
+        harness.Machine.Can = MachineCapabilities.Of(
+            CardStanding.Usable,
+            [Faculty.EncodeH264OnTheProcessor, Faculty.EncodeH264OnTheCard, Faculty.DecodeAribCaptions],
+            "the card answered");
+        harness.AutoRun.Standing = harness.AutoRun.Standing with { Encoder = EncodeEncoderChoice.Vaapi };
+        string arguments = harness.Room.Under("arguments");
+        harness.Standing($"printf '%s\\n' \"$@\" > \"{arguments}\"; printf 'the picture' > \"$destination\"");
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Contains("h264_vaapi", File.ReadAllLines(arguments));
+        Assert.Equal(new EncodeRoute(EncodeEncoder.Vaapi, EncodeEncoder.Vaapi, null), job.Route);
+    }
+
     [Fact(DisplayName = "the programme is handed the recording as one argument and the work file as the last, and nothing a broadcaster wrote")]
     public async Task TheProgrammeIsHandedTheRecordingAndTheWorkFileAsArguments()
     {

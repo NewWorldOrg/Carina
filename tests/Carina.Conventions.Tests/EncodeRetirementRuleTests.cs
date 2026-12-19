@@ -1,37 +1,43 @@
 using System.Reflection;
 
-using Carina.Domain.Base;
 using Carina.Domain.Encodings;
-using Carina.Infrastructure.Persistence;
 
 namespace Carina.Conventions.Tests;
 
 public sealed class EncodeRetirementRuleTests
 {
-    private static readonly IReadOnlyList<Assembly> Production =
-    [
-        typeof(Program).Assembly,
-        typeof(CarinaDbContext).Assembly,
-        typeof(CommonValueObject<>).Assembly,
-    ];
-
-    [Fact(DisplayName = "one place takes a profile out of the ledger, and it is the one that retires a used profile instead")]
-    public void OnlyOnePlaceTakesAProfileOutOfTheLedger()
+    [Theory(DisplayName = "BR-ED2-015: the ledger has no way in that takes a profile or a destination out of it, because one that no longer stands is retired")]
+    [InlineData(typeof(IEncodeProfileRepository))]
+    [InlineData(typeof(IEncodeDestinationRepository))]
+    public void TheLedgerHasNoWayInThatTakesARowOutOfIt(Type ledger)
     {
-        Assert.Equal(
-            ["Carina.Api.Services.EncodeProfileService.RemoveAsync"],
-            CallSiteCensus.CallersOf(Production, typeof(IEncodeProfileRepository), nameof(IEncodeProfileRepository.RemoveAsync)));
+        Assert.DoesNotContain(
+            ledger.GetMethods(),
+            method => method.Name.Contains("Remove", StringComparison.Ordinal)
+                || method.Name.Contains("Delete", StringComparison.Ordinal)
+                || method.Name.Contains("Discard", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "one place takes a destination out of the ledger")]
-    public void OnlyOnePlaceTakesADestinationOutOfTheLedger()
+    [Theory(DisplayName = "BR-ED2-015: a profile or a destination, once written, is changed in one way only: it is retired")]
+    [InlineData(typeof(EncodeProfile))]
+    [InlineData(typeof(EncodeDestination))]
+    public void ARowOnceWrittenIsOnlyEverRetired(Type row)
     {
-        Assert.Equal(
-            ["Carina.Api.Services.EncodeDestinationService.RemoveAsync"],
-            CallSiteCensus.CallersOf(
-                Production,
-                typeof(IEncodeDestinationRepository),
-                nameof(IEncodeDestinationRepository.RemoveAsync)));
+        MethodInfo[] changing =
+        [
+            .. row.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => method.ReturnType == typeof(void)),
+        ];
+
+        Assert.Equal([nameof(EncodeProfile.Retire)], changing.Select(method => method.Name));
+    }
+
+    [Fact(DisplayName = "the job ledger has no way of asking what still holds a profile or a destination, since neither is ever taken away")]
+    public void TheJobLedgerDoesNotSayWhatHoldsAProfileOrADestination()
+    {
+        Assert.DoesNotContain(
+            typeof(IEncodeJobRepository).GetMethods(),
+            method => method.Name.StartsWith("HoldOn", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "the job ledger has no way in that takes a row out of it")]

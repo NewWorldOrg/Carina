@@ -8,6 +8,15 @@ public sealed class HeldEncodeAutoRun : IEncodeAutoRunRepository
 
     public int Saves { get; private set; }
 
+    public int Turns { get; private set; }
+
+    public Task TakeTurnAsync(CancellationToken cancellationToken)
+    {
+        Turns++;
+
+        return Task.CompletedTask;
+    }
+
     public Task<EncodeAutoRun?> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(held);
 
     public Task SaveAsync(EncodeAutoRun autoRun, CancellationToken cancellationToken)

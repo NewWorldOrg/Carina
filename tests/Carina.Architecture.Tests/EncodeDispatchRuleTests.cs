@@ -120,8 +120,8 @@ public sealed class EncodeDispatchRuleTests
             EncodeDispatchRules.WhatNamesTheArtefact(RepositoryLayout.SourceDirectory));
     }
 
-    [Fact(DisplayName = "the encode feature starts a programme in five places — the run, which hands the ledger the programme's identity, the two probes of the source's head and length, the copy that puts a text track of captions in and the copy that writes a standing artefact's chapters again, each with the probes that check it, each bounded by a deadline and unable to outlive the process by more than that — and nowhere else")]
-    public void TheEncodeFeatureStartsAProgrammeInFivePlacesAndNowhereElse()
+    [Fact(DisplayName = "the encode feature starts a programme in six places — the run, which hands the ledger the programme's identity, the two probes of the source's head and length, the copy that puts a text track of captions in, the copy that writes a standing artefact's chapters again, and the quality measurement, which asks the programme its version and runs its cuts, trials and comparisons, each bounded by a deadline and unable to outlive the process by more than that — and nowhere else")]
+    public void TheEncodeFeatureStartsAProgrammeInSixPlacesAndNowhereElse()
     {
         Assert.Equal(
             [
@@ -130,15 +130,20 @@ public sealed class EncodeDispatchRuleTests
                 "/Carina.Infrastructure/Encodings/FfmpegEncodeRun.cs AnotherProgramme.Start(",
                 "/Carina.Infrastructure/Encodings/FfprobeSourceHead.cs AnotherProgramme.SayAsync(",
                 "/Carina.Infrastructure/Encodings/FfprobeSourceLength.cs AnotherProgramme.SayAsync(",
+                "/Carina.Infrastructure/Encodings/QualityProgramme.cs AnotherProgramme.SayAsync(",
+                "/Carina.Infrastructure/Encodings/QualityProgramme.cs AnotherProgramme.Start(",
             ],
             EncodeDispatchRules.WhatStartsAProgramme(RepositoryLayout.SourceDirectory));
     }
 
-    [Fact(DisplayName = "the encode moves the clock in one place only, the -ss its invocation writes after the input, and nothing in the feature spells -copyts, -output_ts_offset, -start_at_zero, -avoid_negative_ts or -itsoffset")]
+    [Fact(DisplayName = "the encode of an artefact moves the clock in one place only, the -ss its invocation writes after the input; the quality measurement seeks to where its samples start; and nothing in the feature spells -copyts, -output_ts_offset, -start_at_zero, -avoid_negative_ts or -itsoffset")]
     public void TheOnlyPlaceTheEncodeFeatureMovesTheClockIsTheEncodesTrim()
     {
         Assert.Equal(
-            ["/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs \"-ss\""],
+            [
+                "/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs \"-ss\"",
+                "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs \"-ss\"",
+            ],
             EncodeDispatchRules.WhatMovesTheClock(RepositoryLayout.SourceDirectory));
 
         string source = File.ReadAllText(Invocation);

@@ -33,6 +33,8 @@ public static class TestLayoutRules
         new("Encodings", "src/Carina.Db/Migrations/20260927053702_ReplacedArtefactsAreRemoved.cs"),
         new("Encodings", "src/Carina.Db/Migrations/20261018102824_TheChaptersOfAnArtefactSayWhichDetectionTheyCameFrom.cs"),
         new("Encodings", "src/Carina.Db/Migrations/20261019091700_ChaptersOfAnArtefactTellOpeningsAndEndingsApart.cs"),
+        new("Encodings", "src/Carina.Db/Migrations/20261218094841_TheEncodeSettingsAreOneSet.cs"),
+        new("Encodings", "src/Carina.Db/Migrations/20261219013751_TheQualityOfAnEncodeIsMeasured.cs"),
         new("Encodings", "src/Carina.Infrastructure/Configuration/EncodingOptions.cs"),
         new("Epg", "src/Carina.Api/Events/ProgrammeFeedReaders.cs"),
         new("Epg", "src/Carina.Api/Events/ProgrammeFeedStream.cs"),

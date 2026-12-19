@@ -33,3 +33,14 @@ public enum EncodeEncoder
 
     Nvenc = 3,
 }
+
+public enum EncodeEncoderChoice
+{
+    Auto = 1,
+
+    Software = 2,
+
+    Vaapi = 3,
+
+    Nvenc = 4,
+}

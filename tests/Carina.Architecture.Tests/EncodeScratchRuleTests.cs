@@ -8,11 +8,12 @@ public sealed class EncodeScratchRuleTests
         Assert.Empty(EncodeScratchRules.WhatWalksADirectory(RepositoryLayout.SourceDirectory));
     }
 
-    [Fact(DisplayName = "the one place the encode feature deletes a file is the sweep that reads the ledger, and the probe takes back only its own empty directory")]
-    public void TheOnePlaceTheEncodeFeatureDeletesAFileIsTheSweepThatReadsTheLedger()
+    [Fact(DisplayName = "the encode feature deletes a file in two places: the sweep that reads the ledger, and the room of a quality measurement, which takes back only the six names a measurement writes under; the probe takes back only its own empty directory")]
+    public void TheEncodeFeatureDeletesAFileByTheLedgerOrByTheNamesOfAMeasurement()
     {
         Assert.Equal(
             [
+                "/Carina.Infrastructure/Encodings/EncodeQualityRoom.cs File.Delete",
                 "/Carina.Infrastructure/Encodings/EncodeScratchCleaner.cs File.Delete",
                 "/Carina.Infrastructure/Encodings/RenameProbe.cs Directory.Delete",
             ],
@@ -27,6 +28,15 @@ public sealed class EncodeScratchRuleTests
         Assert.Contains("ListOwedAsync(", sweep, StringComparison.Ordinal);
         Assert.Contains("File.Delete(path)", sweep, StringComparison.Ordinal);
         Assert.Equal(1, sweep.Split("File.Delete(").Length - 1);
+
+        string room = File.ReadAllText(Path.Combine(
+            RepositoryLayout.SourceDirectory,
+            "Carina.Infrastructure",
+            "Encodings",
+            "EncodeQualityRoom.cs"));
+
+        Assert.Contains("EncodeFileName.OfAMeasurement", room, StringComparison.Ordinal);
+        Assert.Equal(1, room.Split("File.Delete(").Length - 1);
     }
 
     [Fact]

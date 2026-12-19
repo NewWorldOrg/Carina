@@ -18,8 +18,8 @@ public sealed record EncodeIntake(
 public sealed class EncodeIntakeRound(
     IEncodeIntakeReader intake,
     IEncodeJobRepository jobs,
-    IEncodeDestinationRepository destinations,
-    IEncodeProfileRepository profiles,
+    EncodeSetDomainService sets,
+    EncodeSetGroundReader ground,
     IEncodeAutoRunReader autoRun,
     IAppEventPublisher events,
     TroublesAlreadyTold told,
@@ -48,22 +48,24 @@ public sealed class EncodeIntakeRound(
             return new EncodeIntake(0, 0, EncodeUnaskedStanding.Settled, Automatically: true);
         }
 
-        EncodeUnasked unasked = EncodeUnasked.Of(
-            await destinations.ListAsync(cancellationToken),
-            await profiles.ListAsync(cancellationToken));
+        EncodeSetAgreement? agreed = await sets.AgreeAsync(
+            await ground.ReadAsync(cancellationToken),
+            clock.GetUtcNow().UtcDateTime,
+            cancellationToken);
 
-        if (unasked is not { Destination: { } destination, Profile: { } profile })
+        if (agreed is not { Rows: { Destination: { } destination, Profile: { } profile } })
         {
             logger.Log(
-                told.IsNews(Unsettled, Guid.Empty, $"{waiting.Count}:{unasked.Standing}") ? LogLevel.Warning : LogLevel.Debug,
+                told.IsNews(Unsettled, Guid.Empty, $"{waiting.Count}:{EncodeUnaskedStanding.NothingIsDefined}") ? LogLevel.Warning : LogLevel.Debug,
                 "{Waiting} recording(s) that have ended have never been offered to the encode queue, and this machine "
                 + "cannot settle where an artefact goes without being asked: {Standing}.",
                 waiting.Count,
-                unasked.Standing);
+                EncodeUnaskedStanding.NothingIsDefined);
 
-            return new EncodeIntake(waiting.Count, 0, unasked.Standing, Automatically: true);
+            return new EncodeIntake(waiting.Count, 0, EncodeUnaskedStanding.NothingIsDefined, Automatically: true);
         }
 
+        Told(agreed);
         NoLongerUnsettled();
 
         foreach (RecordingId recording in waiting)
@@ -93,6 +95,20 @@ public sealed class EncodeIntakeRound(
             waiting.Count);
 
         return new EncodeIntake(waiting.Count, waiting.Count, EncodeUnaskedStanding.Settled, Automatically: true);
+    }
+
+    private void Told(EncodeSetAgreement agreed)
+    {
+        if (!agreed.Writes)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "What the settings say was written down as profile {Profile} and destination {Destination} before queueing; {Retired} row(s) that said otherwise were retired.",
+            agreed.Rows.Profile.Id.Wire,
+            agreed.Rows.Destination.Id.Wire,
+            agreed.ProfilesRetired.Count + agreed.DestinationsRetired.Count);
     }
 
     private void NoLongerUnsettled()

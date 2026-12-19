@@ -594,8 +594,61 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
             ],
             await ConstraintsAsync(connection, "encode_scratch_file"));
         Assert.Equal(
-            ["ck_encode_auto_run_cores", "ck_encode_auto_run_single_row"],
+            [
+                "ck_encode_auto_run_codec",
+                "ck_encode_auto_run_cores",
+                "ck_encode_auto_run_deinterlace",
+                "ck_encode_auto_run_encoder",
+                "ck_encode_auto_run_output_root",
+                "ck_encode_auto_run_resolution",
+                "ck_encode_auto_run_single_row",
+            ],
             await ConstraintsAsync(connection, "encode_auto_run"));
+        Assert.Equal(
+            [
+                "ck_encode_quality_measurement_ffmpeg_version",
+                "ck_encode_quality_measurement_reason",
+                "ck_encode_quality_measurement_result",
+                "ck_encode_quality_measurement_revision",
+                "ck_encode_quality_measurement_vocabulary",
+            ],
+            await ConstraintsAsync(connection, "encode_quality_measurement"));
+    }
+
+    [Fact(DisplayName = "a measurement of encode quality holds the case, how it ended and its numbers, and no column that could name a recording or a programme")]
+    public async Task AMeasurementHoldsNoColumnThatCouldNameARecording()
+    {
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        await using var asking = new NpgsqlCommand(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'encode_quality_measurement' ORDER BY column_name",
+            connection);
+        List<string> columns = [];
+        await using NpgsqlDataReader reading = await asking.ExecuteReaderAsync();
+
+        while (await reading.ReadAsync())
+        {
+            columns.Add(reading.GetString(0));
+        }
+
+        Assert.Equal(
+            [
+                "codec",
+                "deinterlace",
+                "encoder",
+                "ffmpeg_version",
+                "first_delta",
+                "id",
+                "measured_at",
+                "outcome",
+                "quantiser",
+                "reason",
+                "resolution",
+                "revision",
+                "second_delta",
+                "seconds_per_minute",
+                "size_ratio",
+            ],
+            columns);
     }
 
     [Theory]
