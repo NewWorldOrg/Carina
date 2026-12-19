@@ -104,15 +104,29 @@ public sealed class FfmpegQualityInvocationTests
         Assert.Equal("h264_vaapi", arguments[arguments.ToList().IndexOf("-c:v") + 1]);
     }
 
-    [Theory(DisplayName = "what was made is compared with the sample put through the same undoing of fields and the same size, the sample led by the frames asked, both paced by their frame count")]
-    [InlineData(Deinterlace.EveryField, EncodeResolution.AsSource, 1, "[1:v]bwdif=mode=send_field,trim=start_frame=1,setpts=N/60/TB[source];[0:v]setpts=N/60/TB[made];[made][source]psnr=shortest=1")]
-    [InlineData(Deinterlace.EveryFrame, EncodeResolution.Hd, 0, "[1:v]bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,trim=start_frame=0,setpts=N/60/TB[source];[0:v]setpts=N/60/TB[made];[made][source]psnr=shortest=1")]
-    [InlineData(Deinterlace.Leave, EncodeResolution.AsSource, 2, "[1:v]trim=start_frame=2,setpts=N/60/TB[source];[0:v]setpts=N/60/TB[made];[made][source]psnr=shortest=1")]
+    [Theory(DisplayName = "what was made is compared with the sample put through the same undoing of fields and the same size, the sample led by the frames asked, both numbered by their frame count on one time base")]
+    [InlineData(Deinterlace.EveryField, EncodeResolution.AsSource, 1, "[1:v]bwdif=mode=send_field,trim=start_frame=1,settb=1/60,setpts=N[source];[0:v]settb=1/60,setpts=N[made];[made][source]psnr=shortest=1")]
+    [InlineData(Deinterlace.EveryFrame, EncodeResolution.Hd, 0, "[1:v]bwdif=mode=send_frame,scale=1280:720:flags=bicubic,setsar=1,trim=start_frame=0,settb=1/60,setpts=N[source];[0:v]settb=1/60,setpts=N[made];[made][source]psnr=shortest=1")]
+    [InlineData(Deinterlace.Leave, EncodeResolution.AsSource, 2, "[1:v]trim=start_frame=2,settb=1/60,setpts=N[source];[0:v]settb=1/60,setpts=N[made];[made][source]psnr=shortest=1")]
     public void WhatWasMadeIsComparedWithTheSampleShapedTheSameWay(Deinterlace deinterlace, EncodeResolution resolution, int lead, string graph)
     {
         var measured = new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H265, resolution, deinterlace);
 
         Assert.Equal(graph, FfmpegQualityInvocation.Graph(measured.Encoding(EncodeRate.Unmeasured(), Noon), lead));
+    }
+
+    [Theory(DisplayName = "the two sides of a comparison are paired frame by frame: each is stamped with its whole frame count on the same time base, never with a time worked out in fractions")]
+    [InlineData(Deinterlace.EveryField)]
+    [InlineData(Deinterlace.EveryFrame)]
+    [InlineData(Deinterlace.Leave)]
+    public void TheTwoSidesArePairedFrameByFrame(Deinterlace deinterlace)
+    {
+        var measured = new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeResolution.AsSource, deinterlace);
+
+        string graph = FfmpegQualityInvocation.Graph(measured.Encoding(EncodeRate.Unmeasured(), Noon), 0);
+
+        Assert.EndsWith(",settb=1/60,setpts=N[source];[0:v]settb=1/60,setpts=N[made];[made][source]psnr=shortest=1", graph, StringComparison.Ordinal);
+        Assert.DoesNotContain("TB", graph, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "a comparison never puts the sample on the card, reads what was made first and the sample second, and writes nothing")]
