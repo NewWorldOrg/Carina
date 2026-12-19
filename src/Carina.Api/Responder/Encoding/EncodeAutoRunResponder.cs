@@ -42,7 +42,7 @@ public sealed record EncodeQualityResponder(
             settled?.Deltas ?? [],
             settled?.SizeRatio,
             settled?.SecondsPerMinute,
-            settled?.Reason);
+            standing.State is EncodeQualityState.Failed ? settled?.Reason : null);
     }
 }
 

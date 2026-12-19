@@ -30,6 +30,24 @@ public sealed class EncodeQualityStandingsTests
         Assert.Equal(EncodeQualityState.NotMeasured, EncodeQualityStandings.Of(null, [], false, Noon).State);
     }
 
+    [Fact(DisplayName = "while the version of the programme cannot be read nothing is due, and the case waits")]
+    public void WhileTheVersionCannotBeReadNothingIsDue()
+    {
+        var unread = new EncodeQualityCase(
+            EncodeQualityCase.VersionUnread,
+            EncodeEncoder.Nvenc,
+            EncodeCodec.H265,
+            EncodeResolution.AsSource,
+            Deinterlace.EveryField);
+        EncodeQualityMeasurement asked = EncodeQualityMeasurement.Asked(unread, Noon.AddMinutes(-1));
+
+        Assert.False(unread.IsRead);
+        Assert.True(OnTheCard.IsRead);
+        Assert.False(EncodeQualityStandings.IsDue(unread, [], Noon));
+        Assert.False(EncodeQualityStandings.IsDue(unread, [asked], Noon));
+        Assert.Equal(new EncodeQualityStanding(EncodeQualityState.Waiting, null), EncodeQualityStandings.Of(unread, [], false, Noon));
+    }
+
     [Fact(DisplayName = "a case with no result is due and waits")]
     public void ACaseWithNoResultIsDue()
     {

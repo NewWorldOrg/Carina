@@ -71,7 +71,14 @@ public sealed class FfmpegQualityProgramme(MachineSettings machine, TimeProvider
             clock,
             cancellationToken);
 
-        version ??= answered.ExitCode is 0 ? FfmpegQualityReading.Version(answered.Said) : EncodeQualityCase.VersionUnread;
+        string read = answered.ExitCode is 0 ? FfmpegQualityReading.Version(answered.Said) : EncodeQualityCase.VersionUnread;
+
+        if (string.Equals(read, EncodeQualityCase.VersionUnread, StringComparison.Ordinal))
+        {
+            return read;
+        }
+
+        version ??= read;
 
         return version;
     }

@@ -32,7 +32,7 @@ public static class EncodeQualityStandings
 
         DateTime at = UtcTimes.Required(now, nameof(now));
 
-        if (measured is not { IsMeasured: true })
+        if (measured is not { IsMeasured: true, IsRead: true })
         {
             return false;
         }
@@ -64,6 +64,11 @@ public static class EncodeQualityStandings
         if (measuring)
         {
             return new EncodeQualityStanding(EncodeQualityState.Measuring, settled);
+        }
+
+        if (!measured.IsRead)
+        {
+            return new EncodeQualityStanding(EncodeQualityState.Waiting, settled);
         }
 
         if (IsDue(measured, newestFirst, now) && newestFirst.FirstOrDefault() is not { Outcome: EncodeQualityOutcome.NoSample })

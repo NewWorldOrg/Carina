@@ -235,6 +235,30 @@ public sealed class GetEncodeSettingsActionTests
         Assert.Equal("measuring", now.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
     }
 
+    [Fact(DisplayName = "why a measurement failed is answered only while the settings stand as failed: once it waits to be tried again, or is being measured, the reason is gone and when it was last tried stays")]
+    public async Task WhyAMeasurementFailedIsAnsweredOnlyWhileItStandsAsFailed()
+    {
+        await using var waiting = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        await using var underWay = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        EncodeQualityMeasurement longAgo = EncodeQualityMeasurement.Failed(waiting.OnTheCard(), EncodingFeature.Noon.AddDays(-2), "the encoder would not open");
+        EncodeQualityMeasurement justNow = EncodeQualityMeasurement.Failed(underWay.OnTheCard(), EncodingFeature.Noon.AddHours(-1), "the encoder would not open");
+        waiting.Measurements.Measurements.Add(longAgo);
+        underWay.Measurements.Measurements.Add(justNow);
+        underWay.MeasuringNow.Begin(underWay.OnTheCard(), EncodingFeature.Encodes);
+
+        (_, JsonElement waits) = await waiting.GetAsync("/api/encoding/settings");
+        (_, JsonElement runs) = await underWay.GetAsync("/api/encoding/settings");
+        JsonElement waited = waits.GetProperty("data").GetProperty("quality");
+        JsonElement run = runs.GetProperty("data").GetProperty("quality");
+
+        Assert.Equal("waiting", waited.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, waited.GetProperty("reason").ValueKind);
+        Assert.Equal(longAgo.MeasuredAt, waited.GetProperty("measuredAt").GetDateTime());
+        Assert.Equal("measuring", run.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, run.GetProperty("reason").ValueKind);
+        Assert.Equal(justNow.MeasuredAt, run.GetProperty("measuredAt").GetDateTime());
+    }
+
     [Fact(DisplayName = "a result measured with another version of the programme is not this machine's result any more")]
     public async Task AResultOfAnotherVersionIsNotThisMachinesResult()
     {

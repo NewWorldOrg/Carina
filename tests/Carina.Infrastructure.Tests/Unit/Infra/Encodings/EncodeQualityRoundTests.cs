@@ -291,6 +291,25 @@ public sealed class EncodeQualityRoundTests : IDisposable
         Assert.Equal(["6.1", "7.0"], measurements.Measurements.Select(each => each.FfmpegVersion));
     }
 
+    [Fact(DisplayName = "while the version of the programme cannot be read nothing is measured and nothing is written, and the round after it can be read measures")]
+    public async Task WhileTheVersionCannotBeReadNothingIsMeasured()
+    {
+        programme.Named = EncodeQualityCase.VersionUnread;
+
+        EncodeQualityLook unread = await Round().LookAsync(Cancel);
+        int ranWhileUnread = programme.Ran.Count;
+        int writtenWhileUnread = measurements.Measurements.Count;
+        programme.Named = "6.1";
+
+        EncodeQualityLook read = await Round().LookAsync(Cancel);
+
+        Assert.Equal(EncodeQualityLook.NothingIsDue, unread);
+        Assert.Equal(0, ranWhileUnread);
+        Assert.Equal(0, writtenWhileUnread);
+        Assert.Equal(EncodeQualityLook.Written, read);
+        Assert.Equal(["6.1"], measurements.Measurements.Select(each => each.FfmpegVersion));
+    }
+
     private void Hold(EncodeJobStatus? status)
     {
         if (status is not { } standing)

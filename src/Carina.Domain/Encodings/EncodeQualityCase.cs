@@ -41,6 +41,8 @@ public sealed record EncodeQualityCase
 
     public bool IsMeasured => EncodeEncoders.OnTheCard(Encoder);
 
+    public bool IsRead => !string.Equals(FfmpegVersion, VersionUnread, StringComparison.Ordinal);
+
     public EncodeQualityCase Baseline => new(FfmpegVersion, EncodeEncoder.Software, EncodeCodec.H264, Resolution, Deinterlace);
 
     public EncodeProfile Encoding(EncodeRate rate, DateTime at)

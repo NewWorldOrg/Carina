@@ -267,6 +267,7 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/EncodeProgress.cs EncodeProgress.Portion double?",
         "/Carina.Domain/Encodings/EncodeQualityCase.cs EncodeQualityCase.Baseline EncodeQualityCase",
         "/Carina.Domain/Encodings/EncodeQualityCase.cs EncodeQualityCase.IsMeasured bool",
+        "/Carina.Domain/Encodings/EncodeQualityCase.cs EncodeQualityCase.IsRead bool",
         "/Carina.Domain/Encodings/EncodeQualityMeasurement.cs EncodeQualityMeasurement.Case EncodeQualityCase",
         "/Carina.Domain/Encodings/EncodeQualityMeasurement.cs EncodeQualityMeasurement.Deltas IReadOnlyList<double>",
         "/Carina.Domain/Encodings/EncodeQualitySearch.cs EncodeQualitySearch.Chosen EncodeQualityTrial?",
