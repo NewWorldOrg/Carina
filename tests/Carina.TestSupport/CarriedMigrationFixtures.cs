@@ -90,7 +90,7 @@ public sealed class MigrationBench
             CarriedMigrationFixtures.Began);
         Profiles.Profiles.Add(Profile);
         Destinations.Destinations.Add(Destination);
-        Encodes = new HeldMigrationEncodeSet(new EncodeSetDomainService(AutoRun, Profiles, Destinations, new UnguardedWrites()));
+        Encodes = new HeldMigrationEncodeSet(new EncodeSetDomainService(AutoRun, Profiles, Destinations, new HeldEncodeQualityMeasurements(), new UnguardedWrites()));
     }
 
     public MigrationJournal Journal { get; } = new();

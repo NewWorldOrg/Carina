@@ -73,7 +73,12 @@ public sealed record EncodeSetDraft(
     }
 }
 
-public sealed record EncodeSetGround(MachineCapabilities Can, CardKind Card, IReadOnlyList<OutputRoot> Held);
+public sealed record EncodeSetGround(MachineCapabilities Can, CardKind Card, IReadOnlyList<OutputRoot> Held)
+{
+    public EncodeEncoder Prefer { get; init; } = EncodeEncoder.Software;
+
+    public string FfmpegVersion { get; init; } = EncodeQualityCase.VersionUnread;
+}
 
 public sealed record EncodeEncoderOffer(EncodeEncoderChoice Encoder, IReadOnlyList<EncodeCodec> Codecs);
 
@@ -250,12 +255,26 @@ public static class EncodeSets
         return pointed.Profile is { } profile ? EncodeRate.Of(profile) : EncodeRate.Unmeasured();
     }
 
+    public static EncodeEncoder? Encoder(EncodeSet set, EncodeSetGround ground)
+    {
+        ArgumentNullException.ThrowIfNull(set);
+        ArgumentNullException.ThrowIfNull(ground);
+
+        return EncodePlans.For(set.Codec, EncodeEncoders.Asked(set.Encoder, ground.Prefer, ground.Card), ground.Card, ground.Can).Encoder;
+    }
+
+    public static EncodeQualityCase? Measured(EncodeSet set, EncodeSetGround ground)
+        => Encoder(set, ground) is { } encoder
+            ? new EncodeQualityCase(ground.FfmpegVersion, encoder, set.Codec, set.Resolution, set.Deinterlace)
+            : null;
+
     public static EncodeSetAgreement? Agreed(
         EncodeSet set,
         IReadOnlyList<OutputRoot> held,
         IReadOnlyList<EncodeDestination> destinations,
         IReadOnlyList<EncodeProfile> profiles,
-        DateTime at)
+        DateTime at,
+        int? measured = null)
     {
         ArgumentNullException.ThrowIfNull(set);
 
@@ -265,8 +284,9 @@ public static class EncodeSets
         }
 
         EncodeSetPointer pointed = Pointed(destinations, profiles);
-        EncodeProfile? standing = pointed.Profile is { IsRetired: false } offered && set.IsWhatEncodesWith(offered) ? offered : null;
-        EncodeProfile profile = standing ?? Written(set, Rate(pointed), at);
+        EncodeRate rate = measured is { } quantiser ? Rate(pointed).With(new ConstantQuantiser(quantiser)) : Rate(pointed);
+        EncodeProfile? standing = pointed.Profile is { IsRetired: false } offered && Encodes(offered, set, rate) ? offered : null;
+        EncodeProfile profile = standing ?? Written(set, rate, at);
         EncodeDestination? placed = pointed.Destination is { } named && Places(named, root, profile) ? named : null;
         EncodeDestination destination = placed
             ?? EncodeDestination.Define(EncodeDestinationId.New(), new EncodeLabel(root.Value), root, profile.Id, at);
@@ -292,6 +312,9 @@ public static class EncodeSets
             profilesRetired,
             destinationsRetired);
     }
+
+    private static bool Encodes(EncodeProfile offered, EncodeSet set, EncodeRate rate)
+        => set.IsWhatEncodesWith(offered) && offered.VaapiRateControl.Equals(rate.Quantiser);
 
     private static bool Places(EncodeDestination destination, OutputRoot root, EncodeProfile profile)
         => destination.OutputRoot.Equals(root) && destination.DefaultProfileId.Equals(profile.Id);

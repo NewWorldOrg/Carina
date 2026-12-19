@@ -72,6 +72,7 @@ public sealed class CarinaDbContextTests
                 "encode_destination",
                 "encode_job",
                 "encode_profile",
+                "encode_quality_measurement",
                 "encode_scratch_file",
                 "integrity_check",
                 "integrity_finding",
@@ -270,13 +271,21 @@ public sealed class CarinaDbContextTests
         Assert.Equal(["integrity_check"], pointing);
     }
 
-    [Fact(DisplayName = "the encode ledger is six tables, and its foreign keys never leave it")]
-    public void TheEncodeLedgerIsSixTablesAndItsForeignKeysNeverLeaveIt()
+    [Fact(DisplayName = "the encode ledger is seven tables, and its foreign keys never leave it")]
+    public void TheEncodeLedgerIsSevenTablesAndItsForeignKeysNeverLeaveIt()
     {
         using CarinaDbContext context = Context();
 
         Assert.Equal(
-            ["encode_auto_run", "encode_chapter", "encode_destination", "encode_job", "encode_profile", "encode_scratch_file"],
+            [
+                "encode_auto_run",
+                "encode_chapter",
+                "encode_destination",
+                "encode_job",
+                "encode_profile",
+                "encode_quality_measurement",
+                "encode_scratch_file",
+            ],
             PersistenceBoundaryRules.TablesOf(context.Model, PersistenceFamily.Encodings));
 
         IReadOnlyList<string> pointing = [.. context.Model

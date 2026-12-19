@@ -5,6 +5,15 @@ using Carina.Domain.Recordings;
 
 namespace Carina.Domain.Encodings;
 
+public enum EncodeMeasuringPart
+{
+    Sample = 1,
+
+    Baseline = 2,
+
+    Trial = 3,
+}
+
 public sealed class EncodeFileName : CommonValueObject<string>
 {
     public const int MaxLength = RecordingFileName.MaxLength;
@@ -22,6 +31,10 @@ public sealed class EncodeFileName : CommonValueObject<string>
     public const string ChapteredExtension = ".chaptered";
 
     public const string RemadeExtension = ".remade";
+
+    public const string MeasuringPrefix = "quality.";
+
+    public const string MeasuringExtension = ".measuring";
 
     private static readonly char[] Separators = ['/', '\\', '\0'];
 
@@ -80,6 +93,28 @@ public sealed class EncodeFileName : CommonValueObject<string>
 
         return new EncodeFileName($"{recording.Wire}.{profile.Wire}{ArtefactExtension}");
     }
+
+    public static IReadOnlyList<EncodeFileName> OfAMeasurement { get; } =
+    [
+        .. Enum.GetValues<EncodeMeasuringPart>().SelectMany(part => Enumerable.Range(1, EncodeQualitySearch.Samples).Select(sample => Measuring(part, sample))),
+    ];
+
+    public static EncodeFileName Measuring(EncodeMeasuringPart part, int sample)
+    {
+        if (!Enum.IsDefined(part))
+        {
+            throw new ArgumentOutOfRangeException(nameof(part), part, "A measurement writes a sample, a baseline or a trial.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(sample, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(sample, EncodeQualitySearch.Samples);
+
+        return new EncodeFileName(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{MeasuringPrefix}{part.ToString().ToLowerInvariant()}{sample}{MeasuringExtension}"));
+    }
+
+    public bool IsOfAMeasurement => OfAMeasurement.Contains(this);
 
     public bool Names(RecordingId recording)
     {

@@ -1158,6 +1158,95 @@ namespace Carina.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Carina.Domain.Encodings.EncodeQualityMeasurement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Codec")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("codec");
+
+                    b.Property<string>("Deinterlace")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("deinterlace");
+
+                    b.Property<string>("Encoder")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("encoder");
+
+                    b.Property<string>("FfmpegVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("ffmpeg_version");
+
+                    b.Property<double?>("FirstDelta")
+                        .HasColumnType("double precision")
+                        .HasColumnName("first_delta");
+
+                    b.Property<DateTime>("MeasuredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("measured_at");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("outcome");
+
+                    b.Property<int?>("Quantiser")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantiser");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Resolution")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("resolution");
+
+                    b.Property<double?>("SecondDelta")
+                        .HasColumnType("double precision")
+                        .HasColumnName("second_delta");
+
+                    b.Property<double?>("SecondsPerMinute")
+                        .HasColumnType("double precision")
+                        .HasColumnName("seconds_per_minute");
+
+                    b.Property<double?>("SizeRatio")
+                        .HasColumnType("double precision")
+                        .HasColumnName("size_ratio");
+
+                    b.HasKey("Id")
+                        .HasName("pk_encode_quality_measurement");
+
+                    b.HasIndex("FfmpegVersion", "Encoder", "Codec", "Resolution", "Deinterlace", "MeasuredAt")
+                        .HasDatabaseName("ix_encode_quality_measurement_case");
+
+                    b.ToTable("encode_quality_measurement", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_encode_quality_measurement_ffmpeg_version", "btrim(ffmpeg_version) = ffmpeg_version AND length(ffmpeg_version) > 0");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_reason", "outcome <> 'Failed' OR length(btrim(reason)) > 0");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_result", "(outcome = 'Measured'\n    AND quantiser IS NOT NULL\n    AND quantiser BETWEEN 18 AND 34\n    AND first_delta IS NOT NULL\n    AND second_delta IS NOT NULL\n    AND size_ratio IS NOT NULL\n    AND size_ratio > 0\n    AND seconds_per_minute IS NOT NULL\n    AND seconds_per_minute >= 0)\nOR (outcome <> 'Measured'\n    AND quantiser IS NULL\n    AND first_delta IS NULL\n    AND second_delta IS NULL\n    AND size_ratio IS NULL\n    AND seconds_per_minute IS NULL)");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_vocabulary", "outcome IN ('Asked', 'Measured', 'Failed', 'NoSample')\nAND encoder IN ('Software', 'Vaapi', 'Nvenc')\nAND codec IN ('H264', 'H265')\nAND resolution IN ('AsSource', 'FullHd', 'Hd')\nAND deinterlace IN ('Leave', 'EveryFrame', 'EveryField')");
+                        });
+                });
+
             modelBuilder.Entity("Carina.Domain.Encodings.EncodeScratchFile", b =>
                 {
                     b.Property<Guid>("Id")

@@ -94,6 +94,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "addSkipEvent",
                 "applyRuleNow",
                 "applyScan",
+                "askEncodeMeasurement",
                 "cancelEncodeJob",
                 "cancelNotificationWatch",
                 "cancelReservation",
@@ -916,8 +917,16 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "rateFactor",
                 "quantiser",
                 "choices",
+                "resolvedEncoder",
+                "quality",
             ],
             schemas["EncodeAutoRunResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["state", "measuredAt", "deltas", "sizeRatio", "secondsPerMinute", "reason"],
+            schemas["EncodeQualityResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["measured", "notMeasured", "measuring", "waiting", "failed", "noSample"],
+            schemas["EncodeQualityState"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
         Assert.Equal(
             ["codecs", "encoders", "outputRoots"],
             schemas["EncodeChoicesResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
@@ -927,6 +936,19 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             ["auto", "software", "vaapi", "nvenc"],
             schemas["EncodeEncoderChoice"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
+    }
+
+    [Fact(DisplayName = "asking for the quality to be measured again takes no body and answers the settings as accepted, or a conflict when there is nothing to measure")]
+    public async Task AskingForAMeasurementIsDescribed()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode asked = document["paths"]!["/api/encoding/measurement"]!["post"]!;
+
+        Assert.Equal("askEncodeMeasurement", asked["operationId"]!.GetValue<string>());
+        Assert.Null(asked["requestBody"]);
+        Assert.True(asked["responses"]!.AsObject().ContainsKey("202"));
+        Assert.True(asked["responses"]!.AsObject().ContainsKey("409"));
+        Assert.False(asked["responses"]!.AsObject().ContainsKey("200"));
     }
 
     [Fact(DisplayName = "a job says the codec and the encoder it used, and no profile or destination is described any more")]

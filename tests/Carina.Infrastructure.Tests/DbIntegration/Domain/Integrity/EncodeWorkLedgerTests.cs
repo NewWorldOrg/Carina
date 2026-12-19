@@ -291,6 +291,27 @@ public sealed class EncodeWorkLedgerTests(RepositoryDatabase database) : IAsyncL
         await new EncodeScratchLedger(writing).SaveAsync(scratch, Cancel);
     }
 
+    [Fact(DisplayName = "the files a measurement of encode quality is writing are declared while it runs, and not once it has ended")]
+    public async Task TheFilesAMeasurementIsWritingAreDeclaredWhileItRuns()
+    {
+        await using ServiceProvider container = database.Infrastructure();
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        Carina.Infrastructure.Encodings.EncodeQualityInHand inHand =
+            container.GetRequiredService<Carina.Infrastructure.Encodings.EncodeQualityInHand>();
+        EncodeFileName sample = EncodeFileName.Measuring(EncodeMeasuringPart.Sample, 1);
+
+        inHand.Begin(
+            new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField),
+            Primary);
+        IReadOnlyList<DeclaredFile> during = await scope.ServiceProvider.GetRequiredService<IEncodeWorkLedger>().ListAsync(Cancel);
+        inHand.End();
+        IReadOnlyList<DeclaredFile> after = await scope.ServiceProvider.GetRequiredService<IEncodeWorkLedger>().ListAsync(Cancel);
+
+        Assert.Contains(new DeclaredFile(Primary, sample.Value), during);
+        Assert.Equal(EncodeFileName.OfAMeasurement.Count, during.Count);
+        Assert.Empty(after);
+    }
+
     private async Task<IReadOnlyList<DeclaredFile>> ReadAsync()
     {
         await using ServiceProvider container = database.Infrastructure();

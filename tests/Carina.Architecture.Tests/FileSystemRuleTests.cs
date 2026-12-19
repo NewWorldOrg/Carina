@@ -39,6 +39,7 @@ public sealed class FileSystemRuleTests
         "/Carina.Infrastructure/Encodings/CaptionTrackMux.cs File.WriteAllTextAsync",
         "/Carina.Infrastructure/Encodings/ChapterMetadataFile.cs File.WriteAllTextAsync",
         "/Carina.Infrastructure/Encodings/EncodeArtefactPlacer.cs File.Move",
+        "/Carina.Infrastructure/Encodings/EncodeQualityRoom.cs File.Delete",
         "/Carina.Infrastructure/Encodings/EncodeScratchCleaner.cs File.Delete",
         "/Carina.Infrastructure/Encodings/Mp4TrackFlags.cs FileMode.",
         "/Carina.Infrastructure/Encodings/RenameProbe.cs Directory.CreateDirectory",
@@ -220,7 +221,7 @@ public sealed class FileSystemRuleTests
             Inventory.Where(entry => entry.Contains("/Thumbnails/", StringComparison.Ordinal)).ToArray());
     }
 
-    [Fact(DisplayName = "the encode feature moves a work file once, writes the chapters and the text of captions it recorded as scratch and turns off a subtitle track's flag in a copy, deletes only by the ledger, and probes a rename with an empty directory")]
+    [Fact(DisplayName = "the encode feature moves a work file once, writes the chapters and the text of captions it recorded as scratch and turns off a subtitle track's flag in a copy, deletes only by the ledger or by the names a quality measurement writes under, and probes a rename with an empty directory")]
     public void TheEncodeFeatureMovesOnceDeletesByTheLedgerAndProbesARenameWithAnEmptyDirectory()
     {
         Assert.Equal(
@@ -228,6 +229,7 @@ public sealed class FileSystemRuleTests
                 "/Carina.Infrastructure/Encodings/CaptionTrackMux.cs File.WriteAllTextAsync",
                 "/Carina.Infrastructure/Encodings/ChapterMetadataFile.cs File.WriteAllTextAsync",
                 "/Carina.Infrastructure/Encodings/EncodeArtefactPlacer.cs File.Move",
+                "/Carina.Infrastructure/Encodings/EncodeQualityRoom.cs File.Delete",
                 "/Carina.Infrastructure/Encodings/EncodeScratchCleaner.cs File.Delete",
                 "/Carina.Infrastructure/Encodings/Mp4TrackFlags.cs FileMode.",
                 "/Carina.Infrastructure/Encodings/RenameProbe.cs Directory.CreateDirectory",

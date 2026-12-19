@@ -3,6 +3,7 @@ using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Repositories;
+using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,6 +25,8 @@ public sealed class EncodeSetDomainServiceTests(RepositoryDatabase database) : I
             string.Empty),
         CardKind.Vaapi,
         [new OutputRoot("encodes"), new OutputRoot("spare")]);
+
+    private static readonly EncodeSetGround OnTheCard = Ground with { Prefer = EncodeEncoder.Vaapi };
 
     private static readonly EncodeSetDraft NothingAsked = new(null, null, null, null, null);
 
@@ -151,6 +154,102 @@ public sealed class EncodeSetDomainServiceTests(RepositoryDatabase database) : I
         Assert.Equal(offered.Id, standing.DefaultProfileId);
     }
 
+    [Fact(DisplayName = "a measured quality is written with the profile that encodes at it, and the profile that stood is retired with its value untouched")]
+    public async Task AMeasuredQualityIsWrittenWithTheProfileThatEncodesAtIt()
+    {
+        await using AsyncServiceScope queueing = container.CreateAsyncScope();
+        EncodeSetAgreement before = Assert.IsType<EncodeSetAgreement>(await Sets(queueing).AgreeAsync(OnTheCard, At, Cancel));
+
+        await using (AsyncServiceScope measuring = container.CreateAsyncScope())
+        {
+            await Sets(measuring).MeasuredAsync(
+                EncodeQualityMeasurement.Measured(Measured(), At.AddHours(1), SearchedEncodeQuality.Held(23)),
+                OnTheCard,
+                At.AddHours(1),
+                Cancel);
+        }
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        IReadOnlyList<EncodeProfile> profiles = await Profiles(reading).ListAsync(Cancel);
+        EncodeProfile offered = Assert.Single(profiles, profile => !profile.IsRetired);
+        EncodeProfile retired = Assert.Single(profiles, profile => profile.IsRetired);
+        EncodeSetAgreement after = Assert.IsType<EncodeSetAgreement>(await Sets(reading).AgreeAsync(OnTheCard, At.AddHours(2), Cancel));
+
+        Assert.Equal(before.Rows.Profile.Id, retired.Id);
+        Assert.Equal(EncodeProfileDefaults.Quantiser, retired.VaapiRateControl.Quantiser);
+        Assert.Equal(23, offered.VaapiRateControl.Quantiser);
+        Assert.Equal(offered.Id, after.Rows.Profile.Id);
+        Assert.Null(after.NewProfile);
+        Assert.Equal(
+            23,
+            Assert.Single(await reading.ServiceProvider.GetRequiredService<IEncodeQualityMeasurementRepository>().ListNewestFirstAsync(Measured(), Cancel)).Quantiser);
+    }
+
+    [Fact(DisplayName = "a measurement that failed is written down and touches no profile")]
+    public async Task AMeasurementThatFailedTouchesNoProfile()
+    {
+        await using AsyncServiceScope measuring = container.CreateAsyncScope();
+
+        await Sets(measuring).MeasuredAsync(EncodeQualityMeasurement.Failed(Measured(), At, "the encoder would not open"), OnTheCard, At, Cancel);
+
+        Assert.Empty(await Profiles(measuring).ListAsync(Cancel));
+        Assert.Single(await measuring.ServiceProvider.GetRequiredService<IEncodeQualityMeasurementRepository>().ListNewestFirstAsync(Measured(), Cancel));
+    }
+
+    [Fact(DisplayName = "a result of settings that are no longer the ones in use is written down and changes no profile")]
+    public async Task AResultOfSettingsNoLongerInUseChangesNoProfile()
+    {
+        await using (AsyncServiceScope settling = container.CreateAsyncScope())
+        {
+            await Sets(settling).SettleAsync(new EncodeSetAsked(true, 2, NothingAsked with { Resolution = EncodeResolution.Hd }), OnTheCard, At, Cancel);
+        }
+
+
+        await using AsyncServiceScope measuring = container.CreateAsyncScope();
+        await Sets(measuring).MeasuredAsync(
+            EncodeQualityMeasurement.Measured(Measured(), At.AddHours(1), SearchedEncodeQuality.Held(23)),
+            OnTheCard,
+            At.AddHours(1),
+            Cancel);
+
+        EncodeProfile offered = Assert.Single(await Profiles(measuring).ListAsync(Cancel));
+        Assert.Equal(EncodeProfileDefaults.Quantiser, offered.VaapiRateControl.Quantiser);
+    }
+
+    [Fact(DisplayName = "a result written while hands settle the settings leaves one profile and one destination offered, and the profile encodes at the measured value")]
+    public async Task AResultWrittenWhileHandsSettleLeavesOneProfileOffered()
+    {
+        const int Hands = 8;
+        using var gate = new Barrier(Hands);
+
+        await Task.WhenAll(Enumerable.Range(0, Hands).Select(hand => Task.Run(async () =>
+        {
+            await using AsyncServiceScope writing = container.CreateAsyncScope();
+            await writing.ServiceProvider.GetRequiredService<CarinaDbContext>().Database.OpenConnectionAsync(Cancel);
+            gate.SignalAndWait(Cancel);
+
+            if (hand % 2 is 0)
+            {
+                await Sets(writing).MeasuredAsync(
+                    EncodeQualityMeasurement.Measured(Measured(), At.AddMinutes(hand), SearchedEncodeQuality.Held(23)),
+                    OnTheCard,
+                    At.AddMinutes(hand),
+                    Cancel);
+
+                return;
+            }
+
+            await Sets(writing).SettleAsync(new EncodeSetAsked(true, hand, NothingAsked with { OutputRoot = "spare" }), OnTheCard, At.AddMinutes(hand), Cancel);
+        })));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        EncodeProfile offered = Assert.Single(await Profiles(reading).ListAsync(Cancel), profile => !profile.IsRetired);
+        EncodeDestination standing = Assert.Single(await Destinations(reading).ListAsync(Cancel), destination => !destination.IsRetired);
+
+        Assert.Equal(23, offered.VaapiRateControl.Quantiser);
+        Assert.Equal((new OutputRoot("spare"), offered.Id), (standing.OutputRoot, standing.DefaultProfileId));
+    }
+
     [Fact(DisplayName = "hands queueing at once on a machine that holds no rows are all handed the same profile and destination, written once")]
     public async Task HandsQueueingAtOnceAreHandedTheSameRows()
     {
@@ -242,7 +341,11 @@ public sealed class EncodeSetDomainServiceTests(RepositoryDatabase database) : I
         await context.Set<EncodeDestination>().ExecuteDeleteAsync(Cancel);
         await context.Set<EncodeProfile>().ExecuteDeleteAsync(Cancel);
         await context.Set<EncodeAutoRun>().ExecuteDeleteAsync(Cancel);
+        await context.Set<EncodeQualityMeasurement>().ExecuteDeleteAsync(Cancel);
     }
+
+    private static EncodeQualityCase Measured()
+        => Assert.IsType<EncodeQualityCase>(EncodeSets.Measured(EncodeSets.Resolved(null, new EncodeSetPointer(null, null), OnTheCard), OnTheCard));
 
     private static EncodeSetDomainService Sets(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<EncodeSetDomainService>();

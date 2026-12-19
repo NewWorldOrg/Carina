@@ -22,6 +22,30 @@ public sealed record EncodeChoicesResponder(
     }
 }
 
+public sealed record EncodeQualityResponder(
+    EncodeQualityState State,
+    DateTime? MeasuredAt,
+    IReadOnlyList<double> Deltas,
+    double? SizeRatio,
+    double? SecondsPerMinute,
+    string? Reason)
+{
+    public static EncodeQualityResponder Of(EncodeQualityStanding standing)
+    {
+        ArgumentNullException.ThrowIfNull(standing);
+
+        EncodeQualityMeasurement? settled = standing.Settled;
+
+        return new EncodeQualityResponder(
+            standing.State,
+            settled?.MeasuredAt,
+            settled?.Deltas ?? [],
+            settled?.SizeRatio,
+            settled?.SecondsPerMinute,
+            settled?.Reason);
+    }
+}
+
 public sealed record EncodeAutoRunResponder(
     bool Automatically,
     int MostCores,
@@ -37,7 +61,9 @@ public sealed record EncodeAutoRunResponder(
     string? OutputRoot,
     int RateFactor,
     int Quantiser,
-    EncodeChoicesResponder Choices)
+    EncodeChoicesResponder Choices,
+    EncodeEncoder? ResolvedEncoder,
+    EncodeQualityResponder Quality)
 {
     public static EncodeAutoRunResponder Of(EncodeAutoRunReading reading, int coresThisMachineHas)
     {
@@ -61,6 +87,8 @@ public sealed record EncodeAutoRunResponder(
             set.OutputRoot?.Value,
             reading.Set.Rate.RateFactor.RateFactor,
             reading.Set.Rate.Quantiser.Quantiser,
-            EncodeChoicesResponder.Of(reading.Set.Offer));
+            EncodeChoicesResponder.Of(reading.Set.Offer),
+            reading.ResolvedEncoder,
+            EncodeQualityResponder.Of(reading.Quality));
     }
 }

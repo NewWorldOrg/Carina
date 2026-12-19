@@ -4,6 +4,7 @@ using System.Text.Json;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
+using Carina.TestSupport;
 
 namespace Carina.Api.Tests.Feature.Encoding;
 
@@ -140,5 +141,110 @@ public sealed class GetEncodeSettingsActionTests
             data.GetProperty("choices").GetProperty("encoders").EnumerateArray().Select(each => each.GetProperty("encoder").GetString()));
         Assert.Empty(data.GetProperty("choices").GetProperty("outputRoots").EnumerateArray());
         Assert.Equal(JsonValueKind.Null, data.GetProperty("outputRoot").ValueKind);
+    }
+
+    [Fact(DisplayName = "the encoder the settings resolve to on this machine is stated, also when the choice is left to the machine")]
+    public async Task TheEncoderTheSettingsResolveToIsStated()
+    {
+        await using var onTheCard = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        await using var onTheProcessor = new EncodingFeature();
+
+        (_, JsonElement card) = await onTheCard.GetAsync("/api/encoding/settings");
+        (_, JsonElement processor) = await onTheProcessor.GetAsync("/api/encoding/settings");
+
+        Assert.Equal("auto", card.GetProperty("data").GetProperty("encoder").GetString());
+        Assert.Equal("vaapi", card.GetProperty("data").GetProperty("resolvedEncoder").GetString());
+        Assert.Equal("software", processor.GetProperty("data").GetProperty("resolvedEncoder").GetString());
+    }
+
+    [Fact(DisplayName = "a machine that can encode nothing the settings ask for resolves to no encoder, and its quality is not measured")]
+    public async Task AMachineThatCanEncodeNothingResolvesToNoEncoder()
+    {
+        await using var feature = new EncodingFeature(can: MachineCapabilities.Of(CardStanding.NodeMissing, [], "nothing encodes here"));
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("resolvedEncoder").ValueKind);
+        Assert.Equal("notMeasured", data.GetProperty("quality").GetProperty("state").GetString());
+    }
+
+    [Fact(DisplayName = "what the processor encodes is the baseline itself: its quality is not measured and carries no result")]
+    public async Task WhatTheProcessorEncodesIsNotMeasured()
+    {
+        await using var feature = new EncodingFeature();
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+        JsonElement quality = body.GetProperty("data").GetProperty("quality");
+
+        Assert.Equal("notMeasured", quality.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, quality.GetProperty("measuredAt").ValueKind);
+        Assert.Empty(quality.GetProperty("deltas").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, quality.GetProperty("sizeRatio").ValueKind);
+        Assert.Equal(JsonValueKind.Null, quality.GetProperty("secondsPerMinute").ValueKind);
+        Assert.Equal(JsonValueKind.Null, quality.GetProperty("reason").ValueKind);
+    }
+
+    [Fact(DisplayName = "settings on a card that were never measured wait to be, and answer the values in use until then")]
+    public async Task SettingsNeverMeasuredWaitToBe()
+    {
+        await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal("waiting", data.GetProperty("quality").GetProperty("state").GetString());
+        Assert.Equal(EncodeProfileDefaults.Quantiser, data.GetProperty("quantiser").GetInt32());
+        Assert.Equal(EncodeProfileDefaults.RateFactor, data.GetProperty("rateFactor").GetInt32());
+    }
+
+    [Fact(DisplayName = "a measured quality answers when it was measured, how each sample stood beside the baseline, the size beside the baseline's and the seconds a minute took")]
+    public async Task AMeasuredQualityAnswersWhatWasMeasured()
+    {
+        await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        EncodeQualityMeasurement measured = feature.Measured(23);
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+        JsonElement quality = body.GetProperty("data").GetProperty("quality");
+
+        Assert.Equal("measured", quality.GetProperty("state").GetString());
+        Assert.Equal(measured.MeasuredAt, quality.GetProperty("measuredAt").GetDateTime());
+        Assert.Equal(SearchedEncodeQuality.DeltasThatHold, quality.GetProperty("deltas").EnumerateArray().Select(each => each.GetDouble()));
+        Assert.Equal(SearchedEncodeQuality.SizeRatio, quality.GetProperty("sizeRatio").GetDouble());
+        Assert.Equal(SearchedEncodeQuality.SecondsPerMinute, quality.GetProperty("secondsPerMinute").GetDouble());
+        Assert.Equal(JsonValueKind.Null, quality.GetProperty("reason").ValueKind);
+    }
+
+    [Fact(DisplayName = "a measurement that failed answers why, one with no recording to cut from says so, and one under way says it is being measured")]
+    public async Task AFailedMeasurementAnswersWhy()
+    {
+        await using var failed = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        await using var sampleless = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        await using var underWay = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        failed.Measurements.Measurements.Add(EncodeQualityMeasurement.Failed(failed.OnTheCard(), EncodingFeature.Noon.AddHours(-1), "the encoder would not open"));
+        sampleless.Measurements.Measurements.Add(EncodeQualityMeasurement.NoSample(sampleless.OnTheCard(), EncodingFeature.Noon.AddHours(-1)));
+        underWay.MeasuringNow.Begin(underWay.OnTheCard(), EncodingFeature.Encodes);
+
+        (_, JsonElement why) = await failed.GetAsync("/api/encoding/settings");
+        (_, JsonElement none) = await sampleless.GetAsync("/api/encoding/settings");
+        (_, JsonElement now) = await underWay.GetAsync("/api/encoding/settings");
+
+        Assert.Equal("failed", why.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
+        Assert.Equal("the encoder would not open", why.GetProperty("data").GetProperty("quality").GetProperty("reason").GetString());
+        Assert.Equal("noSample", none.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
+        Assert.Equal("measuring", now.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
+    }
+
+    [Fact(DisplayName = "a result measured with another version of the programme is not this machine's result any more")]
+    public async Task AResultOfAnotherVersionIsNotThisMachinesResult()
+    {
+        await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        feature.Measured(23);
+        feature.Programme.Named = "7.0";
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+
+        Assert.Equal("waiting", body.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("data").GetProperty("quality").GetProperty("measuredAt").ValueKind);
     }
 }

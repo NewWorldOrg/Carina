@@ -500,7 +500,7 @@ public sealed class EncodeIntakeTests
             => new(
                 new HeldEncodeIntake(Recordings, Jobs),
                 Jobs,
-                new EncodeSetDomainService(Rows, Profiles, Destinations, new UnguardedWrites()),
+                new EncodeSetDomainService(Rows, Profiles, Destinations, new HeldEncodeQualityMeasurements(), new UnguardedWrites()),
                 new EncodeSetGroundReader(new AskedMachine(), new MachineSettings(), new EncodePlaces(new IntegritySettings(), Holding)),
                 AutoRun,
                 Events,

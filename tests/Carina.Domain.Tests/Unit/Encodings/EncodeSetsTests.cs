@@ -226,6 +226,86 @@ public sealed class EncodeSetsTests
             new EncodeSetStanding(held with { OutputRoot = null }, rate, offer).WhereArtefactsGo);
     }
 
+    [Theory(DisplayName = "the encoder a set really runs on is the one chosen, the card when left to a machine deployed for it, and the processor where the card cannot make the codec")]
+    [InlineData(EncodeEncoderChoice.Auto, EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeEncoder.Nvenc)]
+    [InlineData(EncodeEncoderChoice.Auto, EncodeEncoder.Software, EncodeCodec.H264, EncodeEncoder.Software)]
+    [InlineData(EncodeEncoderChoice.Auto, EncodeEncoder.Software, EncodeCodec.H265, EncodeEncoder.Nvenc)]
+    [InlineData(EncodeEncoderChoice.Software, EncodeEncoder.Nvenc, EncodeCodec.H264, EncodeEncoder.Software)]
+    [InlineData(EncodeEncoderChoice.Nvenc, EncodeEncoder.Software, EncodeCodec.H264, EncodeEncoder.Nvenc)]
+    [InlineData(EncodeEncoderChoice.Vaapi, EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeEncoder.Nvenc)]
+    public void TheEncoderASetReallyRunsOn(EncodeEncoderChoice chosen, EncodeEncoder deployed, EncodeCodec codec, EncodeEncoder runs)
+    {
+        var set = new EncodeSet(codec, chosen, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        Assert.Equal(runs, EncodeSets.Encoder(set, Ground with { Prefer = deployed }));
+    }
+
+    [Fact(DisplayName = "a set nothing on the machine can encode runs on no encoder and is no case to measure")]
+    public void ASetNothingCanEncodeIsNoCase()
+    {
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+        var ground = new EncodeSetGround(ProcessorOnly, CardKind.Vaapi, [Encodes]);
+
+        Assert.Null(EncodeSets.Encoder(set, ground));
+        Assert.Null(EncodeSets.Measured(set, ground));
+    }
+
+    [Fact(DisplayName = "the case a set is measured as is the programme's version, the encoder it runs on, and its codec, size and fields")]
+    public void TheCaseASetIsMeasuredAs()
+    {
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.Hd, Deinterlace.EveryFrame, Encodes);
+
+        EncodeQualityCase? measured = EncodeSets.Measured(set, Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" });
+
+        Assert.Equal(new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryFrame), measured);
+    }
+
+    [Fact(DisplayName = "a ground nobody read a version for measures under the name of a version unread")]
+    public void AGroundWithNoVersionMeasuresAsUnread()
+        => Assert.Equal(EncodeQualityCase.VersionUnread, Ground.FfmpegVersion);
+
+    [Fact(DisplayName = "a measured value that differs from the standing profile's writes a new profile with it, keeps the destination's root, and retires the rows before")]
+    public void AMeasuredValueThatDiffersWritesANewProfile()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2), 21, 26);
+        EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [destination], [profile], Noon, 23));
+
+        Assert.Same(agreed.Rows.Profile, agreed.NewProfile);
+        Assert.Equal((21, 23), (agreed.Rows.Profile.SoftwareRateControl.RateFactor, agreed.Rows.Profile.VaapiRateControl.Quantiser));
+        Assert.Equal(agreed.Rows.Profile.Id, Assert.IsType<EncodeDestination>(agreed.NewDestination).DefaultProfileId);
+        Assert.Equal(Encodes, agreed.Rows.Destination.OutputRoot);
+        Assert.Equal([profile], agreed.ProfilesRetired);
+        Assert.Equal([destination], agreed.DestinationsRetired);
+    }
+
+    [Fact(DisplayName = "a measured value the standing profile already has writes nothing")]
+    public void AMeasuredValueTheProfileAlreadyHasWritesNothing()
+    {
+        EncodeProfile profile = Profile(EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField, Noon.AddDays(-2), 20, 23);
+        EncodeDestination destination = Destination(Encodes, profile.Id, Noon.AddDays(-2));
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [destination], [profile], Noon, 23));
+
+        Assert.Same(profile, agreed.Rows.Profile);
+        Assert.False(agreed.Writes);
+    }
+
+    [Fact(DisplayName = "a machine with no rows yet writes its first profile at the measured value")]
+    public void AMachineWithNoRowsWritesItsFirstProfileAtTheMeasuredValue()
+    {
+        var set = new EncodeSet(EncodeCodec.H265, EncodeEncoderChoice.Auto, EncodeResolution.AsSource, Deinterlace.EveryField, Encodes);
+
+        EncodeSetAgreement agreed = Assert.IsType<EncodeSetAgreement>(EncodeSets.Agreed(set, Ground.Held, [], [], Noon, 22));
+
+        Assert.Equal(
+            (EncodeProfileDefaults.RateFactor, 22),
+            (agreed.Rows.Profile.SoftwareRateControl.RateFactor, agreed.Rows.Profile.VaapiRateControl.Quantiser));
+    }
+
     private static EncodeProfile Profile(
         EncodeCodec codec,
         EncodeResolution resolution,
