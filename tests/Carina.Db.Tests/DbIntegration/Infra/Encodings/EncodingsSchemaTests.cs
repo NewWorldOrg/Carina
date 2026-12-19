@@ -609,6 +609,7 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
                 "ck_encode_quality_measurement_ffmpeg_version",
                 "ck_encode_quality_measurement_reason",
                 "ck_encode_quality_measurement_result",
+                "ck_encode_quality_measurement_revision",
                 "ck_encode_quality_measurement_vocabulary",
             ],
             await ConstraintsAsync(connection, "encode_quality_measurement"));
@@ -642,6 +643,7 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
                 "quantiser",
                 "reason",
                 "resolution",
+                "revision",
                 "second_delta",
                 "seconds_per_minute",
                 "size_ratio",

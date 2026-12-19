@@ -9,7 +9,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Encodings;
 
-public sealed class EncodeQualityRunException(string why) : InvalidOperationException(why);
+public sealed class EncodeQualityRunException(EncodeQualityReason reason, string why) : InvalidOperationException(why)
+{
+    public EncodeQualityReason Reason { get; } = reason;
+}
 
 public sealed class EncodeQualityMeasurer(
     IEncodeQualitySamples samples,
@@ -20,16 +23,27 @@ public sealed class EncodeQualityMeasurer(
     TimeProvider clock,
     ILogger<EncodeQualityMeasurer> logger)
 {
-    public const string NowhereToWork = "nothing tells this process where work under the output root in use goes";
+    public const int LongestComplaint = 250;
 
-    public async Task<EncodeQualityMeasurement> MeasureAsync(EncodeQualityCase measured, OutputRoot root, CancellationToken cancellationToken)
+    public async Task<EncodeQualityMeasurement?> MeasureAsync(
+        EncodeQualityCase measured,
+        OutputRoot root,
+        Func<CancellationToken, Task<bool>> givesWay,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(measured);
         ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(givesWay);
 
         if (room.Of(root) is not { } worked)
         {
-            return EncodeQualityMeasurement.Failed(measured, Now(), NowhereToWork);
+            logger.LogWarning(
+                "The quality of {Codec} on the {Encoder} was not measured, because nothing tells this process where work under output root {Root} goes.",
+                measured.Codec,
+                measured.Encoder,
+                root.Value);
+
+            return EncodeQualityMeasurement.Failed(measured, Now(), EncodeQualityReason.NoWorkPlace);
         }
 
         room.Sweep();
@@ -40,7 +54,7 @@ public sealed class EncodeQualityMeasurer(
         }
 
         int cores = (await autoRun.ReadAsync(cancellationToken)).CoresARunTakes(machine);
-        var bench = new Bench(measured, worked, cores);
+        var bench = new Bench(measured, worked, cores, givesWay);
 
         logger.LogInformation(
             "The quality of {Codec} on the {Encoder} at {Resolution}, {Deinterlace} is being measured against the baseline, on {Cores} core(s).",
@@ -56,7 +70,14 @@ public sealed class EncodeQualityMeasurer(
         }
         catch (EncodeQualityRunException failure)
         {
-            return EncodeQualityMeasurement.Failed(measured, Now(), failure.Message);
+            logger.LogWarning(
+                "Measuring the quality of {Codec} on the {Encoder} stopped ({Reason}): {Detail}",
+                measured.Codec,
+                measured.Encoder,
+                failure.Reason,
+                failure.Message);
+
+            return EncodeQualityMeasurement.Failed(measured, Now(), failure.Reason);
         }
         finally
         {
@@ -64,20 +85,32 @@ public sealed class EncodeQualityMeasurer(
         }
     }
 
-    private async Task<EncodeQualityMeasurement> SearchAsync(Bench bench, EncodeQualitySource source, CancellationToken cancellationToken)
+    private async Task<EncodeQualityMeasurement?> SearchAsync(Bench bench, EncodeQualitySource source, CancellationToken cancellationToken)
     {
         List<Baseline> baselines = [];
 
         for (int sample = 1; sample <= FfmpegQualityInvocation.SampleStarts.Count; sample++)
         {
             baselines.Add(await BaselineAsync(bench, source, sample, cancellationToken));
+
+            if (await bench.GivesWay(cancellationToken))
+            {
+                return null;
+            }
         }
 
         EncodeQualitySearch search = EncodeQualitySearch.Begin();
 
         while (search.Next is { } quantiser)
         {
-            search = search.After(await TrialAsync(bench, baselines, quantiser, cancellationToken));
+            EncodeQualityTrial trial = await TrialAsync(bench, baselines, quantiser, cancellationToken);
+
+            if (await bench.GivesWay(cancellationToken))
+            {
+                return null;
+            }
+
+            search = search.After(trial);
         }
 
         return EncodeQualityMeasurement.Measured(bench.Measured, Now(), search);
@@ -94,7 +127,7 @@ public sealed class EncodeQualityMeasurer(
 
         if (room.Weigh(cut) is 0)
         {
-            throw new EncodeQualityRunException($"cutting sample {sample} made nothing");
+            throw new EncodeQualityRunException(EncodeQualityReason.NothingMade, $"cutting sample {sample} made nothing");
         }
 
         EncodeProfile shape = bench.Measured.Baseline.Encoding(EncodeRate.Unmeasured(), Now());
@@ -159,7 +192,7 @@ public sealed class EncodeQualityMeasurer(
 
         if (bytes is 0)
         {
-            throw new EncodeQualityRunException($"{doing} made nothing");
+            throw new EncodeQualityRunException(EncodeQualityReason.NothingMade, $"{doing} made nothing");
         }
 
         double luma = await LumaAsync(bench, made, sample, profile, doing, cancellationToken);
@@ -203,7 +236,7 @@ public sealed class EncodeQualityMeasurer(
             cancellationToken);
 
         return FfmpegQualityReading.Luma(compared.Complained)
-            ?? throw new EncodeQualityRunException($"comparing after {doing} gave no reading of the picture");
+            ?? throw new EncodeQualityRunException(EncodeQualityReason.NoReading, $"comparing after {doing} gave no reading of the picture");
     }
 
     private async Task<QualityProgrammeSaid> RanAsync(IReadOnlyList<string> arguments, string doing, CancellationToken cancellationToken)
@@ -218,12 +251,13 @@ public sealed class EncodeQualityMeasurer(
         string exit = said.ExitCode is { } code ? code.ToString(CultureInfo.InvariantCulture) : "none";
 
         throw new EncodeQualityRunException(
-            $"{doing} failed (exit {exit}): {ProgrammeNote.Of(said.Complained, EncodeQualityMeasurement.LongestReason / 2)}");
+            EncodeQualityReason.ProgrammeFailed,
+            $"{doing} failed (exit {exit}): {ProgrammeNote.Of(said.Complained, LongestComplaint)}");
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 
-    private sealed record Bench(EncodeQualityCase Measured, string Room, int Cores);
+    private sealed record Bench(EncodeQualityCase Measured, string Room, int Cores, Func<CancellationToken, Task<bool>> GivesWay);
 
     private sealed record Baseline(string Sample, double Luma, long Bytes);
 

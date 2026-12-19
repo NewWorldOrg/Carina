@@ -12,6 +12,8 @@ public static class FfmpegQualityInvocation
 
     public const string Made = "mp4";
 
+    public const int Revision = 1;
+
     public const string SamePace = "settb=1/60,setpts=N";
 
     public const int FramesAnAlignmentLooksAt = 240;

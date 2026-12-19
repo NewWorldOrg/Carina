@@ -35,7 +35,7 @@ public sealed class EncodeQualityMeasurementTests
         EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Measured(Measured, Noon, Searched(null, [-0.6, -0.5]));
 
         Assert.Equal(EncodeQualitySearch.Finest, measurement.Quantiser);
-        Assert.Equal(EncodeQualityMeasurement.BelowTheBaseline, measurement.Reason);
+        Assert.Equal(EncodeQualityReason.BelowTheBaseline, measurement.Reason);
     }
 
     [Fact(DisplayName = "a search with trials left to make is no measurement yet")]
@@ -45,33 +45,60 @@ public sealed class EncodeQualityMeasurementTests
     [Fact(DisplayName = "a measurement that failed says why and names no value")]
     public void AMeasurementThatFailedSaysWhy()
     {
-        EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Failed(Measured, Noon, "the programme exited 1");
+        EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Failed(Measured, Noon, EncodeQualityReason.ProgrammeFailed);
 
         Assert.Equal(EncodeQualityOutcome.Failed, measurement.Outcome);
-        Assert.Equal("the programme exited 1", measurement.Reason);
+        Assert.Equal(EncodeQualityReason.ProgrammeFailed, measurement.Reason);
         Assert.Null(measurement.Quantiser);
         Assert.Empty(measurement.Deltas);
         Assert.Null(measurement.SizeRatio);
         Assert.Null(measurement.SecondsPerMinute);
     }
 
-    [Fact(DisplayName = "a failure with nothing to say is refused, and a long one keeps its end")]
-    public void AFailureSaysSomething()
+    [Theory(DisplayName = "a failure gives one of the reasons a failure has, a chosen value at most that it stayed below the baseline, and nothing else gives a reason")]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.ProgrammeFailed, true)]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.NothingMade, true)]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.NoReading, true)]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.NoWorkPlace, true)]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.BelowTheBaseline, false)]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.ProgrammeVersionUnread, false)]
+    [InlineData(EncodeQualityOutcome.Failed, EncodeQualityReason.OutputRootNotHeld, false)]
+    [InlineData(EncodeQualityOutcome.Failed, null, false)]
+    [InlineData(EncodeQualityOutcome.Measured, null, true)]
+    [InlineData(EncodeQualityOutcome.Measured, EncodeQualityReason.BelowTheBaseline, true)]
+    [InlineData(EncodeQualityOutcome.Measured, EncodeQualityReason.ProgrammeFailed, false)]
+    [InlineData(EncodeQualityOutcome.Asked, null, true)]
+    [InlineData(EncodeQualityOutcome.Asked, EncodeQualityReason.ProgrammeFailed, false)]
+    [InlineData(EncodeQualityOutcome.NoSample, null, true)]
+    [InlineData(EncodeQualityOutcome.NoSample, EncodeQualityReason.OutputRootNotHeld, false)]
+    public void AReasonFitsTheWayAMeasurementEnded(EncodeQualityOutcome outcome, EncodeQualityReason? reason, bool fits)
     {
-        Assert.ThrowsAny<ArgumentException>(() => EncodeQualityMeasurement.Failed(Measured, Noon, " "));
+        Assert.Equal(fits, EncodeQualityReasons.Fits(outcome, reason));
 
-        EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Failed(Measured, Noon, new string('a', 600) + "the end");
+        EncodeQualityTrial? chosen = outcome is EncodeQualityOutcome.Measured ? new EncodeQualityTrial(24, [0, 0], 0.6, 12) : null;
+        Func<EncodeQualityMeasurement> rehydrated = () => EncodeQualityMeasurement.Rehydrate(
+            EncodeQualityMeasurementId.New(), Noon, Measured, outcome, reason, chosen);
 
-        Assert.Equal(EncodeQualityMeasurement.LongestReason, Assert.IsType<string>(measurement.Reason).Length);
-        Assert.EndsWith("the end", measurement.Reason, StringComparison.Ordinal);
+        if (fits)
+        {
+            Assert.Equal(reason, rehydrated().Reason);
+
+            return;
+        }
+
+        Assert.Throws<ArgumentException>(rehydrated);
     }
 
-    [Fact(DisplayName = "a reason never carries the path of a file")]
-    public void AReasonNeverCarriesAPath()
+    [Fact(DisplayName = "a measurement keeps the revision of the arguments its case was measured with")]
+    public void AMeasurementKeepsTheRevisionOfItsCase()
     {
-        EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Failed(Measured, Noon, "/srv/recordings/a.ts: No such file");
+        EncodeQualityCase second = Measured with { Revision = 2 };
 
-        Assert.DoesNotContain("/srv/recordings", measurement.Reason, StringComparison.Ordinal);
+        EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Asked(second, Noon);
+
+        Assert.Equal(2, measurement.Revision);
+        Assert.Equal(second, measurement.Case);
+        Assert.NotEqual(Measured, measurement.Case);
     }
 
     [Fact(DisplayName = "a machine with nothing to cut a sample from, and a measurement asked for again, name no value and no reason")]
@@ -90,7 +117,7 @@ public sealed class EncodeQualityMeasurementTests
         var chosen = new EncodeQualityTrial(24, [0, 0], 0.6, 12);
 
         Assert.Throws<ArgumentException>(() => EncodeQualityMeasurement.Rehydrate(
-            EncodeQualityMeasurementId.New(), Noon, Measured, EncodeQualityOutcome.Failed, "why", chosen));
+            EncodeQualityMeasurementId.New(), Noon, Measured, EncodeQualityOutcome.Failed, EncodeQualityReason.ProgrammeFailed, chosen));
         Assert.Throws<ArgumentException>(() => EncodeQualityMeasurement.Rehydrate(
             EncodeQualityMeasurementId.New(), Noon, Measured, EncodeQualityOutcome.Measured, null, null));
     }

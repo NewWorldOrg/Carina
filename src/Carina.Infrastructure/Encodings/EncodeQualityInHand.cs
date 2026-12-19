@@ -12,6 +12,8 @@ public sealed class EncodeQualityInHand
 
     private OutputRoot? under;
 
+    private EncodeQualityReason? hindered;
+
     public EncodeQualityCase? Measuring
     {
         get
@@ -50,6 +52,18 @@ public sealed class EncodeQualityInHand
             under = root;
 
             return true;
+        }
+    }
+
+    public bool Hinders(EncodeQualityReason? reason)
+    {
+        lock (turn)
+        {
+            bool news = reason is not null && hindered != reason;
+
+            hindered = reason;
+
+            return news;
         }
     }
 

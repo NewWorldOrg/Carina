@@ -28,7 +28,7 @@ public sealed record EncodeQualityResponder(
     IReadOnlyList<double> Deltas,
     double? SizeRatio,
     double? SecondsPerMinute,
-    string? Reason)
+    EncodeQualityReason? Reason)
 {
     public static EncodeQualityResponder Of(EncodeQualityStanding standing)
     {
@@ -42,7 +42,7 @@ public sealed record EncodeQualityResponder(
             settled?.Deltas ?? [],
             settled?.SizeRatio,
             settled?.SecondsPerMinute,
-            standing.State is EncodeQualityState.Failed ? settled?.Reason : null);
+            standing.Reason);
     }
 }
 

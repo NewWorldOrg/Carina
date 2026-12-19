@@ -19,6 +19,8 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
 
     public const string ReasonCheck = "ck_encode_quality_measurement_reason";
 
+    public const string RevisionCheck = "ck_encode_quality_measurement_revision";
+
     public void Configure(EntityTypeBuilder<EncodeQualityMeasurement> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -56,7 +58,16 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
                 """);
             table.HasCheckConstraint(
                 ReasonCheck,
-                $"outcome <> '{nameof(EncodeQualityOutcome.Failed)}' OR length(btrim(reason)) > 0");
+                $"""
+                (outcome = '{nameof(EncodeQualityOutcome.Failed)}'
+                    AND reason IS NOT NULL
+                    AND reason IN ({string.Join(", ", EncodeQualityReasons.OfAFailure.Select(reason => $"'{reason}'"))}))
+                OR (outcome = '{nameof(EncodeQualityOutcome.Measured)}'
+                    AND (reason IS NULL OR reason = '{nameof(EncodeQualityReason.BelowTheBaseline)}'))
+                OR (outcome NOT IN ('{nameof(EncodeQualityOutcome.Failed)}', '{nameof(EncodeQualityOutcome.Measured)}')
+                    AND reason IS NULL)
+                """);
+            table.HasCheckConstraint(RevisionCheck, $"revision >= {EncodeQualityCase.FirstRevision}");
         });
 
         builder.HasKey(measurement => measurement.Id);
@@ -72,7 +83,8 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
         builder.Property(measurement => measurement.Resolution).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(measurement => measurement.Deinterlace).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(measurement => measurement.Outcome).HasConversion<string>().HasMaxLength(32).IsRequired();
-        builder.Property(measurement => measurement.Reason).HasMaxLength(EncodeQualityMeasurement.LongestReason);
+        builder.Property(measurement => measurement.Revision).IsRequired();
+        builder.Property(measurement => measurement.Reason).HasConversion<string>().HasMaxLength(32);
         builder.Property(measurement => measurement.Quantiser);
         builder.Property(measurement => measurement.FirstDelta).HasColumnType("double precision");
         builder.Property(measurement => measurement.SecondDelta).HasColumnType("double precision");
@@ -85,6 +97,7 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
         builder.HasIndex(measurement => new
         {
             measurement.FfmpegVersion,
+            measurement.Revision,
             measurement.Encoder,
             measurement.Codec,
             measurement.Resolution,

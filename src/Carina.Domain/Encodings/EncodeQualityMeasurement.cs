@@ -13,9 +13,44 @@ public enum EncodeQualityOutcome
     NoSample = 4,
 }
 
+public enum EncodeQualityReason
+{
+    ProgrammeVersionUnread = 1,
+
+    OutputRootNotHeld = 2,
+
+    BelowTheBaseline = 3,
+
+    ProgrammeFailed = 4,
+
+    NothingMade = 5,
+
+    NoReading = 6,
+
+    NoWorkPlace = 7,
+}
+
+public static class EncodeQualityReasons
+{
+    public static readonly IReadOnlyList<EncodeQualityReason> OfAFailure =
+    [
+        EncodeQualityReason.ProgrammeFailed,
+        EncodeQualityReason.NothingMade,
+        EncodeQualityReason.NoReading,
+        EncodeQualityReason.NoWorkPlace,
+    ];
+
+    public static bool Fits(EncodeQualityOutcome outcome, EncodeQualityReason? reason)
+        => outcome switch
+        {
+            EncodeQualityOutcome.Failed => reason is { } why && OfAFailure.Contains(why),
+            EncodeQualityOutcome.Measured => reason is null or EncodeQualityReason.BelowTheBaseline,
+            _ => reason is null,
+        };
+}
+
 public sealed class EncodeQualityMeasurement
 {
-    public const int LongestReason = 500;
 
     private EncodeQualityMeasurement()
     {
@@ -27,6 +62,8 @@ public sealed class EncodeQualityMeasurement
 
     public string FfmpegVersion { get; private set; } = null!;
 
+    public int Revision { get; private set; }
+
     public EncodeEncoder Encoder { get; private set; }
 
     public EncodeCodec Codec { get; private set; }
@@ -37,7 +74,7 @@ public sealed class EncodeQualityMeasurement
 
     public EncodeQualityOutcome Outcome { get; private set; }
 
-    public string? Reason { get; private set; }
+    public EncodeQualityReason? Reason { get; private set; }
 
     public int? Quantiser { get; private set; }
 
@@ -49,7 +86,7 @@ public sealed class EncodeQualityMeasurement
 
     public double? SecondsPerMinute { get; private set; }
 
-    public EncodeQualityCase Case => new(FfmpegVersion, Encoder, Codec, Resolution, Deinterlace);
+    public EncodeQualityCase Case => new(FfmpegVersion, Encoder, Codec, Resolution, Deinterlace) { Revision = Revision };
 
     public IReadOnlyList<double> Deltas
         => FirstDelta is { } first && SecondDelta is { } second ? [first, second] : [];
@@ -60,12 +97,8 @@ public sealed class EncodeQualityMeasurement
     public static EncodeQualityMeasurement NoSample(EncodeQualityCase measured, DateTime at)
         => Made(measured, at, EncodeQualityOutcome.NoSample, null, null);
 
-    public static EncodeQualityMeasurement Failed(EncodeQualityCase measured, DateTime at, string reason)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-
-        return Made(measured, at, EncodeQualityOutcome.Failed, ProgrammeNote.Of(reason, LongestReason), null);
-    }
+    public static EncodeQualityMeasurement Failed(EncodeQualityCase measured, DateTime at, EncodeQualityReason reason)
+        => Made(measured, at, EncodeQualityOutcome.Failed, reason, null);
 
     public static EncodeQualityMeasurement Measured(EncodeQualityCase measured, DateTime at, EncodeQualitySearch search)
     {
@@ -80,18 +113,16 @@ public sealed class EncodeQualityMeasurement
             measured,
             at,
             EncodeQualityOutcome.Measured,
-            search.ReachedTheBaseline ? null : BelowTheBaseline,
+            search.ReachedTheBaseline ? null : EncodeQualityReason.BelowTheBaseline,
             chosen);
     }
-
-    public const string BelowTheBaseline = "even the finest value tried stays below the baseline";
 
     public static EncodeQualityMeasurement Rehydrate(
         EncodeQualityMeasurementId id,
         DateTime measuredAt,
         EncodeQualityCase measured,
         EncodeQualityOutcome outcome,
-        string? reason,
+        EncodeQualityReason? reason,
         EncodeQualityTrial? chosen)
     {
         ArgumentNullException.ThrowIfNull(id);
@@ -107,14 +138,11 @@ public sealed class EncodeQualityMeasurement
             throw new ArgumentException("A measurement that chose a value says which, and no other names one.", nameof(chosen));
         }
 
-        if (outcome is EncodeQualityOutcome.Failed && string.IsNullOrWhiteSpace(reason))
+        if (!EncodeQualityReasons.Fits(outcome, reason))
         {
-            throw new ArgumentException("A measurement that failed says why.", nameof(reason));
-        }
-
-        if (reason is { Length: > LongestReason })
-        {
-            throw new ArgumentException($"A reason is at most {LongestReason} characters.", nameof(reason));
+            throw new ArgumentException(
+                "A measurement that failed says why in one of the words a failure has, one that chose a value says at most that it stayed below the baseline, and no other gives a reason.",
+                nameof(reason));
         }
 
         return new EncodeQualityMeasurement
@@ -122,6 +150,7 @@ public sealed class EncodeQualityMeasurement
             Id = id,
             MeasuredAt = UtcTimes.Required(measuredAt, nameof(measuredAt)),
             FfmpegVersion = measured.FfmpegVersion,
+            Revision = measured.Revision,
             Encoder = measured.Encoder,
             Codec = measured.Codec,
             Resolution = measured.Resolution,
@@ -140,7 +169,7 @@ public sealed class EncodeQualityMeasurement
         EncodeQualityCase measured,
         DateTime at,
         EncodeQualityOutcome outcome,
-        string? reason,
+        EncodeQualityReason? reason,
         EncodeQualityTrial? chosen)
         => Rehydrate(EncodeQualityMeasurementId.New(), at, measured, outcome, reason, chosen);
 }

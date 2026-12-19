@@ -10,6 +10,8 @@ public static class SearchedEncodeQuality
 
     public static IReadOnlyList<double> DeltasThatHold { get; } = [-0.1, -0.2];
 
+    public static EncodeQualitySearch Below() => Held(EncodeQualitySearch.Finest - 1);
+
     public static EncodeQualitySearch Held(int coarsestThatHolds)
     {
         EncodeQualitySearch search = EncodeQualitySearch.Begin();

@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
@@ -160,4 +163,40 @@ public sealed class FfmpegQualityInvocationTests
 
         return [.. listed.Skip(start).TakeWhile((argument, index) => index is 0 || argument != until)];
     }
+
+    [Fact(DisplayName = "the arguments a measurement encodes and compares with are the ones its revision was measured under: whoever changes them raises the revision, so every case is measured again, and writes the new mark beside the new number here")]
+    public void TheArgumentsAreTheOnesTheRevisionWasMeasuredUnder()
+    {
+        Dictionary<int, string> marks = new() { [1] = "B6B04AB2871A7C56C09CC5011017057C314696C8C828DDBAF84AD0D2EEBAFA2C" };
+
+        Assert.True(marks.ContainsKey(FfmpegQualityInvocation.Revision), "The revision in use has no mark written here.");
+        Assert.Equal(marks[FfmpegQualityInvocation.Revision], MarkOfTheArguments());
+        Assert.Equal(FfmpegQualityInvocation.Revision, marks.Keys.Max());
+    }
+
+    private static string MarkOfTheArguments()
+    {
+        var machine = new MachineSettings { Cores = 8, Card = CardKind.Vaapi };
+        List<string> lines = [];
+
+        foreach (EncodeEncoder encoder in Enum.GetValues<EncodeEncoder>())
+        {
+            lines.AddRange(LinesOf(encoder, machine));
+        }
+
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))));
+    }
+
+    private static IEnumerable<string> LinesOf(EncodeEncoder encoder, MachineSettings machine)
+        => from codec in Enum.GetValues<EncodeCodec>()
+           from resolution in Enum.GetValues<EncodeResolution>()
+           from deinterlace in Enum.GetValues<Deinterlace>()
+           let profile = new EncodeQualityCase("6.1", encoder, codec, resolution, deinterlace).Encoding(EncodeRate.Unmeasured(), Noon)
+           from arguments in new[]
+           {
+               FfmpegQualityInvocation.Trial("/work/s", profile, encoder, machine, 2, "/work/t"),
+               FfmpegQualityInvocation.Compared("/work/t", "/work/s", profile, 0, 2, null),
+               FfmpegQualityInvocation.Compared("/work/t", "/work/s", profile, 1, 2, FfmpegQualityInvocation.FramesAnAlignmentLooksAt),
+           }
+           select string.Join(' ', arguments);
 }

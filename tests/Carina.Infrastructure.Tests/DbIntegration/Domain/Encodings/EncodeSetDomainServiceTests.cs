@@ -190,7 +190,7 @@ public sealed class EncodeSetDomainServiceTests(RepositoryDatabase database) : I
     {
         await using AsyncServiceScope measuring = container.CreateAsyncScope();
 
-        await Sets(measuring).MeasuredAsync(EncodeQualityMeasurement.Failed(Measured(), At, "the encoder would not open"), OnTheCard, At, Cancel);
+        await Sets(measuring).MeasuredAsync(EncodeQualityMeasurement.Failed(Measured(), At, EncodeQualityReason.ProgrammeFailed), OnTheCard, At, Cancel);
 
         Assert.Empty(await Profiles(measuring).ListAsync(Cancel));
         Assert.Single(await measuring.ServiceProvider.GetRequiredService<IEncodeQualityMeasurementRepository>().ListNewestFirstAsync(Measured(), Cancel));

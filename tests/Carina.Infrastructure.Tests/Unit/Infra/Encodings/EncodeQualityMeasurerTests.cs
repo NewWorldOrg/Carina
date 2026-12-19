@@ -78,7 +78,7 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
 
         Assert.Equal(EncodeQualityOutcome.Measured, measurement.Outcome);
         Assert.Equal(EncodeQualitySearch.Finest, measurement.Quantiser);
-        Assert.Equal(EncodeQualityMeasurement.BelowTheBaseline, measurement.Reason);
+        Assert.Equal(EncodeQualityReason.BelowTheBaseline, measurement.Reason);
     }
 
     [Theory(DisplayName = "the whole of what was made is compared at the lead whose first frames agreed best, wherever that lead is")]
@@ -182,11 +182,11 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
         EncodeQualityMeasurement measurement = await MeasureAsync(root: new OutputRoot("unheld"));
 
         Assert.Equal(EncodeQualityOutcome.Failed, measurement.Outcome);
-        Assert.Equal(EncodeQualityMeasurer.NowhereToWork, measurement.Reason);
+        Assert.Equal(EncodeQualityReason.NoWorkPlace, measurement.Reason);
         Assert.Equal(0, samples.Asked);
     }
 
-    [Fact(DisplayName = "a programme that exits with a failure fails the measurement with what it was doing and what it said, never the path, and leaves nothing behind")]
+    [Fact(DisplayName = "a programme that exits with a failure fails the measurement in a word, and leaves nothing behind")]
     public async Task AProgrammeThatFailsFailsTheMeasurement()
     {
         programme.Instead = arguments => arguments.Contains("hevc_nvenc")
@@ -195,11 +195,8 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
 
         EncodeQualityMeasurement measurement = await MeasureAsync();
 
-        string reason = Assert.IsType<string>(measurement.Reason);
         Assert.Equal(EncodeQualityOutcome.Failed, measurement.Outcome);
-        Assert.Contains("encoding sample 1 at 26 failed (exit 187)", reason, StringComparison.Ordinal);
-        Assert.Contains("out of memory", reason, StringComparison.Ordinal);
-        Assert.DoesNotContain(shelf.Root, reason, StringComparison.Ordinal);
+        Assert.Equal(EncodeQualityReason.ProgrammeFailed, measurement.Reason);
         Assert.Empty(Directory.EnumerateFiles(shelf.Root));
     }
 
@@ -211,7 +208,7 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
         EncodeQualityMeasurement measurement = await MeasureAsync();
 
         Assert.Equal(EncodeQualityOutcome.Failed, measurement.Outcome);
-        Assert.Contains("cutting sample 1 failed (exit none)", measurement.Reason, StringComparison.Ordinal);
+        Assert.Equal(EncodeQualityReason.ProgrammeFailed, measurement.Reason);
     }
 
     [Fact(DisplayName = "a cut or an encode that exits well and makes nothing fails the measurement")]
@@ -222,7 +219,7 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
         EncodeQualityMeasurement measurement = await MeasureAsync();
 
         Assert.Equal(EncodeQualityOutcome.Failed, measurement.Outcome);
-        Assert.Equal("cutting sample 1 made nothing", measurement.Reason);
+        Assert.Equal(EncodeQualityReason.NothingMade, measurement.Reason);
     }
 
     [Fact(DisplayName = "a comparison that prints no reading fails the measurement rather than being read as a number")]
@@ -233,7 +230,7 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
         EncodeQualityMeasurement measurement = await MeasureAsync();
 
         Assert.Equal(EncodeQualityOutcome.Failed, measurement.Outcome);
-        Assert.Contains("gave no reading of the picture", measurement.Reason, StringComparison.Ordinal);
+        Assert.Equal(EncodeQualityReason.NoReading, measurement.Reason);
         Assert.Empty(Directory.EnumerateFiles(shelf.Root));
     }
 
@@ -255,10 +252,52 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(shelf.Root));
     }
 
+    [Theory(DisplayName = "the machine is looked at after each baseline and after each trial, and a measurement that finds it taken gives way: no result, nothing more run, nothing left behind")]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    [InlineData(3, 4)]
+    [InlineData(4, 6)]
+    public async Task AMeasurementThatFindsTheMachineTakenGivesWay(int takenAtTheLook, int encodesRunByThen)
+    {
+        int looks = 0;
+
+        EncodeQualityMeasurement? measurement = await TryAsync(givesWay: _ => Task.FromResult(++looks == takenAtTheLook));
+
+        Assert.Null(measurement);
+        Assert.Equal(takenAtTheLook, looks);
+        Assert.Equal(encodesRunByThen, programme.Encodes.Count());
+        Assert.Empty(Directory.EnumerateFiles(shelf.Root));
+    }
+
+    [Fact(DisplayName = "a machine that stays free is looked at once for each baseline and once for each trial, and the measurement is made")]
+    public async Task AMachineThatStaysFreeIsLookedAtAfterEveryStep()
+    {
+        int looks = 0;
+
+        EncodeQualityMeasurement? measurement = await TryAsync(givesWay: _ =>
+        {
+            looks++;
+
+            return Task.FromResult(false);
+        });
+
+        int trials = (programme.Encodes.Count() - FfmpegQualityInvocation.SampleStarts.Count) / FfmpegQualityInvocation.SampleStarts.Count;
+
+        Assert.Equal(EncodeQualityOutcome.Measured, Assert.IsType<EncodeQualityMeasurement>(measurement).Outcome);
+        Assert.Equal(FfmpegQualityInvocation.SampleStarts.Count + trials, looks);
+    }
+
     private async Task<EncodeQualityMeasurement> MeasureAsync(
         MachineSettings? machine = null,
         OutputRoot? root = null,
         CancellationToken? cancel = null)
+        => Assert.IsType<EncodeQualityMeasurement>(await TryAsync(machine, root, cancel));
+
+    private async Task<EncodeQualityMeasurement?> TryAsync(
+        MachineSettings? machine = null,
+        OutputRoot? root = null,
+        CancellationToken? cancel = null,
+        Func<CancellationToken, Task<bool>>? givesWay = null)
     {
         var settings = new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, shelf.Root)] };
         var room = new EncodeQualityRoom(new EncodePlaces(new IntegritySettings(), settings), NullLogger<EncodeQualityRoom>.Instance);
@@ -275,7 +314,7 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
 
         try
         {
-            return await measurer.MeasureAsync(OnTheCard, root ?? Encodes, cancel ?? Cancel);
+            return await measurer.MeasureAsync(OnTheCard, root ?? Encodes, givesWay ?? (_ => Task.FromResult(false)), cancel ?? Cancel);
         }
         finally
         {

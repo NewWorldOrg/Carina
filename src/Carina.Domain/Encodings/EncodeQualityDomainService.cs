@@ -11,12 +11,17 @@ public enum EncodeQualityAsking
 
 public sealed class EncodeQualityDomainService(IEncodeQualityMeasurementRepository measurements, TimeProvider clock)
 {
-    public async Task<EncodeQualityStanding> ReadAsync(EncodeQualityCase? measured, bool measuring, CancellationToken cancellationToken)
+    public async Task<EncodeQualityStanding> ReadAsync(
+        EncodeQualityCase? measured,
+        bool measuring,
+        bool placed,
+        CancellationToken cancellationToken)
         => measured is { IsMeasured: true }
             ? EncodeQualityStandings.Of(
                 measured,
                 await measurements.ListNewestFirstAsync(measured, cancellationToken),
                 measuring,
+                placed,
                 Now())
             : EncodeQualityStanding.NotMeasured;
 

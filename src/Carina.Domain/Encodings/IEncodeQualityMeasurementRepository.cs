@@ -6,5 +6,9 @@ public interface IEncodeQualityMeasurementRepository
         EncodeQualityCase measured,
         CancellationToken cancellationToken);
 
+    Task<EncodeQualityMeasurement?> LastMeasuredOfTheShapeAsync(
+        EncodeQualityCase shape,
+        CancellationToken cancellationToken);
+
     Task AddAsync(EncodeQualityMeasurement measurement, CancellationToken cancellationToken);
 }

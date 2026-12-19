@@ -221,7 +221,7 @@ public sealed class GetEncodeSettingsActionTests
         await using var failed = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
         await using var sampleless = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
         await using var underWay = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
-        failed.Measurements.Measurements.Add(EncodeQualityMeasurement.Failed(failed.OnTheCard(), EncodingFeature.Noon.AddHours(-1), "the encoder would not open"));
+        failed.Measurements.Measurements.Add(EncodeQualityMeasurement.Failed(failed.OnTheCard(), EncodingFeature.Noon.AddHours(-1), EncodeQualityReason.ProgrammeFailed));
         sampleless.Measurements.Measurements.Add(EncodeQualityMeasurement.NoSample(sampleless.OnTheCard(), EncodingFeature.Noon.AddHours(-1)));
         underWay.MeasuringNow.Begin(underWay.OnTheCard(), EncodingFeature.Encodes);
 
@@ -230,7 +230,9 @@ public sealed class GetEncodeSettingsActionTests
         (_, JsonElement now) = await underWay.GetAsync("/api/encoding/settings");
 
         Assert.Equal("failed", why.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
-        Assert.Equal("the encoder would not open", why.GetProperty("data").GetProperty("quality").GetProperty("reason").GetString());
+        Assert.Equal("programmeFailed", why.GetProperty("data").GetProperty("quality").GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, none.GetProperty("data").GetProperty("quality").GetProperty("reason").ValueKind);
+        Assert.Equal(JsonValueKind.Null, now.GetProperty("data").GetProperty("quality").GetProperty("reason").ValueKind);
         Assert.Equal("noSample", none.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
         Assert.Equal("measuring", now.GetProperty("data").GetProperty("quality").GetProperty("state").GetString());
     }
@@ -240,8 +242,8 @@ public sealed class GetEncodeSettingsActionTests
     {
         await using var waiting = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
         await using var underWay = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
-        EncodeQualityMeasurement longAgo = EncodeQualityMeasurement.Failed(waiting.OnTheCard(), EncodingFeature.Noon.AddDays(-2), "the encoder would not open");
-        EncodeQualityMeasurement justNow = EncodeQualityMeasurement.Failed(underWay.OnTheCard(), EncodingFeature.Noon.AddHours(-1), "the encoder would not open");
+        EncodeQualityMeasurement longAgo = EncodeQualityMeasurement.Failed(waiting.OnTheCard(), EncodingFeature.Noon.AddDays(-2), EncodeQualityReason.ProgrammeFailed);
+        EncodeQualityMeasurement justNow = EncodeQualityMeasurement.Failed(underWay.OnTheCard(), EncodingFeature.Noon.AddHours(-1), EncodeQualityReason.ProgrammeFailed);
         waiting.Measurements.Measurements.Add(longAgo);
         underWay.Measurements.Measurements.Add(justNow);
         underWay.MeasuringNow.Begin(underWay.OnTheCard(), EncodingFeature.Encodes);
@@ -257,6 +259,35 @@ public sealed class GetEncodeSettingsActionTests
         Assert.Equal("measuring", run.GetProperty("state").GetString());
         Assert.Equal(JsonValueKind.Null, run.GetProperty("reason").ValueKind);
         Assert.Equal(justNow.MeasuredAt, run.GetProperty("measuredAt").GetDateTime());
+    }
+
+    [Fact(DisplayName = "settings that wait because the version of the programme cannot be read, or because this process holds no output root, answer that as the reason they wait")]
+    public async Task SettingsThatCannotBeMeasuredForNowAnswerWhy()
+    {
+        await using var unread = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        await using var rootless = new EncodingFeature(prefer: EncodeEncoder.Vaapi, holdsARoot: false);
+        unread.Programme.Named = EncodeQualityCase.VersionUnread;
+
+        (_, JsonElement first) = await unread.GetAsync("/api/encoding/settings");
+        (_, JsonElement second) = await rootless.GetAsync("/api/encoding/settings");
+        JsonElement cannotRead = first.GetProperty("data").GetProperty("quality");
+        JsonElement holdsNone = second.GetProperty("data").GetProperty("quality");
+
+        Assert.Equal(("waiting", "programmeVersionUnread"), (cannotRead.GetProperty("state").GetString(), cannotRead.GetProperty("reason").GetString()));
+        Assert.Equal(("waiting", "outputRootNotHeld"), (holdsNone.GetProperty("state").GetString(), holdsNone.GetProperty("reason").GetString()));
+    }
+
+    [Fact(DisplayName = "a measured quality that had to settle for the finest value answers that the baseline was not reached, beside its numbers")]
+    public async Task AMeasuredQualityBelowTheBaselineSaysSo()
+    {
+        await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        feature.Measurements.Measurements.Add(EncodeQualityMeasurement.Measured(feature.OnTheCard(), EncodingFeature.Noon.AddHours(-1), SearchedEncodeQuality.Below()));
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+        JsonElement quality = body.GetProperty("data").GetProperty("quality");
+
+        Assert.Equal(("measured", "belowTheBaseline"), (quality.GetProperty("state").GetString(), quality.GetProperty("reason").GetString()));
+        Assert.Equal(2, quality.GetProperty("deltas").GetArrayLength());
     }
 
     [Fact(DisplayName = "a result measured with another version of the programme is not this machine's result any more")]

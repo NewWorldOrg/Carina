@@ -23,6 +23,21 @@ public sealed class EncodeQualityCaseTests
             new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeResolution.Hd, Deinterlace.EveryField));
     }
 
+    [Fact(DisplayName = "a case measured with another revision of the arguments is another case of the same shape, and its baseline keeps the revision")]
+    public void ACaseOfAnotherRevisionIsAnotherCaseOfTheSameShape()
+    {
+        EncodeQualityCase first = Case(EncodeEncoder.Nvenc);
+        EncodeQualityCase second = first with { Revision = 2 };
+
+        Assert.Equal(EncodeQualityCase.FirstRevision, first.Revision);
+        Assert.NotEqual(first, second);
+        Assert.True(first.IsOfTheShapeOf(second));
+        Assert.True(first.IsOfTheShapeOf(Case(EncodeEncoder.Nvenc, "7.0")));
+        Assert.False(first.IsOfTheShapeOf(Case(EncodeEncoder.Vaapi)));
+        Assert.Equal(2, second.Baseline.Revision);
+        Assert.Throws<ArgumentOutOfRangeException>(() => first with { Revision = 0 });
+    }
+
     [Theory(DisplayName = "a version is a short name with no space around it")]
     [InlineData("")]
     [InlineData(" 6.1")]

@@ -9,7 +9,7 @@ public enum EncodeQualityLook
 {
     NothingIsDue = 1,
 
-    NowhereToWork = 2,
+    Hindered = 2,
 
     TheMachineIsBusy = 3,
 
@@ -18,6 +18,8 @@ public enum EncodeQualityLook
     StillNoSample = 5,
 
     Written = 6,
+
+    GaveWay = 7,
 }
 
 public sealed class EncodeQualityRound(
@@ -40,17 +42,31 @@ public sealed class EncodeQualityRound(
         EncodeSetGround ground = await grounds.ReadAsync(cancellationToken);
         EncodeSetStanding standing = await sets.ReadAsync(ground, cancellationToken);
 
-        if (EncodeSets.Measured(standing.Set, ground) is not { } measured || !await quality.IsDueAsync(measured, cancellationToken))
+        if (EncodeSets.Measured(standing.Set, ground) is not { IsMeasured: true } measured)
         {
+            return EncodeQualityLook.NothingIsDue;
+        }
+
+        if (!measured.IsRead)
+        {
+            return Hindered(measured, EncodeQualityReason.ProgrammeVersionUnread);
+        }
+
+        if (!await quality.IsDueAsync(measured, cancellationToken))
+        {
+            inHand.Hinders(null);
+
             return EncodeQualityLook.NothingIsDue;
         }
 
         if (standing.Set.OutputRoot is not { } root || !standing.Set.GoesInto(ground.Held))
         {
-            return EncodeQualityLook.NowhereToWork;
+            return Hindered(measured, EncodeQualityReason.OutputRootNotHeld);
         }
 
-        if (await IsBusyAsync(cancellationToken))
+        inHand.Hinders(null);
+
+        if (await IsBusyAsync(true, cancellationToken))
         {
             return EncodeQualityLook.TheMachineIsBusy;
         }
@@ -76,7 +92,21 @@ public sealed class EncodeQualityRound(
         EncodeSetGround ground,
         CancellationToken cancellationToken)
     {
-        EncodeQualityMeasurement measurement = await measurer.MeasureAsync(measured, root, cancellationToken);
+        EncodeQualityMeasurement? made = await measurer.MeasureAsync(
+            measured,
+            root,
+            token => IsBusyAsync(false, token),
+            cancellationToken);
+
+        if (made is not { } measurement)
+        {
+            logger.LogInformation(
+                "Measuring the quality of {Codec} on the {Encoder} gave way to a recording, a viewer or an encode job; nothing was written and it starts over when the machine is free.",
+                measured.Codec,
+                measured.Encoder);
+
+            return EncodeQualityLook.GaveWay;
+        }
 
         if (measurement.Outcome is EncodeQualityOutcome.NoSample && await quality.SaysNoSampleAsync(measured, cancellationToken))
         {
@@ -90,11 +120,27 @@ public sealed class EncodeQualityRound(
         return EncodeQualityLook.Written;
     }
 
-    private async Task<bool> IsBusyAsync(CancellationToken cancellationToken)
+    private async Task<bool> IsBusyAsync(bool starting, CancellationToken cancellationToken)
     {
-        Busyness busy = await busyness.ReadAsync(Now(), cancellationToken);
+        DateTime now = Now();
+        Busyness busy = await busyness.ReadAsync(now, cancellationToken);
+        bool taken = starting ? Idleness.Judge(busy, now) is not IdleVerdict.Idle : busy.Recording || busy.Watching;
 
-        return busy.Recording || busy.Watching || (await jobs.ListAsync(InHand, cancellationToken)).Total > 0;
+        return taken || (await jobs.ListAsync(InHand, cancellationToken)).Total > 0;
+    }
+
+    private EncodeQualityLook Hindered(EncodeQualityCase measured, EncodeQualityReason reason)
+    {
+        if (inHand.Hinders(reason))
+        {
+            logger.LogWarning(
+                "The quality of {Codec} on the {Encoder} cannot be measured for now ({Reason}); the settings answer the same reason, and it is measured once that no longer holds.",
+                measured.Codec,
+                measured.Encoder,
+                reason);
+        }
+
+        return EncodeQualityLook.Hindered;
     }
 
     private void Told(EncodeQualityMeasurement measurement, EncodeSetAgreement? agreed)

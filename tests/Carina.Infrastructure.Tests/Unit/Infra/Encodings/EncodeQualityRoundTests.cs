@@ -4,10 +4,12 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
@@ -38,6 +40,8 @@ public sealed class EncodeQualityRoundTests : IDisposable
     private readonly HandTurnedClock clock = new(Noon);
 
     private readonly EncodeQualityInHand inHand = new();
+
+    private readonly WrittenLines log = new();
 
     private readonly ScriptedQualityProgramme programme = new();
 
@@ -145,22 +149,76 @@ public sealed class EncodeQualityRoundTests : IDisposable
         Assert.Empty(measurements.Measurements);
     }
 
-    [Theory(DisplayName = "a job that has ended, and a reservation that is only coming up, do not hold a measurement back")]
+    [Theory(DisplayName = "nothing is started while a recording is reserved to start within the half hour other background work keeps clear, and one later than that holds nothing back")]
+    [InlineData(1, EncodeQualityLook.TheMachineIsBusy)]
+    [InlineData(30, EncodeQualityLook.TheMachineIsBusy)]
+    [InlineData(31, EncodeQualityLook.Written)]
+    public async Task NothingIsStartedJustBeforeAReservation(int minutesAhead, EncodeQualityLook expected)
+    {
+        busy = new Busyness(false, false, Noon.UtcDateTime.AddMinutes(minutesAhead));
+
+        Assert.Equal(expected, await Round().LookAsync(Cancel));
+    }
+
+    [Theory(DisplayName = "a job that has ended does not hold a measurement back")]
     [InlineData(EncodeJobStatus.Completed)]
     [InlineData(EncodeJobStatus.Failed)]
     [InlineData(EncodeJobStatus.Cancelled)]
     public async Task AJobThatHasEndedDoesNotHoldAMeasurementBack(EncodeJobStatus ended)
     {
-        busy = new Busyness(false, false, Noon.UtcDateTime.AddMinutes(1));
         Hold(ended);
 
         Assert.Equal(EncodeQualityLook.Written, await Round().LookAsync(Cancel));
     }
 
-    [Fact(DisplayName = "a measurement that has begun is not stopped by a recording that starts meanwhile")]
-    public async Task AMeasurementThatHasBegunIsNotStoppedByARecording()
+    [Theory(DisplayName = "a measurement gives way to a recording, a viewer or an encode job that starts meanwhile: nothing is written, no file is left, what was asked for stays asked, and the next look on a free machine measures from the start")]
+    [InlineData(true, false, null)]
+    [InlineData(false, true, null)]
+    [InlineData(false, false, EncodeJobStatus.Queued)]
+    [InlineData(false, false, EncodeJobStatus.Running)]
+    public async Task AMeasurementGivesWayToWhatStartsMeanwhile(bool recording, bool watching, EncodeJobStatus? job)
     {
-        programme.WhenRunning = _ => busy = new Busyness(true, false, null);
+        await Round().LookAsync(Cancel);
+        await Quality().AskAsync(OnTheCard, Cancel);
+        int profilesBefore = profiles.Profiles.Count;
+        programme.Ran.Clear();
+        programme.WhenRunning = arguments =>
+        {
+            if (!arguments.Contains("hevc_nvenc") || jobs.Jobs.Count > 0 || busy.Recording || busy.Watching)
+            {
+                return;
+            }
+
+            busy = new Busyness(recording, watching, null);
+            Hold(job);
+        };
+
+        EncodeQualityLook gaveWay = await Round().LookAsync(Cancel);
+        int encodesBeforeItGaveWay = programme.Encodes.Count();
+        EncodeQualityLook stillBusy = await Round().LookAsync(Cancel);
+
+        busy = new Busyness(false, false, null);
+        jobs.Jobs.Clear();
+        programme.WhenRunning = null;
+        programme.CoarsestThatHolds = 22;
+
+        EncodeQualityLook free = await Round().LookAsync(Cancel);
+
+        Assert.Equal([EncodeQualityLook.GaveWay, EncodeQualityLook.TheMachineIsBusy, EncodeQualityLook.Written], [gaveWay, stillBusy, free]);
+        Assert.Equal(FfmpegQualityInvocation.SampleStarts.Count * 2, encodesBeforeItGaveWay);
+        Assert.Equal(
+            [EncodeQualityOutcome.Measured, EncodeQualityOutcome.Asked, EncodeQualityOutcome.Measured],
+            measurements.Measurements.Select(each => each.Outcome));
+        Assert.Equal(profilesBefore + 1, profiles.Profiles.Count);
+        Assert.Equal(22, Assert.Single(profiles.Profiles, profile => !profile.IsRetired).VaapiRateControl.Quantiser);
+        Assert.Null(inHand.Measuring);
+        Assert.Empty(Directory.EnumerateFiles(shelf.Root));
+    }
+
+    [Fact(DisplayName = "a measurement that has begun is not stopped by a reservation that comes within the half hour meanwhile")]
+    public async Task AMeasurementThatHasBegunIsNotStoppedByAReservationComingUp()
+    {
+        programme.WhenRunning = _ => busy = new Busyness(false, false, Noon.UtcDateTime.AddMinutes(5));
 
         EncodeQualityLook look = await Round().LookAsync(Cancel);
 
@@ -208,13 +266,21 @@ public sealed class EncodeQualityRoundTests : IDisposable
         Assert.Empty(measurements.Measurements);
     }
 
-    [Fact(DisplayName = "a machine that holds no root for artefacts has nowhere to work and measures nothing")]
-    public async Task AMachineThatHoldsNoRootMeasuresNothing()
+    [Fact(DisplayName = "a machine that holds no root for artefacts measures nothing, warns once however often it looks, and measures once a root is held")]
+    public async Task AMachineThatHoldsNoRootMeasuresNothingAndWarnsOnce()
     {
         holdsARoot = false;
 
-        Assert.Equal(EncodeQualityLook.NowhereToWork, await Round().LookAsync(Cancel));
-        Assert.Empty(measurements.Measurements);
+        EncodeQualityLook first = await Round().LookAsync(Cancel);
+        EncodeQualityLook second = await Round().LookAsync(Cancel);
+        int warnedWhileHindered = log.At(LogLevel.Warning).Count;
+        holdsARoot = true;
+        EncodeQualityLook held = await Round().LookAsync(Cancel);
+
+        Assert.Equal([EncodeQualityLook.Hindered, EncodeQualityLook.Hindered, EncodeQualityLook.Written], [first, second, held]);
+        Assert.Equal(1, warnedWhileHindered);
+        Assert.Equal(nameof(EncodeQualityReason.OutputRootNotHeld), Assert.Single(log.At(LogLevel.Warning)).Only("Reason"));
+        Assert.Equal(EncodeQualityOutcome.Measured, Assert.Single(measurements.Measurements).Outcome);
     }
 
     [Fact(DisplayName = "having no sample is written down once, looked for again at every look, and measured once a recording is there")]
@@ -251,7 +317,8 @@ public sealed class EncodeQualityRoundTests : IDisposable
         Assert.Equal(
             [EncodeQualityOutcome.Failed, EncodeQualityOutcome.Measured],
             measurements.Measurements.Select(each => each.Outcome));
-        Assert.Contains("no capable devices found", measurements.Measurements[0].Reason, StringComparison.Ordinal);
+        Assert.Equal(EncodeQualityReason.ProgrammeFailed, measurements.Measurements[0].Reason);
+        Assert.Contains(log.At(LogLevel.Warning), line => line.Text.Contains("no capable devices found", StringComparison.Ordinal));
         Assert.Single(profiles.Profiles);
     }
 
@@ -291,19 +358,21 @@ public sealed class EncodeQualityRoundTests : IDisposable
         Assert.Equal(["6.1", "7.0"], measurements.Measurements.Select(each => each.FfmpegVersion));
     }
 
-    [Fact(DisplayName = "while the version of the programme cannot be read nothing is measured and nothing is written, and the round after it can be read measures")]
+    [Fact(DisplayName = "while the version of the programme cannot be read nothing is measured and nothing is written, a warning says so once, and the round after it can be read measures")]
     public async Task WhileTheVersionCannotBeReadNothingIsMeasured()
     {
         programme.Named = EncodeQualityCase.VersionUnread;
 
         EncodeQualityLook unread = await Round().LookAsync(Cancel);
+        await Round().LookAsync(Cancel);
         int ranWhileUnread = programme.Ran.Count;
         int writtenWhileUnread = measurements.Measurements.Count;
         programme.Named = "6.1";
 
         EncodeQualityLook read = await Round().LookAsync(Cancel);
 
-        Assert.Equal(EncodeQualityLook.NothingIsDue, unread);
+        Assert.Equal(EncodeQualityLook.Hindered, unread);
+        Assert.Equal(nameof(EncodeQualityReason.ProgrammeVersionUnread), Assert.Single(log.At(LogLevel.Warning)).Only("Reason"));
         Assert.Equal(0, ranWhileUnread);
         Assert.Equal(0, writtenWhileUnread);
         Assert.Equal(EncodeQualityLook.Written, read);
@@ -375,8 +444,8 @@ public sealed class EncodeQualityRoundTests : IDisposable
                 new StandingEncodeAutoRun(),
                 new MachineSettings { Cores = 8, Card = CardKind.Nvenc },
                 clock,
-                NullLogger<EncodeQualityMeasurer>.Instance),
+                log.For<EncodeQualityMeasurer>()),
             inHand,
             clock,
-            NullLogger<EncodeQualityRound>.Instance);
+            log.For<EncodeQualityRound>());
 }

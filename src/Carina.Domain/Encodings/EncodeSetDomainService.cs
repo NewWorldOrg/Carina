@@ -78,7 +78,7 @@ public sealed class EncodeSetDomainService(
                     placed,
                     defined,
                     at,
-                    await MeasuredAsync(set, ground, token));
+                    await MeasuredAsync(set, pointed, ground, token));
 
                 await rows.SaveAsync(EncodeAutoRun.Settled(asked.Automatically, asked.MostCores, set.AsChosen, at), token);
                 await WriteAsync(agreement, token);
@@ -128,26 +128,31 @@ public sealed class EncodeSetDomainService(
     {
         IReadOnlyList<EncodeDestination> placed = await destinations.ListAsync(cancellationToken);
         IReadOnlyList<EncodeProfile> defined = await profiles.ListAsync(cancellationToken);
-        EncodeSet set = EncodeSets.Resolved(
-            (await rows.ReadAsync(cancellationToken))?.Chosen,
-            EncodeSets.Pointed(placed, defined),
-            ground);
+        EncodeSetPointer pointed = EncodeSets.Pointed(placed, defined);
+        EncodeSet set = EncodeSets.Resolved((await rows.ReadAsync(cancellationToken))?.Chosen, pointed, ground);
         EncodeSetAgreement? agreement = EncodeSets.Agreed(
             set,
             ground.Held,
             placed,
             defined,
             at,
-            await MeasuredAsync(set, ground, cancellationToken));
+            await MeasuredAsync(set, pointed, ground, cancellationToken));
 
         await WriteAsync(agreement, cancellationToken);
 
         return agreement;
     }
 
-    private async Task<int?> MeasuredAsync(EncodeSet set, EncodeSetGround ground, CancellationToken cancellationToken)
+    private async Task<int?> MeasuredAsync(
+        EncodeSet set,
+        EncodeSetPointer pointed,
+        EncodeSetGround ground,
+        CancellationToken cancellationToken)
         => EncodeSets.Measured(set, ground) is { IsMeasured: true } measured
-            ? EncodeQualityStandings.Quantiser(await measurements.ListNewestFirstAsync(measured, cancellationToken))
+            ? EncodeQualityStandings.InUse(
+                await measurements.ListNewestFirstAsync(measured, cancellationToken),
+                await measurements.LastMeasuredOfTheShapeAsync(measured, cancellationToken),
+                pointed.Profile is { } standing && set.IsWhatEncodesWith(standing) ? standing.VaapiRateControl : null)
             : null;
 
     private async Task WriteAsync(EncodeSetAgreement? agreement, CancellationToken cancellationToken)

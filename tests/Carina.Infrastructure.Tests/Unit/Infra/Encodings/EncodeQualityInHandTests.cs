@@ -58,4 +58,18 @@ public sealed class EncodeQualityInHandTests
             during);
         Assert.Empty(inHand.Declared);
     }
+
+    [Fact(DisplayName = "what hinders a measurement is news the first time it is told and after it has gone away, and not while it stays")]
+    public void WhatHindersAMeasurementIsNewsOnce()
+    {
+        var inHand = new EncodeQualityInHand();
+
+        bool first = inHand.Hinders(EncodeQualityReason.OutputRootNotHeld);
+        bool again = inHand.Hinders(EncodeQualityReason.OutputRootNotHeld);
+        bool another = inHand.Hinders(EncodeQualityReason.ProgrammeVersionUnread);
+        bool gone = inHand.Hinders(null);
+        bool back = inHand.Hinders(EncodeQualityReason.ProgrammeVersionUnread);
+
+        Assert.Equal([true, false, true, false, true], [first, again, another, gone, back]);
+    }
 }

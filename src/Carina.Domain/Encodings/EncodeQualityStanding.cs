@@ -17,9 +17,9 @@ public enum EncodeQualityState
     NoSample = 6,
 }
 
-public sealed record EncodeQualityStanding(EncodeQualityState State, EncodeQualityMeasurement? Settled)
+public sealed record EncodeQualityStanding(EncodeQualityState State, EncodeQualityMeasurement? Settled, EncodeQualityReason? Reason)
 {
-    public static readonly EncodeQualityStanding NotMeasured = new(EncodeQualityState.NotMeasured, null);
+    public static readonly EncodeQualityStanding NotMeasured = new(EncodeQualityState.NotMeasured, null, null);
 }
 
 public static class EncodeQualityStandings
@@ -50,6 +50,7 @@ public static class EncodeQualityStandings
         EncodeQualityCase? measured,
         IReadOnlyList<EncodeQualityMeasurement> newestFirst,
         bool measuring,
+        bool placed,
         DateTime now)
     {
         ArgumentNullException.ThrowIfNull(newestFirst);
@@ -63,17 +64,17 @@ public static class EncodeQualityStandings
 
         if (measuring)
         {
-            return new EncodeQualityStanding(EncodeQualityState.Measuring, settled);
+            return new EncodeQualityStanding(EncodeQualityState.Measuring, settled, null);
         }
 
         if (!measured.IsRead)
         {
-            return new EncodeQualityStanding(EncodeQualityState.Waiting, settled);
+            return new EncodeQualityStanding(EncodeQualityState.Waiting, settled, EncodeQualityReason.ProgrammeVersionUnread);
         }
 
         if (IsDue(measured, newestFirst, now) && newestFirst.FirstOrDefault() is not { Outcome: EncodeQualityOutcome.NoSample })
         {
-            return new EncodeQualityStanding(EncodeQualityState.Waiting, settled);
+            return new EncodeQualityStanding(EncodeQualityState.Waiting, settled, placed ? null : EncodeQualityReason.OutputRootNotHeld);
         }
 
         return new EncodeQualityStanding(
@@ -83,7 +84,8 @@ public static class EncodeQualityStandings
                 EncodeQualityOutcome.NoSample => EncodeQualityState.NoSample,
                 _ => EncodeQualityState.Measured,
             },
-            settled);
+            settled,
+            settled?.Reason);
     }
 
     public static int? Quantiser(IReadOnlyList<EncodeQualityMeasurement> newestFirst)
@@ -92,4 +94,10 @@ public static class EncodeQualityStandings
 
         return newestFirst.FirstOrDefault(each => each.Outcome is EncodeQualityOutcome.Measured)?.Quantiser;
     }
+
+    public static int InUse(
+        IReadOnlyList<EncodeQualityMeasurement> newestFirst,
+        EncodeQualityMeasurement? lastOfTheShape,
+        ConstantQuantiser? standingForTheShape)
+        => Quantiser(newestFirst) ?? lastOfTheShape?.Quantiser ?? standingForTheShape?.Quantiser ?? EncodeProfileDefaults.Quantiser;
 }

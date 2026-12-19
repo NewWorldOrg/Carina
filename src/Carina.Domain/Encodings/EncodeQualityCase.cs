@@ -6,6 +6,10 @@ public sealed record EncodeQualityCase
 
     public const int LongestVersion = 64;
 
+    public const int FirstRevision = 1;
+
+    private readonly int revision = FirstRevision;
+
     public EncodeQualityCase(
         string ffmpegVersion,
         EncodeEncoder encoder,
@@ -39,11 +43,30 @@ public sealed record EncodeQualityCase
 
     public Deinterlace Deinterlace { get; }
 
+    public int Revision
+    {
+        get => revision;
+        init
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, FirstRevision);
+
+            revision = value;
+        }
+    }
+
+    public bool IsOfTheShapeOf(EncodeQualityCase other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        return Encoder == other.Encoder && Codec == other.Codec && Resolution == other.Resolution && Deinterlace == other.Deinterlace;
+    }
+
     public bool IsMeasured => EncodeEncoders.OnTheCard(Encoder);
 
     public bool IsRead => !string.Equals(FfmpegVersion, VersionUnread, StringComparison.Ordinal);
 
-    public EncodeQualityCase Baseline => new(FfmpegVersion, EncodeEncoder.Software, EncodeCodec.H264, Resolution, Deinterlace);
+    public EncodeQualityCase Baseline
+        => new(FfmpegVersion, EncodeEncoder.Software, EncodeCodec.H264, Resolution, Deinterlace) { Revision = Revision };
 
     public EncodeProfile Encoding(EncodeRate rate, DateTime at)
     {

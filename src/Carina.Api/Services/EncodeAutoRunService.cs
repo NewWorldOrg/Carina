@@ -132,7 +132,11 @@ public sealed class EncodeAutoRunService(
             set.WhereArtefactsGo,
             set,
             measured?.Encoder,
-            await quality.ReadAsync(measured, measured is not null && measured.Equals(measuring.Measuring), cancellationToken));
+            await quality.ReadAsync(
+                measured,
+                measured is not null && measured.Equals(measuring.Measuring),
+                set.Set.GoesInto(stoodOn.Held),
+                cancellationToken));
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;

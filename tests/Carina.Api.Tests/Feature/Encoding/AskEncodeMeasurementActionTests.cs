@@ -53,7 +53,7 @@ public sealed class AskEncodeMeasurementActionTests
     {
         await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
         feature.Measurements.Measurements.Add(
-            EncodeQualityMeasurement.Failed(feature.OnTheCard(), EncodingFeature.Noon.AddHours(-1), "the encoder would not open"));
+            EncodeQualityMeasurement.Failed(feature.OnTheCard(), EncodingFeature.Noon.AddHours(-1), EncodeQualityReason.ProgrammeFailed));
 
         (_, JsonElement before) = await feature.GetAsync("/api/encoding/settings");
         (HttpStatusCode status, JsonElement after) = await feature.PostAsync(Path);

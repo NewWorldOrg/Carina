@@ -46,9 +46,9 @@ public sealed class TheQualityOfAnEncodeIsMeasuredMigrationTests
         await RunAsync(
             $"""
             INSERT INTO encode_quality_measurement (
-                id, measured_at, ffmpeg_version, encoder, codec, resolution, deinterlace, outcome,
+                id, measured_at, ffmpeg_version, revision, encoder, codec, resolution, deinterlace, outcome,
                 quantiser, first_delta, second_delta, size_ratio, seconds_per_minute)
-            VALUES ('{Guid.NewGuid()}', {Defined}, '6.1', 'Nvenc', 'H265', 'AsSource', 'EveryField', 'Measured', 23, -0.1, -0.2, 0.5, 9.5)
+            VALUES ('{Guid.NewGuid()}', {Defined}, '6.1', 1, 'Nvenc', 'H265', 'AsSource', 'EveryField', 'Measured', 23, -0.1, -0.2, 0.5, 9.5)
             """);
 
         Assert.Equal(1L, await CountAsync(TheTable));

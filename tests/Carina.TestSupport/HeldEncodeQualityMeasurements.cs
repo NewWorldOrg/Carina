@@ -23,6 +23,16 @@ public sealed class HeldEncodeQualityMeasurements : IEncodeQualityMeasurementRep
         return Task.FromResult(listed);
     }
 
+    public Task<EncodeQualityMeasurement?> LastMeasuredOfTheShapeAsync(EncodeQualityCase shape, CancellationToken cancellationToken)
+        => Task.FromResult(
+            Measurements
+                .Select((measurement, written) => (measurement, written))
+                .Where(each => each.measurement.Outcome is EncodeQualityOutcome.Measured && each.measurement.Case.IsOfTheShapeOf(shape))
+                .OrderByDescending(each => each.measurement.MeasuredAt)
+                .ThenByDescending(each => each.written)
+                .Select(each => each.measurement)
+                .FirstOrDefault());
+
     public Task AddAsync(EncodeQualityMeasurement measurement, CancellationToken cancellationToken)
     {
         Measurements.Add(measurement);

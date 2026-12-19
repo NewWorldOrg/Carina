@@ -42,7 +42,7 @@ public sealed class EncodeQualityDomainServiceTests
         Assert.Equal(EncodeQualityAsking.AlreadyAsked, second);
         Assert.Single(measurements.Measurements, each => each.Outcome is EncodeQualityOutcome.Asked && each.MeasuredAt == Noon.UtcDateTime);
         Assert.True(await Service.IsDueAsync(OnTheCard, Cancel));
-        Assert.Equal(EncodeQualityState.Waiting, (await Service.ReadAsync(OnTheCard, false, Cancel)).State);
+        Assert.Equal(EncodeQualityState.Waiting, (await Service.ReadAsync(OnTheCard, false, true, Cancel)).State);
     }
 
     [Fact(DisplayName = "a case never measured is due already, so asking writes nothing")]
@@ -62,14 +62,14 @@ public sealed class EncodeQualityDomainServiceTests
         Assert.Equal(EncodeQualityAsking.NothingToMeasure, await Service.AskAsync(null, Cancel));
         Assert.False(await Service.IsDueAsync(OnTheProcessor, Cancel));
         Assert.False(await Service.IsDueAsync(null, Cancel));
-        Assert.Equal(EncodeQualityStanding.NotMeasured, await Service.ReadAsync(OnTheProcessor, false, Cancel));
+        Assert.Equal(EncodeQualityStanding.NotMeasured, await Service.ReadAsync(OnTheProcessor, false, true, Cancel));
         Assert.Empty(measurements.Measurements);
     }
 
     [Fact(DisplayName = "a failure a day old is due again by the clock handed in")]
     public async Task AFailureADayOldIsDueAgain()
     {
-        measurements.Measurements.Add(EncodeQualityMeasurement.Failed(OnTheCard, Noon.UtcDateTime, "the programme exited 1"));
+        measurements.Measurements.Add(EncodeQualityMeasurement.Failed(OnTheCard, Noon.UtcDateTime, EncodeQualityReason.ProgrammeFailed));
 
         bool atOnce = await Service.IsDueAsync(OnTheCard, Cancel);
         clock.Turn(TimeSpan.FromHours(24));
@@ -85,8 +85,8 @@ public sealed class EncodeQualityDomainServiceTests
         measurements.Measurements.Add(Measured(Noon.UtcDateTime.AddDays(-3)));
         var another = new EncodeQualityCase("7.0", EncodeEncoder.Nvenc, EncodeCodec.H265, EncodeResolution.AsSource, Deinterlace.EveryField);
 
-        Assert.Equal(EncodeQualityState.Measured, (await Service.ReadAsync(OnTheCard, false, Cancel)).State);
-        Assert.Equal(EncodeQualityState.Waiting, (await Service.ReadAsync(another, false, Cancel)).State);
+        Assert.Equal(EncodeQualityState.Measured, (await Service.ReadAsync(OnTheCard, false, true, Cancel)).State);
+        Assert.Equal(EncodeQualityState.Waiting, (await Service.ReadAsync(another, false, true, Cancel)).State);
     }
 
     [Fact(DisplayName = "whether the newest word on a case is that there was no sample can be asked")]

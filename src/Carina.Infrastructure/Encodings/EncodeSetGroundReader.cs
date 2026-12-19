@@ -15,5 +15,6 @@ public sealed class EncodeSetGroundReader(
         {
             Prefer = deployed?.Prefer ?? EncodeEncoder.Software,
             FfmpegVersion = programme is null ? EncodeQualityCase.VersionUnread : await programme.VersionAsync(cancellationToken),
+            Revision = FfmpegQualityInvocation.Revision,
         };
 }

@@ -78,6 +78,8 @@ public sealed record EncodeSetGround(MachineCapabilities Can, CardKind Card, IRe
     public EncodeEncoder Prefer { get; init; } = EncodeEncoder.Software;
 
     public string FfmpegVersion { get; init; } = EncodeQualityCase.VersionUnread;
+
+    public int Revision { get; init; } = EncodeQualityCase.FirstRevision;
 }
 
 public sealed record EncodeEncoderOffer(EncodeEncoderChoice Encoder, IReadOnlyList<EncodeCodec> Codecs);
@@ -265,7 +267,7 @@ public static class EncodeSets
 
     public static EncodeQualityCase? Measured(EncodeSet set, EncodeSetGround ground)
         => Encoder(set, ground) is { } encoder
-            ? new EncodeQualityCase(ground.FfmpegVersion, encoder, set.Codec, set.Resolution, set.Deinterlace)
+            ? new EncodeQualityCase(ground.FfmpegVersion, encoder, set.Codec, set.Resolution, set.Deinterlace) { Revision = ground.Revision }
             : null;
 
     public static EncodeSetAgreement? Agreed(
