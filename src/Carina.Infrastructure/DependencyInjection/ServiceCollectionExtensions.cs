@@ -231,6 +231,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEncodeAutoRunRepository, EncodeAutoRunRepository>();
         services.AddScoped<IEncodeQualityMeasurementRepository, EncodeQualityMeasurementRepository>();
         services.AddScoped<IEncodeStandingReader, EncodeStandingReader>();
+        services.AddScoped<IEncodePaceReader, EncodePaceReader>();
         services.AddScoped<IEncodeScratchLedger, EncodeScratchLedger>();
         services.AddScoped<IEncodeChapterRepository, EncodeChapterRepository>();
         services.AddScoped<IQualityLedgerReader, QualityLedgerReader>();
@@ -273,6 +274,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<EncodeQueueDomainService>();
         services.AddScoped<EncodeSetDomainService>();
         services.AddScoped<EncodeQualityDomainService>();
+        services.AddScoped<EncodeFallingBehindDomainService>();
         services.AddScoped<EncodeSetGroundReader>();
         services.AddScoped<RecordingEncodeDomainService>();
         services.AddScoped<ArtefactRewriteDomainService>();

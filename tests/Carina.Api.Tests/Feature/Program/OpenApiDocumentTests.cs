@@ -894,7 +894,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             next["type"]!.AsArray().Select(value => value!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray());
     }
 
-    [Fact(DisplayName = "the encode settings are described as one set, with what can be chosen on this machine, and are saved with the same five choices")]
+    [Fact(DisplayName = "the encode settings are described as one set, with what can be chosen on this machine and whether encoding falls behind, and are saved with the same five choices")]
     public async Task TheEncodeSettingsAreDescribedAsOneSet()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
@@ -919,8 +919,15 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "choices",
                 "resolvedEncoder",
                 "quality",
+                "fallingBehind",
             ],
             schemas["EncodeAutoRunResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["reason", "backlogHours"],
+            schemas["EncodeFallingBehindResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["slowerThanRealTime", "backlog"],
+            schemas["EncodeFallingBehindReason"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
         Assert.Equal(
             ["state", "measuredAt", "deltas", "sizeRatio", "secondsPerMinute", "reason"],
             schemas["EncodeQualityResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());

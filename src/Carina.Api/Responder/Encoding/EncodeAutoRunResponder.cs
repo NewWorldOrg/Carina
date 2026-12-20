@@ -46,6 +46,12 @@ public sealed record EncodeQualityResponder(
     }
 }
 
+public sealed record EncodeFallingBehindResponder(EncodeFallingBehindReason Reason, double? BacklogHours)
+{
+    public static EncodeFallingBehindResponder? Of(EncodeFallingBehind? behind)
+        => behind is null ? null : new EncodeFallingBehindResponder(behind.Reason, behind.BacklogHours);
+}
+
 public sealed record EncodeAutoRunResponder(
     bool Automatically,
     int MostCores,
@@ -63,7 +69,8 @@ public sealed record EncodeAutoRunResponder(
     int Quantiser,
     EncodeChoicesResponder Choices,
     EncodeEncoder? ResolvedEncoder,
-    EncodeQualityResponder Quality)
+    EncodeQualityResponder Quality,
+    EncodeFallingBehindResponder? FallingBehind)
 {
     public static EncodeAutoRunResponder Of(EncodeAutoRunReading reading, int coresThisMachineHas)
     {
@@ -89,6 +96,7 @@ public sealed record EncodeAutoRunResponder(
             reading.Set.Rate.Quantiser.Quantiser,
             EncodeChoicesResponder.Of(reading.Set.Offer),
             reading.ResolvedEncoder,
-            EncodeQualityResponder.Of(reading.Quality));
+            EncodeQualityResponder.Of(reading.Quality),
+            EncodeFallingBehindResponder.Of(reading.FallingBehind));
     }
 }

@@ -1041,6 +1041,10 @@ namespace Carina.Db.Migrations
                     b.HasIndex("DestinationId")
                         .HasDatabaseName("ix_encode_job_destination_id");
 
+                    b.HasIndex("EndedAt")
+                        .HasDatabaseName("ix_encode_job_completed_ended")
+                        .HasFilter("status = 'Completed'");
+
                     b.HasIndex("ProfileId")
                         .HasDatabaseName("ix_encode_job_profile_id");
 
@@ -1170,6 +1174,10 @@ namespace Carina.Db.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("codec");
 
+                    b.Property<int?>("Cores")
+                        .HasColumnType("integer")
+                        .HasColumnName("cores");
+
                     b.Property<string>("Deinterlace")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -1241,6 +1249,8 @@ namespace Carina.Db.Migrations
 
                     b.ToTable("encode_quality_measurement", null, t =>
                         {
+                            t.HasCheckConstraint("ck_encode_quality_measurement_cores", "cores IS NULL OR (cores >= 1 AND outcome = 'Measured')");
+
                             t.HasCheckConstraint("ck_encode_quality_measurement_ffmpeg_version", "btrim(ffmpeg_version) = ffmpeg_version AND length(ffmpeg_version) > 0");
 
                             t.HasCheckConstraint("ck_encode_quality_measurement_reason", "(outcome = 'Failed'\n    AND reason IS NOT NULL\n    AND reason IN ('ProgrammeFailed', 'NothingMade', 'NoReading', 'NoWorkPlace'))\nOR (outcome = 'Measured'\n    AND (reason IS NULL OR reason = 'BelowTheBaseline'))\nOR (outcome NOT IN ('Failed', 'Measured')\n    AND reason IS NULL)");

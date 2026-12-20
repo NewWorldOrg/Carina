@@ -379,6 +379,10 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
         Assert.Equal(
             "CREATE INDEX ix_encode_job_recording ON public.encode_job USING btree (recording_id, queued_at)",
             await IndexDefinition(connection, EncodeJobConfiguration.RecordingIndexName));
+        Assert.Equal(
+            "CREATE INDEX ix_encode_job_completed_ended ON public.encode_job USING btree (ended_at) "
+            + "WHERE ((status)::text = 'Completed'::text)",
+            await IndexDefinition(connection, EncodeJobConfiguration.EndedIndexName));
     }
 
     [Fact(DisplayName = "a scratch file is settled with a fate and a time together, and by one of the named fates")]
@@ -606,6 +610,7 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
             await ConstraintsAsync(connection, "encode_auto_run"));
         Assert.Equal(
             [
+                "ck_encode_quality_measurement_cores",
                 "ck_encode_quality_measurement_ffmpeg_version",
                 "ck_encode_quality_measurement_reason",
                 "ck_encode_quality_measurement_result",
@@ -633,6 +638,7 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
         Assert.Equal(
             [
                 "codec",
+                "cores",
                 "deinterlace",
                 "encoder",
                 "ffmpeg_version",
