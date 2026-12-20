@@ -18,20 +18,6 @@ public sealed class EncodeDestinationTests
             property => property.SetMethod is { IsPublic: true });
     }
 
-    [Fact(DisplayName = "a change replaces every field the destination was made of")]
-    public void AChangeReplacesEveryFieldTheDestinationWasMadeOf()
-    {
-        var another = new EncodeProfileId(Guid.NewGuid());
-        EncodeDestination destination = Shelf();
-
-        destination.Revise(new EncodeLabel("Another shelf"), new OutputRoot("elsewhere"), another);
-
-        Assert.Equal("Another shelf", destination.Label.Value);
-        Assert.Equal("elsewhere", destination.OutputRoot.Value);
-        Assert.Equal(another, destination.DefaultProfileId);
-        Assert.Equal(At, destination.DefinedAt);
-    }
-
     [Fact(DisplayName = "a destination that has not been retired says so, and says when once it has")]
     public void ADestinationSaysWhenItWasRetired()
     {
@@ -46,16 +32,12 @@ public sealed class EncodeDestinationTests
         Assert.Equal(At.AddDays(1), destination.RetiredAt);
     }
 
-    [Fact(DisplayName = "a retired destination is neither changed nor retired a second time")]
-    public void ARetiredDestinationIsNeitherChangedNorRetiredASecondTime()
+    [Fact(DisplayName = "a retired destination is not retired a second time")]
+    public void ARetiredDestinationIsNotRetiredASecondTime()
     {
         EncodeDestination destination = Shelf();
         destination.Retire(At.AddDays(1));
 
-        Assert.Throws<InvalidOperationException>(() => destination.Revise(
-            new EncodeLabel("Another shelf"),
-            new OutputRoot("elsewhere"),
-            new EncodeProfileId(Guid.NewGuid())));
         Assert.Throws<InvalidOperationException>(() => destination.Retire(At.AddDays(2)));
         Assert.Equal(At.AddDays(1), destination.RetiredAt);
     }

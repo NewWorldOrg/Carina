@@ -93,8 +93,6 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             [
                 "DELETE /api/auth/sessions/{id}",
-                "DELETE /api/encoding/destinations/{id:guid}",
-                "DELETE /api/encoding/profiles/{id:guid}",
                 "DELETE /api/notifications/destinations/{id:guid}",
                 "DELETE /api/notifications/rules/{id:guid}",
                 "DELETE /api/recordings/{id}",
@@ -122,8 +120,6 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             [
                 "DELETE /api/auth/sessions/{id}",
-                "DELETE /api/encoding/destinations/{id:guid}",
-                "DELETE /api/encoding/profiles/{id:guid}",
                 "DELETE /api/notifications/destinations/{id:guid}",
                 "DELETE /api/notifications/rules/{id:guid}",
                 "DELETE /api/notifications/watches/{id:guid}",
@@ -177,21 +173,12 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
     {
         Assert.Equal(
             [
-                "DELETE /api/encoding/destinations/{id:guid}",
-                "DELETE /api/encoding/profiles/{id:guid}",
-                "GET /api/encoding/destinations",
                 "GET /api/encoding/jobs",
                 "GET /api/encoding/jobs/durations",
-                "GET /api/encoding/profiles",
-                "GET /api/encoding/profiles/defaults",
                 "GET /api/encoding/settings",
-                "PATCH /api/encoding/destinations/{id:guid}",
-                "PATCH /api/encoding/profiles/{id:guid}",
-                "POST /api/encoding/destinations",
                 "POST /api/encoding/jobs",
                 "POST /api/encoding/jobs/retry",
                 "POST /api/encoding/jobs/{id:guid}/cancel",
-                "POST /api/encoding/profiles",
                 "PUT /api/encoding/settings",
             ],
             Inventory()
@@ -206,8 +193,6 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
     {
         Assert.Equal(
             [
-                "DELETE /api/encoding/destinations/{id:guid}",
-                "DELETE /api/encoding/profiles/{id:guid}",
             ],
             EndpointRules.SurfacesThatDeleteUnder(Inventory(), "/api/encoding"));
     }
@@ -218,30 +203,13 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
         Assert.Empty(EndpointRules.SurfacesThatDeleteUnder(Inventory(), "/api/encoding/jobs"));
     }
 
-    [Fact]
-    public void TheTwoWaysToTakeAnEncodeDefinitionOutOfUseSayTheyDestroy()
+    [Fact(DisplayName = "no encode surface takes anything out of use or changes a part of it: the settings are put whole and a job is called off by its own surface")]
+    public void NoEncodeSurfaceDeletesOrPatches()
     {
-        Assert.Equal(
-            [EndpointEffect.Destructive, EndpointEffect.Destructive],
-            Inventory()
-                .Where(surface => EndpointRules
-                    .SurfacesThatDeleteUnder(Inventory(), "/api/encoding")
-                    .Contains(surface.ToString(), StringComparer.Ordinal))
-                .Select(surface => surface.Effect)
-                .ToArray());
-    }
-
-    [Fact]
-    public void ChangingAnEncodeDefinitionDiscardsNothing()
-    {
-        Assert.Equal(
-            [EndpointEffect.Changing, EndpointEffect.Changing],
-            Inventory()
-                .Where(surface => surface.Method == HttpMethods.Patch
-                    && surface.Pattern.StartsWith("/api/encoding", StringComparison.Ordinal))
-                .OrderBy(surface => surface.Pattern, StringComparer.Ordinal)
-                .Select(surface => surface.Effect)
-                .ToArray());
+        Assert.Empty(EndpointRules.SurfacesThatDeleteUnder(Inventory(), "/api/encoding"));
+        Assert.DoesNotContain(
+            Inventory(),
+            surface => surface.Method == HttpMethods.Patch && surface.Pattern.StartsWith("/api/encoding", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "BR-NA-002: the notification surfaces are the destinations and the sets of rules listed, made, changed and removed, a destination tried, the deliveries listed, the settings read and changed, the programmes asked to be told of listed, asked for and withdrawn, and the key notices to a browser are signed with read and a browser registered and given another subscription, and removing a destination or a set of rules discards")]

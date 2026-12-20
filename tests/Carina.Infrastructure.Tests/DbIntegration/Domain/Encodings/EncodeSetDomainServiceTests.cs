@@ -266,8 +266,5 @@ public sealed class EncodeSetDomainServiceTests(RepositoryDatabase database) : I
 
         public Task SaveAsync(EncodeDestination destination, CancellationToken cancellationToken)
             => inner.SaveAsync(destination, cancellationToken);
-
-        public Task RemoveAsync(EncodeDestination destination, CancellationToken cancellationToken)
-            => inner.RemoveAsync(destination, cancellationToken);
     }
 }

@@ -67,7 +67,6 @@ public sealed class DefaultDenyAuthenticationMiddlewareTests(TestingWebApplicati
         "/api/services",
         "/api/recordings",
         "/api/encoding/jobs/durations",
-        "/api/encoding/profiles/defaults",
         "/api/encoding/settings",
         "/api/quality/candidate-scores",
         "/api/quality/incidents",

@@ -44,11 +44,4 @@ public sealed class EncodeProfileRepository(CarinaDbContext context) : IEncodePr
 
         await context.SaveChangesAsync(cancellationToken);
     }
-
-    public async Task RemoveAsync(EncodeProfile profile, CancellationToken cancellationToken)
-    {
-        context.Remove(profile);
-
-        await context.SaveChangesAsync(cancellationToken);
-    }
 }

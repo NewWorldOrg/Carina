@@ -12,10 +12,11 @@ namespace Carina.Api.Services;
 
 public sealed record EncodeJobDraft(RecordingId RecordingId, bool MakeItAgain);
 
-public sealed record EncodeJobView(EncodeJob Job, TimeSpan? QuietFor, bool Stalled, bool WaitingForAViewer);
+public sealed record EncodeJobView(EncodeJob Job, TimeSpan? QuietFor, bool Stalled, bool WaitingForAViewer, EncodeCodec? Codec);
 
 public sealed class EncodeJobService(
     IEncodeJobRepository jobs,
+    IEncodeProfileRepository profiles,
     EncodeQueueDomainService queue,
     EncodeSetDomainService sets,
     EncodeSetGroundReader ground,
@@ -32,9 +33,11 @@ public sealed class EncodeJobService(
         PaginatedList<EncodeJob> found = await jobs.ListAsync(query, cancellationToken);
         DateTime now = Now();
         bool yielding = await turn.YieldsToAViewerAsync(cancellationToken);
+        Dictionary<EncodeProfileId, EncodeCodec> made = (await profiles.ListAsync(cancellationToken))
+            .ToDictionary(profile => profile.Id, profile => profile.Codec);
 
         return ServiceResult<PaginatedList<EncodeJobView>>.Success(new PaginatedList<EncodeJobView>(
-            [.. found.Items.Select(job => Seen(job, now, yielding))],
+            [.. found.Items.Select(job => Seen(job, now, yielding, made.TryGetValue(job.ProfileId, out EncodeCodec codec) ? codec : null))],
             found.Total,
             found.CurrentPage,
             found.PerPage));
@@ -81,7 +84,7 @@ public sealed class EncodeJobService(
         Told(queued, again);
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
-            Seen(queued, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
+            Seen(queued, Now(), await turn.YieldsToAViewerAsync(cancellationToken), agreed.Rows.Profile.Codec));
     }
 
     public async Task<ServiceResult<IReadOnlyList<EncodeRerunRow>>> RerunAsync(IReadOnlyList<EncodeJobId> ids, CancellationToken cancellationToken)
@@ -160,7 +163,11 @@ public sealed class EncodeJobService(
         }
 
         return ServiceResult<EncodeJobView, EncodingFailure>.Success(
-            Seen(job, Now(), await turn.YieldsToAViewerAsync(cancellationToken)));
+            Seen(
+                job,
+                Now(),
+                await turn.YieldsToAViewerAsync(cancellationToken),
+                (await profiles.FindAsync(job.ProfileId, cancellationToken))?.Codec));
     }
 
     private void Told(EncodeSetAgreement agreed)
@@ -221,12 +228,13 @@ public sealed class EncodeJobService(
             stop.Why);
     }
 
-    private EncodeJobView Seen(EncodeJob job, DateTime now, bool yielding)
+    private EncodeJobView Seen(EncodeJob job, DateTime now, bool yielding, EncodeCodec? codec)
         => new(
             job,
             job.QuietFor(now),
             job.IsStalled(now, settings.StalledAfter),
-            yielding && job.Status is EncodeJobStatus.Queued);
+            yielding && job.Status is EncodeJobStatus.Queued,
+            codec);
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 

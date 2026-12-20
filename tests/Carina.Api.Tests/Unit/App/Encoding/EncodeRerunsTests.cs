@@ -35,8 +35,6 @@ public sealed class EncodeRerunsTests
     [InlineData(EncodingFailure.Refused, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.DriverUnreachable, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.DriverRefused, EncodeRerunOutcome.Refused)]
-    [InlineData(EncodingFailure.NoSuchProfile, EncodeRerunOutcome.Refused)]
-    [InlineData(EncodingFailure.NoSuchDestination, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.NoSuchRecording, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.NoSuchJob, EncodeRerunOutcome.NoSuchJob)]
     [InlineData(EncodingFailure.RecordingStillBeingWritten, EncodeRerunOutcome.Refused)]
@@ -45,10 +43,6 @@ public sealed class EncodeRerunsTests
     [InlineData(EncodingFailure.AlreadyEncoded, EncodeRerunOutcome.AlreadyEncoded)]
     [InlineData(EncodingFailure.AlreadyOver, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.MovedMeanwhile, EncodeRerunOutcome.Refused)]
-    [InlineData(EncodingFailure.StillInFlight, EncodeRerunOutcome.Refused)]
-    [InlineData(EncodingFailure.AlreadyRetired, EncodeRerunOutcome.Refused)]
-    [InlineData(EncodingFailure.StillTheDefault, EncodeRerunOutcome.Refused)]
-    [InlineData(EncodingFailure.TheLastOne, EncodeRerunOutcome.Refused)]
     [InlineData(EncodingFailure.NowhereToPutAnArtefact, EncodeRerunOutcome.Refused)]
     public void EveryWayTheQueueCanRefuseReadsAsAnOutcomeOfTheRow(EncodingFailure failure, EncodeRerunOutcome outcome)
         => Assert.Equal(outcome, EncodeReruns.Outcome(failure));
@@ -61,8 +55,6 @@ public sealed class EncodeRerunsTests
             EncodingFailure.Refused,
             EncodingFailure.DriverUnreachable,
             EncodingFailure.DriverRefused,
-            EncodingFailure.NoSuchProfile,
-            EncodingFailure.NoSuchDestination,
             EncodingFailure.NoSuchRecording,
             EncodingFailure.NoSuchJob,
             EncodingFailure.RecordingStillBeingWritten,
@@ -71,10 +63,6 @@ public sealed class EncodeRerunsTests
             EncodingFailure.AlreadyEncoded,
             EncodingFailure.AlreadyOver,
             EncodingFailure.MovedMeanwhile,
-            EncodingFailure.StillInFlight,
-            EncodingFailure.AlreadyRetired,
-            EncodingFailure.StillTheDefault,
-            EncodingFailure.TheLastOne,
             EncodingFailure.NowhereToPutAnArtefact,
         ];
 
@@ -90,7 +78,7 @@ public sealed class EncodeRerunsTests
         EncodeRerunRow missing = EncodeRerunRow.NoSuchJob(id);
         EncodeRerunRow notFailed = EncodeRerunRow.NotFailed(id, running);
         EncodeRerunRow refused = EncodeRerunRow.NotQueued(id, "the recording is still being written", EncodingFailure.RecordingStillBeingWritten);
-        EncodeRerunRow queued = EncodeRerunRow.QueuedAgain(id, new EncodeJobView(Standing(EncodeJobStatus.Queued), null, false, false));
+        EncodeRerunRow queued = EncodeRerunRow.QueuedAgain(id, new EncodeJobView(Standing(EncodeJobStatus.Queued), null, false, false, null));
         EncodeRerunRow[] withoutAJob = [missing, notFailed, refused];
 
         Assert.Equal((id, EncodeRerunOutcome.NoSuchJob), (missing.Id, missing.Outcome));
