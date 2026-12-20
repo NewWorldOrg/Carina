@@ -191,6 +191,7 @@ public static class DbEntryPoint
                             new EncodeAutoRunRepository(context),
                             new EncodeProfileRepository(context),
                             new EncodeDestinationRepository(context),
+                            new EncodeQualityMeasurementRepository(context),
                             new DatabaseAtomicWrite(context)),
                         encodes.Ground(TimeProvider.System)),
                     TimeProvider.System),

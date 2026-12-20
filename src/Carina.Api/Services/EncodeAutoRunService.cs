@@ -11,21 +11,54 @@ namespace Carina.Api.Services;
 public sealed record EncodeAutoRunReading(
     EncodeAutoRunStanding Standing,
     EncodeUnaskedStanding WhereArtefactsGo,
-    EncodeSetStanding Set);
+    EncodeSetStanding Set,
+    EncodeEncoder? ResolvedEncoder,
+    EncodeQualityStanding Quality);
 
 public sealed class EncodeAutoRunService(
     IEncodeAutoRunReader standings,
     EncodeSetDomainService sets,
     EncodeSetGroundReader ground,
+    EncodeQualityDomainService quality,
+    EncodeQualityInHand measuring,
     MachineSettings machine,
     IAppEventPublisher events,
     TimeProvider clock,
     ILogger<EncodeAutoRunService> logger)
 {
+    public const string NothingToMeasure =
+        "The encoder these settings run on is the baseline's own kind, or nothing here can encode them, so there is nothing to measure.";
+
     public async Task<ServiceResult<EncodeAutoRunReading>> ReadAsync(CancellationToken cancellationToken)
-        => ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(
-            await sets.ReadAsync(await ground.ReadAsync(cancellationToken), cancellationToken),
+    {
+        EncodeSetGround stoodOn = await ground.ReadAsync(cancellationToken);
+
+        return ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(
+            await sets.ReadAsync(stoodOn, cancellationToken),
+            stoodOn,
             cancellationToken));
+    }
+
+    public async Task<ServiceResult<EncodeAutoRunReading>> MeasureAgainAsync(CancellationToken cancellationToken)
+    {
+        EncodeSetGround stoodOn = await ground.ReadAsync(cancellationToken);
+        EncodeSetStanding standing = await sets.ReadAsync(stoodOn, cancellationToken);
+        EncodeQualityCase? measured = EncodeSets.Measured(standing.Set, stoodOn);
+        EncodeQualityAsking asking = await quality.AskAsync(measured, cancellationToken);
+
+        if (asking is EncodeQualityAsking.NothingToMeasure)
+        {
+            return ServiceResult<EncodeAutoRunReading>.Failure(NothingToMeasure);
+        }
+
+        logger.LogInformation(
+            "The quality of {Codec} on the {Encoder} was asked to be measured again ({Asking}); it is measured when nothing records, plays or encodes.",
+            measured?.Codec,
+            measured?.Encoder,
+            asking);
+
+        return ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(standing, stoodOn, cancellationToken));
+    }
 
     public async Task<ServiceResult<EncodeAutoRunReading>> SettleAsync(
         bool? automatically,
@@ -54,9 +87,10 @@ public sealed class EncodeAutoRunService(
                 + "which is how many this machine has.");
         }
 
+        EncodeSetGround stoodOn = await ground.ReadAsync(cancellationToken);
         EncodeSetSettling settled = await sets.SettleAsync(
             new EncodeSetAsked(running, cores, draft),
-            await ground.ReadAsync(cancellationToken),
+            stoodOn,
             Now(),
             cancellationToken);
 
@@ -78,7 +112,7 @@ public sealed class EncodeAutoRunService(
             Written(settled.Agreement),
             Retired(settled.Agreement));
 
-        return ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(standing, cancellationToken));
+        return ServiceResult<EncodeAutoRunReading>.Success(await ReadingAsync(standing, stoodOn, cancellationToken));
     }
 
     public int Cores => EncodeAutoRun.CoresOn(machine);
@@ -89,8 +123,21 @@ public sealed class EncodeAutoRunService(
     private static int Retired(EncodeSetAgreement? agreed)
         => (agreed?.ProfilesRetired.Count ?? 0) + (agreed?.DestinationsRetired.Count ?? 0);
 
-    private async Task<EncodeAutoRunReading> ReadingAsync(EncodeSetStanding set, CancellationToken cancellationToken)
-        => new(await standings.ReadAsync(cancellationToken), set.WhereArtefactsGo, set);
+    private async Task<EncodeAutoRunReading> ReadingAsync(EncodeSetStanding set, EncodeSetGround stoodOn, CancellationToken cancellationToken)
+    {
+        EncodeQualityCase? measured = EncodeSets.Measured(set.Set, stoodOn);
+
+        return new EncodeAutoRunReading(
+            await standings.ReadAsync(cancellationToken),
+            set.WhereArtefactsGo,
+            set,
+            measured?.Encoder,
+            await quality.ReadAsync(
+                measured,
+                measured is not null && measured.Equals(measuring.Measuring),
+                set.Set.GoesInto(stoodOn.Held),
+                cancellationToken));
+    }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 }

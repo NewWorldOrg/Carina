@@ -179,6 +179,7 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
                 "POST /api/encoding/jobs",
                 "POST /api/encoding/jobs/retry",
                 "POST /api/encoding/jobs/{id:guid}/cancel",
+                "POST /api/encoding/measurement",
                 "PUT /api/encoding/settings",
             ],
             Inventory()

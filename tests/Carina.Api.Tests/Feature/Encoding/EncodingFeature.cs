@@ -42,6 +42,22 @@ internal sealed class ScriptedStrays : IStrayProgrammes
     }
 }
 
+internal sealed class NamedQualityProgramme : Carina.Infrastructure.Encodings.IQualityProgramme
+{
+    public string Named { get; set; } = "6.1";
+
+    public int Ran { get; private set; }
+
+    public Task<string> VersionAsync(CancellationToken cancellationToken) => Task.FromResult(Named);
+
+    public Task<Carina.Infrastructure.Encodings.QualityProgrammeSaid> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    {
+        Ran++;
+
+        return Task.FromResult(new Carina.Infrastructure.Encodings.QualityProgrammeSaid(null, "no programme runs in a feature test", TimeSpan.Zero));
+    }
+}
+
 internal sealed class AnsweredMachine(MachineCapabilities can) : IMachineCapabilityReader
 {
     public Task<MachineCapabilities> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(can);
@@ -84,6 +100,9 @@ internal sealed class EncodingFeature : IAsyncDisposable
                 services.AddSingleton<IEncodeDestinationRepository>(Destinations);
                 services.AddSingleton<IEncodeScratchLedger>(Scratch);
                 services.AddSingleton<IEncodeAutoRunRepository>(AutoRun);
+                services.AddSingleton<IEncodeQualityMeasurementRepository>(Measurements);
+                services.AddSingleton<Carina.Infrastructure.Encodings.IQualityProgramme>(Programme);
+                services.AddSingleton(MeasuringNow);
                 services.AddSingleton<IAtomicWrite, UnguardedWrites>();
                 services.AddSingleton(Machine);
                 services.AddSingleton<IStrayProgrammes>(Strays);
@@ -123,6 +142,26 @@ internal sealed class EncodingFeature : IAsyncDisposable
     public HeldEncodeScratch Scratch { get; } = new();
 
     public HeldEncodeAutoRun AutoRun { get; } = new();
+
+    public HeldEncodeQualityMeasurements Measurements { get; } = new();
+
+    public NamedQualityProgramme Programme { get; } = new();
+
+    public Carina.Infrastructure.Encodings.EncodeQualityInHand MeasuringNow { get; } = new();
+
+    public EncodeQualityCase OnTheCard()
+        => new(Programme.Named, EncodeEncoder.Vaapi, EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField);
+
+    public EncodeQualityMeasurement Measured(int coarsestThatHolds, DateTime? at = null)
+    {
+        EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Measured(
+            OnTheCard(),
+            at ?? Noon.AddHours(-2),
+            SearchedEncodeQuality.Held(coarsestThatHolds));
+        Measurements.Measurements.Add(measurement);
+
+        return measurement;
+    }
 
     public MachineSettings Machine { get; } = new() { Cores = 6 };
 

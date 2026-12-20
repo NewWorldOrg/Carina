@@ -57,6 +57,12 @@ public static class EncodePlans
     public static EncodePlan For(EncodeProfile profile, EncodeEncoder asked, CardKind card, MachineCapabilities can)
     {
         ArgumentNullException.ThrowIfNull(profile);
+
+        return For(profile.Codec, asked, card, can);
+    }
+
+    public static EncodePlan For(EncodeCodec codec, EncodeEncoder asked, CardKind card, MachineCapabilities can)
+    {
         ArgumentNullException.ThrowIfNull(can);
 
         if (EncodeEncoders.CardOf(asked) is { } named && named != CardKinds.Named(card))
@@ -66,8 +72,8 @@ public static class EncodePlans
                 nameof(asked));
         }
 
-        bool onTheCard = can.Has(OnTheCard(profile.Codec));
-        bool onTheProcessor = can.Has(OnTheProcessor(profile.Codec));
+        bool onTheCard = can.Has(OnTheCard(codec));
+        bool onTheProcessor = can.Has(OnTheProcessor(codec));
 
         return EncodeEncoders.OnTheCard(asked)
             ? WhenTheCardWasAskedFor(asked, onTheCard, onTheProcessor, can)

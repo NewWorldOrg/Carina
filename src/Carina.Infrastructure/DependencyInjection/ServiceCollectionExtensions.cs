@@ -229,6 +229,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEncodeJobRepository, EncodeJobRepository>();
         services.AddScoped<IEncodeIntakeReader, EncodeIntakeReader>();
         services.AddScoped<IEncodeAutoRunRepository, EncodeAutoRunRepository>();
+        services.AddScoped<IEncodeQualityMeasurementRepository, EncodeQualityMeasurementRepository>();
         services.AddScoped<IEncodeStandingReader, EncodeStandingReader>();
         services.AddScoped<IEncodeScratchLedger, EncodeScratchLedger>();
         services.AddScoped<IEncodeChapterRepository, EncodeChapterRepository>();
@@ -271,6 +272,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CandidateScoreRound>();
         services.AddScoped<EncodeQueueDomainService>();
         services.AddScoped<EncodeSetDomainService>();
+        services.AddScoped<EncodeQualityDomainService>();
         services.AddScoped<EncodeSetGroundReader>();
         services.AddScoped<RecordingEncodeDomainService>();
         services.AddScoped<ArtefactRewriteDomainService>();
@@ -303,6 +305,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<EncodeJobRunner>();
         services.AddScoped<EncodeRestart>();
         services.AddScoped<EncodeIntakeRound>();
+        services.AddScoped<EncodeQualitySamples>();
+        services.AddScoped<IEncodeQualitySamples>(provider => provider.GetRequiredService<EncodeQualitySamples>());
+        services.AddScoped<EncodeQualityMeasurer>();
+        services.AddScoped<EncodeQualityRound>();
         services.AddScoped<NotificationIntakeRound>();
         services.AddScoped<ProgrammeWatchRound>();
         services.AddScoped<NotificationDeliveryRound>();
@@ -496,6 +502,9 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<LooksThatFailed>();
         services.TryAddSingleton<TroublesAlreadyTold>();
         services.TryAddSingleton<EncodeQueueTurn>();
+        services.TryAddSingleton<EncodeQualityInHand>();
+        services.TryAddSingleton<EncodeQualityRoom>();
+        services.TryAddSingleton<IQualityProgramme, FfmpegQualityProgramme>();
         services.TryAddSingleton<OutputRootDeclarations>();
         services.TryAddSingleton<TroublesToldLately>();
         services.TryAddSingleton<IRenameProbe, DirectoryRenameProbe>();
@@ -565,6 +574,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<LowestPriorityCheck>();
         services.AddHostedService<EncodeDispatch>();
         services.AddHostedService<EncodeIntakeJob>();
+        services.AddHostedService<EncodeQualityJob>();
         services.AddHostedService<NotificationIntakeJob>();
         services.AddHostedService<NotificationDeliveryJob>();
         services.AddHostedService<LogRetentionJob>();

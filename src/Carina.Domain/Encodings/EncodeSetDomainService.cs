@@ -28,6 +28,7 @@ public sealed class EncodeSetDomainService(
     IEncodeAutoRunRepository rows,
     IEncodeProfileRepository profiles,
     IEncodeDestinationRepository destinations,
+    IEncodeQualityMeasurementRepository measurements,
     IAtomicWrite writes)
 {
     public async Task<EncodeSetStanding> ReadAsync(EncodeSetGround ground, CancellationToken cancellationToken)
@@ -71,7 +72,13 @@ public sealed class EncodeSetDomainService(
                 }
 
                 EncodeSet set = asked.Draft.Over(standing);
-                EncodeSetAgreement? agreement = EncodeSets.Agreed(set, ground.Held, placed, defined, at);
+                EncodeSetAgreement? agreement = EncodeSets.Agreed(
+                    set,
+                    ground.Held,
+                    placed,
+                    defined,
+                    at,
+                    await MeasuredAsync(set, pointed, ground, token));
 
                 await rows.SaveAsync(EncodeAutoRun.Settled(asked.Automatically, asked.MostCores, set.AsChosen, at), token);
                 await WriteAsync(agreement, token);
@@ -92,20 +99,61 @@ public sealed class EncodeSetDomainService(
             {
                 await rows.TakeTurnAsync(token);
 
-                IReadOnlyList<EncodeDestination> placed = await destinations.ListAsync(token);
-                IReadOnlyList<EncodeProfile> defined = await profiles.ListAsync(token);
-                EncodeSet set = EncodeSets.Resolved(
-                    (await rows.ReadAsync(token))?.Chosen,
-                    EncodeSets.Pointed(placed, defined),
-                    ground);
-                EncodeSetAgreement? agreement = EncodeSets.Agreed(set, ground.Held, placed, defined, at);
-
-                await WriteAsync(agreement, token);
-
-                return agreement;
+                return await AgreeInTurnAsync(ground, at, token);
             },
             cancellationToken);
     }
+
+    public Task<EncodeSetAgreement?> MeasuredAsync(
+        EncodeQualityMeasurement measurement,
+        EncodeSetGround ground,
+        DateTime at,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(measurement);
+        ArgumentNullException.ThrowIfNull(ground);
+
+        return writes.AllOrNothingAsync(
+            async token =>
+            {
+                await rows.TakeTurnAsync(token);
+                await measurements.AddAsync(measurement, token);
+
+                return measurement.Outcome is EncodeQualityOutcome.Measured ? await AgreeInTurnAsync(ground, at, token) : null;
+            },
+            cancellationToken);
+    }
+
+    private async Task<EncodeSetAgreement?> AgreeInTurnAsync(EncodeSetGround ground, DateTime at, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<EncodeDestination> placed = await destinations.ListAsync(cancellationToken);
+        IReadOnlyList<EncodeProfile> defined = await profiles.ListAsync(cancellationToken);
+        EncodeSetPointer pointed = EncodeSets.Pointed(placed, defined);
+        EncodeSet set = EncodeSets.Resolved((await rows.ReadAsync(cancellationToken))?.Chosen, pointed, ground);
+        EncodeSetAgreement? agreement = EncodeSets.Agreed(
+            set,
+            ground.Held,
+            placed,
+            defined,
+            at,
+            await MeasuredAsync(set, pointed, ground, cancellationToken));
+
+        await WriteAsync(agreement, cancellationToken);
+
+        return agreement;
+    }
+
+    private async Task<int?> MeasuredAsync(
+        EncodeSet set,
+        EncodeSetPointer pointed,
+        EncodeSetGround ground,
+        CancellationToken cancellationToken)
+        => EncodeSets.Measured(set, ground) is { IsMeasured: true } measured
+            ? EncodeQualityStandings.InUse(
+                await measurements.ListNewestFirstAsync(measured, cancellationToken),
+                await measurements.LastMeasuredOfTheShapeAsync(measured, cancellationToken),
+                pointed.Profile is { } standing && set.IsWhatEncodesWith(standing) ? standing.VaapiRateControl : null)
+            : null;
 
     private async Task WriteAsync(EncodeSetAgreement? agreement, CancellationToken cancellationToken)
     {

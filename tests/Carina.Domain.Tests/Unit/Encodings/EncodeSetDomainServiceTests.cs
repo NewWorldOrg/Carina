@@ -32,7 +32,9 @@ public sealed class EncodeSetDomainServiceTests
 
     private readonly HeldEncodeDestinations destinations = new();
 
-    private EncodeSetDomainService Service => new(rows, profiles, destinations, new UnguardedWrites());
+    private readonly HeldEncodeQualityMeasurements measurements = new();
+
+    private EncodeSetDomainService Service => new(rows, profiles, destinations, measurements, new UnguardedWrites());
 
     [Fact(DisplayName = "reading says what stands and writes nothing")]
     public async Task ReadingSaysWhatStandsAndWritesNothing()
@@ -225,4 +227,166 @@ public sealed class EncodeSetDomainServiceTests
         Assert.Equal(Elsewhere, Assert.IsType<EncodeSetAgreement>(settled.Agreement).Rows.Destination.OutputRoot);
         Assert.Equal(Elsewhere, Assert.Single(destinations.Destinations, each => !each.IsRetired).OutputRoot);
     }
+    [Fact(DisplayName = "a measurement that chose a value is written down and, inside the same turn, the profile that encodes with it; jobs queued from then on name the new row")]
+    public async Task AMeasurementThatChoseAValueIsWrittenWithItsProfile()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        EncodeSetAgreement before = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(ground, Noon, Cancel));
+        EncodeQualityCase measured = Assert.IsType<EncodeQualityCase>((EncodeQualityCase?)EncodeSets.Measured((await Service.ReadAsync(ground, Cancel)).Set, ground));
+
+        EncodeSetAgreement? agreed = await Service.MeasuredAsync(Measurement(measured, 23), ground, Noon.AddHours(1), Cancel);
+
+        EncodeSetAgreement after = Assert.IsType<EncodeSetAgreement>(agreed);
+        EncodeSetStanding standing = await Service.ReadAsync(ground, Cancel);
+
+        Assert.Equal(2, rows.Turns);
+        Assert.Single(measurements.Measurements);
+        Assert.NotEqual(before.Rows.Profile.Id, after.Rows.Profile.Id);
+        Assert.Equal(23, after.Rows.Profile.VaapiRateControl.Quantiser);
+        Assert.Equal(EncodeProfileDefaults.RateFactor, after.Rows.Profile.SoftwareRateControl.RateFactor);
+        Assert.True(before.Rows.Profile.IsRetired);
+        Assert.Equal(23, standing.Rate.Quantiser.Quantiser);
+        Assert.Single(profiles.Profiles, profile => !profile.IsRetired);
+        Assert.Single(destinations.Destinations, destination => !destination.IsRetired);
+    }
+
+    [Fact(DisplayName = "agreeing again after a measurement writes nothing more")]
+    public async Task AgreeingAgainAfterAMeasurementWritesNothingMore()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        EncodeQualityCase measured = Assert.IsType<EncodeQualityCase>((EncodeQualityCase?)EncodeSets.Measured((await Service.ReadAsync(ground, Cancel)).Set, ground));
+        await Service.MeasuredAsync(Measurement(measured, 23), ground, Noon, Cancel);
+
+        EncodeSetAgreement again = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(ground, Noon.AddHours(1), Cancel));
+
+        Assert.False(again.Writes);
+        Assert.Single(profiles.Profiles);
+    }
+
+    [Fact(DisplayName = "a measurement of a case the settings have since left is written down and changes no profile")]
+    public async Task AMeasurementOfACaseSinceLeftChangesNoProfile()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        EncodeSetAgreement before = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(ground, Noon, Cancel));
+        var left = new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.Leave);
+
+        EncodeSetAgreement after = Assert.IsType<EncodeSetAgreement>(await Service.MeasuredAsync(Measurement(left, 23), ground, Noon.AddHours(1), Cancel));
+
+        Assert.Single(measurements.Measurements);
+        Assert.False(after.Writes);
+        Assert.Equal(before.Rows.Profile.Id, after.Rows.Profile.Id);
+        Assert.Equal(EncodeProfileDefaults.Quantiser, after.Rows.Profile.VaapiRateControl.Quantiser);
+    }
+
+    [Fact(DisplayName = "a measurement that failed, or found no sample, is written down inside a turn and no profile is touched")]
+    public async Task AMeasurementThatFailedTouchesNoProfile()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        EncodeQualityCase measured = Assert.IsType<EncodeQualityCase>((EncodeQualityCase?)EncodeSets.Measured((await Service.ReadAsync(ground, Cancel)).Set, ground));
+
+        EncodeSetAgreement? failed = await Service.MeasuredAsync(EncodeQualityMeasurement.Failed(measured, Noon, EncodeQualityReason.ProgrammeFailed), ground, Noon, Cancel);
+        EncodeSetAgreement? none = await Service.MeasuredAsync(EncodeQualityMeasurement.NoSample(measured, Noon), ground, Noon, Cancel);
+
+        Assert.Null(failed);
+        Assert.Null(none);
+        Assert.Equal(2, rows.Turns);
+        Assert.Equal(2, measurements.Measurements.Count);
+        Assert.Empty(profiles.Profiles);
+    }
+
+    [Fact(DisplayName = "settings changed to a case already measured write their profile at the measured value, to one never measured go back to the default, and back to the measured one take its value again without measuring")]
+    public async Task SettingsChangedToACaseNeverMeasuredGoBackToTheDefault()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        var measuredShape = new EncodeSetDraft(EncodeCodec.H264, EncodeEncoderChoice.Nvenc, EncodeResolution.Hd, Deinterlace.Leave, null);
+        measurements.Measurements.Add(Measurement(new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H264, EncodeResolution.Hd, Deinterlace.Leave), 21));
+
+        EncodeSetSettling measured = await Service.SettleAsync(new EncodeSetAsked(true, 2, measuredShape), ground, Noon, Cancel);
+        EncodeSetSettling unmeasured = await Service.SettleAsync(
+            new EncodeSetAsked(true, 2, new EncodeSetDraft(EncodeCodec.H265, null, null, null, null)),
+            ground,
+            Noon.AddHours(1),
+            Cancel);
+        EncodeSetSettling back = await Service.SettleAsync(new EncodeSetAsked(true, 2, measuredShape), ground, Noon.AddHours(2), Cancel);
+
+        Assert.Equal(21, Assert.IsType<EncodeSetStanding>(measured.Standing).Rate.Quantiser.Quantiser);
+        Assert.Equal(EncodeProfileDefaults.Quantiser, Assert.IsType<EncodeSetStanding>(unmeasured.Standing).Rate.Quantiser.Quantiser);
+        Assert.Equal(21, Assert.IsType<EncodeSetStanding>(back.Standing).Rate.Quantiser.Quantiser);
+        Assert.Single(measurements.Measurements);
+    }
+
+    [Fact(DisplayName = "a profile written before anything was measured keeps the value it stands at while the settings stay the shape it encodes, and loses it when they change to a shape never measured")]
+    public async Task AProfileWrittenBeforeAnythingWasMeasuredKeepsItsValue()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        EncodeProfile before = EncodeProfile.Define(
+            EncodeProfileId.New(),
+            new EncodeLabel("before"),
+            EncodeCodec.H265,
+            EncodeResolution.AsSource,
+            Deinterlace.EveryField,
+            new ConstantRateFactor(EncodeProfileDefaults.RateFactor),
+            new ConstantQuantiser(30),
+            Noon.AddDays(-30));
+        profiles.Profiles.Add(before);
+        destinations.Destinations.Add(EncodeDestination.Define(EncodeDestinationId.New(), new EncodeLabel("before"), Encodes, before.Id, Noon.AddDays(-30)));
+
+        EncodeSetAgreement same = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(ground, Noon, Cancel));
+        EncodeSetSettling changed = await Service.SettleAsync(
+            new EncodeSetAsked(true, 2, new EncodeSetDraft(null, null, EncodeResolution.Hd, null, null)),
+            ground,
+            Noon.AddHours(1),
+            Cancel);
+
+        Assert.False(same.Writes);
+        Assert.Equal(30, same.Rows.Profile.VaapiRateControl.Quantiser);
+        Assert.Equal(EncodeProfileDefaults.Quantiser, Assert.IsType<EncodeSetStanding>(changed.Standing).Rate.Quantiser.Quantiser);
+    }
+
+    [Fact(DisplayName = "when only the version of the programme or the revision of the arguments changed, the value measured before stays in use until the case is measured again")]
+    public async Task TheValueMeasuredBeforeStaysUntilMeasuredAgain()
+    {
+        EncodeSetGround before = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        EncodeSetGround newerProgramme = before with { FfmpegVersion = "7.0" };
+        EncodeSetGround newerArguments = before with { Revision = 2 };
+        EncodeSetGround unread = before with { FfmpegVersion = EncodeQualityCase.VersionUnread };
+        EncodeQualityCase measured = Assert.IsType<EncodeQualityCase>((EncodeQualityCase?)EncodeSets.Measured((await Service.ReadAsync(before, Cancel)).Set, before));
+        EncodeQualityCase again = Assert.IsType<EncodeQualityCase>((EncodeQualityCase?)EncodeSets.Measured((await Service.ReadAsync(newerProgramme, Cancel)).Set, newerProgramme));
+        await Service.MeasuredAsync(Measurement(measured, 23), before, Noon, Cancel);
+
+        EncodeSetAgreement programme = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(newerProgramme, Noon.AddHours(1), Cancel));
+        EncodeSetAgreement arguments = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(newerArguments, Noon.AddHours(1), Cancel));
+        EncodeSetAgreement nothingRead = Assert.IsType<EncodeSetAgreement>(await Service.AgreeAsync(unread, Noon.AddHours(1), Cancel));
+        EncodeSetAgreement remeasured = Assert.IsType<EncodeSetAgreement>(
+            await Service.MeasuredAsync(
+                EncodeQualityMeasurement.Measured(again, Noon.AddHours(2), EncodeQualityMeasurementTests.Searched(25, [-0.5, -0.5])),
+                newerProgramme,
+                Noon.AddHours(2),
+                Cancel));
+
+        Assert.False(programme.Writes);
+        Assert.False(arguments.Writes);
+        Assert.False(nothingRead.Writes);
+        Assert.Equal(23, programme.Rows.Profile.VaapiRateControl.Quantiser);
+        Assert.Equal(25, remeasured.Rows.Profile.VaapiRateControl.Quantiser);
+    }
+
+    [Fact(DisplayName = "a value measured for the card is not put on a set the processor encodes")]
+    public async Task AValueMeasuredForTheCardIsNotPutOnTheProcessor()
+    {
+        EncodeSetGround ground = Ground with { Prefer = EncodeEncoder.Nvenc, FfmpegVersion = "6.1" };
+        measurements.Measurements.Add(Measurement(new EncodeQualityCase("6.1", EncodeEncoder.Nvenc, EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField), 21));
+
+        EncodeSetSettling settled = await Service.SettleAsync(
+            new EncodeSetAsked(true, 2, new EncodeSetDraft(EncodeCodec.H264, EncodeEncoderChoice.Software, null, null, null)),
+            ground,
+            Noon,
+            Cancel);
+
+        Assert.Equal(EncodeProfileDefaults.Quantiser, Assert.IsType<EncodeSetStanding>(settled.Standing).Rate.Quantiser.Quantiser);
+    }
+
+    private static EncodeQualityMeasurement Measurement(EncodeQualityCase measured, int quantiser)
+        => EncodeQualityMeasurement.Measured(measured, Noon, EncodeQualityMeasurementTests.Searched(quantiser, [-0.5, -0.5]));
+
 }

@@ -156,6 +156,7 @@ public sealed class EncodeIntakeJobTests
             services.AddScoped<IEncodeProfileRepository>(_ => Profiles);
             services.AddScoped<IEncodeAutoRunReader>(_ => AutoRun);
             services.AddScoped<IEncodeAutoRunRepository>(_ => new HeldEncodeAutoRun());
+            services.AddScoped<IEncodeQualityMeasurementRepository>(_ => new HeldEncodeQualityMeasurements());
             services.AddScoped<IAtomicWrite>(_ => new UnguardedWrites());
             services.AddScoped<IMachineCapabilityReader>(_ => new AskedMachine());
             services.AddSingleton(new MachineSettings());
