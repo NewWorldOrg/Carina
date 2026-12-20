@@ -231,6 +231,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEncodeAutoRunRepository, EncodeAutoRunRepository>();
         services.AddScoped<IEncodeQualityMeasurementRepository, EncodeQualityMeasurementRepository>();
         services.AddScoped<IEncodeStandingReader, EncodeStandingReader>();
+        services.AddScoped<IEncodePaceReader, EncodePaceReader>();
         services.AddScoped<IEncodeScratchLedger, EncodeScratchLedger>();
         services.AddScoped<IEncodeChapterRepository, EncodeChapterRepository>();
         services.AddScoped<IQualityLedgerReader, QualityLedgerReader>();

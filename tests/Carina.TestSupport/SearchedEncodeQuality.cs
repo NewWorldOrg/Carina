@@ -12,7 +12,7 @@ public static class SearchedEncodeQuality
 
     public static EncodeQualitySearch Below() => Held(EncodeQualitySearch.Finest - 1);
 
-    public static EncodeQualitySearch Held(int coarsestThatHolds)
+    public static EncodeQualitySearch Held(int coarsestThatHolds, double secondsPerMinute = SecondsPerMinute)
     {
         EncodeQualitySearch search = EncodeQualitySearch.Begin();
 
@@ -22,7 +22,7 @@ public static class SearchedEncodeQuality
                 quantiser,
                 quantiser <= coarsestThatHolds ? DeltasThatHold : [-0.6, -0.7],
                 SizeRatio,
-                SecondsPerMinute));
+                secondsPerMinute));
         }
 
         return search;

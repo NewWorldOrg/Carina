@@ -101,6 +101,7 @@ internal sealed class EncodingFeature : IAsyncDisposable
                 services.AddSingleton<IEncodeScratchLedger>(Scratch);
                 services.AddSingleton<IEncodeAutoRunRepository>(AutoRun);
                 services.AddSingleton<IEncodeQualityMeasurementRepository>(Measurements);
+                services.AddSingleton<IEncodePaceReader>(Pace);
                 services.AddSingleton<Carina.Infrastructure.Encodings.IQualityProgramme>(Programme);
                 services.AddSingleton(MeasuringNow);
                 services.AddSingleton<IAtomicWrite, UnguardedWrites>();
@@ -145,6 +146,8 @@ internal sealed class EncodingFeature : IAsyncDisposable
 
     public HeldEncodeQualityMeasurements Measurements { get; } = new();
 
+    public HeldEncodePace Pace { get; } = new();
+
     public NamedQualityProgramme Programme { get; } = new();
 
     public Carina.Infrastructure.Encodings.EncodeQualityInHand MeasuringNow { get; } = new();
@@ -152,12 +155,12 @@ internal sealed class EncodingFeature : IAsyncDisposable
     public EncodeQualityCase OnTheCard()
         => new(Programme.Named, EncodeEncoder.Vaapi, EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField);
 
-    public EncodeQualityMeasurement Measured(int coarsestThatHolds, DateTime? at = null)
+    public EncodeQualityMeasurement Measured(int coarsestThatHolds, DateTime? at = null, double secondsPerMinute = SearchedEncodeQuality.SecondsPerMinute)
     {
         EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Measured(
             OnTheCard(),
             at ?? Noon.AddHours(-2),
-            SearchedEncodeQuality.Held(coarsestThatHolds));
+            SearchedEncodeQuality.Held(coarsestThatHolds, secondsPerMinute));
         Measurements.Measurements.Add(measurement);
 
         return measurement;
