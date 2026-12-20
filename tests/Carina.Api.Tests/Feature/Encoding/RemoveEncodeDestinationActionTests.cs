@@ -29,13 +29,13 @@ public sealed class RemoveEncodeDestinationActionTests
         Assert.Equal((leaving.Id.Wire, nameof(EncodeRemoval.Retired)), (line.Only("Destination"), line.Only("Removal")));
     }
 
-    [Fact(DisplayName = "a retired destination takes no new job")]
+    [Fact(DisplayName = "BR-ED2-015: a retired destination takes no new job, and the next one goes to the destination still offered")]
     public async Task ARetiredDestinationTakesNoNewJob()
     {
         await using var feature = new EncodingFeature();
         EncodeProfile profile = feature.Defined();
         EncodeDestination leaving = feature.Placed(profile);
-        feature.Placed(profile);
+        EncodeDestination staying = feature.Placed(profile);
         feature.Completed(feature.Recorded(), profile, leaving);
         Recording next = feature.Recorded();
 
@@ -48,8 +48,9 @@ public sealed class RemoveEncodeDestinationActionTests
 
         Assert.Equal(HttpStatusCode.OK, retired);
         Assert.Equal("retired", removal.GetProperty("data").GetProperty("removal").GetString());
-        Assert.Equal(HttpStatusCode.Conflict, status);
-        Assert.Contains("takes nothing new", body.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.Equal(next.Id.Wire, body.GetProperty("data").GetProperty("recordingId").GetString());
+        Assert.Equal(staying.Id, Assert.Single(feature.Jobs.Jobs, job => job.RecordingId.Equals(next.Id)).DestinationId);
     }
 
     [Fact(DisplayName = "the last destination left is not removed, because a machine with nowhere to write encodes nothing")]

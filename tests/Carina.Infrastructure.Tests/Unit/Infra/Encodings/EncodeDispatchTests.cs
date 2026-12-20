@@ -813,6 +813,33 @@ public sealed class EncodeDispatchTests
         Assert.Equal(EncodeClaimStanding.Claimed, look.Standing);
     }
 
+    [Fact(DisplayName = "A look on a machine deployed for the card starts a job while someone is watching once the processor was chosen in the settings")]
+    public async Task ALookStartsAJobWhileSomeoneIsWatchingOnceTheProcessorWasChosen()
+    {
+        var held = new HeldEncodeJobs();
+        held.Jobs.Add(Waiting());
+
+        EncodeLook look = await Dispatch(held, OnTheCard, viewers: new Watching(1).Budget, chosen: EncodeEncoderChoice.Software)
+            .LookAsync(Cancel);
+
+        Assert.Equal(EncodeClaimStanding.Claimed, look.Standing);
+    }
+
+    [Fact(DisplayName = "A look on a machine deployed for the processor gives way to someone watching once the card was chosen in the settings")]
+    public async Task ALookGivesWayToSomeoneWatchingOnceTheCardWasChosen()
+    {
+        var held = new HeldEncodeJobs();
+        held.Jobs.Add(Waiting());
+
+        EncodeLook look = await Dispatch(
+            held,
+            new EncodeSettings { MostAttempts = 3 },
+            viewers: new Watching(1).Budget,
+            chosen: EncodeEncoderChoice.Vaapi).LookAsync(Cancel);
+
+        Assert.Equal(EncodeClaimStanding.AViewerHoldsTheCard, look.Standing);
+    }
+
     [Fact(DisplayName = "A look bound for a card this machine cannot use starts a job while someone is watching, because it will swerve to the processor")]
     public async Task ALookBoundForACardThisMachineCannotUseStartsAJob()
     {
@@ -943,7 +970,8 @@ public sealed class EncodeDispatchTests
         ITranscodeBudget? viewers = null,
         bool cardIsUsable = true,
         HeardOf<EncodeDispatch>? heard = null,
-        HeardOf<EncodeRestart>? restartHeard = null)
+        HeardOf<EncodeRestart>? restartHeard = null,
+        EncodeEncoderChoice chosen = EncodeEncoderChoice.Auto)
     {
         var clock = new HandTurnedClock(new DateTimeOffset(Now));
         var services = new ServiceCollection();
@@ -983,10 +1011,20 @@ public sealed class EncodeDispatchTests
             machine.Can = WithACard;
         }
 
+        services.AddScoped<IEncodeAutoRunReader>(_ => new StandingEncodeAutoRun(
+            new EncodeAutoRunStanding(true, 2, true, Now) { Encoder = chosen }));
+
+        IServiceScopeFactory scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
         return new EncodeDispatch(
-            services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            scopes,
             settings,
-            new EncodeQueueTurn(settings, viewers ?? new TranscodeBudget(new TranscodeBudgetSettings()), machine),
+            new EncodeQueueTurn(
+                settings,
+                viewers ?? new TranscodeBudget(new TranscodeBudgetSettings()),
+                machine,
+                new MachineSettings(),
+                scopes),
             events ?? new SilentEvents(),
             clock,
             heard is null ? NullLogger<EncodeDispatch>.Instance : heard);

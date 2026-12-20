@@ -9,25 +9,6 @@ namespace Carina.Domain.Tests.Unit.Migration;
 [Trait("Category", "Unit")]
 public sealed class MigrationPreconditionsTests
 {
-    private static readonly EncodeProfile Profile = EncodeProfile.Define(
-        EncodeProfileId.New(),
-        new EncodeLabel("Viewing"),
-        EncodeCodec.H264,
-        EncodeResolution.AsSource,
-        Deinterlace.EveryFrame,
-        new ConstantRateFactor(22),
-        new ConstantQuantiser(24),
-        Began);
-
-    private static readonly EncodeDestination Destination = EncodeDestination.Define(
-        EncodeDestinationId.New(),
-        new EncodeLabel("Encodes"),
-        new OutputRoot("encodes"),
-        Profile.Id,
-        Began);
-
-    private static readonly EncodeUnasked Settled = EncodeUnasked.Of([Destination], [Profile]);
-
     [Fact(DisplayName = "a run for real into an empty new root, with where encodes go settled and a hard link to be made, is not stopped")]
     public void ARunForRealWithEverythingInPlaceIsNotStopped()
         => Assert.Null(Found().Hindering(MigrationPass.ForReal));
@@ -40,32 +21,15 @@ public sealed class MigrationPreconditionsTests
             MigrationHindrance.TheNewRootIsNotEmptyOrNotThere,
             Found(newRoot: standing).Hindering(MigrationPass.ForReal));
 
-    [Fact(DisplayName = "a run for real does not start while nothing defines where what it carries is encoded")]
+    [Fact(DisplayName = "a run for real does not start while the settings name no output root this process holds")]
     public void ARunForRealDoesNotStartWithNowhereToEncode()
         => Assert.Equal(
             MigrationHindrance.NothingSettlesWhereEncodesGo,
-            Found(whereEncodesGo: EncodeUnasked.Of([], [Profile])).Hindering(MigrationPass.ForReal));
+            Found(whereEncodesGo: EncodeUnaskedStanding.NothingIsDefined).Hindering(MigrationPass.ForReal));
 
-    [Fact(DisplayName = "a run for real does not guess between two destinations for what it carries")]
-    public void ARunForRealDoesNotGuessBetweenTwoDestinations()
-    {
-        EncodeDestination another = EncodeDestination.Define(
-            EncodeDestinationId.New(),
-            new EncodeLabel("Elsewhere"),
-            new OutputRoot("elsewhere"),
-            Profile.Id,
-            Began);
-
-        Assert.Equal(
-            MigrationHindrance.NothingSettlesWhereEncodesGo,
-            Found(whereEncodesGo: EncodeUnasked.Of([Destination, another], [Profile])).Hindering(MigrationPass.ForReal));
-    }
-
-    [Fact(DisplayName = "a run for real does not start while the destination's default profile is not offered")]
-    public void ARunForRealDoesNotStartWithoutTheDefaultProfile()
-        => Assert.Equal(
-            MigrationHindrance.NothingSettlesWhereEncodesGo,
-            Found(whereEncodesGo: EncodeUnasked.Of([Destination], [])).Hindering(MigrationPass.ForReal));
+    [Fact(DisplayName = "whether an artefact has somewhere to go is one of the things named")]
+    public void WhereEncodesGoIsOneOfTheThingsNamed()
+        => Assert.Throws<ArgumentOutOfRangeException>(() => Found(whereEncodesGo: (EncodeUnaskedStanding)0));
 
     [Theory(DisplayName = "BR-MD-001: a run for real stops before the first link when the link would not be a hard link")]
     [InlineData(MigrationCarryStanding.WouldCrossAMount)]
@@ -84,10 +48,10 @@ public sealed class MigrationPreconditionsTests
     {
         MigrationPreconditions everythingWrong = Found(
             MigrationRootStanding.NotEmpty,
-            EncodeUnasked.Of([], []),
+            EncodeUnaskedStanding.NothingIsDefined,
             MigrationCarryStanding.WouldCrossAMount);
         MigrationPreconditions encodesAndLink = Found(
-            whereEncodesGo: EncodeUnasked.Of([], []),
+            whereEncodesGo: EncodeUnaskedStanding.NothingIsDefined,
             carrying: MigrationCarryStanding.WouldCrossAMount);
 
         Assert.Equal(MigrationHindrance.TheNewRootIsNotEmptyOrNotThere, everythingWrong.Hindering(MigrationPass.ForReal));
@@ -98,13 +62,13 @@ public sealed class MigrationPreconditionsTests
     public void ARehearsalIsNeverStopped()
         => Assert.Null(Found(
                 MigrationRootStanding.NotEmpty,
-                EncodeUnasked.Of([], []),
+                EncodeUnaskedStanding.NothingIsDefined,
                 MigrationCarryStanding.WouldCrossAMount)
             .Hindering(MigrationPass.Rehearsal));
 
     private static MigrationPreconditions Found(
         MigrationRootStanding newRoot = MigrationRootStanding.Empty,
-        EncodeUnasked? whereEncodesGo = null,
+        EncodeUnaskedStanding whereEncodesGo = EncodeUnaskedStanding.Settled,
         MigrationCarryStanding carrying = MigrationCarryStanding.WouldBeAHardLink)
-        => new(newRoot, whereEncodesGo ?? Settled, carrying);
+        => new(newRoot, whereEncodesGo, carrying);
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 
 using Carina.Domain.Channels;
+using Carina.Domain.Encodings;
 using Carina.Domain.Migration;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Migration;
@@ -135,6 +136,16 @@ public static class DbEntryPoint
             return UnusableConfigurationExitCode;
         }
 
+        if (!MigrationEncodeSettings.TryRead(
+                Environment.GetEnvironmentVariable,
+                out MigrationEncodeSettings? encodes,
+                out string unencodable))
+        {
+            await error.WriteLineAsync(unencodable);
+
+            return UnusableConfigurationExitCode;
+        }
+
         CarinaDbContext context;
 
         try
@@ -150,7 +161,7 @@ public static class DbEntryPoint
 
         await using (context)
         {
-            return await CarriedAsync(carry, root.Root, source, context, error, output);
+            return await CarriedAsync(carry, root.Root, source, encodes, context, error, output);
         }
     }
 
@@ -158,6 +169,7 @@ public static class DbEntryPoint
         CarryArguments carry,
         OutputRoot root,
         MigrationSourceSettings source,
+        MigrationEncodeSettings encodes,
         CarinaDbContext context,
         TextWriter error,
         TextWriter output)
@@ -174,8 +186,13 @@ public static class DbEntryPoint
                     new RecordingRepository(context),
                     new RuleRepository(context),
                     new EncodeJobRepository(context),
-                    new EncodeDestinationRepository(context),
-                    new EncodeProfileRepository(context),
+                    new MigrationEncodeSet(
+                        new EncodeSetDomainService(
+                            new EncodeAutoRunRepository(context),
+                            new EncodeProfileRepository(context),
+                            new EncodeDestinationRepository(context),
+                            new DatabaseAtomicWrite(context)),
+                        encodes.Ground(TimeProvider.System)),
                     TimeProvider.System),
                 records,
                 new MigrationLease(context),

@@ -1,11 +1,14 @@
 using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
+using Carina.Domain.Machines;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Logs;
+using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
@@ -192,7 +195,7 @@ public sealed class EncodeIntakeTests
     {
         var machine = new Machine();
         machine.Recorded(RecordingOutcome.Complete);
-        machine.Destinations.Destinations.Clear();
+        machine.HoldsNoRoot();
 
         EncodeIntake took = await machine.Round().TakeAsync(Cancel);
 
@@ -201,23 +204,87 @@ public sealed class EncodeIntakeTests
         Assert.Empty(machine.Jobs.Jobs);
     }
 
-    [Fact(DisplayName = "a machine offering more than one destination queues nothing and says so")]
-    public async Task AMachineOfferingMoreThanOneDestinationQueuesNothing()
+    [Fact(DisplayName = "a machine offering more than one destination queues to the newest and retires the other")]
+    public async Task AMachineOfferingMoreThanOneDestinationQueuesToTheNewest()
     {
         var machine = new Machine();
         machine.Recorded(RecordingOutcome.Complete);
-        machine.Destinations.Destinations.Add(EncodeDestination.Define(
+        EncodeDestination newer = EncodeDestination.Define(
             new EncodeDestinationId(Guid.NewGuid()),
             new EncodeLabel("Another shelf"),
             new OutputRoot("elsewhere"),
             machine.Profile.Id,
-            Began));
+            Began.AddMinutes(1));
+        machine.Destinations.Destinations.Add(newer);
 
         EncodeIntake took = await machine.Round().TakeAsync(Cancel);
 
-        Assert.Equal(0, took.Queued);
-        Assert.Equal(EncodeUnaskedStanding.MoreThanOneIsOffered, took.Standing);
+        EncodeJob queued = Assert.Single(machine.Jobs.Jobs);
+        Assert.Equal(1, took.Queued);
+        Assert.Equal(newer.Id, queued.DestinationId);
+        Assert.Equal(machine.Profile.Id, queued.ProfileId);
+        Assert.Equal(Now, machine.Destination.RetiredAt);
+        Assert.False(newer.IsRetired);
+    }
+
+    [Fact(DisplayName = "a destination that names a root this process no longer holds queues nothing, and is neither followed nor retired")]
+    public async Task ADestinationThatNamesARootNoLongerHeldQueuesNothing()
+    {
+        var machine = new Machine();
+        machine.Recorded(RecordingOutcome.Complete);
+        EncodeDestination gone = EncodeDestination.Define(
+            new EncodeDestinationId(Guid.NewGuid()),
+            new EncodeLabel("A shelf taken away"),
+            new OutputRoot("gone"),
+            machine.Profile.Id,
+            Began.AddMinutes(1));
+        machine.Destinations.Destinations.Add(gone);
+
+        EncodeIntake took = await machine.Round().TakeAsync(Cancel);
+
         Assert.Empty(machine.Jobs.Jobs);
+        Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, took.Standing);
+        Assert.False(gone.IsRetired);
+        Assert.False(machine.Destination.IsRetired);
+    }
+
+    [Fact(DisplayName = "a machine with no profile and no destination writes the ones its settings say and queues with them")]
+    public async Task AMachineWithNoRowsWritesTheOnesItsSettingsSay()
+    {
+        var machine = new Machine();
+        Recording recording = machine.Recorded(RecordingOutcome.Complete);
+        machine.Destinations.Destinations.Clear();
+        machine.Profiles.Profiles.Clear();
+
+        EncodeIntake took = await machine.Round().TakeAsync(Cancel);
+
+        EncodeProfile profile = Assert.Single(machine.Profiles.Profiles);
+        EncodeDestination destination = Assert.Single(machine.Destinations.Destinations);
+        EncodeJob queued = Assert.Single(machine.Jobs.Jobs);
+        Assert.Equal(1, took.Queued);
+        Assert.Equal((recording.Id, profile.Id, destination.Id), (queued.RecordingId, queued.ProfileId, queued.DestinationId));
+        Assert.Equal(new OutputRoot("encodes"), queued.OutputRoot);
+        Assert.Equal(EncodeCodec.H264, profile.Codec);
+    }
+
+    [Fact(DisplayName = "a set changed between two looks queues the later recording with the profile written for the change")]
+    public async Task ASetChangedBetweenTwoLooksQueuesWithTheProfileWrittenForTheChange()
+    {
+        var machine = new Machine();
+        machine.Recorded(RecordingOutcome.Complete);
+        await machine.Round().TakeAsync(Cancel);
+        await machine.Rows.SaveAsync(
+            EncodeAutoRun.Settled(true, 2, new EncodeSetChosen(null, null, EncodeResolution.Hd, null, null), Now),
+            Cancel);
+        Recording later = machine.Recorded(RecordingOutcome.Complete, Began.AddHours(1));
+
+        await machine.Round().TakeAsync(Cancel);
+
+        EncodeJob queued = Assert.Single(machine.Jobs.Jobs, job => job.RecordingId.Equals(later.Id));
+        EncodeProfile written = Assert.Single(machine.Profiles.Profiles, profile => !profile.IsRetired);
+        Assert.Equal(written.Id, queued.ProfileId);
+        Assert.Equal(EncodeResolution.Hd, written.Resolution);
+        Assert.True(machine.Profile.IsRetired);
     }
 
     [Fact(DisplayName = "a machine that cannot settle where an artefact goes warns once, says so only at debug while nothing changes, warns again when more recordings wait, and says once that it is over")]
@@ -225,8 +292,7 @@ public sealed class EncodeIntakeTests
     {
         var machine = new Machine();
         machine.Recorded(RecordingOutcome.Complete);
-        EncodeDestination shelf = machine.Destination;
-        machine.Destinations.Destinations.Clear();
+        machine.HoldsNoRoot();
 
         await machine.Round().TakeAsync(Cancel);
         await machine.Round().TakeAsync(Cancel);
@@ -240,7 +306,7 @@ public sealed class EncodeIntakeTests
         Assert.Equal(EncodeUnaskedStanding.NothingIsDefined, unsettled[0].Value("Standing"));
         Assert.Empty(machine.Log.Saying("No recording waits any more"));
 
-        machine.Destinations.Destinations.Add(shelf);
+        machine.HoldsItsRootAgain();
         await machine.Round().TakeAsync(Cancel);
         await machine.Round().TakeAsync(Cancel);
 
@@ -285,11 +351,10 @@ public sealed class EncodeIntakeTests
     {
         var machine = new Machine();
         machine.Recorded(RecordingOutcome.Complete);
-        EncodeDestination shelf = machine.Destination;
-        machine.Destinations.Destinations.Clear();
+        machine.HoldsNoRoot();
 
         EncodeIntake passed = await machine.Round().TakeAsync(Cancel);
-        machine.Destinations.Destinations.Add(shelf);
+        machine.HoldsItsRootAgain();
         EncodeIntake took = await machine.Round().TakeAsync(Cancel);
 
         Assert.Equal(0, passed.Queued);
@@ -404,7 +469,30 @@ public sealed class EncodeIntakeTests
 
         public StandingEncodeAutoRun AutoRun { get; } = new();
 
+        public HeldEncodeAutoRun Rows { get; } = new();
+
         public TroublesAlreadyTold Told { get; } = new();
+
+        private EncodeSettings Holding { get; set; } = WithARoot;
+
+        private static EncodeSettings WithARoot
+            => new()
+            {
+                OutputRoots =
+                [
+                    new StorageRootPath(new OutputRoot("encodes"), "/srv/encodes"),
+                    new StorageRootPath(new OutputRoot("elsewhere"), "/srv/elsewhere"),
+                ],
+            };
+
+        public void HoldsNoRoot()
+        {
+            Destinations.Destinations.Clear();
+            Profiles.Profiles.Clear();
+            Holding = new EncodeSettings();
+        }
+
+        public void HoldsItsRootAgain() => Holding = WithARoot;
 
         public HeardOf<EncodeIntakeRound> Log { get; } = new();
 
@@ -412,8 +500,8 @@ public sealed class EncodeIntakeTests
             => new(
                 new HeldEncodeIntake(Recordings, Jobs),
                 Jobs,
-                Destinations,
-                Profiles,
+                new EncodeSetDomainService(Rows, Profiles, Destinations, new UnguardedWrites()),
+                new EncodeSetGroundReader(new AskedMachine(), new MachineSettings(), new EncodePlaces(new IntegritySettings(), Holding)),
                 AutoRun,
                 Events,
                 Told,

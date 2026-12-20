@@ -594,7 +594,15 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
             ],
             await ConstraintsAsync(connection, "encode_scratch_file"));
         Assert.Equal(
-            ["ck_encode_auto_run_cores", "ck_encode_auto_run_single_row"],
+            [
+                "ck_encode_auto_run_codec",
+                "ck_encode_auto_run_cores",
+                "ck_encode_auto_run_deinterlace",
+                "ck_encode_auto_run_encoder",
+                "ck_encode_auto_run_output_root",
+                "ck_encode_auto_run_resolution",
+                "ck_encode_auto_run_single_row",
+            ],
             await ConstraintsAsync(connection, "encode_auto_run"));
     }
 

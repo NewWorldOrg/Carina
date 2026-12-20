@@ -692,9 +692,34 @@ namespace Carina.Db.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("automatically");
 
+                    b.Property<string>("Codec")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("codec");
+
+                    b.Property<string>("Deinterlace")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("deinterlace");
+
+                    b.Property<string>("Encoder")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("encoder");
+
                     b.Property<int>("MostCores")
                         .HasColumnType("integer")
                         .HasColumnName("most_cores");
+
+                    b.Property<string>("OutputRoot")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("output_root");
+
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("resolution");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -705,7 +730,17 @@ namespace Carina.Db.Migrations
 
                     b.ToTable("encode_auto_run", null, t =>
                         {
+                            t.HasCheckConstraint("ck_encode_auto_run_codec", "codec IS NULL OR codec IN ('H264', 'H265')");
+
                             t.HasCheckConstraint("ck_encode_auto_run_cores", "most_cores >= 1 AND most_cores <= 256");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_deinterlace", "deinterlace IS NULL OR deinterlace IN ('Leave', 'EveryFrame', 'EveryField')");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_encoder", "encoder IS NULL OR encoder IN ('Auto', 'Software', 'Vaapi', 'Nvenc')");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_output_root", "output_root IS NULL OR (btrim(output_root) = output_root\nAND length(output_root) > 0\nAND output_root <> '.'\nAND strpos(output_root, '/') = 0\nAND strpos(output_root, chr(92)) = 0\nAND strpos(output_root, '..') = 0)");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_resolution", "resolution IS NULL OR resolution IN ('AsSource', 'FullHd', 'Hd')");
 
                             t.HasCheckConstraint("ck_encode_auto_run_single_row", "id = 1");
                         });
