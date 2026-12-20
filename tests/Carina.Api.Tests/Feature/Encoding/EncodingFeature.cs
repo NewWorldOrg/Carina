@@ -155,12 +155,17 @@ internal sealed class EncodingFeature : IAsyncDisposable
     public EncodeQualityCase OnTheCard()
         => new(Programme.Named, EncodeEncoder.Vaapi, EncodeCodec.H264, EncodeResolution.AsSource, Deinterlace.EveryField);
 
-    public EncodeQualityMeasurement Measured(int coarsestThatHolds, DateTime? at = null, double secondsPerMinute = SearchedEncodeQuality.SecondsPerMinute)
+    public EncodeQualityMeasurement Measured(
+        int coarsestThatHolds,
+        DateTime? at = null,
+        double secondsPerMinute = SearchedEncodeQuality.SecondsPerMinute,
+        int? cores = null)
     {
         EncodeQualityMeasurement measurement = EncodeQualityMeasurement.Measured(
             OnTheCard(),
             at ?? Noon.AddHours(-2),
-            SearchedEncodeQuality.Held(coarsestThatHolds, secondsPerMinute));
+            SearchedEncodeQuality.Held(coarsestThatHolds, secondsPerMinute),
+            cores);
         Measurements.Measurements.Add(measurement);
 
         return measurement;

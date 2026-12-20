@@ -86,6 +86,8 @@ public sealed class EncodeQualityMeasurement
 
     public double? SecondsPerMinute { get; private set; }
 
+    public int? Cores { get; private set; }
+
     public EncodeQualityCase Case => new(FfmpegVersion, Encoder, Codec, Resolution, Deinterlace) { Revision = Revision };
 
     public IReadOnlyList<double> Deltas
@@ -100,7 +102,7 @@ public sealed class EncodeQualityMeasurement
     public static EncodeQualityMeasurement Failed(EncodeQualityCase measured, DateTime at, EncodeQualityReason reason)
         => Made(measured, at, EncodeQualityOutcome.Failed, reason, null);
 
-    public static EncodeQualityMeasurement Measured(EncodeQualityCase measured, DateTime at, EncodeQualitySearch search)
+    public static EncodeQualityMeasurement Measured(EncodeQualityCase measured, DateTime at, EncodeQualitySearch search, int? cores = null)
     {
         ArgumentNullException.ThrowIfNull(search);
 
@@ -114,7 +116,8 @@ public sealed class EncodeQualityMeasurement
             at,
             EncodeQualityOutcome.Measured,
             search.ReachedTheBaseline ? null : EncodeQualityReason.BelowTheBaseline,
-            chosen);
+            chosen,
+            cores);
     }
 
     public static EncodeQualityMeasurement Rehydrate(
@@ -123,7 +126,8 @@ public sealed class EncodeQualityMeasurement
         EncodeQualityCase measured,
         EncodeQualityOutcome outcome,
         EncodeQualityReason? reason,
-        EncodeQualityTrial? chosen)
+        EncodeQualityTrial? chosen,
+        int? cores = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(measured);
@@ -136,6 +140,16 @@ public sealed class EncodeQualityMeasurement
         if ((outcome is EncodeQualityOutcome.Measured) != (chosen is not null))
         {
             throw new ArgumentException("A measurement that chose a value says which, and no other names one.", nameof(chosen));
+        }
+
+        if (cores is { } ranOn)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(ranOn, 1, nameof(cores));
+        }
+
+        if (cores is not null && chosen is null)
+        {
+            throw new ArgumentException("Only a measurement that chose a value ran trials on cores.", nameof(cores));
         }
 
         if (!EncodeQualityReasons.Fits(outcome, reason))
@@ -162,6 +176,7 @@ public sealed class EncodeQualityMeasurement
             SecondDelta = chosen?.Deltas[1],
             SizeRatio = chosen?.SizeRatio,
             SecondsPerMinute = chosen?.SecondsPerMinute,
+            Cores = cores,
         };
     }
 
@@ -170,6 +185,7 @@ public sealed class EncodeQualityMeasurement
         DateTime at,
         EncodeQualityOutcome outcome,
         EncodeQualityReason? reason,
-        EncodeQualityTrial? chosen)
-        => Rehydrate(EncodeQualityMeasurementId.New(), at, measured, outcome, reason, chosen);
+        EncodeQualityTrial? chosen,
+        int? cores = null)
+        => Rehydrate(EncodeQualityMeasurementId.New(), at, measured, outcome, reason, chosen, cores);
 }

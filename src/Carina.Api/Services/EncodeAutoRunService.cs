@@ -22,7 +22,7 @@ public sealed class EncodeAutoRunService(
     EncodeSetGroundReader ground,
     EncodeQualityDomainService quality,
     EncodeQualityInHand measuring,
-    IEncodePaceReader pace,
+    EncodeFallingBehindDomainService fallingBehind,
     MachineSettings machine,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -128,20 +128,20 @@ public sealed class EncodeAutoRunService(
     private async Task<EncodeAutoRunReading> ReadingAsync(EncodeSetStanding set, EncodeSetGround stoodOn, CancellationToken cancellationToken)
     {
         EncodeQualityCase? measured = EncodeSets.Measured(set.Set, stoodOn);
-        EncodeQualityStanding standing = await quality.ReadAsync(
+        EncodeAutoRunStanding standing = await standings.ReadAsync(cancellationToken);
+        EncodeQualityStanding judged = await quality.ReadAsync(
             measured,
             measured is not null && measured.Equals(measuring.Measuring),
             set.Set.GoesInto(stoodOn.Held),
             cancellationToken);
-        EncodePace paced = await pace.ReadAsync(EncodeFallingBehinds.FinishedSince(Now()), cancellationToken);
 
         return new EncodeAutoRunReading(
-            await standings.ReadAsync(cancellationToken),
+            standing,
             set.WhereArtefactsGo,
             set,
             measured?.Encoder,
-            standing,
-            EncodeFallingBehinds.Of(EncodeFallingBehinds.SecondsPerMinute(standing), paced));
+            judged,
+            await fallingBehind.JudgeAsync(judged, standing.CoresARunTakes(machine), cancellationToken));
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;

@@ -9,7 +9,10 @@ public enum EncodeFallingBehindReason
 
 public sealed record EncodeFallingBehind(EncodeFallingBehindReason Reason, double? BacklogHours);
 
-public sealed record EncodeWaitingLength(EncodeJobId Job, TimeSpan Length);
+public sealed record EncodeWaitingLength(EncodeJobId Job, TimeSpan Length, double? Done = null)
+{
+    public double SecondsLeft => Length.TotalSeconds * (1 - Math.Clamp(Done ?? 0, 0, 1));
+}
 
 public sealed record EncodeFinishedPace(EncodeJobId Job, TimeSpan Length, TimeSpan Took);
 
@@ -17,6 +20,8 @@ public sealed record EncodePace(IReadOnlyList<EncodeWaitingLength> Waiting, IRea
 {
     public static readonly EncodePace Unknown = new([], []);
 }
+
+public sealed record EncodeMeasuredSpeed(double SecondsPerMinute, int? Cores);
 
 public static class EncodeFallingBehinds
 {
@@ -30,23 +35,28 @@ public static class EncodeFallingBehinds
 
     public static DateTime FinishedSince(DateTime now) => now - LookedBack;
 
-    public static double? SecondsPerMinute(EncodeQualityStanding quality)
+    public static EncodeMeasuredSpeed? Speed(EncodeQualityStanding quality)
     {
         ArgumentNullException.ThrowIfNull(quality);
 
-        return quality.Settled is { Outcome: EncodeQualityOutcome.Measured } measured ? measured.SecondsPerMinute : null;
+        return quality.Settled is { Outcome: EncodeQualityOutcome.Measured, SecondsPerMinute: { } seconds } measured
+            ? new EncodeMeasuredSpeed(seconds, measured.Cores)
+            : null;
     }
 
-    public static EncodeFallingBehind? Of(double? secondsPerMinute, EncodePace pace)
+    public static bool IsSlowerThanRealTime(EncodeMeasuredSpeed? measured, int coresARunTakes)
+        => measured is { Cores: { } ranOn, SecondsPerMinute: > RealTimeSecondsPerMinute } && ranOn == coresARunTakes;
+
+    public static EncodeFallingBehind? Of(EncodeMeasuredSpeed? measured, int coresARunTakes, EncodePace pace)
     {
         ArgumentNullException.ThrowIfNull(pace);
 
-        if (secondsPerMinute is > RealTimeSecondsPerMinute)
+        if (IsSlowerThanRealTime(measured, coresARunTakes))
         {
             return new EncodeFallingBehind(EncodeFallingBehindReason.SlowerThanRealTime, null);
         }
 
-        return Backlog(pace) is { } hours && TimeSpan.FromHours(hours) > MostBacklog
+        return Backlog(pace) is { } hours && hours > MostBacklog.TotalHours
             ? new EncodeFallingBehind(EncodeFallingBehindReason.Backlog, hours)
             : null;
     }
@@ -63,8 +73,8 @@ public static class EncodeFallingBehinds
         }
 
         double lengthPerSecond = counted.Sum(each => each.Length.TotalSeconds) / counted.Sum(each => each.Took.TotalSeconds);
-        double waitingSeconds = pace.Waiting.Where(each => each.Length > TimeSpan.Zero).Sum(each => each.Length.TotalSeconds);
+        double secondsLeft = pace.Waiting.Where(each => each.Length > TimeSpan.Zero).Sum(each => each.SecondsLeft);
 
-        return waitingSeconds / lengthPerSecond / TimeSpan.FromHours(1).TotalSeconds;
+        return secondsLeft / lengthPerSecond / TimeSpan.FromHours(1).TotalSeconds;
     }
 }

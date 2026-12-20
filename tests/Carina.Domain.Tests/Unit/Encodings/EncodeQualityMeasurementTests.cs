@@ -122,6 +122,27 @@ public sealed class EncodeQualityMeasurementTests
             EncodeQualityMeasurementId.New(), Noon, Measured, EncodeQualityOutcome.Measured, null, null));
     }
 
+    [Fact(DisplayName = "a measurement that chose a value keeps how many cores it ran on, and one written before the cores were kept says none")]
+    public void AMeasurementKeepsTheCoresItRanOn()
+    {
+        EncodeQualitySearch search = Searched(24, [-0.6, -0.7]);
+
+        Assert.Equal(4, EncodeQualityMeasurement.Measured(Measured, Noon, search, 4).Cores);
+        Assert.Null(EncodeQualityMeasurement.Measured(Measured, Noon, search).Cores);
+        Assert.Null(EncodeQualityMeasurement.Failed(Measured, Noon, EncodeQualityReason.ProgrammeFailed).Cores);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void AMeasurementRanOnAtLeastOneCore(int cores)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => EncodeQualityMeasurement.Measured(Measured, Noon, Searched(24, [-0.6, -0.7]), cores));
+
+    [Fact(DisplayName = "only a measurement that chose a value says how many cores it ran on")]
+    public void OnlyAMeasurementThatChoseAValueSaysItsCores()
+        => Assert.Throws<ArgumentException>(() => EncodeQualityMeasurement.Rehydrate(
+            EncodeQualityMeasurementId.New(), Noon, Measured, EncodeQualityOutcome.Failed, EncodeQualityReason.ProgrammeFailed, null, 4));
+
     [Fact(DisplayName = "a measurement is timed in UTC")]
     public void AMeasurementIsTimedInUtc()
         => Assert.ThrowsAny<ArgumentException>(() => EncodeQualityMeasurement.Asked(Measured, DateTime.SpecifyKind(Noon, DateTimeKind.Local)));

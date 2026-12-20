@@ -314,11 +314,11 @@ public sealed class GetEncodeSettingsActionTests
         Assert.Equal(JsonValueKind.Null, body.GetProperty("data").GetProperty("fallingBehind").ValueKind);
     }
 
-    [Fact(DisplayName = "settings measured to take longer than a minute for a minute of picture answer that they are slower than the recording")]
+    [Fact(DisplayName = "settings measured, on the cores a run takes now, to take longer than a minute for a minute of picture answer that they are slower than the recording")]
     public async Task SettingsMeasuredSlowerThanTheRecordingSaySo()
     {
         await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
-        feature.Measured(23, secondsPerMinute: 61);
+        feature.Measured(23, secondsPerMinute: 61, cores: 2);
 
         (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
         JsonElement behind = body.GetProperty("data").GetProperty("fallingBehind");
@@ -327,10 +327,23 @@ public sealed class GetEncodeSettingsActionTests
         Assert.Equal(JsonValueKind.Null, behind.GetProperty("backlogHours").ValueKind);
     }
 
-    [Fact(DisplayName = "a wait longer than a day at the pace of the last week answers how many hours it would take, judged from the week before now")]
+    [Fact(DisplayName = "settings measured slow on other cores than a run takes now are not judged slow")]
+    public async Task SettingsMeasuredSlowOnOtherCoresAreNotJudgedSlow()
+    {
+        await using var feature = new EncodingFeature(prefer: EncodeEncoder.Vaapi);
+        feature.Measured(23, secondsPerMinute: 61, cores: 6);
+
+        (_, JsonElement body) = await feature.GetAsync("/api/encoding/settings");
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("data").GetProperty("fallingBehind").ValueKind);
+    }
+
+    [Fact(DisplayName = "a wait longer than a day at the pace of the last week with the settings of now answers how many hours it would take")]
     public async Task AWaitLongerThanADayAnswersHowManyHoursItWouldTake()
     {
         await using var feature = new EncodingFeature();
+        EncodeProfile now = feature.Defined();
+        feature.Placed(now);
         feature.Pace.Waiting.Add(new EncodeWaitingLength(EncodeJobId.New(), TimeSpan.FromHours(30)));
         feature.Pace.Finished.AddRange(Enumerable.Range(0, 3).Select(_ => new EncodeFinishedPace(EncodeJobId.New(), TimeSpan.FromHours(1), TimeSpan.FromHours(1))));
 
@@ -340,5 +353,6 @@ public sealed class GetEncodeSettingsActionTests
         Assert.Equal("backlog", behind.GetProperty("reason").GetString());
         Assert.Equal(30, behind.GetProperty("backlogHours").GetDouble(), 6);
         Assert.Equal(EncodingFeature.Noon.AddDays(-7), feature.Pace.AskedSince);
+        Assert.Equal(now.Id, feature.Pace.AskedFor);
     }
 }

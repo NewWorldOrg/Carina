@@ -140,6 +140,15 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
             arguments => Assert.Equal("2", ScriptedQualityProgramme.After(arguments, "-threads")));
     }
 
+    [Fact(DisplayName = "a measurement that chose a value keeps the cores its programmes took")]
+    public async Task AMeasurementKeepsTheCoresItsProgrammesTook()
+    {
+        programme.CoarsestThatHolds = 24;
+
+        Assert.Equal(3, (await MeasureAsync()).Cores);
+        Assert.Equal(2, (await MeasureAsync(new MachineSettings { Cores = 2, Card = CardKind.Nvenc })).Cores);
+    }
+
     [Fact(DisplayName = "nothing a measurement wrote is left when it has chosen, and while it runs every file it wrote is declared as in hand")]
     public async Task NothingAMeasurementWroteIsLeft()
     {

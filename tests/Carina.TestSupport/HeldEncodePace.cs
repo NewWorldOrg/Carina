@@ -10,10 +10,13 @@ public sealed class HeldEncodePace : IEncodePaceReader
 
     public DateTime? AskedSince { get; private set; }
 
-    public Task<EncodePace> ReadAsync(DateTime finishedSince, CancellationToken cancellationToken)
+    public EncodeProfileId? AskedFor { get; private set; }
+
+    public Task<EncodePace> ReadAsync(DateTime finishedSince, EncodeProfileId? madeWith, CancellationToken cancellationToken)
     {
         AskedSince = finishedSince;
+        AskedFor = madeWith;
 
-        return Task.FromResult(new EncodePace([.. Waiting], [.. Finished]));
+        return Task.FromResult(new EncodePace([.. Waiting], madeWith is null ? [] : [.. Finished]));
     }
 }

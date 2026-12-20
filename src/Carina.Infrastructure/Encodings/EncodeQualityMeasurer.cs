@@ -113,7 +113,7 @@ public sealed class EncodeQualityMeasurer(
             search = search.After(trial);
         }
 
-        return EncodeQualityMeasurement.Measured(bench.Measured, Now(), search);
+        return EncodeQualityMeasurement.Measured(bench.Measured, Now(), search, bench.Cores);
     }
 
     private async Task<Baseline> BaselineAsync(Bench bench, EncodeQualitySource source, int sample, CancellationToken cancellationToken)

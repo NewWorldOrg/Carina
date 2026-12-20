@@ -6,6 +6,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Persistence;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Carina.Infrastructure.Tests.DbIntegration.Domain.Encodings;
@@ -30,35 +31,52 @@ public sealed class EncodePaceReaderTests(RepositoryDatabase database) : IAsyncL
 
     public async Task DisposeAsync() => await container.DisposeAsync();
 
-    [Fact(DisplayName = "the jobs waiting are answered with the length their recording wrote, and running, finished, failed and cancelled jobs are not among them")]
+    [Fact(DisplayName = "the jobs waiting are answered with the length their recording wrote, and finished, failed and cancelled jobs are not among them")]
     public async Task TheJobsWaitingAreAnsweredWithTheLengthTheirRecordingWrote()
     {
         (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
         EncodeJob waiting = await JobAsync(profile, destination, EncodeJobStatus.Queued, TimeSpan.FromMinutes(30), null, null);
-        EncodeJob running = await JobAsync(profile, destination, EncodeJobStatus.Running, TimeSpan.FromMinutes(31), Now.AddHours(-1), null);
         EncodeJob failed = await JobAsync(profile, destination, EncodeJobStatus.Failed, TimeSpan.FromMinutes(32), Now.AddHours(-2), Now.AddHours(-1));
         EncodeJob cancelled = await JobAsync(profile, destination, EncodeJobStatus.Cancelled, TimeSpan.FromMinutes(33), null, Now.AddHours(-1));
         EncodeJob finished = await JobAsync(profile, destination, EncodeJobStatus.Completed, TimeSpan.FromMinutes(34), Now.AddHours(-2), Now.AddHours(-1));
-        EncodeJobId[] ours = [waiting.Id, running.Id, failed.Id, cancelled.Id, finished.Id];
+        EncodeJobId[] ours = [waiting.Id, failed.Id, cancelled.Id, finished.Id];
 
-        EncodePace pace = await ReadAsync();
+        EncodePace pace = await ReadAsync(profile.Id);
 
         Assert.Equal(
             [new EncodeWaitingLength(waiting.Id, TimeSpan.FromMinutes(30))],
             pace.Waiting.Where(each => ours.Contains(each.Job)));
     }
 
-    [Fact(DisplayName = "the jobs finished since the moment asked are answered with the length their recording wrote and the time from start to end")]
+    [Theory]
+    [InlineData(0.25)]
+    [InlineData(null)]
+    public async Task TheJobRunningIsAnsweredWithHowFarItGot(double? done)
+    {
+        await NothingElseRunsAsync();
+        (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
+        EncodeJob running = await JobAsync(profile, destination, EncodeJobStatus.Running, TimeSpan.FromMinutes(31), Now.AddHours(-1), null, done);
+
+        EncodePace pace = await ReadAsync(profile.Id);
+
+        Assert.Equal(
+            [new EncodeWaitingLength(running.Id, TimeSpan.FromMinutes(31), done)],
+            pace.Waiting.Where(each => each.Job.Equals(running.Id)));
+    }
+
+    [Fact(DisplayName = "the jobs finished since the moment asked with the profile asked for are answered with the length their recording wrote and the time from start to end")]
     public async Task TheJobsFinishedSinceTheMomentAskedAreAnsweredWithLengthAndTime()
     {
         (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
+        (EncodeProfile other, EncodeDestination elsewhere) = await DefinedAsync();
         EncodeJob recent = await JobAsync(profile, destination, EncodeJobStatus.Completed, TimeSpan.FromMinutes(60), Now.AddHours(-3), Now.AddHours(-2).AddMinutes(-30));
         EncodeJob atTheEdge = await JobAsync(profile, destination, EncodeJobStatus.Completed, TimeSpan.FromMinutes(30), Since.AddMinutes(-10), Since);
         EncodeJob tooOld = await JobAsync(profile, destination, EncodeJobStatus.Completed, TimeSpan.FromMinutes(30), Since.AddMinutes(-20), Since.AddSeconds(-1));
         EncodeJob failed = await JobAsync(profile, destination, EncodeJobStatus.Failed, TimeSpan.FromMinutes(30), Now.AddHours(-2), Now.AddHours(-1));
-        EncodeJobId[] ours = [recent.Id, atTheEdge.Id, tooOld.Id, failed.Id];
+        EncodeJob madeOtherwise = await JobAsync(other, elsewhere, EncodeJobStatus.Completed, TimeSpan.FromMinutes(30), Now.AddHours(-2), Now.AddHours(-1));
+        EncodeJobId[] ours = [recent.Id, atTheEdge.Id, tooOld.Id, failed.Id, madeOtherwise.Id];
 
-        EncodePace pace = await ReadAsync();
+        EncodePace pace = await ReadAsync(profile.Id);
 
         Assert.Equal(
             new[]
@@ -69,6 +87,15 @@ public sealed class EncodePaceReaderTests(RepositoryDatabase database) : IAsyncL
             pace.Finished.Where(each => ours.Contains(each.Job)).OrderBy(each => each.Job.Value));
     }
 
+    [Fact(DisplayName = "with no profile to ask after no finished job is answered")]
+    public async Task WithNoProfileNoFinishedJobIsAnswered()
+    {
+        (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
+        await JobAsync(profile, destination, EncodeJobStatus.Completed, TimeSpan.FromMinutes(60), Now.AddHours(-3), Now.AddHours(-2));
+
+        Assert.Empty((await ReadAsync(null)).Finished);
+    }
+
     [Fact(DisplayName = "a job whose recording is no longer held is answered neither as waiting nor as finished")]
     public async Task AJobWhoseRecordingIsGoneIsNotAnswered()
     {
@@ -76,17 +103,25 @@ public sealed class EncodePaceReaderTests(RepositoryDatabase database) : IAsyncL
         EncodeJob waiting = await JobAsync(profile, destination, EncodeJobStatus.Queued, null, null, null);
         EncodeJob finished = await JobAsync(profile, destination, EncodeJobStatus.Completed, null, Now.AddHours(-2), Now.AddHours(-1));
 
-        EncodePace pace = await ReadAsync();
+        EncodePace pace = await ReadAsync(profile.Id);
 
         Assert.DoesNotContain(pace.Waiting, each => each.Job.Equals(waiting.Id));
         Assert.DoesNotContain(pace.Finished, each => each.Job.Equals(finished.Id));
     }
 
-    private async Task<EncodePace> ReadAsync()
+    private async Task NothingElseRunsAsync()
+    {
+        await using AsyncServiceScope clearing = container.CreateAsyncScope();
+        await clearing.ServiceProvider.GetRequiredService<CarinaDbContext>().Set<EncodeJob>()
+            .Where(job => job.Status == EncodeJobStatus.Running)
+            .ExecuteDeleteAsync(Cancel);
+    }
+
+    private async Task<EncodePace> ReadAsync(EncodeProfileId? madeWith)
     {
         await using AsyncServiceScope reading = container.CreateAsyncScope();
 
-        return await reading.ServiceProvider.GetRequiredService<IEncodePaceReader>().ReadAsync(Since, Cancel);
+        return await reading.ServiceProvider.GetRequiredService<IEncodePaceReader>().ReadAsync(Since, madeWith, Cancel);
     }
 
     private async Task<EncodeJob> JobAsync(
@@ -95,7 +130,8 @@ public sealed class EncodePaceReaderTests(RepositoryDatabase database) : IAsyncL
         EncodeJobStatus status,
         TimeSpan? written,
         DateTime? startedAt,
-        DateTime? endedAt)
+        DateTime? endedAt,
+        double? done = null)
     {
         RecordingId recordingId = written is { } length ? (await RecordedAsync(length)).Id : RecordingId.New();
         EncodeJob job = EncodeJob.Rehydrate(
@@ -115,7 +151,7 @@ public sealed class EncodePaceReaderTests(RepositoryDatabase database) : IAsyncL
             status is EncodeJobStatus.Completed ? EncodeFileName.Artefact(recordingId, profile.Id) : null,
             null,
             null,
-            null,
+            done is null ? null : new EncodeHeadway(done, null, Now.AddMinutes(-5)),
             null,
             null);
 

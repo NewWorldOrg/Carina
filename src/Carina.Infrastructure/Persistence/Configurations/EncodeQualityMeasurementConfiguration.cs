@@ -21,6 +21,8 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
 
     public const string RevisionCheck = "ck_encode_quality_measurement_revision";
 
+    public const string CoresCheck = "ck_encode_quality_measurement_cores";
+
     public void Configure(EntityTypeBuilder<EncodeQualityMeasurement> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -68,6 +70,9 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
                     AND reason IS NULL)
                 """);
             table.HasCheckConstraint(RevisionCheck, $"revision >= {EncodeQualityCase.FirstRevision}");
+            table.HasCheckConstraint(
+                CoresCheck,
+                $"cores IS NULL OR (cores >= 1 AND outcome = '{nameof(EncodeQualityOutcome.Measured)}')");
         });
 
         builder.HasKey(measurement => measurement.Id);
@@ -90,6 +95,7 @@ public sealed class EncodeQualityMeasurementConfiguration : IEntityTypeConfigura
         builder.Property(measurement => measurement.SecondDelta).HasColumnType("double precision");
         builder.Property(measurement => measurement.SizeRatio).HasColumnType("double precision");
         builder.Property(measurement => measurement.SecondsPerMinute).HasColumnType("double precision");
+        builder.Property(measurement => measurement.Cores);
 
         builder.Ignore(measurement => measurement.Case);
         builder.Ignore(measurement => measurement.Deltas);
