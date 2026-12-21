@@ -5,6 +5,10 @@ public sealed record SegmentPiece(TimeSpan Starts, TimeSpan Ends, TimeSpan Fitte
     public TimeSpan Length => Ends - Starts;
 
     public bool AfterASeam { get; init; }
+
+    public AdvertShapeRule Advert { get; init; }
+
+    public bool IsAnAdvert => Advert is not AdvertShapeRule.None;
 }
 
 public static class SegmentFeatures
@@ -19,8 +23,6 @@ public static class SegmentFeatures
 
     public static readonly TimeSpan ChannelWindow = TimeSpan.FromSeconds(1);
 
-    public const int LongestAdvertSteps = 4;
-
     public static readonly TimeSpan WholeThemeShortest = TimeSpan.FromSeconds(55);
 
     public static readonly TimeSpan WholeThemeLongest = TimeSpan.FromSeconds(125);
@@ -32,8 +34,6 @@ public static class SegmentFeatures
     public static readonly TimeSpan LoudnessAwayFromTheEdges = TimeSpan.FromSeconds(1);
 
     public static readonly TimeSpan ShortestLoudnessRange = TimeSpan.FromSeconds(10);
-
-    public static readonly TimeSpan EditedFor = TimeSpan.FromSeconds(0.5);
 
     public static readonly TimeSpan SeamFor = TimeSpan.FromSeconds(0.8);
 
@@ -76,7 +76,9 @@ public static class SegmentFeatures
 
                 if (reading.JoinedAs(head, tail, seam) is { Length: > 0 } kinds)
                 {
-                    joined.Add(new JoinedPiece(first, last, reading.Piece(head, tail) with { Fixed = null, AfterASeam = pieces[first].AfterASeam }, kinds));
+                    SegmentPiece whole = reading.Piece(head, tail) with { Fixed = null, AfterASeam = pieces[first].AfterASeam, Advert = reading.Shape.RuleOver(first, last) };
+
+                    joined.Add(new JoinedPiece(first, last, whole, kinds));
                 }
             }
         }
@@ -97,7 +99,7 @@ public static class SegmentFeatures
                 continue;
             }
 
-            SegmentPiece whole = reading.Piece(candidates[head], candidates[tail]) with { AfterASeam = pieces[head].AfterASeam };
+            SegmentPiece whole = reading.Piece(candidates[head], candidates[tail]) with { AfterASeam = pieces[head].AfterASeam, Advert = reading.Shape.RuleOver(head, tail - 1) };
 
             if (whole.Fixed is { Kind: SegmentKind.Break })
             {
@@ -107,12 +109,10 @@ public static class SegmentFeatures
     }
 
     private static SegmentPiece[] Pieces(IReadOnlyList<BoundaryCandidate> candidates, Reading reading)
-        => [.. candidates.Zip(candidates.Skip(1)).Select(pair => reading.Piece(pair.First, pair.Second) with { AfterASeam = reading.Seam(pair.First) })];
+        => [.. candidates.Zip(candidates.Skip(1)).Select((pair, at) => reading.Piece(pair.First, pair.Second) with { AfterASeam = reading.Seam(pair.First), Advert = reading.Shape.RuleOf(at) })];
 
     private sealed class Reading(SegmentEvidence evidence, SegmentContext context, bool[]? sightings, SegmentThresholds thresholds, IReadOnlyList<BoundaryCandidate> candidates)
     {
-        private readonly BoundaryCandidate[] cuts = [.. candidates.Where(candidate => Edited(candidate, thresholds))];
-
         private readonly TimeSpan programmeStarts = context.ProgrammeStarts ?? TimeSpan.Zero;
 
         private readonly TimeSpan programmeEnds = context.ProgrammeEnds ?? evidence.Length;
@@ -126,6 +126,8 @@ public static class SegmentFeatures
         private readonly int? genre = context.Genres.Count is 0 ? null : context.Genres[0].Kind;
 
         private readonly double[] power = Powers(evidence);
+
+        public AdvertShape Shape { get; } = AdvertShape.Of(candidates, thresholds);
 
         public static Reading Of(
             IReadOnlyList<BoundaryCandidate> candidates,
@@ -151,7 +153,7 @@ public static class SegmentFeatures
         {
             TimeSpan length = tail.At - head.At;
 
-            if (AdvertBeside(head, tail) is 1)
+            if (Shape.Beside(head, tail) is 1)
             {
                 return [SegmentKind.Break];
             }
@@ -168,37 +170,8 @@ public static class SegmentFeatures
             ];
         }
 
-        private double AdvertBeside(BoundaryCandidate head, BoundaryCandidate tail)
-        {
-            int from = Array.IndexOf(cuts, head);
-            int to = Array.IndexOf(cuts, tail);
-
-            if (from < 0 || to != from + 1 || !AnAdvert(head, tail))
-            {
-                return 0;
-            }
-
-            return (from > 0 && AnAdvert(cuts[from - 1], head)) || (to + 1 < cuts.Length && AnAdvert(tail, cuts[to + 1])) ? 1 : 0;
-        }
-
-        private bool AnAdvert(BoundaryCandidate head, BoundaryCandidate tail)
-        {
-            TimeSpan from = tail.Earliest - head.Latest > TimeSpan.Zero ? tail.Earliest - head.Latest : TimeSpan.Zero;
-            TimeSpan longest = tail.Latest - head.Earliest;
-
-            return SegmentGrid.IsAsLongAsAnAdvert(from, longest, TimeSpan.FromSeconds(thresholds.GridToleranceSec));
-        }
-
         public bool Seam(BoundaryCandidate candidate)
-        {
-            int at = Array.IndexOf(cuts, candidate);
-
-            return at >= 0
-                && (candidate.SilenceLength >= SeamFor || (at > 0 && AnAdvert(cuts[at - 1], candidate)) || (at + 1 < cuts.Length && AnAdvert(candidate, cuts[at + 1])));
-        }
-
-        private static bool Edited(BoundaryCandidate candidate, SegmentThresholds thresholds)
-            => candidate.IsSilentCut && candidate.SilenceLength >= EditedFor && candidate.SilenceDepth >= thresholds.SilenceDbfs - BoundaryCandidates.EditedDbfs;
+            => Shape.IsACut(candidate) && (candidate.SilenceLength >= SeamFor || Shape.EdgesAnAdvert(candidate));
 
         public SegmentPiece Piece(BoundaryCandidate head, BoundaryCandidate tail)
         {
@@ -236,8 +209,8 @@ public static class SegmentFeatures
                 [SegmentFeature.EndingWindow] = Between(piece.To, programmeEnds - CatalogKinds.ThemeEdgeWithin, programmeEnds + CatalogKinds.EdgeWithin),
                 [SegmentFeature.IsThemeLength] = Between(piece.Length, WholeThemeShortest, WholeThemeLongest),
                 [SegmentFeature.LoudnessRange] = LoudnessRange(piece, head, tail),
-                [SegmentFeature.IsShortMultipleOf15s] = multiple * (Math.Round(fitted / SegmentGrid.Step, MidpointRounding.AwayFromZero) <= LongestAdvertSteps ? 1 : 0),
-                [SegmentFeature.AdvertBeside] = AdvertBeside(head, tail),
+                [SegmentFeature.IsShortMultipleOf15s] = multiple * (Math.Round(fitted / SegmentGrid.Step, MidpointRounding.AwayFromZero) <= AdvertShape.LongestSteps ? 1 : 0),
+                [SegmentFeature.AdvertBeside] = Shape.Beside(head, tail),
             };
 
             for (int kind = 0; kind < SegmentFeature.GenreKinds; kind++)

@@ -71,7 +71,6 @@ public sealed class SegmentLearningTests
 
         Assert.Equal(Figures(Metrics(Compared(judged, catalog, apart, hearing: false))), Figures(learned.Evaluation.Metrics));
         Assert.Equal(Figures(Metrics(Compared(judged, catalog, InUse.Model, hearing: false))), Figures(learned.InUse.Metrics));
-        Assert.True(Metrics(Compared(judged, catalog, learned.Candidate, hearing: true))!.BoundaryRecallWithin2s > learned.Evaluation.Metrics!.BoundaryRecallWithin2s);
         Assert.Equal(4, Compared(judged, catalog, apart, hearing: false).Truth.Boundaries.Count);
     }
 
@@ -88,7 +87,7 @@ public sealed class SegmentLearningTests
         Assert.True(folds.Kinds.Single(kind => kind.Kind is SegmentKind.Break).Recall > 0);
     }
 
-    [Fact(DisplayName = "BR-CD-007: with adverts as broadcast, a little under 15 seconds between the silences edits leave, the picture changing less than the threshold at them and a pause inside one, the versions of four kinds made by hand find the adverts the catalog is sure of, the one hearing silence from -55 dBFS the advert the pause cuts as well, as many boundaries as with adverts cut cleanly, the ones for any series, for songs whose loudness moves and for pods as many adverts and boundaries as that one, and the folds find as many as with adverts cut cleanly")]
+    [Fact(DisplayName = "BR-CD-007: with adverts as broadcast, a little under 15 seconds between the silences edits leave, the picture changing less than the threshold at them and a pause inside one, every version of four kinds made by hand finds the same adverts by their shape, the pause cutting none of them, as many boundaries as with adverts cut cleanly, and the folds find as many as with adverts cut cleanly")]
     public void TheVersionsMadeByHandFindAdvertsAsBroadcast()
     {
         (List<LearningRecording> clean, List<CatalogSound> cleanSounds) = Taught(Weeks, breakAdverts: 4, heardLongAgo: true);
@@ -103,19 +102,13 @@ public sealed class SegmentLearningTests
         SegmentLearned cleanly = Learn([.. clean, judged], [.. cleanSounds, .. heard], active: FourKindsInUse);
 
         Assert.True(first.InUse.Metrics!.BreakRecall > 0.5);
-        Assert.True(belowPauses.InUse.Metrics!.BreakRecall > first.InUse.Metrics.BreakRecall);
-        Assert.True(belowPauses.InUse.Metrics.BoundaryRecallWithin1s > first.InUse.Metrics.BoundaryRecallWithin1s);
-        Assert.Equal(cleanly.InUse.Metrics!.BoundaryRecallWithin1s, belowPauses.InUse.Metrics.BoundaryRecallWithin1s);
+        Assert.Equal(cleanly.InUse.Metrics!.BoundaryRecallWithin1s, first.InUse.Metrics.BoundaryRecallWithin1s);
         Assert.Equal(cleanly.Evaluation.Metrics!.BoundaryRecallWithin1s, first.Evaluation.Metrics!.BoundaryRecallWithin1s);
-        Assert.Equal(
-            (belowPauses.InUse.Metrics.BreakRecall, belowPauses.InUse.Metrics.BoundaryRecallWithin2s, belowPauses.InUse.Metrics.BoundaryRecallWithin1s),
-            (anySeries.InUse.Metrics!.BreakRecall, anySeries.InUse.Metrics.BoundaryRecallWithin2s, anySeries.InUse.Metrics.BoundaryRecallWithin1s));
-        Assert.Equal(
-            (belowPauses.InUse.Metrics.BreakRecall, belowPauses.InUse.Metrics.BoundaryRecallWithin2s, belowPauses.InUse.Metrics.BoundaryRecallWithin1s),
-            (dynamicSongs.InUse.Metrics!.BreakRecall, dynamicSongs.InUse.Metrics.BoundaryRecallWithin2s, dynamicSongs.InUse.Metrics.BoundaryRecallWithin1s));
-        Assert.Equal(
-            (belowPauses.InUse.Metrics.BreakRecall, belowPauses.InUse.Metrics.BoundaryRecallWithin2s, belowPauses.InUse.Metrics.BoundaryRecallWithin1s),
-            (pods.InUse.Metrics!.BreakRecall, pods.InUse.Metrics.BoundaryRecallWithin2s, pods.InUse.Metrics.BoundaryRecallWithin1s));
+        Assert.All(
+            new[] { belowPauses, anySeries, dynamicSongs, pods },
+            learned => Assert.Equal(
+                (first.InUse.Metrics.BreakRecall, first.InUse.Metrics.BoundaryRecallWithin2s, first.InUse.Metrics.BoundaryRecallWithin1s),
+                (learned.InUse.Metrics!.BreakRecall, learned.InUse.Metrics.BoundaryRecallWithin2s, learned.InUse.Metrics.BoundaryRecallWithin1s)));
     }
 
     [Fact(DisplayName = "BR-CD-008: the labels of an entry first heard after the recording judged started are not learned from in its fold, and the same entries heard long before are")]
@@ -140,11 +133,13 @@ public sealed class SegmentLearningTests
             Figures(Fold(judged, [.. taught, .. longAgo], catalogLongAgo, recording => catalogLongAgo.HeardBy(recording.Id, recording.StartedAt))),
             Figures(withLongAgo.Evaluation.Metrics));
         Assert.Equal(Figures(without.Evaluation.Metrics), Figures(withLater.Evaluation.Metrics));
-        Assert.NotEqual(Figures(withLater.Evaluation.Metrics), Figures(withLongAgo.Evaluation.Metrics));
+        Assert.NotEqual(
+            FoldModel([.. taught, .. later], catalogLater, recording => later.Contains(recording) ? [] : catalogLater.HeardBy(recording.Id, recording.StartedAt)),
+            FoldModel([.. taught, .. longAgo], catalogLongAgo, recording => catalogLongAgo.HeardBy(recording.Id, recording.StartedAt)));
         Assert.NotEqual(without.Candidate, withLater.Candidate);
     }
 
-    [Fact(DisplayName = "BR-CD-006: learned from adverts the catalog is sure of with nothing that says programme, a fold takes all of the judged recording for a break once the catalog is set aside and the detection is thrown away; the programme by elimination keeps it from that, its pod the most likely break")]
+    [Fact(DisplayName = "BR-CD-006: learned from adverts the catalog is sure of with nothing that says programme, a fold gives every segment of the judged recording better than even chances of a break once the catalog is set aside; the programme by elimination keeps it from that, its pod the most likely break, and only what is shaped as an advert is a break either way")]
     public void TheProgrammeByEliminationKeepsAFoldFromTakingEverythingForABreak()
     {
         (List<LearningRecording> taught, List<CatalogSound> sounds) = Taught(Weeks, breakAdverts: 6, stings: false);
@@ -156,8 +151,10 @@ public sealed class SegmentLearningTests
         SegmentModel advertsAlone = FoldModel(taught, catalog, recording => catalog.HeardBy(recording.Id, recording.StartedAt), uncovered: false);
         SegmentPiece likeliest = apart.Pieces.MaxBy(piece => byElimination.Chances(piece.Features, apart.Station, apart.Series).Of(SegmentKind.Break))!;
 
-        Assert.Equal(SegmentDetectionState.Discarded, SegmentDetector.Detect(apart, advertsAlone).State);
-        Assert.NotEqual(SegmentDetectionState.Discarded, SegmentDetector.Detect(apart, byElimination).State);
+        Assert.All(apart.Pieces, piece => Assert.True(advertsAlone.Chances(piece.Features, apart.Station, apart.Series).Of(SegmentKind.Break) > 0.5));
+        Assert.Contains(apart.Pieces, piece => byElimination.Chances(piece.Features, apart.Station, apart.Series).Of(SegmentKind.Break) < 0.5);
+        Assert.Equal(Breaks(SegmentDetector.Detect(apart, byElimination)), Breaks(SegmentDetector.Detect(apart, advertsAlone)));
+        Assert.Equal([(120d, 150d)], Breaks(SegmentDetector.Detect(apart, advertsAlone)));
         Assert.InRange(likeliest.Starts.TotalSeconds, 120, 135);
     }
 
@@ -398,7 +395,7 @@ public sealed class SegmentLearningTests
         (RecordingPieces read, SegmentContext context, ViewerSeeks seeks) = AsTheRoundReads(seeking[2], catalog);
 
         SeekSpan span = Assert.Single(seeks.Spans);
-        Assert.Equal((TimeSpan.FromSeconds(250), TimeSpan.FromSeconds(287), (SegmentKind?)null, false), (span.Starts, span.Ends, span.Detected, span.InAdvertSteps));
+        Assert.Equal((TimeSpan.FromSeconds(250), TimeSpan.FromSeconds(287), false), (span.Starts, span.Ends, span.OverAdverts));
         Assert.Null(ViewerSeeks.KindOf(span, context.Catalog));
         Assert.Equal(without.Candidate, with.Candidate);
     }
@@ -421,7 +418,7 @@ public sealed class SegmentLearningTests
         IReadOnlyList<CatalogHeard> heard = catalog.HeardBy(recording.Id, recording.StartedAt);
         SegmentContext context = recording.Context.Hearing(heard);
         RecordingPieces inUse = SegmentDetector.Read(recording.Evidence, context, InUse.Thresholds);
-        ViewerSeeks seeks = ViewerSeeks.Read(recording.Seeks, inUse.Candidates, SegmentDetector.Detect(inUse, InUse.Model), TimeSpan.FromSeconds(InUse.Thresholds.GridToleranceSec));
+        ViewerSeeks seeks = ViewerSeeks.Read(recording.Seeks, inUse.Candidates, InUse.Thresholds);
         RecordingPieces read = SegmentDetector.Read(
             recording.Evidence,
             recording.Context.Hearing([.. heard.Select(stretch => new CatalogHeard(stretch.Starts, stretch.Ends, stretch.Kind, stretch.Occurrences, stretch.Series, stretch.Stations, entry: stretch.Entry))]),
@@ -446,17 +443,21 @@ public sealed class SegmentLearningTests
         Assert.NotNull(learned.Evaluation.Metrics);
     }
 
-    [Theory(DisplayName = "BR-CD-008: the search keeps the setting that finds the most boundaries, wherever among the settings it is tried")]
+    [Theory(DisplayName = "BR-CD-008: the search keeps the setting that finds the most boundaries, those of openings and endings a setting pulled flat loses, wherever among the settings it is tried")]
     [InlineData(1e6, 0.1)]
     [InlineData(0.1, 1e6)]
     public void TheSearchKeepsTheSettingThatFindsTheMost(double first, double second)
     {
-        (List<LearningRecording> recordings, List<CatalogSound> sounds) = Taught(Weeks);
-        (LearningRecording judged, List<CatalogSound> heard) = Judged(RecordingId.New(), Weeks);
+        (List<LearningRecording> mystery, List<CatalogSound> heardInMystery) = ThemeWorld.Episodes(ThemeWorld.Mystery, 2);
+        (List<LearningRecording> voyage, List<CatalogSound> heardInVoyage) = ThemeWorld.Episodes(ThemeWorld.Voyage, 2);
+        (List<LearningRecording> garden, List<CatalogSound> heardInGarden) = ThemeWorld.Episodes(ThemeWorld.Garden, 2);
+        List<LearningRecording> recordings = [.. mystery, .. voyage, .. garden];
+        LearningCatalog catalog = new([.. heardInMystery, .. heardInVoyage, .. heardInGarden], SeriesLinks.None);
+        SegmentThresholds setting = ThemeWorld.OneSetting.Settings[0];
 
-        SegmentLearned learned = Learn([.. recordings, judged], [.. sounds, .. heard], new SegmentSearch([SegmentThresholds.Initial], [first, second], [10]), WeighingNothingInUse);
-        SegmentLearned pulledFlat = Learn([.. recordings, judged], [.. sounds, .. heard], new SegmentSearch([SegmentThresholds.Initial], [1e6], [10]), WeighingNothingInUse);
-        SegmentLearned free = Learn([.. recordings, judged], [.. sounds, .. heard], new SegmentSearch([SegmentThresholds.Initial], [0.1], [10]), WeighingNothingInUse);
+        SegmentLearned learned = SegmentLearning.Learn(recordings, catalog, WeighingNothingInUse, new SegmentSearch([setting], [first, second], [10]), ThemeWorld.Now);
+        SegmentLearned pulledFlat = SegmentLearning.Learn(recordings, catalog, WeighingNothingInUse, new SegmentSearch([setting], [1e6], [10]), ThemeWorld.Now);
+        SegmentLearned free = SegmentLearning.Learn(recordings, catalog, WeighingNothingInUse, new SegmentSearch([setting], [0.1], [10]), ThemeWorld.Now);
 
         Assert.Equal(0.1, learned.Candidate.Thresholds.Lambda);
         Assert.Equal(Figures(free.Evaluation.Metrics), Figures(learned.Evaluation.Metrics));
@@ -646,7 +647,7 @@ public sealed class SegmentLearningTests
         Assert.True(forAnySeries.InUse.Metrics.BoundaryRecallWithin1s > belowPauses.InUse.Metrics.BoundaryRecallWithin1s);
     }
 
-    [Fact(DisplayName = "BR-CD-007: an opening and an ending of a minute and a half exactly between two silent cuts, with no logo to tell by, are found in a first episode by the version for any series, which counts the grid for a break only up to a minute, where the version hearing silence from -55 dBFS takes them for breaks")]
+    [Fact(DisplayName = "BR-CD-007: an opening and an ending of a minute and a half exactly between two silent cuts, with no logo to tell by, are found in a first episode by the version for any series, and are breaks for no version, a minute and a half being longer than an advert")]
     public void ThemesOfAMinuteAndAHalfAreNoBreaks()
     {
         (List<LearningRecording> garden, _) = ThemeWorld.Episodes(ThemeWorld.Garden, 1, lasts: 90);
@@ -656,8 +657,8 @@ public sealed class SegmentLearningTests
         Assert.Equal(
             [(ThemeWorld.OpeningStarts, ThemeWorld.OpeningStarts + 90, SegmentKind.Opening), (ThemeWorld.EndingStarts, ThemeWorld.EndingStarts + 90, SegmentKind.Ending)],
             ThemeWorld.Themes(ThemeWorld.Unheard(garden[0], HandMadeModels.FourKindsInAnySeries)));
-        Assert.Contains(belowPauses.Segments, span => span.Kind is SegmentKind.Break && span.Starts.TotalSeconds is ThemeWorld.OpeningStarts && span.Ends.TotalSeconds >= ThemeWorld.OpeningStarts + 90);
-        Assert.Contains(belowPauses.Segments, span => span.Kind is SegmentKind.Break && span.Starts.TotalSeconds is ThemeWorld.EndingStarts && span.Ends.TotalSeconds is ThemeWorld.EndingStarts + 90);
+        Assert.DoesNotContain(belowPauses.Segments, span => span.Kind is SegmentKind.Break && span.Starts.TotalSeconds < ThemeWorld.OpeningStarts + 90 && span.Ends.TotalSeconds > ThemeWorld.OpeningStarts);
+        Assert.DoesNotContain(belowPauses.Segments, span => span.Kind is SegmentKind.Break && span.Starts.TotalSeconds < ThemeWorld.EndingStarts + 90 && span.Ends.TotalSeconds > ThemeWorld.EndingStarts);
     }
 
     [Fact(DisplayName = "BR-CD-007: an ending whose loudness ranges over 7 decibels is found in a first episode by the version that centres the loudness range on 10 dB, where the version for any series takes it for the programme, and both find the steady opening")]
@@ -672,4 +673,7 @@ public sealed class SegmentLearningTests
     }
 
     private static double? Recall(SegmentMetrics metrics, SegmentKind kind) => metrics.Kinds.Single(measured => measured.Kind == kind).Recall;
+
+    private static (double Starts, double Ends)[] Breaks(SegmentDetection detection)
+        => [.. detection.Segments.Where(span => span.Kind is SegmentKind.Break).Select(span => (span.Starts.TotalSeconds, span.Ends.TotalSeconds))];
 }
