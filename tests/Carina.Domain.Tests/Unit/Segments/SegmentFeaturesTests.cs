@@ -483,20 +483,20 @@ public sealed class SegmentFeaturesTests
         Assert.Equal(0, pieces[1].Features[SegmentFeature.LoudnessRange]!.Value, 6);
     }
 
-    [Fact(DisplayName = "BR-CD-007: a piece is an advert beside another when it runs from one cut between adverts to the next, a silence of half a second or more as quiet as -90 dBFS, as long as an advert, and so does the stretch to the cut before it or after it; a lone advert, or one between cuts at a silence that is shallow, is not")]
+    [Fact(DisplayName = "BR-CD-007: a piece is an advert beside another when it runs from one cut between adverts to the next, a stretch of digital silence, as long as an advert, and so does the stretch to the cut before it or after it; a lone advert, or one between silences that are deep and not digital, is not")]
     public void AnAdvertBesideAnotherIsOneOfAPod()
     {
         IReadOnlyList<SegmentPiece> pieces = Pieces(
         [
             Edge(0),
-            Cut(600, depth: 70, lasting: 1),
-            Cut(615, depth: 70, lasting: 1),
-            Cut(630, depth: 70, lasting: 1),
-            Cut(900, depth: 70, lasting: 1),
-            Cut(915, depth: 70, lasting: 1),
-            Cut(1200, depth: 10, lasting: 1),
-            Cut(1215, depth: 10, lasting: 1),
-            Cut(1230, depth: 10, lasting: 1),
+            Digital(600),
+            Digital(615),
+            Digital(630),
+            Digital(900),
+            Digital(915),
+            Cut(1200, depth: 70, lasting: 1),
+            Cut(1215, depth: 70, lasting: 1),
+            Cut(1230, depth: 70, lasting: 1),
             Edge(Length),
         ]);
 
@@ -509,19 +509,19 @@ public sealed class SegmentFeaturesTests
         BoundaryCandidate[] candidates =
         [
             Edge(0),
-            Cut(60, depth: 70, lasting: 1),
+            Digital(60),
             Plain(75),
             Plain(120),
-            Cut(150, depth: 70, lasting: 1),
-            Cut(600, depth: 70, lasting: 1),
-            Cut(615, depth: 70, lasting: 1),
+            Digital(150),
+            Digital(600),
+            Digital(615),
             Plain(620),
             Cut(624, depth: 10, lasting: 0.4),
-            Cut(630, depth: 70, lasting: 1),
-            Cut(645, depth: 70, lasting: 1),
-            Cut(900, depth: 70, lasting: 1),
+            Digital(630),
+            Digital(645),
+            Digital(900),
             Plain(905),
-            Cut(915, depth: 70, lasting: 1),
+            Digital(915),
             Edge(Length),
         ];
         SegmentEvidence evidence = new SyntheticReadings(Length).Evidence();
@@ -544,7 +544,7 @@ public sealed class SegmentFeaturesTests
         BoundaryCandidate[] candidates =
         [
             Edge(0),
-            Cut(600, depth: 70, lasting: 1),
+            Digital(600),
             CatalogEdge(615, earliest: 614.6, latest: 615.4),
             Cut(620.8),
             Cut(624.4),
@@ -612,6 +612,13 @@ public sealed class SegmentFeaturesTests
             BoundaryCue.Silence | BoundaryCue.SilentCut,
             depth,
             TimeSpan.FromSeconds(lasting));
+
+    private static BoundaryCandidate Digital(double at, double lasting = 1)
+        => Cut(at, depth: 70, lasting: lasting) with
+        {
+            Cues = BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut,
+            Cut = new AdvertCut(TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(lasting)),
+        };
 
     private static BoundaryCandidate CatalogEdge(double at, double earliest, double latest)
         => new(

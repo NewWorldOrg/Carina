@@ -65,8 +65,26 @@ public sealed class SegmentDetectorTests
         SegmentDetection belowPauses = SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses);
         SegmentDetection first = SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds);
 
-        Assert.Equal([(600d, 660d)], Breaks(belowPauses));
-        Assert.Equal([(600d, 660d)], Breaks(first));
+        Assert.Equal([(600d, 659.8)], Breaks(belowPauses));
+        Assert.Equal([(600d, 659.8)], Breaks(first));
+    }
+
+    [Fact(DisplayName = "BR-CD-007: an advert with a digital silence shorter than 0.4 seconds inside it, at a change of scene, is still one advert, so the pod around it is one break from cut to cut")]
+    public void AShortDigitalSilenceInsideAnAdvertCutsNothing()
+    {
+        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 600, 615, 645, 660).Quiet(639.9, 640.12).Cut(640, 0.9).Evidence();
+
+        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses)));
+        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
+    }
+
+    [Fact(DisplayName = "BR-CD-007: the programme after a pod, running to a cut 31.9 seconds on, is no advert though a longer pause at a change of scene lies within two seconds of the pod's last cut, that cut keeping the middle of its own digital silence")]
+    public void ThePodsLastCutKeepsItsOwnMiddle()
+    {
+        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 600, 615, 630, 661.9).Quiet(630.9, 632.1, SyntheticReadings.Pause).Cut(631.5, 0.9).Evidence();
+
+        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses)));
+        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
     }
 
     [Fact(DisplayName = "BR-CD-007: in a pod of four adverts between the seams a broadcast leaves, an advert cut in three by a black frame and a pause is still one, so the pod is found whole at 1, with the segments read as one and with its segments alone")]
@@ -309,7 +327,7 @@ public sealed class SegmentDetectorTests
         => Cuts(new SyntheticReadings(Length), [.. new[] { 80.0, 447, 814, 1181, 1548 }.SelectMany(pod => new[] { pod, pod + 60, pod + 120, pod + 180 })]).Evidence();
 
     private static SegmentEvidence Pods(int many)
-        => Cuts(new SyntheticReadings(Length), [.. Enumerable.Range(0, many).SelectMany(pod => new[] { 40 + (85.0 * pod), 55 + (85.0 * pod) })]).Evidence();
+        => Cuts(new SyntheticReadings(Length), [.. Enumerable.Range(0, many).SelectMany(pod => new[] { 70 + (85.0 * pod), 85 + (85.0 * pod) })]).Evidence();
 
     private static IReadOnlyList<SegmentSpan> Apart(SegmentEvidence evidence, SegmentContext context, SegmentModel model)
     {
@@ -393,7 +411,7 @@ public sealed class SegmentDetectorTests
             new Observation { Silences = [Quiet(At(300), 1), Quiet(At(360.5), 1)] },
             HalfAnHour,
             Tuning.Default,
-            APodAtFiveMinutes),
+            Marked(60.5 / Length, Programme(0, 300), Break(300, 360.5), Programme(360.5, 1800))),
         ["two pods cut at every advert"] = new(
             Observed([At(300), At(330), At(360), .. Enumerable.Range(0, 9).Select(advert => At(900 + (15 * advert)))]),
             HalfAnHour,
@@ -404,10 +422,18 @@ public sealed class SegmentDetectorTests
         ["a pair 20 seconds apart"] = new(Observed(At(300), At(320)), HalfAnHour, Tuning.Default, NothingFound),
         ["a pair off the grid beyond the tolerance"] = new(Observed(At(300), At(362.5)), HalfAnHour, Tuning.Default, NothingFound),
         ["a pair further apart than a pod ever is"] = new(Observed(At(300), At(600)), TimeSpan.FromHours(1), Tuning.Default, NothingFound),
-        ["a pod off the grid pulled onto it"] = new(Observed(At(300), At(330), At(360.7)), HalfAnHour, Tuning.Default, APodAtFiveMinutes),
-        ["an advert just inside the tolerance beside another"] = new(Observed(At(300), At(330), At(360.9)), HalfAnHour, Tuning.Default, APodAtFiveMinutes),
+        ["a pod off the grid that ends on its cut"] = new(
+            Observed(At(300), At(330), At(360.4)),
+            HalfAnHour,
+            Tuning.Default,
+            Marked(60.4 / Length, Programme(0, 300), Break(300, 360.4), Programme(360.4, 1800))),
+        ["an advert just inside the tolerance beside another"] = new(
+            Observed(At(300), At(330), At(360.5)),
+            HalfAnHour,
+            Tuning.Default,
+            Marked(60.5 / Length, Programme(0, 300), Break(300, 360.5), Programme(360.5, 1800))),
         ["an advert just outside the tolerance beside another"] = new(
-            Observed(At(300), At(330), At(361.1)),
+            Observed(At(300), At(330), At(360.6)),
             HalfAnHour,
             Tuning.Default,
             Marked(30 / Length, Programme(0, 300), Break(300, 330), Programme(330, 1800))),
@@ -416,11 +442,11 @@ public sealed class SegmentDetectorTests
             HalfAnHour,
             Tuning.Default,
             Marked(30 / Length, Programme(0, 300), Break(300, 330), Programme(330, 1800))),
-        ["an advert two seconds off the grid beside another with a tolerance of three"] = new(
+        ["an advert two seconds off the grid beside another in a version with a tolerance of three"] = new(
             Observed(At(300), At(330), At(362)),
             HalfAnHour,
             Tuning.Default with { GridTolerance = TimeSpan.FromSeconds(3) },
-            APodAtFiveMinutes),
+            Marked(30 / Length, Programme(0, 300), Break(300, 330), Programme(330, 1800))),
         ["two pods that overlap"] = new(
             Observed(At(300), At(330), At(360), At(420)),
             HalfAnHour,
@@ -446,11 +472,11 @@ public sealed class SegmentDetectorTests
             HalfAnHour,
             Tuning.Default,
             Marked(37 / Length, Programme(0, 1763), Break(1763, 1800))),
-        ["an advert alone with what the start cut before it"] = new(
+        ["an advert cut by the start before an advert alone"] = new(
             Observed(At(7), At(37)),
             HalfAnHour,
             Tuning.Default,
-            Marked(30 / Length, Programme(0, 7), Break(7, 37), Programme(37, 1800))),
+            Marked(37 / Length, Break(0, 37), Programme(37, 1800))),
         ["breaks taking more than half the length"] = new(
             ObservedPods(9, every: 190, adverts: 7),
             HalfAnHour,
@@ -505,13 +531,13 @@ public sealed class SegmentDetectorTests
     [Fact(DisplayName = "the first version places the breaks of the scenarios where a pod lies off the grid, near the ends or over half the length")]
     public void TheFirstVersionPlacesTheBreaksAtTheEdgesOfTheScenarios()
     {
-        SegmentDetection pulled = Detected("a pod off the grid pulled onto it");
+        SegmentDetection offTheGrid = Detected("a pod off the grid that ends on its cut");
         SegmentDetection sliver = Detected("a sliver of programme between two pods");
         SegmentDetection early = Detected("a pod starting almost at the beginning");
         SegmentDetection late = Detected("what was observed past the end");
         SegmentDetection over = Detected("breaks taking more than half the length");
 
-        Assert.Equal((At(300), At(360)), Break(pulled));
+        Assert.Equal((At(300), At(360.4)), Break(offTheGrid));
         Assert.Equal((At(300), At(421.5)), Break(sliver));
         Assert.Equal((TimeSpan.Zero, At(61.5)), Break(early));
         Assert.Equal(2, early.Segments.Count);

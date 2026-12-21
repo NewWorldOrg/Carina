@@ -15,9 +15,11 @@ public sealed class AdvertShape
 {
     public const int LongestSteps = 4;
 
-    public const double CutDbfs = BoundaryCandidates.EditedDbfs;
+    public const byte CutLoudness = SoundLoudness.Silent;
 
-    public static readonly TimeSpan CutFor = TimeSpan.FromSeconds(0.5);
+    public static readonly TimeSpan CutFor = TimeSpan.FromSeconds(0.4);
+
+    public static readonly TimeSpan Tolerance = TimeSpan.FromSeconds(0.5);
 
     public static readonly TimeSpan AloneOffTheGrid = TimeSpan.FromSeconds(0.1);
 
@@ -31,17 +33,12 @@ public sealed class AdvertShape
 
     private readonly AdvertShapeRule[] rules;
 
-    private readonly SegmentThresholds thresholds;
-
-    private AdvertShape(IReadOnlyList<BoundaryCandidate> candidates, SegmentThresholds thresholds)
+    private AdvertShape(IReadOnlyList<BoundaryCandidate> candidates)
     {
-        this.thresholds = thresholds;
-
-        TimeSpan tolerance = TimeSpan.FromSeconds(thresholds.GridToleranceSec);
-        int[] at = [.. Enumerable.Range(0, candidates.Count).Where(index => IsACut(candidates[index], thresholds))];
+        int[] at = [.. Enumerable.Range(0, candidates.Count).Where(index => candidates[index].Cut is not null)];
 
         cuts = [.. at.Select(index => candidates[index])];
-        adverts = [.. cuts.Zip(cuts.Skip(1)).Select(pair => IsAsLongAsAnAdvert(pair.First, pair.Second, tolerance))];
+        adverts = [.. cuts.Zip(cuts.Skip(1)).Select(pair => IsAsLongAsAnAdvert(pair.First, pair.Second))];
         rules = new AdvertShapeRule[Math.Max(0, candidates.Count - 1)];
 
         for (int between = 0; between < adverts.Length; between++)
@@ -52,56 +49,47 @@ public sealed class AdvertShape
         int first = Array.FindIndex(at, index => index > 0);
         int last = Array.FindLastIndex(at, index => index < candidates.Count - 1);
 
-        if (first >= 0 && candidates[0].IsRecordingEdge && InARun(first) && cuts[first].At - candidates[0].At <= LongestCutByTheEdge(tolerance))
+        if (first >= 0 && candidates[0].IsRecordingEdge && IsDecided(first) && cuts[first].Cut!.At - candidates[0].At <= LongestCutByTheEdge)
         {
             CutByTheEdge(rules.AsSpan(..at[first]));
         }
 
-        if (last >= 0 && candidates[^1].IsRecordingEdge && InARun(last - 1) && candidates[^1].At - cuts[last].At <= LongestCutByTheEdge(tolerance))
+        if (last >= 0 && candidates[^1].IsRecordingEdge && IsDecided(last - 1) && candidates[^1].At - cuts[last].Cut!.At <= LongestCutByTheEdge)
         {
             CutByTheEdge(rules.AsSpan(at[last]..));
         }
     }
 
-    public static AdvertShape Of(IReadOnlyList<BoundaryCandidate> candidates, SegmentThresholds thresholds)
+    public static TimeSpan SliverWithin => BoundaryCandidates.MergedWithin;
+
+    public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestSteps) + Tolerance;
+
+    public static AdvertShape Of(IReadOnlyList<BoundaryCandidate> candidates)
     {
         ArgumentNullException.ThrowIfNull(candidates);
-        ArgumentNullException.ThrowIfNull(thresholds);
 
-        return new AdvertShape(candidates, thresholds);
+        return new AdvertShape(candidates);
     }
 
-    public static bool IsACut(BoundaryCandidate candidate, SegmentThresholds thresholds)
-    {
-        ArgumentNullException.ThrowIfNull(candidate);
-        ArgumentNullException.ThrowIfNull(thresholds);
-
-        return candidate.IsSilentCut && candidate.SilenceLength >= CutFor && candidate.SilenceDepth >= thresholds.SilenceDbfs - CutDbfs;
-    }
-
-    public static bool IsAsLongAsAnAdvert(BoundaryCandidate head, BoundaryCandidate tail, TimeSpan tolerance)
+    public static bool IsAsLongAsAnAdvert(BoundaryCandidate head, BoundaryCandidate tail)
     {
         ArgumentNullException.ThrowIfNull(head);
         ArgumentNullException.ThrowIfNull(tail);
 
-        if (tail.At <= head.At)
+        if (head.Cut is null || tail.Cut is null || tail.Cut.At <= head.Cut.At)
         {
             return false;
         }
 
-        TimeSpan shortest = tail.Earliest - head.Latest > TimeSpan.Zero ? tail.Earliest - head.Latest : TimeSpan.Zero;
+        TimeSpan length = tail.Cut.At - head.Cut.At;
 
-        return SegmentGrid.IsAsLongAsAnAdvert(shortest, tail.Latest - head.Earliest, tolerance);
+        return SegmentGrid.IsAsLongAsAnAdvert(length, length, Tolerance);
     }
-
-    public static TimeSpan LongestCutByTheEdge(TimeSpan tolerance) => (SegmentGrid.Step * LongestSteps) + tolerance;
 
     public AdvertShapeRule RuleOf(int piece) => rules[piece];
 
     public AdvertShapeRule RuleOver(int first, int last)
         => rules.AsSpan(first..(last + 1)).Contains(AdvertShapeRule.None) ? AdvertShapeRule.None : rules[first];
-
-    public bool IsACut(BoundaryCandidate candidate) => IsACut(candidate, thresholds);
 
     public bool EdgesAnAdvert(BoundaryCandidate candidate)
     {
@@ -119,7 +107,7 @@ public sealed class AdvertShape
 
     private AdvertShapeRule Between(int between)
     {
-        if (InARun(between))
+        if (InARun(between) || IsASliver(between))
         {
             return AdvertShapeRule.Run;
         }
@@ -127,20 +115,28 @@ public sealed class AdvertShape
         return IsAlone(between) ? AdvertShapeRule.Alone : AdvertShapeRule.None;
     }
 
+    private bool IsDecided(int between) => IsAnAdvert(between) || IsASliver(between);
+
+    private bool IsAnAdvert(int between) => InARun(between) || (Has(between) && IsAlone(between));
+
+    private bool IsASliver(int between)
+        => between > 0 && between < adverts.Length - 1 && !adverts[between] && IsAnAdvert(between - 1) && IsAnAdvert(between + 1)
+            && cuts[between + 1].Cut!.At - cuts[between].Cut!.At <= SliverWithin;
+
     private bool Has(int between) => between >= 0 && between < adverts.Length && adverts[between];
 
     private bool InARun(int between) => Has(between) && (Has(between - 1) || Has(between + 1));
 
     private bool IsAlone(int between)
     {
-        BoundaryCandidate head = cuts[between];
-        BoundaryCandidate tail = cuts[between + 1];
+        AdvertCut head = cuts[between].Cut!;
+        AdvertCut tail = cuts[between + 1].Cut!;
 
         return Has(between) && (SegmentGrid.Off(tail.At - head.At) <= AloneOffTheGrid || (IsAsSilentAsAnAdvertsEdge(head) && IsAsSilentAsAnAdvertsEdge(tail)));
     }
 
-    private static bool IsAsSilentAsAnAdvertsEdge(BoundaryCandidate cut)
-        => cut.SilenceLength >= AloneSilenceShortest && cut.SilenceLength <= AloneSilenceLongest;
+    private static bool IsAsSilentAsAnAdvertsEdge(AdvertCut cut)
+        => cut.Length >= AloneSilenceShortest && cut.Length <= AloneSilenceLongest;
 
     private static void CutByTheEdge(Span<AdvertShapeRule> pieces)
     {

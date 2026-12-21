@@ -18,7 +18,11 @@ public enum BoundaryCue
     GuideEdge = 32,
 
     RecordingEdge = 64,
+
+    AdvertCut = 128,
 }
+
+public sealed record AdvertCut(TimeSpan At, TimeSpan Length);
 
 public sealed record BoundaryCandidate(
     TimeSpan At,
@@ -28,6 +32,8 @@ public sealed record BoundaryCandidate(
     double SilenceDepth,
     TimeSpan SilenceLength)
 {
+    public AdvertCut? Cut { get; init; }
+
     public bool IsSilentCut => Cues.HasFlag(BoundaryCue.SilentCut);
 
     public bool IsRecordingEdge => Cues.HasFlag(BoundaryCue.RecordingEdge);
@@ -36,7 +42,8 @@ public sealed record BoundaryCandidate(
 
     public static int StrengthOf(BoundaryCue cues) => cues switch
     {
-        _ when cues.HasFlag(BoundaryCue.RecordingEdge) => 5,
+        _ when cues.HasFlag(BoundaryCue.RecordingEdge) => 6,
+        _ when cues.HasFlag(BoundaryCue.AdvertCut) => 5,
         _ when cues.HasFlag(BoundaryCue.SilentCut) => 4,
         _ when cues.HasFlag(BoundaryCue.CatalogEdge) => 3,
         _ when (cues & (BoundaryCue.Silence | BoundaryCue.Black)) is not BoundaryCue.None => 2,

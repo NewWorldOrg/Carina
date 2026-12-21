@@ -62,30 +62,17 @@ public sealed class SegmentSequenceTests
         Assert.Equal((TimeSpan.FromSeconds(150), TimeSpan.FromSeconds(210), SegmentKind.Break), (spans[1].Starts, spans[1].Ends, spans[1].Kind));
     }
 
-    [Fact(DisplayName = "a break off the grid within the tolerance is pulled onto it by its end, and one running to the recording's end is not")]
-    public void ABreakOffTheGridIsPulledOntoIt()
+    [Fact(DisplayName = "a break ends where its last segment ends, on the cut that ended it, and is not moved onto the grid however near the grid its length is")]
+    public void ABreakEndsOnItsCut()
     {
         SegmentKind[] kinds = [SegmentKind.Programme, SegmentKind.Break, SegmentKind.Programme, SegmentKind.Break];
 
         IReadOnlyList<SegmentSpan> spans = SegmentSequence.Spans(Laid(300, 60.7, 1378.6, 60.7), kinds, [Programme, Pod, Programme, Pod], TimeSpan.FromSeconds(1800), SegmentThresholds.Initial);
 
-        Assert.Equal(TimeSpan.FromSeconds(360), spans[1].Ends);
-        Assert.Equal(TimeSpan.FromSeconds(360), spans[2].Starts);
+        Assert.Equal(TimeSpan.FromSeconds(360.7), spans[1].Ends);
+        Assert.Equal(TimeSpan.FromSeconds(360.7), spans[2].Starts);
         Assert.Equal(TimeSpan.FromSeconds(1739.3), spans[3].Starts);
         Assert.Equal(TimeSpan.FromSeconds(1800), spans[3].Ends);
-    }
-
-    [Fact(DisplayName = "a break further off the grid than the tolerance stays where it was found")]
-    public void ABreakFurtherOffStays()
-    {
-        IReadOnlyList<SegmentSpan> spans = SegmentSequence.Spans(
-            Laid(300, 121.5, 1378.5),
-            [SegmentKind.Programme, SegmentKind.Break, SegmentKind.Programme],
-            [Programme, Pod, Programme],
-            TimeSpan.FromSeconds(1800),
-            SegmentThresholds.Initial);
-
-        Assert.Equal(TimeSpan.FromSeconds(421.5), spans[1].Ends);
     }
 
     [Fact(DisplayName = "the boundaries between stretches are kept to a hundredth of a second")]

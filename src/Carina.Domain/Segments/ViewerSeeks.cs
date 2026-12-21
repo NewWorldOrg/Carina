@@ -34,12 +34,10 @@ public sealed class ViewerSeeks
 
     public static ViewerSeeks Read(
         IReadOnlyList<ViewerSeek> seeks,
-        IReadOnlyList<BoundaryCandidate> candidates,
-        SegmentThresholds thresholds)
+        IReadOnlyList<BoundaryCandidate> candidates)
     {
         ArgumentNullException.ThrowIfNull(seeks);
         ArgumentNullException.ThrowIfNull(candidates);
-        ArgumentNullException.ThrowIfNull(thresholds);
 
         if (seeks.Count is 0)
         {
@@ -72,7 +70,7 @@ public sealed class ViewerSeeks
             cameBackTo.Add(back.To);
         }
 
-        Reading reading = new([.. candidates.OrderBy(candidate => candidate.At)], thresholds);
+        Reading reading = new([.. candidates.OrderBy(candidate => candidate.At)]);
         SeekSpan[] spans =
         [
             .. ordered
@@ -131,11 +129,9 @@ public sealed class ViewerSeeks
         return covered;
     }
 
-    private sealed class Reading(BoundaryCandidate[] candidates, SegmentThresholds thresholds)
+    private sealed class Reading(BoundaryCandidate[] candidates)
     {
-        private readonly AdvertShape shape = AdvertShape.Of(candidates, thresholds);
-
-        private readonly TimeSpan tolerance = TimeSpan.FromSeconds(thresholds.GridToleranceSec);
+        private readonly AdvertShape shape = AdvertShape.Of(candidates);
 
         public SeekSpan? Span(ViewerSeek seek)
         {
@@ -190,6 +186,6 @@ public sealed class ViewerSeeks
             return end > first && shape.RuleOver(first, end - 1) is not AdvertShapeRule.None;
         }
 
-        private bool AnAdvert(BoundaryCandidate head, BoundaryCandidate tail) => AdvertShape.IsAsLongAsAnAdvert(head, tail, tolerance);
+        private bool AnAdvert(BoundaryCandidate head, BoundaryCandidate tail) => AdvertShape.IsAsLongAsAnAdvert(head, tail);
     }
 }

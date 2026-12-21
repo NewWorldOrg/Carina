@@ -280,7 +280,7 @@ public static class SegmentLearning
         private ViewerSeeks SeeksAgainst((RecordingPieces Read, SegmentDetection Detection) reading)
             => Recording.Seeks.Count is 0
                 ? ViewerSeeks.None
-                : ViewerSeeks.Read(Recording.Seeks, reading.Read.Candidates, active.Thresholds);
+                : ViewerSeeks.Read(Recording.Seeks, reading.Read.Candidates);
 
         private static CatalogHeard Unsure(CatalogHeard stretch)
             => new(stretch.Starts, stretch.Ends, stretch.Kind, stretch.Occurrences, stretch.Series, stretch.Stations, entry: stretch.Entry);

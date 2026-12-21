@@ -69,7 +69,7 @@ public static class SegmentSequence
             throw new ArgumentException("A joined piece joins segments there are.", nameof(joined));
         }
 
-        return Stretched(Chosen(pieces, chances, joined, joinedChances, thresholds), length, thresholds);
+        return Stretched(Chosen(pieces, chances, joined, joinedChances, thresholds), length);
     }
 
     public static IReadOnlyList<SegmentSpan> Spans(
@@ -96,10 +96,10 @@ public static class SegmentSequence
             throw new ArgumentException("Every piece is given a kind.", nameof(kinds));
         }
 
-        return Stretched([.. pieces.Select((piece, at) => new Step(at, at, new Piece(piece, chances[at], piece.IsAnAdvert), kinds[at]))], length, thresholds);
+        return Stretched([.. pieces.Select((piece, at) => new Step(at, at, new Piece(piece, chances[at], piece.IsAnAdvert), kinds[at]))], length);
     }
 
-    private static List<SegmentSpan> Stretched(IReadOnlyList<Step> steps, TimeSpan length, SegmentThresholds thresholds)
+    private static List<SegmentSpan> Stretched(IReadOnlyList<Step> steps, TimeSpan length)
     {
         List<Stretch> stretches = [];
 
@@ -117,8 +117,6 @@ public static class SegmentSequence
 
             stretches.Add(piece);
         }
-
-        PulledOntoTheGrid(stretches, length, TimeSpan.FromSeconds(thresholds.GridToleranceSec));
 
         return [.. stretches.Select(stretch => new SegmentSpan(stretch.Starts, stretch.Ends, stretch.Kind, Math.Clamp(stretch.Weighted / stretch.Weight, 0, 1)))];
     }
@@ -318,22 +316,6 @@ public static class SegmentSequence
         => at <= TimeSpan.Zero || at >= length
             ? at
             : TimeSpan.FromTicks((long)Math.Round(at.Ticks / (double)Resolution.Ticks, MidpointRounding.AwayFromZero) * Resolution.Ticks);
-
-    private static void PulledOntoTheGrid(List<Stretch> stretches, TimeSpan length, TimeSpan tolerance)
-    {
-        for (int at = 0; at + 1 < stretches.Count; at++)
-        {
-            Stretch gap = stretches[at];
-            TimeSpan off = SegmentGrid.Off(gap.Ends - gap.Starts);
-            TimeSpan pulled = gap.Starts + (SegmentGrid.Step * Math.Round((gap.Ends - gap.Starts) / SegmentGrid.Step, MidpointRounding.AwayFromZero));
-
-            if (gap.Kind is SegmentKind.Break && off <= tolerance && pulled > gap.Starts && pulled < stretches[at + 1].Ends && pulled <= length)
-            {
-                stretches[at] = gap with { Ends = pulled };
-                stretches[at + 1] = stretches[at + 1] with { Starts = pulled };
-            }
-        }
-    }
 
     private readonly record struct Reach(int Overruled, double Score)
     {

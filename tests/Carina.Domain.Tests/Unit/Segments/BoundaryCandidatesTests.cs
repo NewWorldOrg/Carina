@@ -82,6 +82,47 @@ public sealed class BoundaryCandidatesTests
         Assert.Equal([true, true, false, false], [.. found.Select(candidate => candidate.IsSilentCut)]);
     }
 
+    [Fact(DisplayName = "BR-CD-007: a stretch of digital silence of 0.4 seconds or more is a cut between adverts at its middle that carries its own length, and a shorter one, or a silence one step above digital however long, is none")]
+    public void DigitalSilenceLongEnoughIsACutBetweenAdverts()
+    {
+        IReadOnlyList<BoundaryCandidate> found = Inner(new SyntheticReadings(Length)
+            .Quiet(100, 100.4)
+            .Quiet(200, 200.38)
+            .Quiet(300, 301, 254));
+
+        Assert.Equal([100.2, 200.19, 300.5], [.. found.Select(candidate => candidate.At.TotalSeconds)]);
+        Assert.Equal(new AdvertCut(TimeSpan.FromSeconds(100.2), TimeSpan.FromSeconds(0.4)), found[0].Cut);
+        Assert.Null(found[1].Cut);
+        Assert.Null(found[2].Cut);
+        Assert.Equal([true, false, false], [.. found.Select(candidate => candidate.Cues.HasFlag(BoundaryCue.AdvertCut))]);
+        Assert.Equal([true, true, true], [.. found.Select(candidate => candidate.IsSilentCut)]);
+    }
+
+    [Fact(DisplayName = "BR-CD-007: a cut between adverts stands in the middle of its own digital silence with that silence's length, whatever it took in: a shallower silence before it, a longer quiet around it, or the pause after it")]
+    public void ACutStandsInTheMiddleOfItsOwnSilence()
+    {
+        IReadOnlyList<BoundaryCandidate> found = Inner(new SyntheticReadings(Length)
+            .Quiet(131.1, 131.62, SyntheticReadings.Pause).Cut(131.4, 0.9).Quiet(132.4, 132.96)
+            .Quiet(300, 302, SyntheticReadings.Pause).Quiet(301.2, 301.8)
+            .Quiet(400, 401).Quiet(401.5, 402.5, SyntheticReadings.Pause));
+
+        Assert.Equal([132.68, 301.5, 400.5], [.. found.Select(candidate => candidate.At.TotalSeconds)]);
+        Assert.Equal([0.56, 0.6, 1], [.. found.Select(candidate => Math.Round(candidate.Cut!.Length.TotalSeconds, 9))]);
+        Assert.Equal([132.68, 301.5, 400.5], [.. found.Select(candidate => candidate.Cut!.At.TotalSeconds)]);
+        Assert.Equal(TimeSpan.FromSeconds(2), found[1].SilenceLength);
+    }
+
+    [Fact(DisplayName = "BR-CD-007: two cuts between adverts within two seconds of each other are not merged, and each keeps its own middle and length")]
+    public void CutsNearEachOtherAreNotMerged()
+    {
+        IReadOnlyList<BoundaryCandidate> found = Inner(new SyntheticReadings(Length).Quiet(400, 401).Quiet(401.4, 401.9).Quiet(403, 403.44));
+
+        Assert.Equal(
+            [(400.5, 1d), (401.65, 0.5), (403.22, 0.44)],
+            [.. found.Select(candidate => (candidate.Cut!.At.TotalSeconds, Math.Round(candidate.Cut.Length.TotalSeconds, 9)))]);
+        Assert.Equal([400.5, 401.65, 403.22], [.. found.Select(candidate => candidate.At.TotalSeconds)]);
+    }
+
     [Fact(DisplayName = "the channels turning from alike to unlike, and captions coming and going, are no candidates")]
     public void ChannelsAndCaptionsAreNoCandidates()
         => Assert.Empty(Inner(new SyntheticReadings(Length).Channels(250, Length, 100).Captioned(second => second is (>= 50 and < 90) or (>= 300 and < 400))));
@@ -131,11 +172,11 @@ public sealed class BoundaryCandidatesTests
     public void CandidatesWithinTwoSecondsMergeIntoTheStronger()
     {
         IReadOnlyList<BoundaryCandidate> found = Inner(new SyntheticReadings(Length)
-            .Black(98.4, 98.6).QuietAround(100).Cut(100, 0.9).QuietAround(101.9)
+            .Black(98.4, 98.6).QuietAround(100).Cut(100, 0.9).QuietAround(101.9, level: SyntheticReadings.Pause)
             .QuietAround(200).QuietAround(202.5));
 
         Assert.Equal([TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(202.5)], [.. found.Select(candidate => candidate.At)]);
-        Assert.Equal(BoundaryCue.Black | BoundaryCue.Silence | BoundaryCue.SilentCut, found[0].Cues);
+        Assert.Equal(BoundaryCue.Black | BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, found[0].Cues);
     }
 
     [Fact(DisplayName = "a merged candidate stretches over the silent cuts and catalog edges it took in, and is its own second otherwise")]
@@ -169,7 +210,8 @@ public sealed class BoundaryCandidatesTests
 
         Assert.Equal(2, found.Count);
         Assert.Equal((TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromSeconds(1.5)), (found[0].At, found[0].Earliest, found[0].Latest));
-        Assert.Equal(BoundaryCue.RecordingEdge | BoundaryCue.Silence | BoundaryCue.SilentCut, found[0].Cues);
+        Assert.Equal(BoundaryCue.RecordingEdge | BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, found[0].Cues);
+        Assert.Equal(new AdvertCut(TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(0.52)), found[0].Cut);
         Assert.Equal(TimeSpan.FromSeconds(Length), found[1].At);
         Assert.Equal(BoundaryCue.RecordingEdge | BoundaryCue.Silence, found[1].Cues);
     }
@@ -178,7 +220,7 @@ public sealed class BoundaryCandidatesTests
     public void TheSnapsAreTheMergedSeconds()
     {
         IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(
-            new SyntheticReadings(Length).QuietAround(1).QuietAround(100).QuietAround(101).QuietAround(250).Evidence(),
+            new SyntheticReadings(Length).QuietAround(1).QuietAround(100).QuietAround(101, level: SyntheticReadings.Pause).QuietAround(250).Evidence(),
             Bare,
             null,
             SegmentThresholds.Initial);

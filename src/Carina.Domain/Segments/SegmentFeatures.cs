@@ -37,6 +37,8 @@ public static class SegmentFeatures
 
     public static readonly TimeSpan SeamFor = TimeSpan.FromSeconds(0.8);
 
+    public static readonly TimeSpan EditedFor = TimeSpan.FromSeconds(0.5);
+
     private static readonly TimeSpan SceneSpan = TimeSpan.FromSeconds(10);
 
     public static IReadOnlyList<SegmentPiece> Of(
@@ -127,7 +129,7 @@ public static class SegmentFeatures
 
         private readonly double[] power = Powers(evidence);
 
-        public AdvertShape Shape { get; } = AdvertShape.Of(candidates, thresholds);
+        public AdvertShape Shape { get; } = AdvertShape.Of(candidates);
 
         public static Reading Of(
             IReadOnlyList<BoundaryCandidate> candidates,
@@ -171,7 +173,10 @@ public static class SegmentFeatures
         }
 
         public bool Seam(BoundaryCandidate candidate)
-            => Shape.IsACut(candidate) && (candidate.SilenceLength >= SeamFor || Shape.EdgesAnAdvert(candidate));
+            => Edited(candidate) && (candidate.SilenceLength >= SeamFor || Shape.EdgesAnAdvert(candidate));
+
+        private bool Edited(BoundaryCandidate candidate)
+            => candidate.IsSilentCut && candidate.SilenceLength >= EditedFor && candidate.SilenceDepth >= thresholds.SilenceDbfs - BoundaryCandidates.EditedDbfs;
 
         public SegmentPiece Piece(BoundaryCandidate head, BoundaryCandidate tail)
         {
