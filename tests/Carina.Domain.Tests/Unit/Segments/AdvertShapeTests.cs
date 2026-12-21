@@ -45,8 +45,8 @@ public sealed class AdvertShapeTests
     [InlineData(31, false)]
     [InlineData(45, true)]
     [InlineData(59.4, false)]
-    [InlineData(60.5, true)]
-    [InlineData(60.6, false)]
+    [InlineData(30.5, true)]
+    [InlineData(30.6, false)]
     [InlineData(75, false)]
     [InlineData(90, false)]
     public void AnAdvertIsAMultipleOfFifteenSecondsUpToAMinute(double seconds, bool advert)
@@ -101,9 +101,9 @@ public sealed class AdvertShapeTests
     }
 
     [Theory(DisplayName = "BR-CD-007: how far a cut lies from the recording's edge is measured to the middle of its silence, however long the silence is")]
-    [InlineData(59.4, 61.4, true)]
-    [InlineData(59.6, 61.6, false)]
-    [InlineData(60.2, 60.8, true)]
+    [InlineData(29.4, 31.4, true)]
+    [InlineData(29.6, 31.6, false)]
+    [InlineData(30.2, 30.8, true)]
     public void TheEdgeIsMeasuredToTheMiddleOfTheCut(double starts, double ends, bool advert)
     {
         double first = (starts + ends) / 2;
@@ -149,10 +149,10 @@ public sealed class AdvertShapeTests
         Assert.Equal([None, advert ? Alone : None, None], Rules(candidates));
     }
 
-    [Theory(DisplayName = "BR-CD-007: what lies between the recording's start and its first cut is an advert cut by the edge when the stretch after that cut is an advert by its shape and it is no longer than the longest advert and half a second, however many segments it holds")]
+    [Theory(DisplayName = "BR-CD-007: what lies between the recording's start and its first cut is an advert cut by the edge when the stretch after that cut is an advert by its shape and it is no longer than half a minute and half a second, however many segments it holds")]
     [InlineData(7, true)]
-    [InlineData(60.5, true)]
-    [InlineData(60.6, false)]
+    [InlineData(30.5, true)]
+    [InlineData(30.6, false)]
     [InlineData(300, false)]
     public void AnAdvertCutByTheStartIsAnAdvert(double first, bool advert)
     {
@@ -164,8 +164,8 @@ public sealed class AdvertShapeTests
 
     [Theory(DisplayName = "BR-CD-007: what lies between the last cut and the recording's end is an advert cut by the edge on the same terms")]
     [InlineData(7, true)]
-    [InlineData(60.5, true)]
-    [InlineData(60.6, false)]
+    [InlineData(30.5, true)]
+    [InlineData(30.6, false)]
     [InlineData(300, false)]
     public void AnAdvertCutByTheEndIsAnAdvert(double last, bool advert)
     {

@@ -15,6 +15,8 @@ public sealed class AdvertShape
 {
     public const int LongestSteps = 4;
 
+    public const int LongestCutByTheEdgeSteps = 2;
+
     public const byte CutLoudness = SoundLoudness.Silent;
 
     public static readonly TimeSpan CutFor = TimeSpan.FromSeconds(0.4);
@@ -62,7 +64,7 @@ public sealed class AdvertShape
 
     public static TimeSpan SliverWithin => BoundaryCandidates.MergedWithin;
 
-    public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestSteps) + Tolerance;
+    public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestCutByTheEdgeSteps) + Tolerance;
 
     public static AdvertShape Of(IReadOnlyList<BoundaryCandidate> candidates)
     {

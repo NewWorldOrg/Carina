@@ -37,7 +37,7 @@ public sealed class SegmentDetectorTests
         Assert.DoesNotContain(detection.Segments, segment => segment.Kind is SegmentKind.Break);
     }
 
-    [Fact(DisplayName = "a recording that looks like home shopping, a cut every minute from its start to its end, is all breaks by its shape and discarded, keeping its sequence and the share")]
+    [Fact(DisplayName = "a recording that looks like home shopping, a cut every minute from its start to its end, is breaks by its shape between its first cut and its last and discarded, keeping its sequence and the share")]
     public void HomeShoppingIsDiscarded()
     {
         SegmentDetection detection = SegmentDetector.Detect(
@@ -46,7 +46,7 @@ public sealed class SegmentDetectorTests
             HandMadeModels.First);
 
         Assert.Equal(SegmentDetectionState.Discarded, detection.State);
-        Assert.Equal(1, detection.CmShare, 9);
+        Assert.Equal(1680.0 / 1800, detection.CmShare, 9);
         Assert.Contains(detection.Segments, segment => segment.Kind is SegmentKind.Break);
     }
 
