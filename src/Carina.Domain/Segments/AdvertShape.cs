@@ -81,9 +81,7 @@ public sealed class AdvertShape
             return false;
         }
 
-        TimeSpan length = tail.Cut.At - head.Cut.At;
-
-        return SegmentGrid.IsAsLongAsAnAdvert(length, length, Tolerance);
+        return IsAsLongAsAnAdvert(tail.Cut.At - head.Cut.At) || IsAsLongAsAnAdvert(tail.Cut.Ends - head.Cut.Ends);
     }
 
     public AdvertShapeRule RuleOf(int piece) => rules[piece];
@@ -134,6 +132,8 @@ public sealed class AdvertShape
 
         return Has(between) && (SegmentGrid.Off(tail.At - head.At) <= AloneOffTheGrid || (IsAsSilentAsAnAdvertsEdge(head) && IsAsSilentAsAnAdvertsEdge(tail)));
     }
+
+    private static bool IsAsLongAsAnAdvert(TimeSpan length) => length > TimeSpan.Zero && SegmentGrid.IsAsLongAsAnAdvert(length, length, Tolerance);
 
     private static bool IsAsSilentAsAnAdvertsEdge(AdvertCut cut)
         => cut.Length >= AloneSilenceShortest && cut.Length <= AloneSilenceLongest;

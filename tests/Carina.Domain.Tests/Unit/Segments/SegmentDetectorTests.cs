@@ -78,6 +78,19 @@ public sealed class SegmentDetectorTests
         Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
     }
 
+    [Fact(DisplayName = "BR-CD-007: a pod whose adverts lie between digital silences of unequal length, a multiple of 15 seconds from the end of one silence to the end of the next and not between their middles, is one break from the middle of its first silence to the middle of its last")]
+    public void APodBetweenLongSilencesIsOneBreakFromMiddleToMiddle()
+    {
+        SegmentEvidence evidence = new SyntheticReadings(Length)
+            .Quiet(600, 600.6).Cut(600.3, 0.9)
+            .Quiet(627.6, 630.6).Cut(629.1, 0.9)
+            .Quiet(644.8, 645.6).Cut(645.2, 0.9)
+            .Evidence();
+
+        Assert.Equal([(600.3, 645.2)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses)));
+        Assert.Equal([(600.3, 645.2)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
+    }
+
     [Fact(DisplayName = "BR-CD-007: the programme after a pod, running to a cut 31.9 seconds on, is no advert though a longer pause at a change of scene lies within two seconds of the pod's last cut, that cut keeping the middle of its own digital silence")]
     public void ThePodsLastCutKeepsItsOwnMiddle()
     {

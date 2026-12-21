@@ -57,8 +57,66 @@ public sealed class AdvertShapeTests
         Assert.Equal(advert, AdvertShape.IsAsLongAsAnAdvert(candidates[2], candidates[3]));
     }
 
-    [Fact(DisplayName = "BR-CD-007: a stretch is measured between the middles of the digital silences its two cuts carry, whatever else those candidates took in, so the programme after a run that ends in a nearby shallower silence is no advert")]
-    public void AStretchIsMeasuredBetweenTheMiddlesOfItsCutsOwnSilences()
+    [Theory(DisplayName = "BR-CD-007: a stretch is as long as an advert when it is so from the middle of the digital silence at its head to the middle of the one at its tail, or from the end of the one to the end of the other, and the starts of the silences and their far edges measure nothing")]
+    [InlineData(30, 0.6, 0.6, true)]
+    [InlineData(29, 0.6, 2.6, true)]
+    [InlineData(28.5, 0.6, 2.6, true)]
+    [InlineData(28.4, 0.6, 2.6, false)]
+    [InlineData(29.5, 0.6, 2.6, true)]
+    [InlineData(30.5, 0.6, 2.6, true)]
+    [InlineData(31, 0.6, 2.6, false)]
+    [InlineData(31, 2.6, 0.6, true)]
+    [InlineData(31.5, 2.6, 0.6, true)]
+    [InlineData(31.6, 2.6, 0.6, false)]
+    [InlineData(29, 2.6, 0.6, false)]
+    [InlineData(29.2, 0.6, 4.2, false)]
+    [InlineData(74, 0.6, 2.6, false)]
+    public void AStretchIsMeasuredBetweenTheMiddlesOrBetweenTheEndsOfItsSilences(double apart, double head, double tail, bool advert)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(585, head), Cut(600, head), Cut(600 + apart, tail), Edge(Length)];
+
+        Assert.Equal(advert, AdvertShape.IsAsLongAsAnAdvert(candidates[2], candidates[3]));
+        Assert.Equal([None, advert ? Run : Alone, advert ? Run : None, None], Rules(candidates));
+    }
+
+    [Fact(DisplayName = "BR-CD-007: adverts between silences of unequal length, each a multiple of 15 seconds from the end of one silence to the end of the next and none between the middles, are a run")]
+    public void AdvertsBetweenLongSilencesAreARunByTheEndsOfTheSilences()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Over(600, 600.6), Over(627.6, 630.6), Over(644.8, 645.6), Over(673.2, 675.6), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, Run, None], Rules(candidates));
+    }
+
+    [Theory(DisplayName = "BR-CD-007: an advert alone is held to the grid between the middles of its silences alone, so a stretch that is as long as an advert only between the ends of its silences, or more than a tenth of a second off between their middles, is alone only between silences of a second")]
+    [InlineData(600.6, 629.1, 630.3, false)]
+    [InlineData(600.6, 629.6, 630.6, false)]
+    [InlineData(600.6, 629.7, 630.9, true)]
+    [InlineData(601, 629.6, 630.6, true)]
+    public void AnAdvertAloneIsHeldToTheGridBetweenTheMiddles(double headEnds, double tailStarts, double tailEnds, bool advert)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Over(600, headEnds), Over(tailStarts, tailEnds), Edge(Length)];
+
+        Assert.True(AdvertShape.IsAsLongAsAnAdvert(candidates[1], candidates[2]));
+        Assert.Equal([None, advert ? Alone : None, None], Rules(candidates));
+    }
+
+    [Theory(DisplayName = "BR-CD-007: how far a cut lies from the recording's edge is measured to the middle of its silence, however long the silence is")]
+    [InlineData(59.4, 61.4, true)]
+    [InlineData(59.6, 61.6, false)]
+    [InlineData(60.2, 60.8, true)]
+    public void TheEdgeIsMeasuredToTheMiddleOfTheCut(double starts, double ends, bool advert)
+    {
+        double first = (starts + ends) / 2;
+        BoundaryCandidate[] head = [Edge(0), Over(starts, ends), Cut(first + 15), Cut(first + 45), Edge(Length)];
+        BoundaryCandidate[] tail = [Edge(0), Cut(Length - first - 45), Cut(Length - first - 15), Over(Length - ends, Length - starts), Edge(Length)];
+        AdvertShapeRule edge = advert ? ByTheEdge : None;
+
+        Assert.Equal([edge, Run, Run, None], Rules(head));
+        Assert.Equal([None, Run, Run, edge], Rules(tail));
+    }
+
+    [Fact(DisplayName = "BR-CD-007: a stretch is measured on the digital silences its two cuts carry, whatever else those candidates took in, so the programme after a run that ends in a nearby shallower silence is no advert")]
+    public void AStretchIsMeasuredOnItsCutsOwnSilences()
     {
         BoundaryCandidate tookIn = new(Seconds(630), Seconds(630), Seconds(631.1), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, 49, Seconds(1))
         {
@@ -176,6 +234,8 @@ public sealed class AdvertShapeTests
         {
             Cut = new AdvertCut(Seconds(at), Seconds(lasting)),
         };
+
+    private static BoundaryCandidate Over(double starts, double ends) => Cut((starts + ends) / 2, ends - starts);
 
     private static BoundaryCandidate Shallow(double at)
         => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut, 35, Seconds(0.64));

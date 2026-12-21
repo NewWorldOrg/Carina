@@ -22,7 +22,10 @@ public enum BoundaryCue
     AdvertCut = 128,
 }
 
-public sealed record AdvertCut(TimeSpan At, TimeSpan Length);
+public sealed record AdvertCut(TimeSpan At, TimeSpan Length)
+{
+    public TimeSpan Ends => At + (Length / 2);
+}
 
 public sealed record BoundaryCandidate(
     TimeSpan At,
