@@ -604,7 +604,7 @@ public sealed class ServiceCollectionExtensionsTests
         using ServiceProvider provider = Build(ValidSettings());
         using IServiceScope scope = provider.CreateScope();
 
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<EncodeDefinitionDomainService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<EncodeSetDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<EncodeQueueDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingEncodeDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<ArtefactRewriteDomainService>());

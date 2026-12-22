@@ -149,7 +149,7 @@ public sealed class MigrationCensusTests
             Roll(Nothing()),
             MigrationAftermath.Nothing,
             MigrationRootStanding.NotEmpty,
-            EncodeUnaskedStanding.MoreThanOneIsOffered,
+            EncodeUnaskedStanding.NothingIsDefined,
             MigrationCarryStanding.WouldCrossAMount,
             Began,
             Ended);

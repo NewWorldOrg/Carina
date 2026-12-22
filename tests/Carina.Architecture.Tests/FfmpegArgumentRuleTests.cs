@@ -7,6 +7,7 @@ public sealed class FfmpegArgumentRuleTests
         "/Carina.Infrastructure/Encodings/FfmpegCaptionTrackInvocation.cs",
         "/Carina.Infrastructure/Encodings/FfmpegChapterRewriteInvocation.cs",
         "/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs",
+        "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs",
         "/Carina.Infrastructure/Encodings/FfprobeHeadInvocation.cs",
         "/Carina.Infrastructure/Encodings/FfprobeLengthInvocation.cs",
         "/Carina.Infrastructure/Machines/FacultyInvocation.cs",
@@ -26,6 +27,10 @@ public sealed class FfmpegArgumentRuleTests
         "/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs string.Join(",
         "/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs {ordinal}",
         "/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs {programNumber}",
+        "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs string.Join(",
+        "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs {SamePace}",
+        "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs {lead}",
+        "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs {source}",
         "/Carina.Infrastructure/Segments/FfmpegLearningInvocation.cs {Stereo}",
         "/Carina.Infrastructure/Segments/FfmpegLearningInvocation.cs {programNumber}",
         "/Carina.Infrastructure/Segments/FfmpegReducedCopyInvocation.cs {copy.PathOf(file)}",
@@ -106,6 +111,7 @@ public sealed class FfmpegArgumentRuleTests
         Assert.Equal(
             [
                 "/Carina.Infrastructure/Encodings/FfmpegEncodeInvocation.cs string.Join(",
+                "/Carina.Infrastructure/Encodings/FfmpegQualityInvocation.cs string.Join(",
                 "/Carina.Infrastructure/Streaming/FfmpegLiveInvocation.cs string.Join(",
             ],
             Inventory.Where(entry => entry.EndsWith("string.Join(", StringComparison.Ordinal)).ToArray());

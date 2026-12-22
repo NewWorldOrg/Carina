@@ -91,6 +91,26 @@ public sealed class CancelEncodeJobActionTests
         Assert.Empty(feature.Strays.Stopped);
     }
 
+    [Fact(DisplayName = "a job called off answers the codec its profile makes, and the encoder it ran on or none when it never ran")]
+    public async Task AJobCalledOffAnswersItsCodecAndTheEncoderItRanOn()
+    {
+        await using var feature = new EncodingFeature();
+        EncodeProfile profile = feature.Defined();
+        EncodeDestination destination = feature.Placed(profile);
+        EncodeJob waiting = feature.Queued(feature.Recorded(), profile, destination);
+        EncodeJob running = feature.Queued(feature.Recorded(), profile, destination);
+        running.Start(EncodingFeature.Noon.AddMinutes(-20));
+        running.Routed(new EncodeRoute(EncodeEncoder.Nvenc, EncodeEncoder.Nvenc, null));
+
+        (_, JsonElement neverRan) = await feature.PostAsync($"/api/encoding/jobs/{waiting.Id.Value}/cancel");
+        (_, JsonElement ran) = await feature.PostAsync($"/api/encoding/jobs/{running.Id.Value}/cancel");
+
+        Assert.Equal("h264", neverRan.GetProperty("data").GetProperty("codec").GetString());
+        Assert.Equal(JsonValueKind.Null, neverRan.GetProperty("data").GetProperty("encoder").ValueKind);
+        Assert.Equal("h264", ran.GetProperty("data").GetProperty("codec").GetString());
+        Assert.Equal("nvenc", ran.GetProperty("data").GetProperty("encoder").GetString());
+    }
+
     [Fact(DisplayName = "calling a running job off writes the ledger first, then stops the programme written against it")]
     public async Task CallingARunningJobOffStopsTheProgrammeWrittenAgainstIt()
     {

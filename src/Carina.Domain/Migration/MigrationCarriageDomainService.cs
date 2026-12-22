@@ -13,8 +13,7 @@ public sealed class MigrationCarriageDomainService(
     IRecordingRepository recordings,
     IRuleRepository rules,
     IEncodeJobRepository jobs,
-    IEncodeDestinationRepository destinations,
-    IEncodeProfileRepository profiles,
+    IMigrationEncodeSet encodes,
     TimeProvider clock)
 {
     public async Task<MigrationCarried> CarryAsync(
@@ -43,17 +42,17 @@ public sealed class MigrationCarriageDomainService(
         IReadOnlyDictionary<long, SourceRecordingFile> named = MigrationClassifier.AsBroadcastByRecording(
             ledger.RecordingFiles);
 
-        EncodeUnasked queueing = await QueueingAsync(cancellationToken);
-
         MigrationPreconditions found = new(
             await carrier.StandingAsync(cancellationToken),
-            queueing,
+            await encodes.StandingAsync(cancellationToken),
             await carrier.WouldCarryAsync(cancellationToken));
 
         if (found.Hindering(pass) is { } hindrance)
         {
             throw new MigrationCarryRefusedException(Said(hindrance, found));
         }
+
+        EncodeSetRows? queueing = await AgreedAsync(pass, cancellationToken);
 
         List<MigrationVerdict> settled = [];
         List<MigrationRuleProposal> meant = [];
@@ -82,7 +81,7 @@ public sealed class MigrationCarriageDomainService(
                 continue;
             }
 
-            settled.Add(await CarriedAsync(verdict, known, named, queueing, pass, cancellationToken));
+            settled.Add(await CarriedAsync(verdict, known, named, queueing, cancellationToken));
         }
 
         SourceRule[] rulesCarried =
@@ -112,7 +111,7 @@ public sealed class MigrationCarriageDomainService(
                 MigrationRuleConversion.RulesNarrowedByDay(ledger, inReach),
                 MigrationRuleConversion.RulesWithMarkWordsReplaced(ledger, inReach)),
             found.NewRoot,
-            queueing.Standing,
+            found.WhereEncodesGo,
             found.Carrying);
     }
 
@@ -124,8 +123,8 @@ public sealed class MigrationCarriageDomainService(
                 + "already there. Empty the ledger, take out of the new root what a run put into it, "
                 + "and start over. The new root itself stays: live recordings are written into it.",
             MigrationHindrance.NothingSettlesWhereEncodesGo =>
-                "What is carried over is encoded, and that needs exactly one destination that is still "
-                + "offered, whose default profile is still offered. Define one and start over.",
+                "What is carried over is encoded, and the encode settings name no output root this process "
+                + "holds for writing. Declare the output root it encodes into, or choose one it holds, and start over.",
             MigrationHindrance.NoLinkCanBeMade =>
                 $"A recording is carried by linking it into the new root '{carrier.Into.Value}', and here "
                 + $"that link {Said(found.Carrying)}. Nothing was carried. A rehearsal says the same thing "
@@ -153,10 +152,17 @@ public sealed class MigrationCarriageDomainService(
             verdict.Claimed,
             verdict.Observed);
 
-    private async Task<EncodeUnasked> QueueingAsync(CancellationToken cancellationToken)
-        => EncodeUnasked.Of(
-            await destinations.ListAsync(cancellationToken),
-            await profiles.ListAsync(cancellationToken));
+    private async Task<EncodeSetRows?> AgreedAsync(MigrationPass pass, CancellationToken cancellationToken)
+    {
+        if (pass is not MigrationPass.ForReal)
+        {
+            return null;
+        }
+
+        return await encodes.AgreeAsync(clock.GetUtcNow().UtcDateTime, cancellationToken)
+            ?? throw new MigrationCarryRefusedException(
+                "What is carried over is encoded, and nothing says where to put it.");
+    }
 
     private async Task<MigrationRuleProposal> MadeAsync(
         MigrationRunId runId,
@@ -196,8 +202,7 @@ public sealed class MigrationCarriageDomainService(
         MigrationVerdict verdict,
         IReadOnlyDictionary<string, SourceRecording> known,
         IReadOnlyDictionary<long, SourceRecordingFile> named,
-        EncodeUnasked queueing,
-        MigrationPass pass,
+        EncodeSetRows? queueing,
         CancellationToken cancellationToken)
     {
         SourceRecording source = known.TryGetValue(verdict.Subject, out SourceRecording? held)
@@ -223,7 +228,7 @@ public sealed class MigrationCarriageDomainService(
         RecordingId id = RecordingId.New();
         RecordingFileName name = RecordingFileName.For(id, RecordingFile.Extension);
 
-        if (pass is MigrationPass.Rehearsal)
+        if (queueing is null)
         {
             return verdict;
         }
@@ -252,19 +257,13 @@ public sealed class MigrationCarriageDomainService(
                 clock.GetUtcNow().UtcDateTime),
             cancellationToken);
 
-        if (queueing is not { Destination: { } destination, Profile: { } profile })
-        {
-            throw new MigrationCarryRefusedException(
-                "What is carried over is encoded, and nothing says where to put it.");
-        }
-
         await jobs.AddAsync(
             EncodeJob.Queue(
                 EncodeJobId.New(),
                 id,
-                profile.Id,
-                destination.Id,
-                destination.OutputRoot,
+                queueing.Profile.Id,
+                queueing.Destination.Id,
+                queueing.Destination.OutputRoot,
                 clock.GetUtcNow().UtcDateTime),
             cancellationToken);
 

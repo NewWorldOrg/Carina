@@ -268,6 +268,7 @@ public sealed class MigrationPassageTests : IDisposable
             replace.AddSingleton<IMigrationSourceDirectory>(source);
             replace.AddSingleton<IMigrationCarrier>(new HardLinkMigrationCarrier(from, into, Root));
             replace.AddScoped<MigrationCarriageDomainService>();
+            replace.AddScoped<IMigrationEncodeSet>(provider => new HeldMigrationEncodeSet(provider.GetRequiredService<EncodeSetDomainService>()));
             replace.AddScoped<IMigrationLease, MigrationLease>();
             replace.AddSingleton<TimeProvider>(clock);
         });

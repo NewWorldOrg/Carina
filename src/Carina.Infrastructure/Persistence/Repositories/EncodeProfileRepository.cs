@@ -1,6 +1,7 @@
 using Carina.Domain.Encodings;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace Carina.Infrastructure.Persistence.Repositories;
 
@@ -15,6 +16,7 @@ public sealed class EncodeProfileRepository(CarinaDbContext context) : IEncodePr
 
     public async Task<IReadOnlyList<EncodeProfile>> ListAsync(CancellationToken cancellationToken)
         => await context.Set<EncodeProfile>()
+            .AsNoTracking()
             .OrderBy(profile => profile.DefinedAt)
             .ThenBy(profile => profile.Id)
             .ToListAsync(cancellationToken);
@@ -28,14 +30,17 @@ public sealed class EncodeProfileRepository(CarinaDbContext context) : IEncodePr
 
     public async Task SaveAsync(EncodeProfile profile, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        EntityEntry<EncodeProfile>? readEarlier = context.ChangeTracker.Entries<EncodeProfile>()
+            .FirstOrDefault(entry => entry.Entity.Id.Equals(profile.Id) && !ReferenceEquals(entry.Entity, profile));
+
+        if (readEarlier is not null)
+        {
+            readEarlier.State = EntityState.Detached;
+        }
+
         context.Update(profile);
-
-        await context.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task RemoveAsync(EncodeProfile profile, CancellationToken cancellationToken)
-    {
-        context.Remove(profile);
 
         await context.SaveChangesAsync(cancellationToken);
     }

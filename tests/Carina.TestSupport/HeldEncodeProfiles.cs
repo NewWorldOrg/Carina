@@ -32,11 +32,4 @@ public sealed class HeldEncodeProfiles : IEncodeProfileRepository
 
         return Task.CompletedTask;
     }
-
-    public Task RemoveAsync(EncodeProfile profile, CancellationToken cancellationToken)
-    {
-        Profiles.Remove(profile);
-
-        return Task.CompletedTask;
-    }
 }

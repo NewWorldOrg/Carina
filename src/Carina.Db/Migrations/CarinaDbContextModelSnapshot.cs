@@ -692,9 +692,34 @@ namespace Carina.Db.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("automatically");
 
+                    b.Property<string>("Codec")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("codec");
+
+                    b.Property<string>("Deinterlace")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("deinterlace");
+
+                    b.Property<string>("Encoder")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("encoder");
+
                     b.Property<int>("MostCores")
                         .HasColumnType("integer")
                         .HasColumnName("most_cores");
+
+                    b.Property<string>("OutputRoot")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("output_root");
+
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("resolution");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -705,7 +730,17 @@ namespace Carina.Db.Migrations
 
                     b.ToTable("encode_auto_run", null, t =>
                         {
+                            t.HasCheckConstraint("ck_encode_auto_run_codec", "codec IS NULL OR codec IN ('H264', 'H265')");
+
                             t.HasCheckConstraint("ck_encode_auto_run_cores", "most_cores >= 1 AND most_cores <= 256");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_deinterlace", "deinterlace IS NULL OR deinterlace IN ('Leave', 'EveryFrame', 'EveryField')");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_encoder", "encoder IS NULL OR encoder IN ('Auto', 'Software', 'Vaapi', 'Nvenc')");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_output_root", "output_root IS NULL OR (btrim(output_root) = output_root\nAND length(output_root) > 0\nAND output_root <> '.'\nAND strpos(output_root, '/') = 0\nAND strpos(output_root, chr(92)) = 0\nAND strpos(output_root, '..') = 0)");
+
+                            t.HasCheckConstraint("ck_encode_auto_run_resolution", "resolution IS NULL OR resolution IN ('AsSource', 'FullHd', 'Hd')");
 
                             t.HasCheckConstraint("ck_encode_auto_run_single_row", "id = 1");
                         });
@@ -1006,6 +1041,10 @@ namespace Carina.Db.Migrations
                     b.HasIndex("DestinationId")
                         .HasDatabaseName("ix_encode_job_destination_id");
 
+                    b.HasIndex("EndedAt")
+                        .HasDatabaseName("ix_encode_job_completed_ended")
+                        .HasFilter("status = 'Completed'");
+
                     b.HasIndex("ProfileId")
                         .HasDatabaseName("ix_encode_job_profile_id");
 
@@ -1120,6 +1159,107 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_encode_profile_rate_control", "rate_factor BETWEEN 0 AND 51\nAND quantiser BETWEEN 0 AND 51");
 
                             t.HasCheckConstraint("ck_encode_profile_resolution", "resolution IN ('AsSource', 'FullHd', 'Hd')");
+                        });
+                });
+
+            modelBuilder.Entity("Carina.Domain.Encodings.EncodeQualityMeasurement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Codec")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("codec");
+
+                    b.Property<int?>("Cores")
+                        .HasColumnType("integer")
+                        .HasColumnName("cores");
+
+                    b.Property<string>("Deinterlace")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("deinterlace");
+
+                    b.Property<string>("Encoder")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("encoder");
+
+                    b.Property<string>("FfmpegVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("ffmpeg_version");
+
+                    b.Property<double?>("FirstDelta")
+                        .HasColumnType("double precision")
+                        .HasColumnName("first_delta");
+
+                    b.Property<DateTime>("MeasuredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("measured_at");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("outcome");
+
+                    b.Property<int?>("Quantiser")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantiser");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Resolution")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("resolution");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<double?>("SecondDelta")
+                        .HasColumnType("double precision")
+                        .HasColumnName("second_delta");
+
+                    b.Property<double?>("SecondsPerMinute")
+                        .HasColumnType("double precision")
+                        .HasColumnName("seconds_per_minute");
+
+                    b.Property<double?>("SizeRatio")
+                        .HasColumnType("double precision")
+                        .HasColumnName("size_ratio");
+
+                    b.HasKey("Id")
+                        .HasName("pk_encode_quality_measurement");
+
+                    b.HasIndex("FfmpegVersion", "Revision", "Encoder", "Codec", "Resolution", "Deinterlace", "MeasuredAt")
+                        .HasDatabaseName("ix_encode_quality_measurement_case");
+
+                    b.ToTable("encode_quality_measurement", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_encode_quality_measurement_cores", "cores IS NULL OR (cores >= 1 AND outcome = 'Measured')");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_ffmpeg_version", "btrim(ffmpeg_version) = ffmpeg_version AND length(ffmpeg_version) > 0");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_reason", "(outcome = 'Failed'\n    AND reason IS NOT NULL\n    AND reason IN ('ProgrammeFailed', 'NothingMade', 'NoReading', 'NoWorkPlace'))\nOR (outcome = 'Measured'\n    AND (reason IS NULL OR reason = 'BelowTheBaseline'))\nOR (outcome NOT IN ('Failed', 'Measured')\n    AND reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_result", "(outcome = 'Measured'\n    AND quantiser IS NOT NULL\n    AND quantiser BETWEEN 18 AND 34\n    AND first_delta IS NOT NULL\n    AND second_delta IS NOT NULL\n    AND size_ratio IS NOT NULL\n    AND size_ratio > 0\n    AND seconds_per_minute IS NOT NULL\n    AND seconds_per_minute >= 0)\nOR (outcome <> 'Measured'\n    AND quantiser IS NULL\n    AND first_delta IS NULL\n    AND second_delta IS NULL\n    AND size_ratio IS NULL\n    AND seconds_per_minute IS NULL)");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_revision", "revision >= 1");
+
+                            t.HasCheckConstraint("ck_encode_quality_measurement_vocabulary", "outcome IN ('Asked', 'Measured', 'Failed', 'NoSample')\nAND encoder IN ('Software', 'Vaapi', 'Nvenc')\nAND codec IN ('H264', 'H265')\nAND resolution IN ('AsSource', 'FullHd', 'Hd')\nAND deinterlace IN ('Leave', 'EveryFrame', 'EveryField')");
                         });
                 });
 

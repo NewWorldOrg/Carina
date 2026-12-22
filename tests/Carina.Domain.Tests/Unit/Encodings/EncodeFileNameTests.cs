@@ -122,4 +122,36 @@ public sealed class EncodeFileNameTests
     [Fact]
     public void ANameLongerThanAFileSystemAllowsIsNotAName()
         => Assert.Throws<ArgumentException>(() => new EncodeFileName(new string('a', EncodeFileName.MaxLength + 1)));
+    [Fact(DisplayName = "a measurement writes six files under names of its own: a sample, a baseline and a trial for each of its two samples")]
+    public void AMeasurementWritesSixFilesUnderNamesOfItsOwn()
+    {
+        Assert.Equal(
+            [
+                "quality.sample1.measuring",
+                "quality.sample2.measuring",
+                "quality.baseline1.measuring",
+                "quality.baseline2.measuring",
+                "quality.trial1.measuring",
+                "quality.trial2.measuring",
+            ],
+            EncodeFileName.OfAMeasurement.Select(name => name.Value));
+        Assert.Equal("quality.trial2.measuring", EncodeFileName.Measuring(EncodeMeasuringPart.Trial, 2).Value);
+        Assert.All(EncodeFileName.OfAMeasurement, name => Assert.True(name.IsOfAMeasurement));
+    }
+
+    [Fact(DisplayName = "no artefact, work file or file that only looks like one is a file of a measurement")]
+    public void NoOtherFileIsAFileOfAMeasurement()
+    {
+        Assert.False(new EncodeFileName("quality.mp4").IsOfAMeasurement);
+        Assert.False(new EncodeFileName("quality.sample3.measuring").IsOfAMeasurement);
+        Assert.False(new EncodeFileName("a.b.attempt1.encoding").IsOfAMeasurement);
+    }
+
+    [Fact(DisplayName = "a file of a measurement is of a part that is named and of one of the two samples")]
+    public void AFileOfAMeasurementIsOfANamedPartAndSample()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => EncodeFileName.Measuring((EncodeMeasuringPart)9, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => EncodeFileName.Measuring(EncodeMeasuringPart.Sample, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => EncodeFileName.Measuring(EncodeMeasuringPart.Sample, 3));
+    }
 }

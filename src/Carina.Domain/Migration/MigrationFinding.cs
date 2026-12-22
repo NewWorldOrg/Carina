@@ -91,8 +91,6 @@ public static class MigrationFindings
         {
             EncodeUnaskedStanding.Settled => MigrationFinding.WhereEncodesGoIsSettled,
             EncodeUnaskedStanding.NothingIsDefined => MigrationFinding.NothingSaysWhereEncodesGo,
-            EncodeUnaskedStanding.MoreThanOneIsOffered => MigrationFinding.MoreThanOneSaysWhereEncodesGo,
-            EncodeUnaskedStanding.TheProfileIsNotOffered => MigrationFinding.TheProfileIsNotOffered,
             _ => throw new ArgumentOutOfRangeException(
                 nameof(standing),
                 standing,

@@ -94,14 +94,13 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "addSkipEvent",
                 "applyRuleNow",
                 "applyScan",
+                "askEncodeMeasurement",
                 "cancelEncodeJob",
                 "cancelNotificationWatch",
                 "cancelReservation",
                 "cancelScan",
                 "changePassword",
                 "collectNow",
-                "createEncodeDestination",
-                "createEncodeProfile",
                 "createNotificationDestination",
                 "createNotificationRule",
                 "createNotificationWatch",
@@ -123,7 +122,6 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "getDriverCardReader",
                 "getDriverStatus",
                 "getEncodeDurations",
-                "getEncodeProfileDefaults",
                 "getEncodeSettings",
                 "getHealth",
                 "getLiveDataBroadcastAit",
@@ -169,9 +167,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "issueLiveHybridcastTicket",
                 "issueLiveTicket",
                 "issueVideoTicket",
-                "listEncodeDestinations",
                 "listEncodeJobs",
-                "listEncodeProfiles",
                 "listLiveChannels",
                 "listLiveDepartures",
                 "listLiveProfiles",
@@ -215,8 +211,6 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "rebuildEpg",
                 "remakeThumbnail",
                 "remakeThumbnails",
-                "removeEncodeDestination",
-                "removeEncodeProfile",
                 "removeNotificationDestination",
                 "removeNotificationRule",
                 "replacePushSubscription",
@@ -224,8 +218,6 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "rerunEncodeJobs",
                 "restartDriver",
                 "restoreReservation",
-                "reviseEncodeDestination",
-                "reviseEncodeProfile",
                 "reviseNotificationDestination",
                 "reviseNotificationRule",
                 "reviseQualityThreshold",
@@ -902,18 +894,81 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             next["type"]!.AsArray().Select(value => value!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray());
     }
 
-    [Fact(DisplayName = "what a new profile starts at is described with the fields a profile is defined by but its label")]
-    public async Task WhatANewProfileStartsAtIsDescribedWithTheFieldsOfAProfile()
+    [Fact(DisplayName = "the encode settings are described as one set, with what can be chosen on this machine and whether encoding falls behind, and are saved with the same five choices")]
+    public async Task TheEncodeSettingsAreDescribedAsOneSet()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
         Assert.Equal(
-            ["codec", "resolution", "deinterlace", "rateFactor", "quantiser"],
-            schemas["EncodeProfileDefaultsResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+            [
+                "automatically",
+                "mostCores",
+                "coresThisMachineHas",
+                "subject",
+                "stored",
+                "updatedAt",
+                "whereArtefactsGo",
+                "codec",
+                "encoder",
+                "resolution",
+                "deinterlace",
+                "outputRoot",
+                "rateFactor",
+                "quantiser",
+                "choices",
+                "resolvedEncoder",
+                "quality",
+                "fallingBehind",
+            ],
+            schemas["EncodeAutoRunResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
         Assert.Equal(
-            schemas["CreateEncodeProfileRequest"]!["properties"]!.AsObject().Select(entry => entry.Key).Where(name => name != "label").ToArray(),
-            schemas["EncodeProfileDefaultsResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+            ["reason", "backlogHours"],
+            schemas["EncodeFallingBehindResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["slowerThanRealTime", "backlog"],
+            schemas["EncodeFallingBehindReason"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
+        Assert.Equal(
+            ["state", "measuredAt", "deltas", "sizeRatio", "secondsPerMinute", "reason"],
+            schemas["EncodeQualityResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["measured", "notMeasured", "measuring", "waiting", "failed", "noSample"],
+            schemas["EncodeQualityState"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
+        Assert.Equal(
+            ["codecs", "encoders", "outputRoots"],
+            schemas["EncodeChoicesResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["automatically", "mostCores", "codec", "encoder", "resolution", "deinterlace", "outputRoot"],
+            schemas["PutEncodeSettingsRequest"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Equal(
+            ["auto", "software", "vaapi", "nvenc"],
+            schemas["EncodeEncoderChoice"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
+    }
+
+    [Fact(DisplayName = "asking for the quality to be measured again takes no body and answers the settings as accepted, or a conflict when there is nothing to measure")]
+    public async Task AskingForAMeasurementIsDescribed()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode asked = document["paths"]!["/api/encoding/measurement"]!["post"]!;
+
+        Assert.Equal("askEncodeMeasurement", asked["operationId"]!.GetValue<string>());
+        Assert.Null(asked["requestBody"]);
+        Assert.True(asked["responses"]!.AsObject().ContainsKey("202"));
+        Assert.True(asked["responses"]!.AsObject().ContainsKey("409"));
+        Assert.False(asked["responses"]!.AsObject().ContainsKey("200"));
+    }
+
+    [Fact(DisplayName = "a job says the codec and the encoder it used, and no profile or destination is described any more")]
+    public async Task AJobSaysTheCodecAndTheEncoderItUsed()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+        string[] job = [.. schemas["EncodeJobResponder"]!["properties"]!.AsObject().Select(entry => entry.Key)];
+
+        Assert.Contains("codec", job);
+        Assert.Contains("encoder", job);
+        Assert.DoesNotContain(schemas.AsObject(), entry => entry.Key.Contains("EncodeProfile", StringComparison.Ordinal));
+        Assert.DoesNotContain(schemas.AsObject(), entry => entry.Key.Contains("EncodeDestination", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "a job says why it made its artefact again and what it kept, in the values that take")]
@@ -1333,14 +1388,14 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             });
     }
 
-    [Fact(DisplayName = "what queues a job names the recording, the profile and the destination, and says whether the artefact is to be made again")]
+    [Fact(DisplayName = "what queues a job names the recording alone, and says whether the artefact is to be made again")]
     public async Task WhatQueuesAJobSaysWhetherTheArtefactIsToBeMadeAgain()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode properties = document["components"]!["schemas"]!["QueueEncodeJobRequest"]!["properties"]!;
 
         Assert.Equal(
-            ["recordingId", "profileId", "destinationId", "makeItAgain"],
+            ["recordingId", "makeItAgain"],
             properties.AsObject().Select(entry => entry.Key).ToArray());
         Assert.Contains("boolean", properties["makeItAgain"]!.ToJsonString(), StringComparison.Ordinal);
     }

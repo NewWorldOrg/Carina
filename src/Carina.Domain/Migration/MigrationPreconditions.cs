@@ -6,11 +6,9 @@ public sealed record MigrationPreconditions
 {
     public MigrationPreconditions(
         MigrationRootStanding newRoot,
-        EncodeUnasked whereEncodesGo,
+        EncodeUnaskedStanding whereEncodesGo,
         MigrationCarryStanding carrying)
     {
-        ArgumentNullException.ThrowIfNull(whereEncodesGo);
-
         NewRoot = Enum.IsDefined(newRoot)
             ? newRoot
             : throw new ArgumentOutOfRangeException(
@@ -23,12 +21,17 @@ public sealed record MigrationPreconditions
                 nameof(carrying),
                 carrying,
                 "What a link into the new root would meet is one of the things a run knows to name.");
-        WhereEncodesGo = whereEncodesGo;
+        WhereEncodesGo = Enum.IsDefined(whereEncodesGo)
+            ? whereEncodesGo
+            : throw new ArgumentOutOfRangeException(
+                nameof(whereEncodesGo),
+                whereEncodesGo,
+                "Whether an artefact has somewhere to go is one of the things a run knows to name.");
     }
 
     public MigrationRootStanding NewRoot { get; }
 
-    public EncodeUnasked WhereEncodesGo { get; }
+    public EncodeUnaskedStanding WhereEncodesGo { get; }
 
     public MigrationCarryStanding Carrying { get; }
 
@@ -44,7 +47,7 @@ public sealed record MigrationPreconditions
             return MigrationHindrance.TheNewRootIsNotEmptyOrNotThere;
         }
 
-        if (!WhereEncodesGo.IsSettled)
+        if (WhereEncodesGo is not EncodeUnaskedStanding.Settled)
         {
             return MigrationHindrance.NothingSettlesWhereEncodesGo;
         }

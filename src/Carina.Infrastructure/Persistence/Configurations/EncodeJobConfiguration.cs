@@ -18,6 +18,8 @@ public sealed class EncodeJobConfiguration : IEntityTypeConfiguration<EncodeJob>
 
     public const string RecordingIndexName = "ix_encode_job_recording";
 
+    public const string EndedIndexName = "ix_encode_job_completed_ended";
+
     public const string ConcurrencyToken = "xmin";
 
     private const long TicksPerMicrosecond = TimeSpan.TicksPerMillisecond / 1000;
@@ -298,5 +300,9 @@ public sealed class EncodeJobConfiguration : IEntityTypeConfiguration<EncodeJob>
 
         builder.HasIndex(job => new { job.RecordingId, job.QueuedAt })
             .HasDatabaseName(RecordingIndexName);
+
+        builder.HasIndex(job => job.EndedAt)
+            .HasFilter("status = 'Completed'")
+            .HasDatabaseName(EndedIndexName);
     }
 }

@@ -1,13 +1,14 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
+using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Persistence;
 
 using Microsoft.EntityFrameworkCore;
 
 namespace Carina.Infrastructure.Integrity;
 
-public sealed class EncodeWorkLedger(CarinaDbContext context) : IEncodeWorkLedger
+public sealed class EncodeWorkLedger(CarinaDbContext context, EncodeQualityInHand measuring) : IEncodeWorkLedger
 {
     private static readonly IReadOnlyList<EncodeJobStatus> StillInHand =
     [
@@ -43,6 +44,7 @@ public sealed class EncodeWorkLedger(CarinaDbContext context) : IEncodeWorkLedge
             .. scratch
                 .Concat(jobs.Select(job => new Row(job.OutputRoot, job.ArtefactItMakes)))
                 .Select(row => (Root: row.OutputRoot.Value, Path: row.FileName.Value))
+                .Concat(measuring.Declared.Select(declared => (Root: declared.Root.Value, declared.Path)))
                 .Distinct()
                 .OrderBy(row => row.Root, StringComparer.Ordinal)
                 .ThenBy(row => row.Path, StringComparer.Ordinal)
