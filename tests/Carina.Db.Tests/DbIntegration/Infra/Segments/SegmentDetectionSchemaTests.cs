@@ -274,6 +274,8 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         await KeepAsync(Detection(recording.Id, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []), at: Noon.AddDays(120)));
 
         Assert.NotEqual(recording.Id, (await NextAsync(1, []))?.RecordingId);
+
+        await ExecuteAsync(connection, $"DELETE FROM recording WHERE id = '{recording.Id.Value}'");
     }
 
     [Fact(DisplayName = "the earlier recordings on a station are those read on the same station that started strictly before the one judged, the most recently started first, never the one judged")]

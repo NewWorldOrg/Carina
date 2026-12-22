@@ -27,6 +27,37 @@ public sealed class AdvertRulesTests
 
     private const AdvertRule BeforeTheProgramme = AdvertRule.BeforeTheProgramme;
 
+    [Fact(DisplayName = "BR-CD-020: the numbers the rules go by belong to their version: whoever changes one raises the version, which has every recording kept detected again")]
+    public void TheNumbersBelongToTheVersion()
+    {
+        TimeSpan[] lengths =
+        [
+            AdvertsByLength.CutFor, AdvertsByLength.LongestCut, AdvertsByLength.Tolerance, AdvertsByLength.SliverWithin,
+            AdvertsByLength.AloneOffTheGrid, AdvertsByLength.AloneSilenceShortest, AdvertsByLength.AloneSilenceLongest,
+            AdvertsByLength.SilenceBeforeAPreview, AdvertsByLength.SilenceAfterAPreview,
+        ];
+        TimeSpan[] besides =
+        [
+            AdvertRules.StationAnnouncement, AdvertRules.Announcement, AdvertRules.ShortTolerance, AdvertRules.LongestCutByTheEdge,
+            AdvertRules.ShortestLead, AdvertRules.EarliestAfterTheGuide, AdvertRules.UsuallyAfterTheGuide, AdvertRules.LatestAfterTheGuide,
+            AdvertRules.ProgrammeAfterTheGuidesEnd, AdvertRules.MostOfAThemeInAdverts,
+        ];
+        double[] logo =
+        [
+            CornerLogo.LeastInTheProgramme, CornerLogo.MostInAdverts, CornerLogo.InAdvertsUnseen, CornerLogo.LeastLikeness, CornerLogo.MostInTheProgrammeAround,
+            LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
+        ];
+
+        Assert.Equal(1, AdvertRules.Version);
+        Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
+        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1], besides.Select(length => length.TotalSeconds));
+        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.85, 0.85, 0.2, 0.6, 1], logo);
+        Assert.Equal(
+            [4, 8, 5, 20, 8, 2],
+            [AdvertsByLength.LongestSteps, AdvertRules.LongestWithoutTheLogoSteps, AdvertRules.LongestWithoutTheLogoInAnimeSteps, CornerLogo.FewestAdvertSeconds, CornerLogo.FewestBlocks, CornerLogo.BlocksAround]);
+        Assert.Equal(0.9, CatalogTruth.SureOfBreaks);
+    }
+
     private static readonly SegmentContext Variety = Context(genres: [new ProgrammeGenre(5, 0)]);
 
     [Theory(DisplayName = "BR-CD-015: beside adverts, the stretch from their silence to another is with them when the logo is gone from it and it is a multiple of 15 seconds of up to two minutes, within half a second on either side")]
