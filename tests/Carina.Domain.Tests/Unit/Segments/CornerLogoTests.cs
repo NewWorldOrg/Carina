@@ -24,9 +24,30 @@ public sealed class CornerLogoTests
         Assert.Equal(Enumerable.Range(0, Length).Select(second => second is not (>= 300 and < 420)), logo.Read(outlines).Shown);
     }
 
-    [Fact(DisplayName = "BR-CD-012: what stays in a corner through the adverts too is no logo")]
+    [Fact(DisplayName = "BR-CD-012: what stays in a corner through more than a minute of adverts too is no logo")]
     public void WhatStaysThroughTheAdvertsIsNoLogo()
-        => Assert.Null(CornerLogo.Learn(Drawn(Length, TopRight, _ => true, 2), [Pod], Whole));
+    {
+        byte[] outlines = Drawn(Length, TopRight, _ => true, 2);
+
+        Assert.Null(CornerLogo.Learn(outlines, [Stretch(300, 360.6)], Whole));
+        Assert.Null(CornerLogo.Learn(outlines, [Stretch(100, 130), Stretch(300, 331)], Whole));
+    }
+
+    [Fact(DisplayName = "BR-CD-012: a stretch of a minute or less that shows in the corner what the rest of the programme shows is no advert to learn from, so what stays through it is the logo, whether it is the only one found by its length or lies among adverts")]
+    public void AStretchThatShowsWhatTheProgrammeShowsIsNoAdvertToLearnFrom()
+    {
+        byte[] throughout = Drawn(Length, TopRight, _ => true, 2);
+        byte[] among = Drawn(Length, TopRight, second => second is not (>= 300 and < 420), 13);
+
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(throughout, [Pod], Whole)!.Blocks.Order());
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(throughout, [Stretch(300, 360.5)], Whole)!.Blocks.Order());
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(among, [Stretch(100, 160), Stretch(300, 420)], Whole)!.Blocks.Order());
+        Assert.False(CornerLogo.Learn(among, [Stretch(100, 160), Stretch(300, 420)], Whole)!.Read(among).Shown[350]);
+    }
+
+    [Fact(DisplayName = "BR-CD-012: what is drawn in part of an advert only leaves that advert one, and no logo is learned from a recording whose corner shows it as much there as in the programme")]
+    public void WhatIsDrawnInPartOfAnAdvertLeavesItOne()
+        => Assert.Null(CornerLogo.Learn(Drawn(Length, TopRight, second => second is not (>= 330 and < 360), 14), [Pod], Whole));
 
     [Theory(DisplayName = "BR-CD-012: a logo is drawn in at least six tenths of the programme's seconds")]
     [InlineData(3, 4, true)]
@@ -59,7 +80,7 @@ public sealed class CornerLogoTests
 
         Assert.NotNull(CornerLogo.Learn(outlines, [], Whole));
         Assert.NotNull(CornerLogo.Learn(outlines, [Stretch(300, 321)], Whole));
-        Assert.Null(CornerLogo.Learn(outlines, [Stretch(300, 322)], Whole));
+        Assert.Null(CornerLogo.Learn(Drawn(Length, TopRight, second => second is not (>= 300 and < 310), 6), [Stretch(300, 322)], Whole));
     }
 
     [Theory(DisplayName = "BR-CD-012: a second shows the logo when most of its blocks are drawn, however few are missing over a bright picture, and not when a picture draws some of them")]

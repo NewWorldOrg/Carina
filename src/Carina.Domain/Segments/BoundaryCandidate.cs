@@ -23,6 +23,8 @@ public enum BoundaryCue
 public sealed record AdvertCut(TimeSpan At, TimeSpan Length)
 {
     public TimeSpan Ends => At + (Length / 2);
+
+    public bool StandsForLostSound { get; init; }
 }
 
 public sealed record BoundaryCandidate(

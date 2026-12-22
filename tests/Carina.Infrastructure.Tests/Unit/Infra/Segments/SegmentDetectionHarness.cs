@@ -166,13 +166,15 @@ internal sealed class SegmentDetectionHarness : IDisposable
         string series,
         int station = 1,
         double[]? cuts = null,
-        bool matched = true)
+        bool matched = true,
+        LearningDataGap? gap = null)
     {
         RecordingId id = RecordingId.New();
         DateTime started = Now.AddDays(-daysAgo).AddMinutes(-20);
         LearningExtraction record = LearningExtraction.Waiting(id, Copy(series, started, station), started);
 
         record.Read(ExtractionVersion.Current, started);
+        record.ReadOn(null, gap is null ? [] : [gap], TimeSpan.Zero, started);
         record.Reached(TimeSpan.FromSeconds(Seconds), started.AddSeconds(Seconds));
         record.Finish(Now.AddMinutes(-10));
 

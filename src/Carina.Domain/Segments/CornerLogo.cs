@@ -28,6 +28,8 @@ public sealed class CornerLogo
 
     public static readonly TimeSpan AwayFromTheEdges = TimeSpan.FromSeconds(1);
 
+    public static readonly TimeSpan MostTakenForTheProgramme = (SegmentGrid.Step * AdvertsByLength.LongestSteps) + AdvertsByLength.Tolerance;
+
     private static readonly TimeSpan ASecond = TimeSpan.FromSeconds(1);
 
     private readonly Weight[] weights;
@@ -52,24 +54,7 @@ public sealed class CornerLogo
     {
         ArgumentNullException.ThrowIfNull(adverts);
 
-        TimeSpan[] seconds = [.. Enumerable.Range(0, Seconds(outlines)).Select(second => ASecond * second)];
-        bool[] inAdverts = [.. seconds.Select(second => adverts.Any(advert => second >= advert.Starts + AwayFromTheEdges && second + ASecond <= advert.Ends - AwayFromTheEdges))];
-        bool[] inTheProgramme =
-        [
-            .. seconds.Select(second => second >= programme.Starts && second + ASecond <= programme.Ends
-                && adverts.All(advert => second + ASecond <= advert.Starts - AwayFromTheEdges || second >= advert.Ends + AwayFromTheEdges)),
-        ];
-
-        if (!inTheProgramme.Contains(true))
-        {
-            return null;
-        }
-
-        double[] shown = Shares(outlines, inTheProgramme);
-        double[] advertised = inAdverts.Count(counted => counted) < FewestAdvertSeconds ? [.. shown.Select(_ => InAdvertsUnseen)] : Shares(outlines, inAdverts);
-        int[] blocks = [.. CornerOutline.BlocksOffTheScreensEdge.Where(block => shown[block] >= LeastInTheProgramme && advertised[block] < MostInAdverts)];
-
-        return blocks.Length < FewestBlocks ? null : new CornerLogo(blocks, shown, advertised);
+        return LearnedFrom(outlines, adverts, adverts, programme) ?? LearnedWithoutTheProgrammesOwn(outlines, adverts, programme);
     }
 
     public LogoSeconds Read(ReadOnlySpan<byte> outlines)
@@ -84,6 +69,37 @@ public sealed class CornerLogo
         }
 
         return new LogoSeconds(seconds);
+    }
+
+    private static CornerLogo? LearnedWithoutTheProgrammesOwn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme)
+    {
+        LogoSeconds? steady = LearnedFrom(outlines, adverts, [], programme)?.Read(outlines);
+        AdvertStretch[] own = [.. adverts.Where(advert => steady?.StaysAsUsual(advert.Starts, advert.Ends) is true)];
+        TimeSpan total = own.Aggregate(TimeSpan.Zero, (sum, advert) => sum + (advert.Ends - advert.Starts));
+
+        return total > TimeSpan.Zero && total <= MostTakenForTheProgramme ? LearnedFrom(outlines, adverts, [.. adverts.Except(own)], programme) : null;
+    }
+
+    private static CornerLogo? LearnedFrom(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> besides, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme)
+    {
+        TimeSpan[] seconds = [.. Enumerable.Range(0, Seconds(outlines)).Select(second => ASecond * second)];
+        bool[] inAdverts = [.. seconds.Select(second => adverts.Any(advert => second >= advert.Starts + AwayFromTheEdges && second + ASecond <= advert.Ends - AwayFromTheEdges))];
+        bool[] inTheProgramme =
+        [
+            .. seconds.Select(second => second >= programme.Starts && second + ASecond <= programme.Ends
+                && besides.All(beside => second + ASecond <= beside.Starts - AwayFromTheEdges || second >= beside.Ends + AwayFromTheEdges)),
+        ];
+
+        if (!inTheProgramme.Contains(true))
+        {
+            return null;
+        }
+
+        double[] shown = Shares(outlines, inTheProgramme);
+        double[] advertised = inAdverts.Count(counted => counted) < FewestAdvertSeconds ? [.. shown.Select(_ => InAdvertsUnseen)] : Shares(outlines, inAdverts);
+        int[] blocks = [.. CornerOutline.BlocksOffTheScreensEdge.Where(block => shown[block] >= LeastInTheProgramme && advertised[block] < MostInAdverts)];
+
+        return blocks.Length < FewestBlocks ? null : new CornerLogo(blocks, shown, advertised);
     }
 
     private static double Share(ReadOnlySpan<byte> outline, IReadOnlyList<int> blocks)

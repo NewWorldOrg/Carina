@@ -89,7 +89,7 @@ public sealed class AdvertRules
 
     private int StartOfTheProgramme(TimeSpan? guide)
         => guide is { } start && start >= ShortestLead
-            ? Enumerable.Range(0, candidates.Count)
+            ? Enumerable.Range(0, Math.Max(0, candidates.Count - 1))
                 .Where(at => AdvertsByLength.MayEndAnAdvert(candidates[at]) && At(at) - start >= EarliestAfterTheGuide && At(at) - start <= LatestAfterTheGuide)
                 .OrderBy(at => (At(at) - start - UsuallyAfterTheGuide).Duration())
                 .FirstOrDefault()
@@ -97,14 +97,18 @@ public sealed class AdvertRules
 
     private void HeardElsewhere()
     {
-        CatalogHeard[] adverts = [.. catalog.Where(heard => heard is { Kind: SegmentKind.Break, Confidence: >= CatalogTruth.SureOfBreaks })];
+        CatalogHeard[] adverts =
+        [
+            .. catalog
+                .Where(heard => heard is { Kind: SegmentKind.Break, Confidence: >= CatalogTruth.SureOfBreaks })
+                .OrderBy(heard => heard.Starts)
+                .ThenByDescending(heard => heard.Ends),
+        ];
+        int[] sounds = [.. Pieces().Select(piece => IsUndecided(piece) && IsOver(adverts, piece) ? Enumerable.Range(0, adverts.Length).MaxBy(sound => Shared(adverts[sound], piece)) : -1)];
 
-        foreach ((int first, int end) in Runs(piece => IsUndecided(piece) && IsOver(adverts, piece)))
+        foreach ((int first, int end) in Enumerable.Range(0, adverts.Length).SelectMany(sound => Runs(piece => sounds[piece] == sound)).Where(run => !DoesTheLogoStay(run.First, run.End)))
         {
-            if (!DoesTheLogoStay(first, end))
-            {
-                Decide(first, end, AdvertRule.HeardElsewhere);
-            }
+            Decide(first, end, AdvertRule.HeardElsewhere);
         }
     }
 
@@ -206,7 +210,9 @@ public sealed class AdvertRules
     private TimeSpan InAdverts(CatalogHeard heard)
         => Pieces()
             .Where(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme) && At(piece) < heard.Ends && At(piece + 1) > heard.Starts)
-            .Aggregate(TimeSpan.Zero, (total, piece) => total + (Earlier(At(piece + 1), heard.Ends) - Later(At(piece), heard.Starts)));
+            .Aggregate(TimeSpan.Zero, (total, piece) => total + Shared(heard, piece));
+
+    private TimeSpan Shared(CatalogHeard heard, int piece) => Earlier(At(piece + 1), heard.Ends) - Later(At(piece), heard.Starts);
 
     private bool IsOver(IReadOnlyList<CatalogHeard> heard, int piece) => CatalogFix.Over(heard, candidates[piece].At, candidates[piece + 1].At) is not null;
 

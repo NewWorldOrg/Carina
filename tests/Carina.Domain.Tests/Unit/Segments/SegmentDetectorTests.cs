@@ -16,10 +16,10 @@ public sealed class SegmentDetectorTests
 
     private static readonly SeriesMember Judged = Member(Evening);
 
-    [Fact(DisplayName = "a recording that looks like a public broadcaster's, every cut off the grid, is nothing found with no share taken by breaks")]
+    [Fact(DisplayName = "a recording that looks like a public broadcaster's, its logo on almost throughout and two of its cuts a minute apart by chance, is nothing found with no share taken by breaks")]
     public void APublicBroadcastersRecordingHasNoBreaks()
     {
-        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 137, 263.5, 371, 512.5, 600, 663, 777, 1033.5, 1290, 1601, 1700)
+        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 137, 263.5, 371, 512.5, 600, 660, 777, 1033.5, 1290, 1601, 1700)
             .Corners(Drawn((int)Length, TopRight, second => second < 1500, 5))
             .Evidence();
 
@@ -201,7 +201,7 @@ public sealed class SegmentDetectorTests
     [InlineData(SegmentKind.Opening)]
     public void TheLengthsDecideABreakWhereNoLogoIsLearnedWhateverTheCatalogHears(SegmentKind? heardAs)
     {
-        SegmentEvidence evidence = Seams(new SyntheticReadings(Length), 600, 615, 630).Corners(Drawn((int)Length, TopRight, _ => true, 3)).Evidence();
+        SegmentEvidence evidence = Seams(new SyntheticReadings(Length), 600, 615, 630).Corners(Drawn((int)Length, TopRight, _ => false, 3)).Evidence();
         CatalogHeard[] catalog = heardAs is SegmentKind kind ? [new(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(630), kind, 4, 2, 2, 0.9)] : [];
 
         SegmentModel unlikely = new(
@@ -247,14 +247,30 @@ public sealed class SegmentDetectorTests
         Assert.Equal((TimeSpan.Zero, TimeSpan.FromSeconds(600), SegmentKind.Programme), (detection.Segments[0].Starts, detection.Segments[0].Ends, detection.Segments[0].Kind));
     }
 
-    [Fact(DisplayName = "BR-CD-012: what is drawn in the corner through the advert too is not learned for the logo, so a stretch as long as an advert stays a break, as it does when the logo is gone from it")]
+    [Fact(DisplayName = "BR-CD-012: what is drawn in the corner through more than a minute of adverts too is not learned for the logo, so they stay a break, as they do when the logo is gone from them")]
     public void WhatIsDrawnThroughAnAdvertTooIsNotTheLogo()
     {
-        SyntheticReadings branded = Cuts(new SyntheticReadings(Length), 600, 660).Corners(Drawn((int)Length, TopRight, second => second is not (>= 1000 and < 1300), 6));
-        SyntheticReadings dark = Cuts(new SyntheticReadings(Length), 600, 660).Corners(Drawn((int)Length, TopRight, second => second is not (>= 600 and < 900), 6));
+        SyntheticReadings branded = Cuts(new SyntheticReadings(Length), 600, 660, 720).Corners(Drawn((int)Length, TopRight, second => second is not (>= 1000 and < 1300), 6));
+        SyntheticReadings dark = Cuts(new SyntheticReadings(Length), 600, 660, 720).Corners(Drawn((int)Length, TopRight, second => second is not (>= 600 and < 900), 6));
 
-        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(branded.Evidence(), Context(), HandMadeModels.First)));
-        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(dark.Evidence(), Context(), HandMadeModels.First)));
+        Assert.Equal([(600d, 720d)], Breaks(SegmentDetector.Detect(branded.Evidence(), Context(), HandMadeModels.First)));
+        Assert.Equal([(600d, 720d)], Breaks(SegmentDetector.Detect(dark.Evidence(), Context(), HandMadeModels.First)));
+    }
+
+    [Fact(DisplayName = "BR-CD-016: a recording that stops just after its programme's start by the guide, silent at its end, is detected as the programme")]
+    public void ARecordingThatStopsAtTheProgrammesStartIsDetected()
+    {
+        SegmentDetection detection = SegmentDetector.Detect(new SyntheticReadings(62).QuietAround(61.5, 0.8).Evidence(), Context(starts: TimeSpan.FromSeconds(60)), HandMadeModels.First);
+
+        Assert.Equal(SegmentDetectionState.NothingFound, detection.State);
+        Assert.Null(detection.ProgrammeFrom);
+    }
+
+    [Fact(DisplayName = "BR-CD-014: two silences half a minute apart are an advert's edges when they were broadcast, and none when they stand for sound that never came")]
+    public void LostSoundEdgesNoAdvert()
+    {
+        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(new SyntheticReadings(Length).QuietAround(600).QuietAround(630).Evidence(), Context(), HandMadeModels.First)));
+        Assert.Empty(Breaks(SegmentDetector.Detect(new SyntheticReadings(Length).Lost(599.74, 600.26).Lost(629.74, 630.26).Evidence(), Context(), HandMadeModels.First)));
     }
 
     [Fact(DisplayName = "every segment is standardised with the scales the version carries: weights rescaled with them give every stretch the same probability, and the same weights under other scales do not")]

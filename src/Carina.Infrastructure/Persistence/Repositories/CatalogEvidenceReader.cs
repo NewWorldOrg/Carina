@@ -32,16 +32,18 @@ public sealed class CatalogEvidenceReader(CarinaDbContext context) : ICatalogEvi
                     entry.SeriesCount,
                     entry.StationCount,
                     record.ReadThrough,
+                    record.Gaps,
                 })
             .ToListAsync(cancellationToken);
 
-        (RecordingId Recording, TimeSpan ReadThrough, CatalogHeard[] Heard)[] recordings =
+        (RecordingId Recording, TimeSpan ReadThrough, IReadOnlyList<LearningDataGap> Gaps, CatalogHeard[] Heard)[] recordings =
         [
             .. read
                 .GroupBy(stretch => stretch.RecordingId)
                 .Select(recording => (
                     recording.Key,
                     recording.First().ReadThrough,
+                    recording.First().Gaps,
                     (CatalogHeard[])
                     [
                         .. recording.Select(stretch => new CatalogHeard(
@@ -57,9 +59,9 @@ public sealed class CatalogEvidenceReader(CarinaDbContext context) : ICatalogEvi
         ];
         List<CatalogTruth> truths = [];
 
-        foreach ((RecordingId recording, TimeSpan readThrough, CatalogHeard[] heard) in recordings)
+        foreach ((RecordingId recording, TimeSpan readThrough, IReadOnlyList<LearningDataGap> gaps, CatalogHeard[] heard) in recordings)
         {
-            truths.Add(CatalogTruth.Of(heard, SegmentEvidence.Of(await PartsAsync(recording, cancellationToken), readThrough)));
+            truths.Add(CatalogTruth.Of(heard, SegmentEvidence.Of(await PartsAsync(recording, cancellationToken), readThrough, gaps)));
         }
 
         return EvaluationEvidence.Of(truths);

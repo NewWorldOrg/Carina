@@ -40,7 +40,7 @@ public sealed class AdvertRulesTests
         [
             AdvertRules.StationAnnouncement, AdvertRules.Announcement, AdvertRules.ShortTolerance, AdvertRules.LongestCutByTheEdge,
             AdvertRules.ShortestLead, AdvertRules.EarliestAfterTheGuide, AdvertRules.UsuallyAfterTheGuide, AdvertRules.LatestAfterTheGuide,
-            AdvertRules.ProgrammeAfterTheGuidesEnd, AdvertRules.MostOfAThemeInAdverts,
+            AdvertRules.ProgrammeAfterTheGuidesEnd, AdvertRules.MostOfAThemeInAdverts, CornerLogo.MostTakenForTheProgramme,
         ];
         double[] logo =
         [
@@ -51,7 +51,7 @@ public sealed class AdvertRulesTests
 
         Assert.Equal(1, AdvertRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
-        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1], besides.Select(length => length.TotalSeconds));
+        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5], besides.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.85, 0.85, 0.2, 0.6, 1], logo);
         Assert.Equal(
             [4, 8, 5, 20, 8, 2],
@@ -220,6 +220,16 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, None], Rules([Edge(0), Shallow(61.7), Edge(Length)], context: Context(starts: 60)));
     }
 
+    [Fact(DisplayName = "BR-CD-016: the programme never starts at the recording's end, though a silence by the guide's start lies there")]
+    public void TheProgrammeNeverStartsAtTheRecordingsEnd()
+    {
+        BoundaryCandidate end = Edge(62) with { Cues = BoundaryCue.RecordingEdge | BoundaryCue.AdvertCut, Cut = new AdvertCut(Seconds(61.5), Seconds(0.8)) };
+        SegmentEvidence evidence = new SyntheticReadings(62).Evidence();
+
+        Assert.Null(AdvertRules.Of([Edge(0), end], evidence, Context(starts: 60)).ProgrammeFrom);
+        Assert.Equal(Seconds(58.6), AdvertRules.Of([Edge(0), Cut(58.6), end], evidence, Context(starts: 60)).ProgrammeFrom);
+    }
+
     [Fact(DisplayName = "BR-CD-016: adverts before the programme stay adverts, and the programme's first stretches are not taken along with what is before them")]
     public void NothingIsTakenAlongWithWhatIsBeforeTheProgramme()
     {
@@ -334,6 +344,20 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, Run, Run, None, Heard, Heard, None], Rules(candidates, second => second is not ((>= 300 and < 330) or (>= 600 and < 620)), context));
         Assert.Equal([None, Run, Run, None, Heard, Heard, None], Rules(candidates, second => second is not ((>= 300 and < 330) or (>= 607 and < 620)), context));
         Assert.Equal([None, Run, Run, None, None, None, None], Rules(candidates, second => second is not (>= 300 and < 330), context));
+    }
+
+    [Fact(DisplayName = "BR-CD-019: of two known sounds that follow each other each is judged on its own, so one the logo stays through is no advert whatever comes after it, and a segment under both goes with the one that covers more of it")]
+    public void EachKnownSoundIsJudgedOnItsOwn()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(300), Cut(315), Cut(330), Shallow(600), Shallow(620), Shallow(635), Edge(Length)];
+        CatalogHeard first = Sound(600, 620, SegmentKind.Break, 0.9);
+        CatalogHeard second = Sound(620, 635, SegmentKind.Break, 0.9);
+        CatalogHeard early = Sound(612, 635, SegmentKind.Break, 0.9);
+        bool Shows(int at) => at is not ((>= 300 and < 330) or (>= 620 and < 635));
+
+        Assert.Equal([None, Run, Run, None, None, Heard, None], Rules(candidates, Shows, Context(catalog: [first, second])));
+        Assert.Equal([None, Run, Run, None, None, Heard, None], Rules(candidates, Shows, Context(catalog: [early, first])));
+        Assert.Equal([None, Run, Run, None, Heard, Heard, None], Rules(candidates, second => second is not ((>= 300 and < 330) or (>= 600 and < 635)), Context(catalog: [first, second])));
     }
 
     [Fact(DisplayName = "BR-CD-019: what is known by its sound takes along what lies beside it as any advert does, and the length of an advert is named before its sound")]

@@ -112,6 +112,17 @@ public sealed class BoundaryCandidatesTests
         Assert.Equal(TimeSpan.FromSeconds(2), found[1].SilenceLength);
     }
 
+    [Fact(DisplayName = "BR-CD-007: a silence any part of which stands for sound that never came says so, and one beside it that was broadcast does not")]
+    public void ASilenceThatStandsForLostSoundSaysSo()
+    {
+        IReadOnlyList<BoundaryCandidate> found = Inner(new SyntheticReadings(Length)
+            .Lost(100, 101)
+            .Quiet(200, 200.6).Lost(200.6, 200.8)
+            .Quiet(300, 300.6).Lost(303, 303.2));
+
+        Assert.Equal([(100.5, (bool?)true), (200.4, true), (300.3, false), (303.1, null)], [.. found.Select(candidate => (candidate.At.TotalSeconds, candidate.Cut?.StandsForLostSound))]);
+    }
+
     [Fact(DisplayName = "BR-CD-007: two cuts between adverts within two seconds of each other are not merged, and each keeps its own middle and length")]
     public void CutsNearEachOtherAreNotMerged()
     {

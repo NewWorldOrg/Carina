@@ -18,7 +18,7 @@ public sealed class SegmentEvidence
 
     private readonly byte[]? captions;
 
-    private SegmentEvidence(TimeSpan length, byte[] loudness, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[]? captions)
+    private SegmentEvidence(TimeSpan length, byte[] loudness, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[]? captions, LearningDataGap[] gaps)
     {
         Length = length;
         this.loudness = loudness;
@@ -26,6 +26,7 @@ public sealed class SegmentEvidence
         this.frames = frames;
         this.outlines = outlines;
         this.captions = captions;
+        Gaps = Array.AsReadOnly(gaps);
     }
 
     public TimeSpan Length { get; }
@@ -42,16 +43,20 @@ public sealed class SegmentEvidence
 
     public ReadOnlySpan<byte> Captions => captions;
 
+    public IReadOnlyList<LearningDataGap> Gaps { get; }
+
     public static SegmentEvidence Of(
         TimeSpan length,
         ReadOnlySpan<byte> loudness,
         ReadOnlySpan<ChannelDifference> channels,
         IReadOnlyList<PlacedFrame> frames,
         ReadOnlySpan<byte> outlines,
-        IReadOnlyList<byte>? captions)
+        IReadOnlyList<byte>? captions,
+        IReadOnlyList<LearningDataGap> gaps)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(length, TimeSpan.Zero);
         ArgumentNullException.ThrowIfNull(frames);
+        ArgumentNullException.ThrowIfNull(gaps);
 
         for (int at = 1; at < frames.Count; at++)
         {
@@ -71,10 +76,10 @@ public sealed class SegmentEvidence
             throw new ArgumentException("A second either shows captions or does not.", nameof(captions));
         }
 
-        return new SegmentEvidence(length, loudness.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), captions is null ? null : [.. captions]);
+        return new SegmentEvidence(length, loudness.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), captions is null ? null : [.. captions], [.. gaps]);
     }
 
-    public static SegmentEvidence Of(IEnumerable<LearningDataPart> parts, TimeSpan length)
+    public static SegmentEvidence Of(IEnumerable<LearningDataPart> parts, TimeSpan length, IReadOnlyList<LearningDataGap> gaps)
     {
         ArgumentNullException.ThrowIfNull(parts);
 
@@ -94,7 +99,7 @@ public sealed class SegmentEvidence
             ? Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray())
             : null;
 
-        return Of(length, loudness, channels, frames, outlines, captions);
+        return Of(length, loudness, channels, frames, outlines, captions, gaps);
     }
 
     private static bool IsWithoutAGap(LearningDataPart[] parts, LearningDataKind kind)

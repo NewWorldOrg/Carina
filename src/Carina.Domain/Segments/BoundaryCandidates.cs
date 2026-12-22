@@ -39,7 +39,7 @@ public static class BoundaryCandidates
         List<Raw> raw =
         [
             .. Silences(evidence.Loudness, thresholds, blacks, scenes),
-            .. AdvertCuts(evidence.Loudness, thresholds),
+            .. AdvertCuts(evidence, thresholds),
             .. blacks.Select(black => new Raw(black.Middle, BoundaryCue.Black)),
             .. known,
             new Raw(TimeSpan.Zero, BoundaryCue.RecordingEdge),
@@ -89,8 +89,9 @@ public static class BoundaryCandidates
         return found;
     }
 
-    private static List<Raw> AdvertCuts(ReadOnlySpan<byte> loudness, SegmentThresholds thresholds)
+    private static List<Raw> AdvertCuts(SegmentEvidence evidence, SegmentThresholds thresholds)
     {
+        ReadOnlySpan<byte> loudness = evidence.Loudness;
         bool[] silent = new bool[loudness.Length];
 
         for (int at = 0; at < loudness.Length; at++)
@@ -105,7 +106,7 @@ public static class BoundaryCandidates
             .. Runs(silent)
                 .Select(run => new Stretch(SegmentEvidence.LoudnessStep * run.From, SegmentEvidence.LoudnessStep * run.To))
                 .Where(stretch => stretch.Length >= AdvertsByLength.CutFor)
-                .Select(stretch => new Raw(stretch.Middle, BoundaryCue.AdvertCut, depth, stretch.Length)),
+                .Select(stretch => new Raw(stretch.Middle, BoundaryCue.AdvertCut, depth, stretch.Length, evidence.Gaps.Any(gap => gap.From < stretch.To && gap.Until > stretch.From))),
         ];
     }
 
@@ -188,7 +189,7 @@ public static class BoundaryCandidates
         Raw strongest = Strongest(merged);
         TimeSpan[] anchored = [.. merged.Where(candidate => (candidate.Cue & Anchors) is not BoundaryCue.None).Select(candidate => candidate.At)];
         Raw longest = merged.MaxBy(candidate => candidate.Lasting);
-        AdvertCut? cut = merged.Where(candidate => candidate.IsAnAdvertCut).Select(candidate => new AdvertCut(candidate.At, candidate.Lasting)).FirstOrDefault();
+        AdvertCut? cut = merged.Where(candidate => candidate.IsAnAdvertCut).Select(candidate => new AdvertCut(candidate.At, candidate.Lasting) { StandsForLostSound = candidate.StandsForLostSound }).FirstOrDefault();
 
         return new BoundaryCandidate(
             strongest.At,
@@ -209,7 +210,7 @@ public static class BoundaryCandidates
         public TimeSpan Middle => From + ((To - From) / 2);
     }
 
-    private readonly record struct Raw(TimeSpan At, BoundaryCue Cue, double Depth = 0, TimeSpan Lasting = default)
+    private readonly record struct Raw(TimeSpan At, BoundaryCue Cue, double Depth = 0, TimeSpan Lasting = default, bool StandsForLostSound = false)
     {
         public int Strength => BoundaryCandidate.StrengthOf(Cue);
 

@@ -64,7 +64,7 @@ public sealed class AdvertsByLength
     {
         ArgumentNullException.ThrowIfNull(candidate);
 
-        return candidate.Cut is { } cut && cut.Length <= LongestCut;
+        return candidate.Cut is { StandsForLostSound: false } cut && cut.Length <= LongestCut;
     }
 
     public static bool IsAsLongAsAnAdvert(BoundaryCandidate head, BoundaryCandidate tail)

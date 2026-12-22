@@ -26,6 +26,8 @@ internal sealed class SyntheticReadings
 
     private readonly FrameLight[] frames;
 
+    private readonly List<LearningDataGap> gaps = [];
+
     private byte[] outlines = [];
 
     private byte[]? captions;
@@ -48,6 +50,13 @@ internal sealed class SyntheticReadings
         }
 
         return this;
+    }
+
+    public SyntheticReadings Lost(double from, double to)
+    {
+        gaps.Add(new LearningDataGap(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)));
+
+        return Quiet(from, to);
     }
 
     public SyntheticReadings QuietAround(double at, double lasting = 0.5, byte level = SoundLoudness.Silent)
@@ -131,7 +140,8 @@ internal sealed class SyntheticReadings
             channels,
             [.. frames.Select((light, at) => new PlacedFrame(TimeSpan.FromTicks(at * (TimeSpan.TicksPerSecond / FramesASecond)), light))],
             outlines,
-            captions);
+            captions,
+            gaps);
 
     private static long Reading(double at, TimeSpan step) => (long)Math.Round(at / step.TotalSeconds, MidpointRounding.AwayFromZero);
 }

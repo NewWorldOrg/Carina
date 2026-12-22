@@ -175,6 +175,18 @@ public sealed class AdvertsByLengthTests
         Assert.False(AdvertsByLength.MayEndAnAdvert(Shallow(624)));
     }
 
+    [Fact(DisplayName = "BR-CD-014: a silence that stands for sound that never came divides the recording and ends no advert")]
+    public void LostSoundEndsNoAdvert()
+    {
+        BoundaryCandidate lost = Cut(630);
+
+        lost = lost with { Cut = lost.Cut! with { StandsForLostSound = true } };
+
+        Assert.Equal([None, Run, Run, None, None, None], Rules([Edge(0), Cut(585), Cut(600), Cut(615), lost, Cut(645), Edge(Length)]));
+        Assert.Equal([None, None, None, None], Rules([Edge(0), Cut(615), lost, Cut(645), Edge(Length)]));
+        Assert.False(AdvertsByLength.MayEndAnAdvert(lost));
+    }
+
     [Theory(DisplayName = "BR-CD-014: two cuts no further apart than candidates are merged, each ending an advert, leave no programme between them, and further apart, or with an advert on one side only, they do")]
     [InlineData(1.5, true)]
     [InlineData(2, true)]

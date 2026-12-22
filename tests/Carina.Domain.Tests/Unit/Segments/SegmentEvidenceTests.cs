@@ -16,7 +16,7 @@ public sealed class SegmentEvidenceTests
                 .Select(kind => LearningDataPart.Of(chunk, kind))),
         ];
 
-        SegmentEvidence evidence = SegmentEvidence.Of(parts, TimeSpan.FromSeconds(1210));
+        SegmentEvidence evidence = SegmentEvidence.Of(parts, TimeSpan.FromSeconds(1210), []);
 
         Assert.Equal((2 * SoundLoudness.PerChunk) + 500, evidence.Loudness.Length);
         Assert.Equal(40, evidence.Loudness[0]);
@@ -36,8 +36,16 @@ public sealed class SegmentEvidenceTests
     {
         LearningDataPart[] parts = [.. new[] { Chunk(1, 10, 40, 190), Chunk(0, 600, 40, 190) }.Select(chunk => LearningDataPart.Of(chunk, LearningDataKind.CornerOutlines))];
 
-        Assert.Equal(610 * CornerOutline.Bytes, SegmentEvidence.Of(parts, TimeSpan.FromSeconds(610)).Outlines.Length);
-        Assert.Equal(0, SegmentEvidence.Of(parts[..1], TimeSpan.FromSeconds(610)).Outlines.Length);
+        Assert.Equal(610 * CornerOutline.Bytes, SegmentEvidence.Of(parts, TimeSpan.FromSeconds(610), []).Outlines.Length);
+        Assert.Equal(0, SegmentEvidence.Of(parts[..1], TimeSpan.FromSeconds(610), []).Outlines.Length);
+    }
+
+    [Fact(DisplayName = "the gaps the reading found are held with the readings")]
+    public void TheGapsAreHeld()
+    {
+        LearningDataGap gap = new(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(4));
+
+        Assert.Equal([gap], SegmentEvidence.Of([LearningDataPart.Of(Chunk(0, 10, 40, 190), LearningDataKind.Loudness)], TimeSpan.FromSeconds(10), [gap]).Gaps);
     }
 
     [Fact(DisplayName = "captions are read when a part holds them, and a chunk missing from them shows none")]
@@ -45,7 +53,7 @@ public sealed class SegmentEvidenceTests
     {
         byte[] shown = [.. Enumerable.Repeat(CaptionPresence.Shown, 600)];
 
-        SegmentEvidence evidence = SegmentEvidence.Of([LearningDataPart.OfCaptions(1, shown)], TimeSpan.FromSeconds(1200));
+        SegmentEvidence evidence = SegmentEvidence.Of([LearningDataPart.OfCaptions(1, shown)], TimeSpan.FromSeconds(1200), []);
 
         Assert.True(evidence.Captioned);
         Assert.Equal(1200, evidence.Captions.Length);
@@ -58,10 +66,10 @@ public sealed class SegmentEvidenceTests
     {
         PlacedFrame frame = new(TimeSpan.FromSeconds(1), new FrameLight(0, 0));
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentEvidence.Of(TimeSpan.Zero, [], [], [], [], null));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [frame, frame], [], null));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], new byte[3], null));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [2]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentEvidence.Of(TimeSpan.Zero, [], [], [], [], null, []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [frame, frame], [], null, []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], new byte[3], null, []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [2], []));
     }
 
     private static LearningDataChunk Chunk(int index, int seconds, byte loudness, byte correlation)

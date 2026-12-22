@@ -13,17 +13,19 @@ public sealed class SegmentDetectingTests
 {
     private static readonly uint[] Fifteen = [.. Enumerable.Range(1, 938).Select(frame => (uint)frame * 2_654_435_761u)];
 
-    [Fact(DisplayName = "a detection reads the recording's readings as far as its data was read")]
+    [Fact(DisplayName = "a detection reads the recording's readings as far as its data was read, with the gaps the reading found")]
     public async Task ADetectionReadsTheRecordingsReadings()
     {
         using SegmentDetectionHarness harness = new();
-        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: [100]);
+        LearningDataGap gap = new(TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(101));
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: [100], gap: gap);
 
         DetectionInputs inputs = await GatherAsync(harness, recording);
 
         Assert.Equal(TimeSpan.FromSeconds(Seconds), inputs.Evidence.Length);
         Assert.Equal(Seconds * FramesASecond, inputs.Evidence.Frames.Length);
         Assert.Contains(SoundLoudness.Silent, inputs.Evidence.Loudness.ToArray());
+        Assert.Equal([gap], inputs.Evidence.Gaps);
         Assert.Equal(Now, inputs.CatalogUntil);
         Assert.Equal(TimeSpan.Zero, inputs.Context.ProgrammeStarts);
     }
