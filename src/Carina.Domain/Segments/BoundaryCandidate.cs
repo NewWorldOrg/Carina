@@ -11,8 +11,6 @@ public enum BoundaryCue
 
     Black = 4,
 
-    LogoChange = 8,
-
     CatalogEdge = 16,
 
     GuideEdge = 32,

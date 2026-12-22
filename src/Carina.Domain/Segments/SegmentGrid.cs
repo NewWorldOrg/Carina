@@ -42,5 +42,5 @@ public static class SegmentGrid
 
     public static bool IsAsLongAsAnAdvert(TimeSpan shortest, TimeSpan longest, TimeSpan tolerance)
         => IsAMultiple(shortest, longest, tolerance)
-           && Math.Round(Nearest(shortest, longest) / Step, MidpointRounding.AwayFromZero) <= AdvertShape.LongestSteps;
+           && Math.Round(Nearest(shortest, longest) / Step, MidpointRounding.AwayFromZero) <= AdvertsByLength.LongestSteps;
 }

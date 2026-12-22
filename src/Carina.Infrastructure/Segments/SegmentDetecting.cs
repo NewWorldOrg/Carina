@@ -25,13 +25,11 @@ public sealed class SegmentDetecting(
         ArgumentNullException.ThrowIfNull(record);
 
         RecordingId id = record.RecordingId;
-        SeriesMember judged = record.Programme.MemberAs(id);
         IReadOnlyList<LearningDataPart> parts = await worklist.PartsAsync(id, Readings, cancellationToken);
-        SegmentSurroundings known = await context.GatherAsync(record, modelVersion, settings.EpisodesAmong, settings.LogoFrom, cancellationToken);
-        CornerLogo logo = await lowest.Run(() => CornerLogo.Learn(judged, known.Corners), cancellationToken);
+        SegmentSurroundings known = await context.GatherAsync(record, modelVersion, settings.EpisodesAmong, cancellationToken);
         SegmentEvidence evidence = await lowest.Run(() => SegmentEvidence.Of(parts, record.ReadThrough), cancellationToken);
 
-        return new DetectionInputs(evidence, SegmentContext.Of(record.Programme, known.Heard, logo, known.Past), at);
+        return new DetectionInputs(evidence, SegmentContext.Of(record.Programme, known.Heard, known.Past), at);
     }
 
     public async Task<RecordingDetection> DetectAsync(

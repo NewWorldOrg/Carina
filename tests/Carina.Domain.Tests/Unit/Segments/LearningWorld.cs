@@ -280,7 +280,7 @@ internal static class LearningWorld
         IReadOnlyList<PastEpisode>? past = null)
     {
         DateTime started = Story.Episode(week).RecordingStartedAt;
-        SegmentContext context = new(Story.Episode(week).NetworkId, Story.Episode(week).ServiceId, "架空の物語", GuideStarts, GuideEnds, [], [], CornerLogo.None, past ?? []);
+        SegmentContext context = new(Story.Episode(week).NetworkId, Story.Episode(week).ServiceId, "架空の物語", GuideStarts, GuideEnds, [], [], past ?? []);
 
         return new LearningRecording(id, started, readings.Evidence(), context, actions ?? []);
     }

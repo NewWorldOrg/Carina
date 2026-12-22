@@ -133,7 +133,7 @@ public sealed class SegmentSamplesTests
     private static CatalogHeard SureAdvert(double from, double to) => new(Seconds(from), Seconds(to), SegmentKind.Break, 3, 2, 2, 0.9);
 
     private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(new NetworkId(1), new ServiceId(1), "架空の物語", null, null, [], catalog ?? [], CornerLogo.None, []);
+        => new(new NetworkId(1), new ServiceId(1), "架空の物語", null, null, [], catalog ?? [], []);
 
     private static TimeSpan Seconds(double seconds) => TimeSpan.FromSeconds(seconds);
 }

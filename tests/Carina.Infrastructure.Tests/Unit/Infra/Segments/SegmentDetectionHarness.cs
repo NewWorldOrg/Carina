@@ -89,8 +89,6 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public const byte Loud = 40;
 
-    private const int LogoByte = 8;
-
     public static readonly DateTime Now = new(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
 
     private readonly ServiceProvider provider;
@@ -168,7 +166,6 @@ internal sealed class SegmentDetectionHarness : IDisposable
         string series,
         int station = 1,
         double[]? cuts = null,
-        bool logo = false,
         bool matched = true)
     {
         RecordingId id = RecordingId.New();
@@ -194,11 +191,9 @@ internal sealed class SegmentDetectionHarness : IDisposable
             Loudness(cuts ?? []),
             [],
             Frames(cuts ?? []),
-            logo ? Logo() : []);
+            []);
 
-        foreach (LearningDataKind kind in logo
-                     ? new[] { LearningDataKind.Loudness, LearningDataKind.FrameLights, LearningDataKind.CornerOutlines }
-                     : [LearningDataKind.Loudness, LearningDataKind.FrameLights])
+        foreach (LearningDataKind kind in new[] { LearningDataKind.Loudness, LearningDataKind.FrameLights })
         {
             await Data.KeepAsync(LearningDataBlock.Of(id, LearningDataPart.Of(chunk, kind), ExtractionVersion.Current, started), CancellationToken.None);
         }
@@ -252,18 +247,6 @@ internal sealed class SegmentDetectionHarness : IDisposable
         }
 
         return frames;
-    }
-
-    private static byte[] Logo()
-    {
-        byte[] outlines = new byte[Seconds * CornerOutline.Bytes];
-
-        for (int second = 0; second < Seconds; second++)
-        {
-            outlines[(second * CornerOutline.Bytes) + LogoByte] = 0xFF;
-        }
-
-        return outlines;
     }
 
     private sealed class FixedClock(DateTime at) : TimeProvider

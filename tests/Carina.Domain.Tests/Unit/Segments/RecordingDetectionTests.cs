@@ -28,6 +28,15 @@ public sealed class RecordingDetectionTests
         Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(360)], kept.Snaps);
         Assert.Equal(2, kept.ExtractionVersionNumber);
         Assert.Equal((Noon.AddMinutes(-1), Noon), (kept.CatalogUntil, kept.DetectedAt));
+        Assert.Equal((AdvertRules.Version, null), (kept.RulesVersion, kept.ProgrammeFrom));
+    }
+
+    [Fact(DisplayName = "BR-CD-016: a detection is kept with where the programme started in its recording")]
+    public void WhereTheProgrammeStartedIsKept()
+    {
+        SegmentDetection judged = SegmentDetection.Judged(Tiled(300, 60, 1440), HalfAnHour, [], TimeSpan.FromSeconds(12.5));
+
+        Assert.Equal(TimeSpan.FromSeconds(12.5), RecordingDetection.Of(RecordingId.New(), 1, judged, 2, Noon, Noon).ProgrammeFrom);
     }
 
     [Fact(DisplayName = "BR-CS-002: a sequence thrown away is kept as it was, with the share breaks took")]
@@ -55,6 +64,9 @@ public sealed class RecordingDetectionTests
         Assert.Throws<ArgumentOutOfRangeException>(() => Rehydrated(SegmentDetectionState.NothingFound, [Span(0, 1800, SegmentKind.Programme)], cmShare: 1.01));
         Assert.Throws<ArgumentOutOfRangeException>(() => Rehydrated((SegmentDetectionState)7, [Span(0, 1800, SegmentKind.Programme)]));
         Assert.Throws<ArgumentException>(() => Rehydrated(SegmentDetectionState.NothingFound, [Span(0, 1800, SegmentKind.Programme)], at: DateTime.SpecifyKind(Noon, DateTimeKind.Local)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Rehydrated(SegmentDetectionState.NothingFound, [Span(0, 1800, SegmentKind.Programme)], rulesVersion: -1));
+        Assert.Throws<ArgumentException>(() => Rehydrated(SegmentDetectionState.NothingFound, [Span(0, 1800, SegmentKind.Programme)], programmeFrom: TimeSpan.Zero));
+        Assert.Throws<ArgumentException>(() => Rehydrated(SegmentDetectionState.NothingFound, [Span(0, 1800, SegmentKind.Programme)], programmeFrom: HalfAnHour));
     }
 
     [Theory(DisplayName = "a recording waits to be detected once its data was read and matched, and only while no detection by the version in use was made since")]
@@ -89,6 +101,16 @@ public sealed class RecordingDetectionTests
         Assert.Throws<ArgumentException>(() => RecordingDetection.IsAwaited(record, Detected(RecordingId.New(), Noon)));
     }
 
+    [Fact(DisplayName = "BR-CD-020: a recording detected by earlier rules waits to be detected again, and one detected by the rules in use or by later ones does not")]
+    public void ADetectionByEarlierRulesIsMadeAgain()
+    {
+        LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
+
+        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, AdvertRules.Version - 1)));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, AdvertRules.Version)));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, AdvertRules.Version + 1)));
+    }
+
     [Fact(DisplayName = "a recording whose data reached no further than zero has nothing to detect")]
     public void NothingReadIsNothingToDetect()
     {
@@ -98,13 +120,18 @@ public sealed class RecordingDetectionTests
     private static RecordingDetection Detected(RecordingId recording, DateTime at)
         => RecordingDetection.Of(recording, 1, SegmentDetection.Judged(Tiled(1800), HalfAnHour, []), 2, at, at);
 
+    private static RecordingDetection Detected(RecordingId recording, DateTime at, int rulesVersion)
+        => RecordingDetection.Rehydrate(recording, 1, SegmentDetectionState.NothingFound, Tiled(1800), 0, [], 2, at, at, rulesVersion);
+
     private static RecordingDetection Rehydrated(
         SegmentDetectionState state,
         IReadOnlyList<SegmentSpan> segments,
         IReadOnlyList<TimeSpan>? snaps = null,
         double cmShare = 0,
-        DateTime? at = null)
-        => RecordingDetection.Rehydrate(RecordingId.New(), 1, state, segments, cmShare, snaps ?? [], 2, Noon, at ?? Noon);
+        DateTime? at = null,
+        int rulesVersion = AdvertRules.Version,
+        TimeSpan? programmeFrom = null)
+        => RecordingDetection.Rehydrate(RecordingId.New(), 1, state, segments, cmShare, snaps ?? [], 2, Noon, at ?? Noon, rulesVersion, programmeFrom);
 
     private static LearningExtraction Record(
         LearningExtractionState state,

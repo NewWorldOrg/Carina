@@ -5,6 +5,8 @@ public sealed record RecordingPieces(IReadOnlyList<SegmentPiece> Pieces, IReadOn
     public IReadOnlyList<JoinedPiece> Joined { get; init; } = [];
 
     public IReadOnlyList<BoundaryCandidate> Candidates { get; init; } = [];
+
+    public TimeSpan? ProgrammeFrom { get; init; }
 }
 
 public static class SegmentDetector
@@ -22,14 +24,15 @@ public static class SegmentDetector
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(thresholds);
 
-        bool[]? sightings = context.Logo.Telling(evidence.Outlines);
-        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence, context, sightings, thresholds);
-        (IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<JoinedPiece> joined) = SegmentFeatures.Read(candidates, evidence, context, sightings, thresholds);
+        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence, context, thresholds);
+        AdvertRules adverts = AdvertRules.Of(candidates, evidence, context);
+        (IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<JoinedPiece> joined) = SegmentFeatures.Read(candidates, evidence, context, thresholds, adverts);
 
         return new RecordingPieces(pieces, BoundaryCandidates.Snaps(candidates), evidence.Length, context.Station, context.Series)
         {
             Joined = joined,
             Candidates = candidates,
+            ProgrammeFrom = adverts.ProgrammeFrom,
         };
     }
 
@@ -44,6 +47,7 @@ public static class SegmentDetector
         return SegmentDetection.Judged(
             SegmentSequence.Decided(read.Pieces, chances, read.Joined, joined, read.Length, model.Thresholds),
             read.Length,
-            read.Snaps);
+            read.Snaps,
+            read.ProgrammeFrom);
     }
 }

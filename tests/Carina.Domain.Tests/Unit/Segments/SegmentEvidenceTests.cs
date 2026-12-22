@@ -5,7 +5,7 @@ namespace Carina.Domain.Tests.Unit.Segments;
 [Trait("Category", "Unit")]
 public sealed class SegmentEvidenceTests
 {
-    [Fact(DisplayName = "the readings of the parts are placed at their chunks' own time, a missing chunk heard as silence, unmeasured channels and empty corners")]
+    [Fact(DisplayName = "the readings of the parts are placed at their chunks' own time, a missing chunk heard as silence and unmeasured channels, and corners missing a chunk are not read at all")]
     public void ThePartsArePlacedAtTheirChunksTime()
     {
         LearningDataChunk first = Chunk(0, 600, loudness: 40, correlation: 190);
@@ -27,8 +27,17 @@ public sealed class SegmentEvidenceTests
         Assert.Equal(6100, evidence.Frames.Length);
         Assert.Equal(TimeSpan.FromSeconds(1200), evidence.Frames[6000].At);
         Assert.Equal(TimeSpan.FromSeconds(599.9), evidence.Frames[5999].At);
-        Assert.Equal(1210 * CornerOutline.Bytes, evidence.Outlines.Length);
+        Assert.Equal(0, evidence.Outlines.Length);
         Assert.False(evidence.Captioned);
+    }
+
+    [Fact(DisplayName = "corners read through to a chunk are placed at their seconds")]
+    public void CornersAreReadThroughToAChunk()
+    {
+        LearningDataPart[] parts = [.. new[] { Chunk(1, 10, 40, 190), Chunk(0, 600, 40, 190) }.Select(chunk => LearningDataPart.Of(chunk, LearningDataKind.CornerOutlines))];
+
+        Assert.Equal(610 * CornerOutline.Bytes, SegmentEvidence.Of(parts, TimeSpan.FromSeconds(610)).Outlines.Length);
+        Assert.Equal(0, SegmentEvidence.Of(parts[..1], TimeSpan.FromSeconds(610)).Outlines.Length);
     }
 
     [Fact(DisplayName = "captions are read when a part holds them, and a chunk missing from them shows none")]

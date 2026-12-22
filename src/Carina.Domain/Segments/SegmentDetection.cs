@@ -15,12 +15,13 @@ public sealed class SegmentDetection
 
     public const int MostStretchesAnHour = 80;
 
-    private SegmentDetection(SegmentDetectionState state, IReadOnlyList<SegmentSpan> segments, double cmShare, IReadOnlyList<TimeSpan> snaps)
+    private SegmentDetection(SegmentDetectionState state, IReadOnlyList<SegmentSpan> segments, double cmShare, IReadOnlyList<TimeSpan> snaps, TimeSpan? programmeFrom)
     {
         State = state;
         Segments = segments;
         CmShare = cmShare;
         Snaps = snaps;
+        ProgrammeFrom = programmeFrom;
     }
 
     public SegmentDetectionState State { get; }
@@ -31,15 +32,25 @@ public sealed class SegmentDetection
 
     public IReadOnlyList<TimeSpan> Snaps { get; }
 
-    public static SegmentDetection Judged(IReadOnlyList<SegmentSpan> segments, TimeSpan length, IReadOnlyList<TimeSpan> snaps)
+    public TimeSpan? ProgrammeFrom { get; }
+
+    public static SegmentDetection Judged(IReadOnlyList<SegmentSpan> segments, TimeSpan length, IReadOnlyList<TimeSpan> snaps, TimeSpan? programmeFrom = null)
     {
         ArgumentNullException.ThrowIfNull(segments);
         ArgumentNullException.ThrowIfNull(snaps);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(length, TimeSpan.Zero);
         Tiled(segments, length);
 
-        long breaks = segments.Where(segment => segment.Kind is SegmentKind.Break).Sum(segment => segment.Length.Ticks);
-        bool discarded = breaks > length.Ticks * MostBreakShare
+        TimeSpan from = Rounded(programmeFrom ?? TimeSpan.Zero);
+
+        if ((programmeFrom is not null && from <= TimeSpan.Zero) || from >= length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(programmeFrom), programmeFrom, "A programme starts inside its recording.");
+        }
+
+        double programme = (length - from).Ticks;
+        long breaks = SegmentSpan.From(segments, from).Where(segment => segment.Kind is SegmentKind.Break).Sum(segment => segment.Length.Ticks);
+        bool discarded = breaks > programme * MostBreakShare
             || (long)segments.Count * TimeSpan.TicksPerHour > MostStretchesAnHour * length.Ticks;
         SegmentDetectionState state = segments.Any(segment => segment.Kind is not SegmentKind.Programme)
             ? SegmentDetectionState.Marked
@@ -48,8 +59,9 @@ public sealed class SegmentDetection
         return new SegmentDetection(
             discarded ? SegmentDetectionState.Discarded : state,
             [.. segments],
-            Math.Clamp(breaks / (double)length.Ticks, 0, 1),
-            [.. snaps.Select(Rounded)]);
+            Math.Clamp(breaks / programme, 0, 1),
+            [.. snaps.Select(Rounded)],
+            programmeFrom is null ? null : from);
     }
 
     private static void Tiled(IReadOnlyList<SegmentSpan> segments, TimeSpan length)

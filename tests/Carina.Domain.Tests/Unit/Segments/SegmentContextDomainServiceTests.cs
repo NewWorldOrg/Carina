@@ -40,10 +40,35 @@ public sealed class SegmentContextDomainServiceTests
         await DetectedAsync(another, SegmentDetectionState.NothingFound);
         await DetectedAsync(undetected, SegmentDetectionState.NothingFound, Version + 1);
 
-        SegmentSurroundings known = await Service.GatherAsync(judged, Version, 10, 3, Cancel);
+        SegmentSurroundings known = await Service.GatherAsync(judged, Version, 10, Cancel);
 
         Assert.Equal([detected.RecordingId], known.Past.Select(past => past.Recording));
         Assert.Equal(10, worklist.AskedMost);
+    }
+
+    [Fact(DisplayName = "BR-CD-016: an earlier episode is remembered from where its programme started on, a break across the start from the start alone")]
+    public async Task AnEarlierEpisodeIsRememberedFromWhereItsProgrammeStarted()
+    {
+        LearningExtraction judged = Record(Series, 0);
+        LearningExtraction earlier = Record(Series, 7);
+        worklist.Earlier.Add(earlier);
+        await detections.KeepAsync(
+            RecordingDetection.Rehydrate(
+                earlier.RecordingId,
+                Version,
+                SegmentDetectionState.Marked,
+                [Span(0, 27, SegmentKind.Break), Span(27, 1770, SegmentKind.Programme), Span(1770, 1800, SegmentKind.Break)],
+                0.02,
+                [],
+                ExtractionVersion.Current.Number,
+                Now,
+                Now,
+                programmeFrom: TimeSpan.FromSeconds(12)),
+            Cancel);
+
+        PastEpisode past = Assert.Single((await Service.GatherAsync(judged, Version, 10, Cancel)).Past);
+
+        Assert.Equal([Span(12, 27, SegmentKind.Break), Span(27, 1770, SegmentKind.Programme), Span(1770, 1800, SegmentKind.Break)], past.Segments);
     }
 
     [Fact(DisplayName = "BR-CD-011: an earlier recording on another station sharing a sound with the recording is an earlier episode, and a later one is not")]
@@ -57,22 +82,9 @@ public sealed class SegmentContextDomainServiceTests
         await DetectedAsync(earlier, SegmentDetectionState.NothingFound);
         await DetectedAsync(later, SegmentDetectionState.NothingFound);
 
-        SegmentSurroundings known = await Service.GatherAsync(judged, Version, 10, 3, Cancel);
+        SegmentSurroundings known = await Service.GatherAsync(judged, Version, 10, Cancel);
 
         Assert.Equal([earlier.RecordingId], known.Past.Select(past => past.Recording));
-    }
-
-    [Fact(DisplayName = "BR-CD-012: the station's logo is learned from the most recent earlier recordings on the station, as many as asked, that read something")]
-    public async Task TheLogoIsLearnedFromTheMostRecentRecordingsRead()
-    {
-        LearningExtraction unread = Record(Series, 1, readThrough: TimeSpan.Zero);
-        LearningExtraction[] read = [Record(Series, 2), Record(Series, 3), Record(Series, 4)];
-        worklist.Earlier.AddRange([unread, .. read]);
-
-        SegmentSurroundings known = await Service.GatherAsync(Record(Series, 0), Version, 10, 3, Cancel);
-
-        Assert.Equal([read[0].RecordingId, read[1].RecordingId], worklist.AskedOutlines);
-        Assert.Empty(known.Corners);
     }
 
     [Fact(DisplayName = "BR-CD-007: the catalog's stretches heard in the recording are read with their entry, and a stretch whose entry is gone is not")]
@@ -88,10 +100,12 @@ public sealed class SegmentContextDomainServiceTests
             CatalogOccurrence.Found(CatalogEntryId.New(), judged.RecordingId, new SoundSpan(TimeSpan.FromSeconds(900), TimeSpan.FromSeconds(915)), judged.Programme, 0.05, Now),
         ]);
 
-        SegmentSurroundings known = await Service.GatherAsync(judged, Version, 10, 3, Cancel);
+        SegmentSurroundings known = await Service.GatherAsync(judged, Version, 10, Cancel);
 
         Assert.Single(known.Heard);
     }
+
+    private static SegmentSpan Span(double starts, double ends, SegmentKind kind) => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends), kind, 0.9);
 
     private static LearningExtraction Record(string name, int daysAgo, int service = 60_001, TimeSpan? readThrough = null)
     {
@@ -143,8 +157,6 @@ public sealed class SegmentContextDomainServiceTests
 
         public List<LearningExtraction> Held { get; } = [];
 
-        public List<RecordingId> AskedOutlines { get; } = [];
-
         public int? AskedMost { get; private set; }
 
         public Task<LearningExtraction?> NextAsync(int modelVersion, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken)
@@ -161,13 +173,6 @@ public sealed class SegmentContextDomainServiceTests
             => Task.FromResult<IReadOnlyList<LearningExtraction>>([.. Held.Where(record => recordings.Contains(record.RecordingId))]);
 
         public Task<IReadOnlyList<LearningDataPart>> PartsAsync(RecordingId recording, IReadOnlyCollection<LearningDataKind> kinds, CancellationToken cancellationToken)
-        {
-            if (kinds.SequenceEqual([LearningDataKind.CornerOutlines]))
-            {
-                AskedOutlines.Add(recording);
-            }
-
-            return Task.FromResult<IReadOnlyList<LearningDataPart>>([]);
-        }
+            => Task.FromResult<IReadOnlyList<LearningDataPart>>([]);
     }
 }

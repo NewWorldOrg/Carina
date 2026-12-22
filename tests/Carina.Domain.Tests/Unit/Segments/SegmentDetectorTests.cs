@@ -16,13 +16,6 @@ public sealed class SegmentDetectorTests
 
     private static readonly SeriesMember Judged = Member(Evening);
 
-    private static readonly CornerLogo Logo = CornerLogo.Learn(
-        Judged,
-        [
-            new RecordedCorners(Member(Evening.AddDays(-7)), Drawn(600, TopRight, second => second % 300 >= 60, 1)),
-            new RecordedCorners(Member(Evening.AddDays(-1)), Drawn(600, TopRight, second => second % 300 >= 60, 2)),
-        ]);
-
     [Fact(DisplayName = "a recording that looks like a public broadcaster's, every cut off the grid, is nothing found with no share taken by breaks")]
     public void APublicBroadcastersRecordingHasNoBreaks()
     {
@@ -30,7 +23,7 @@ public sealed class SegmentDetectorTests
             .Corners(Drawn((int)Length, TopRight, second => second < 1500, 5))
             .Evidence();
 
-        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(Logo), HandMadeModels.First);
+        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(), HandMadeModels.First);
 
         Assert.Equal(SegmentDetectionState.NothingFound, detection.State);
         Assert.Equal(0, detection.CmShare);
@@ -42,7 +35,7 @@ public sealed class SegmentDetectorTests
     {
         SegmentDetection detection = SegmentDetector.Detect(
             Cuts(new SyntheticReadings(Length), [.. Enumerable.Range(1, 29).Select(minute => minute * 60.0)]).Evidence(),
-            Context(CornerLogo.None),
+            Context(),
             HandMadeModels.First);
 
         Assert.Equal(SegmentDetectionState.Discarded, detection.State);
@@ -62,8 +55,8 @@ public sealed class SegmentDetectorTests
 
         SegmentEvidence evidence = readings.QuietAround(637, 0.3, 102).Evidence();
 
-        SegmentDetection belowPauses = SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses);
-        SegmentDetection first = SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds);
+        SegmentDetection belowPauses = SegmentDetector.Detect(evidence, Context(), HandMadeModels.FourKindsBelowPauses);
+        SegmentDetection first = SegmentDetector.Detect(evidence, Context(), HandMadeModels.FirstOfFourKinds);
 
         Assert.Equal([(600d, 659.8)], Breaks(belowPauses));
         Assert.Equal([(600d, 659.8)], Breaks(first));
@@ -74,8 +67,8 @@ public sealed class SegmentDetectorTests
     {
         SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 600, 615, 645, 660).Quiet(639.9, 640.12).Cut(640, 0.9).Evidence();
 
-        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses)));
-        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
+        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(), HandMadeModels.FourKindsBelowPauses)));
+        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(evidence, Context(), HandMadeModels.FirstOfFourKinds)));
     }
 
     [Fact(DisplayName = "BR-CD-007: a pod whose adverts lie between digital silences of unequal length, a multiple of 15 seconds from the end of one silence to the end of the next and not between their middles, is one break from the middle of its first silence to the middle of its last")]
@@ -87,8 +80,8 @@ public sealed class SegmentDetectorTests
             .Quiet(644.8, 645.6).Cut(645.2, 0.9)
             .Evidence();
 
-        Assert.Equal([(600.3, 645.2)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses)));
-        Assert.Equal([(600.3, 645.2)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
+        Assert.Equal([(600.3, 645.2)], Breaks(SegmentDetector.Detect(evidence, Context(), HandMadeModels.FourKindsBelowPauses)));
+        Assert.Equal([(600.3, 645.2)], Breaks(SegmentDetector.Detect(evidence, Context(), HandMadeModels.FirstOfFourKinds)));
     }
 
     [Fact(DisplayName = "BR-CD-007: the programme after a pod, running to a cut 31.9 seconds on, is no advert though a longer pause at a change of scene lies within two seconds of the pod's last cut, that cut keeping the middle of its own digital silence")]
@@ -96,8 +89,8 @@ public sealed class SegmentDetectorTests
     {
         SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 600, 615, 630, 661.9).Quiet(630.9, 632.1, SyntheticReadings.Pause).Cut(631.5, 0.9).Evidence();
 
-        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FourKindsBelowPauses)));
-        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.FirstOfFourKinds)));
+        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(evidence, Context(), HandMadeModels.FourKindsBelowPauses)));
+        Assert.Equal([(600d, 630d)], Breaks(SegmentDetector.Detect(evidence, Context(), HandMadeModels.FirstOfFourKinds)));
     }
 
     [Fact(DisplayName = "BR-CD-007: in a pod of four adverts between the seams a broadcast leaves, an advert cut in three by a black frame and a pause is still one, so the pod is found whole at 1, with the segments read as one and with its segments alone")]
@@ -108,28 +101,25 @@ public sealed class SegmentDetectorTests
             .Quiet(640, 640.3, SyntheticReadings.Pause)
             .Evidence();
 
-        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(CornerLogo.None), SegmentModel.BuiltIn);
+        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(), SegmentModel.BuiltIn);
 
         Assert.Equal([(600d, 660d)], Breaks(detection));
         Assert.Equal(1, detection.Segments.Single(segment => segment.Kind is SegmentKind.Break).Probability);
-        Assert.Equal([(600d, 660d)], Breaks(Apart(evidence, Context(CornerLogo.None), SegmentModel.BuiltIn)));
+        Assert.Equal([(600d, 660d)], Breaks(Apart(evidence, Context(), SegmentModel.BuiltIn)));
     }
 
-    [Fact(DisplayName = "BR-CD-007: an opening of 90 seconds in a first episode, cut by the logo going at its start and coming back 15 seconds in, going again 60 seconds in, into segments each as long as adverts, is found whole from its start by the version for pods at a chance a skip is offered at, where its segments alone offer none")]
-    public void AnOpeningTheLogoCutsIsFoundWhole()
+    [Fact(DisplayName = "BR-CD-007: the logo going and coming back cuts nothing, so an opening of 90 seconds in a first episode that hides it here and there is one segment, found whole by the version for pods at a chance a skip is offered at")]
+    public void AnOpeningTheLogoComesAndGoesInIsFoundWhole()
     {
         SegmentEvidence evidence = Seams(new SyntheticReadings(Length).Spoken(0, 60).Spoken(150, Length), 60, 150)
             .Corners(Drawn((int)Length, TopRight, second => second is not ((>= 60 and < 75) or (>= 120 and < 150) or >= 1500), 4))
             .Evidence();
 
-        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(Logo), SegmentModel.BuiltIn);
-        SegmentSpan opening = detection.Segments.Single(segment => segment.Kind is SegmentKind.Opening);
+        SegmentSpan opening = SegmentDetector.Detect(evidence, Context(), SegmentModel.BuiltIn).Segments.Single(segment => segment.Kind is SegmentKind.Opening);
 
+        Assert.Equal([0d, 60, 150], SegmentDetector.Read(evidence, Context(), SegmentModel.BuiltIn.Thresholds).Pieces.Select(piece => piece.Starts.TotalSeconds));
         Assert.Equal((60d, 150d), (opening.Starts.TotalSeconds, opening.Ends.TotalSeconds));
         Assert.True(opening.Probability > SegmentSettingsStanding.DefaultSkipThreshold);
-        Assert.All(
-            Apart(evidence, Context(Logo), SegmentModel.BuiltIn).Where(segment => segment.Kind is SegmentKind.Opening),
-            segment => Assert.True(segment.Probability < SegmentSettingsStanding.DefaultSkipThreshold));
     }
 
     [Fact(DisplayName = "BR-CD-007: a shallow pause at a change of scene, inside an advert of a pod and inside an opening, is a silent cut but neither a cut between adverts nor a seam, so the pod is one break and the opening one opening")]
@@ -142,19 +132,34 @@ public sealed class SegmentDetectorTests
             .Cut(622, 0.9)
             .Evidence();
 
-        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(CornerLogo.None), SegmentModel.BuiltIn);
+        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(), SegmentModel.BuiltIn);
 
         Assert.Equal([(600d, 645d)], Breaks(detection));
         Assert.Equal(
             [(60d, 150d)],
             detection.Segments.Where(segment => segment.Kind is SegmentKind.Opening).Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds)));
-        Assert.Contains(SegmentDetector.Read(evidence, Context(CornerLogo.None), SegmentModel.BuiltIn.Thresholds).Pieces, piece => piece.Starts.TotalSeconds is 105 or 622);
+        Assert.Contains(SegmentDetector.Read(evidence, Context(), SegmentModel.BuiltIn.Thresholds).Pieces, piece => piece.Starts.TotalSeconds is 105 or 622);
+    }
+
+    [Fact(DisplayName = "BR-CD-016: what lies before the cut the programme starts at is a break at 1 that counts for nothing in the share the breaks take, and the detection says where the programme starts")]
+    public void WhatIsBeforeTheProgrammeIsABreakOfNoShare()
+    {
+        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 61.7, 600, 615, 630).Evidence();
+
+        SegmentDetection started = SegmentDetector.Detect(evidence, Context(starts: TimeSpan.FromSeconds(60)), HandMadeModels.First);
+        SegmentDetection unguided = SegmentDetector.Detect(evidence, Context(), HandMadeModels.First);
+
+        Assert.Equal([(0d, 61.7), (600d, 630d)], Breaks(started));
+        Assert.Equal((TimeSpan.FromSeconds(61.7), 1d), (started.ProgrammeFrom, started.Segments[0].Probability));
+        Assert.Equal(30 / (Length - 61.7), started.CmShare, 9);
+        Assert.Equal([(600d, 630d)], Breaks(unguided));
+        Assert.Null(unguided.ProgrammeFrom);
     }
 
     [Fact(DisplayName = "breaks taking exactly half the recording are marked, not discarded")]
     public void ExactlyHalfIsMarked()
     {
-        SegmentDetection detection = SegmentDetector.Detect(Half(), Context(CornerLogo.None), HandMadeModels.First);
+        SegmentDetection detection = SegmentDetector.Detect(Half(), Context(), HandMadeModels.First);
 
         Assert.Equal(SegmentDetectionState.Marked, detection.State);
         Assert.Equal(0.5, detection.CmShare, 12);
@@ -165,8 +170,8 @@ public sealed class SegmentDetectorTests
     [Fact(DisplayName = "a recording with more than 80 stretches an hour is discarded, and one with fewer is marked")]
     public void TooManyStretchesAnHourAreDiscarded()
     {
-        SegmentDetection twenty = SegmentDetector.Detect(Pods(20), Context(CornerLogo.None), HandMadeModels.First);
-        SegmentDetection nineteen = SegmentDetector.Detect(Pods(19), Context(CornerLogo.None), HandMadeModels.First);
+        SegmentDetection twenty = SegmentDetector.Detect(Pods(20), Context(), HandMadeModels.First);
+        SegmentDetection nineteen = SegmentDetector.Detect(Pods(19), Context(), HandMadeModels.First);
 
         Assert.Equal(SegmentDetectionState.Discarded, twenty.State);
         Assert.Equal(41, twenty.Segments.Count);
@@ -175,18 +180,19 @@ public sealed class SegmentDetectorTests
         Assert.Equal(39, nineteen.Segments.Count);
     }
 
-    [Theory(DisplayName = "BR-CD-007: a stretch the catalog heard as a break, with no cut at its edges, is no break, as one heard as programme or as nothing known is not")]
-    [InlineData(SegmentKind.Break)]
-    [InlineData(SegmentKind.Programme)]
-    [InlineData(null)]
-    public void TheCatalogFindsNoBreakWithoutTheShape(SegmentKind? heardAs)
+    [Theory(DisplayName = "BR-CD-019: a stretch with no cut at its edges is a break at 1 when its sound is known for an advert in two series, and none when it is known for one in a single series, for a fixed part of the programme, or for nothing")]
+    [InlineData(SegmentKind.Break, 0.9, true)]
+    [InlineData(SegmentKind.Break, 0.5, false)]
+    [InlineData(SegmentKind.Programme, 0.7, false)]
+    [InlineData(null, null, false)]
+    public void OnlyASoundKnownForAnAdvertIsABreakWithoutCuts(SegmentKind? heardAs, double? confidence, bool advert)
     {
-        SegmentContext context = Context(CornerLogo.None, [new CatalogHeard(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(630), heardAs, 4, 2, 2, heardAs is null ? null : 0.9)]);
+        SegmentContext context = Context([new CatalogHeard(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(630), heardAs, 4, 2, 2, confidence)]);
 
         SegmentDetection detection = SegmentDetector.Detect(new SyntheticReadings(Length).Evidence(), context, HandMadeModels.First);
 
-        Assert.Equal(SegmentDetectionState.NothingFound, detection.State);
-        Assert.Equal(0, detection.CmShare);
+        Assert.Equal(advert ? [(600d, 630d, 1d)] : [], detection.Segments.Where(segment => segment.Kind is SegmentKind.Break).Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds, segment.Probability)));
+        Assert.Equal(advert ? SegmentDetectionState.Marked : SegmentDetectionState.NothingFound, detection.State);
     }
 
     [Theory(DisplayName = "BR-CD-007, BR-CD-009: two adverts side by side between cuts are a break at 1 and offered a skip at the threshold of 0.70, under the logo, by a version that takes them for the programme, and whatever the catalog hears them as")]
@@ -205,12 +211,12 @@ public sealed class SegmentDetectorTests
             SegmentThresholds.Initial,
             HandMadeModels.FirstOfFourKinds.Standardisation);
 
-        SegmentDetection heard = SegmentDetector.Detect(evidence, Context(Logo, catalog), unlikely);
-        RecordingPieces read = SegmentDetector.Read(evidence, Context(Logo, catalog), SegmentThresholds.Initial);
+        SegmentDetection heard = SegmentDetector.Detect(evidence, Context(catalog), unlikely);
+        RecordingPieces read = SegmentDetector.Read(evidence, Context(catalog), SegmentThresholds.Initial);
         SegmentPiece[] covered = [.. read.Pieces.Where(piece => piece.IsAnAdvert)];
         SegmentSpan found = heard.Segments.Single(segment => segment.Kind is SegmentKind.Break);
 
-        Assert.Equal([AdvertShapeRule.Run, AdvertShapeRule.Run], covered.Select(piece => piece.Advert));
+        Assert.Equal([AdvertRule.Run, AdvertRule.Run], covered.Select(piece => piece.Advert));
         Assert.All(covered, piece => Assert.Equal(heardAs, piece.Fixed?.Kind));
         Assert.All(covered, piece => Assert.True(unlikely.Chances(piece.Features, read.Station, read.Series).Of(SegmentKind.Break) < 0.01));
         Assert.Equal((TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(630), 1), (found.Starts, found.Ends, found.Probability!.Value));
@@ -223,7 +229,7 @@ public sealed class SegmentDetectorTests
     {
         SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 600, 615).Cut(604, 0.9).Cut(610, 0.9).Evidence();
 
-        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.First);
+        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(), HandMadeModels.First);
         SegmentSpan advert = detection.Segments.Single(segment => segment.Kind is SegmentKind.Break);
 
         Assert.Equal(SegmentDetectionState.Marked, detection.State);
@@ -235,7 +241,7 @@ public sealed class SegmentDetectorTests
     {
         SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 600, 615).Captioned(second => second < 600 && second % 9 < 5).Evidence();
 
-        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(CornerLogo.None), HandMadeModels.First);
+        SegmentDetection detection = SegmentDetector.Detect(evidence, Context(), HandMadeModels.First);
 
         Assert.Equal([TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615)], detection.Snaps);
         Assert.Equal((TimeSpan.Zero, TimeSpan.FromSeconds(600), SegmentKind.Programme), (detection.Segments[0].Starts, detection.Segments[0].Ends, detection.Segments[0].Kind));
@@ -247,8 +253,8 @@ public sealed class SegmentDetectorTests
         SyntheticReadings branded = Cuts(new SyntheticReadings(Length), 600, 660).Corners(Drawn((int)Length, TopRight, second => second is not (>= 1000 and < 1300), 6));
         SyntheticReadings dark = Cuts(new SyntheticReadings(Length), 600, 660).Corners(Drawn((int)Length, TopRight, second => second is not (>= 600 and < 900), 6));
 
-        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(branded.Evidence(), Context(Logo), HandMadeModels.First)));
-        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(dark.Evidence(), Context(Logo), HandMadeModels.First)));
+        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(branded.Evidence(), Context(), HandMadeModels.First)));
+        Assert.Equal([(600d, 660d)], Breaks(SegmentDetector.Detect(dark.Evidence(), Context(), HandMadeModels.First)));
     }
 
     [Fact(DisplayName = "every segment is standardised with the scales the version carries: weights rescaled with them give every stretch the same probability, and the same weights under other scales do not")]
@@ -268,8 +274,8 @@ public sealed class SegmentDetectorTests
         SegmentModel spread = Model(first.Bias, first.Features, first.Features.Keys.ToDictionary(name => name, _ => new FeatureScale(0, 2)));
         SegmentEvidence half = Half();
 
-        Assert.Equal(Summary(SegmentDetector.Detect(half, Context(CornerLogo.None), HandMadeModels.First)), Summary(SegmentDetector.Detect(half, Context(CornerLogo.None), rescaled)));
-        Assert.NotEqual(Summary(SegmentDetector.Detect(half, Context(CornerLogo.None), HandMadeModels.First)), Summary(SegmentDetector.Detect(half, Context(CornerLogo.None), spread)));
+        Assert.Equal(Summary(SegmentDetector.Detect(half, Context(), HandMadeModels.First)), Summary(SegmentDetector.Detect(half, Context(), rescaled)));
+        Assert.NotEqual(Summary(SegmentDetector.Detect(half, Context(), HandMadeModels.First)), Summary(SegmentDetector.Detect(half, Context(), spread)));
     }
 
     [Theory(DisplayName = "the offsets of the judged recording's station and series are added to every segment's chance of a break, offsets kept for another station or series are not, and neither makes a break of a stretch its shape does not decide")]
@@ -281,7 +287,7 @@ public sealed class SegmentDetectorTests
     {
         NetworkId network = new(32736);
         ServiceId service = new(1024);
-        SegmentContext context = new(network, service, "架空の物語", null, null, [], [], CornerLogo.None, []);
+        SegmentContext context = new(network, service, "架空の物語", null, null, [], [], []);
         SegmentModel offset = new(
             HandMadeModels.First.Weights,
             new Dictionary<string, double> { [judgedStation ? SegmentModel.StationKey(network, service) : SegmentModel.StationKey(new NetworkId(4), new ServiceId(101))] = 0.3 },
@@ -315,8 +321,8 @@ public sealed class SegmentDetectorTests
             new(TimeSpan.FromSeconds(1500), TimeSpan.FromSeconds(1510), SegmentKind.Programme, 3, 1, 1),
         ];
 
-        SegmentDetection once = SegmentDetector.Detect(evidence, Context(Logo, catalog), HandMadeModels.First);
-        SegmentDetection again = SegmentDetector.Detect(evidence, Context(Logo, [.. catalog.Reverse()]), HandMadeModels.First);
+        SegmentDetection once = SegmentDetector.Detect(evidence, Context(catalog), HandMadeModels.First);
+        SegmentDetection again = SegmentDetector.Detect(evidence, Context([.. catalog.Reverse()]), HandMadeModels.First);
 
         Assert.Equal(Summary(once), Summary(again));
         Assert.Equal(once.Snaps, again.Snaps);
@@ -328,9 +334,9 @@ public sealed class SegmentDetectorTests
     {
         SegmentEvidence evidence = new SyntheticReadings(Length).Evidence();
 
-        Assert.Throws<ArgumentNullException>(() => SegmentDetector.Detect(null!, Context(CornerLogo.None), HandMadeModels.First));
+        Assert.Throws<ArgumentNullException>(() => SegmentDetector.Detect(null!, Context(), HandMadeModels.First));
         Assert.Throws<ArgumentNullException>(() => SegmentDetector.Detect(evidence, null!, HandMadeModels.First));
-        Assert.Throws<ArgumentNullException>(() => SegmentDetector.Detect(evidence, Context(CornerLogo.None), null!));
+        Assert.Throws<ArgumentNullException>(() => SegmentDetector.Detect(evidence, Context(), null!));
     }
 
     private static (double Starts, double Ends)[] Breaks(SegmentDetection detection)
@@ -384,15 +390,15 @@ public sealed class SegmentDetectorTests
             SegmentThresholds.Initial,
             scales);
 
-    private static SegmentContext Context(CornerLogo logo, IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(Judged.NetworkId, Judged.ServiceId, Judged.SeriesName, null, null, [], catalog ?? [], logo, []);
+    private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null, TimeSpan? starts = null)
+        => new(Judged.NetworkId, Judged.ServiceId, Judged.SeriesName, starts, null, [], catalog ?? [], []);
 
     private static SeriesMember Member(DateTime startedAt)
         => new(RecordingId.New(), new NetworkId(1), new ServiceId(1), "架空の物語", startedAt);
 
     private static readonly TimeSpan HalfAnHour = TimeSpan.FromMinutes(30);
 
-    private static readonly SegmentContext Bare = new(new NetworkId(1), new ServiceId(1), null, null, null, [], [], CornerLogo.None, []);
+    private static readonly SegmentContext Bare = new(new NetworkId(1), new ServiceId(1), null, null, null, [], [], []);
 
     private static readonly Marks NothingFound = new(SegmentDetectionState.NothingFound, 0, []);
 

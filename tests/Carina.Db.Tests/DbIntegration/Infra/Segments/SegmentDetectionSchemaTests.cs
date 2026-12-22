@@ -93,7 +93,8 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
             SegmentDetection.Judged(
                 [Span(0, 912.3, SegmentKind.Programme, 0.98), Span(912.3, 1002.3, SegmentKind.Break, 0.93), Span(1002.3, 1800, SegmentKind.Programme, 0.99)],
                 HalfAnHour,
-                [TimeSpan.FromSeconds(912.28), TimeSpan.FromSeconds(912.31), TimeSpan.FromSeconds(1002.3)]));
+                [TimeSpan.FromSeconds(912.28), TimeSpan.FromSeconds(912.31), TimeSpan.FromSeconds(1002.3)],
+                TimeSpan.FromSeconds(12.35)));
 
         await KeepAsync(nothing);
         await KeepAsync(marked);
@@ -106,9 +107,11 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         Assert.Equal(nothing.Segments, keptNothing.Segments);
         Assert.Equal(SegmentDetectionState.Marked, keptMarked.State);
         Assert.Equal(marked.Segments, keptMarked.Segments);
-        Assert.Equal(90d / 1800, keptMarked.CmShare, 12);
+        Assert.Equal(90d / 1787.65, keptMarked.CmShare, 12);
         Assert.Equal(marked.Snaps, keptMarked.Snaps);
         Assert.Equal((2, Noon.AddMinutes(-1), Noon), (keptMarked.ExtractionVersionNumber, keptMarked.CatalogUntil, keptMarked.DetectedAt));
+        Assert.Equal((AdvertRules.Version, TimeSpan.FromSeconds(12.35)), (keptMarked.RulesVersion, keptMarked.ProgrammeFrom));
+        Assert.Equal((AdvertRules.Version, null), (keptNothing.RulesVersion, keptNothing.ProgrammeFrom));
         Assert.Equal(
             "t t",
             await ScalarAsync(
@@ -141,13 +144,13 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
 
         await KeepAsync(Detection(
             recording,
-            SegmentDetection.Judged([Span(0, 300, SegmentKind.Programme, 0.9), Span(300, 360, SegmentKind.Break, 0.8), Span(360, 1800, SegmentKind.Programme, 0.9)], HalfAnHour, []),
+            SegmentDetection.Judged([Span(0, 300, SegmentKind.Programme, 0.9), Span(300, 360, SegmentKind.Break, 0.8), Span(360, 1800, SegmentKind.Programme, 0.9)], HalfAnHour, [], TimeSpan.FromSeconds(9)),
             at: Noon.AddHours(1)));
 
         Assert.Equal("1", await ScalarAsync($"SELECT count(*) FROM segment_detection WHERE recording_id = '{recording.Value}'"));
         RecordingDetection kept = (await FindAsync(recording, 1))!;
         Assert.Equal(SegmentDetectionState.Marked, kept.State);
-        Assert.Equal(Noon.AddHours(1), kept.DetectedAt);
+        Assert.Equal((Noon.AddHours(1), TimeSpan.FromSeconds(9)), (kept.DetectedAt, kept.ProgrammeFrom));
 
         await using NpgsqlConnection connection = await database.OpenAsync();
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
@@ -196,6 +199,8 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
     [InlineData("cm_share", "1.5", "ck_segment_detection_cm_share")]
     [InlineData("segments", "'[{\"kind\": \"Break\", \"startsAtSec\": 0, \"endsAtSec\": 1800}]'", "ck_segment_detection_segments")]
     [InlineData("extraction_version", "0", "ck_segment_detection_extraction_version")]
+    [InlineData("rules_version", "-1", "ck_segment_detection_rules_version")]
+    [InlineData("programme_from", "interval '0'", "ck_segment_detection_programme_from")]
     public async Task TheDetectionTableRefusesWhatDoesNotHold(string column, string value, string constraint)
     {
         Dictionary<string, string> row = new(StringComparer.Ordinal)
@@ -248,6 +253,27 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
             $"UPDATE segment_extraction SET updated_at = timestamptz '2026-10-20T12:00:00Z', matched_at = timestamptz '2026-10-20T12:00:00Z' WHERE recording_id = '{detected.Id.Value}'");
 
         Assert.Equal(detected.Id, (await NextAsync(1, [passed.Id, newer.Id, older.Id]))?.RecordingId);
+    }
+
+    [Fact(DisplayName = "BR-CD-020: a recording detected by earlier rules, or before the rules had a version, waits to be detected again until the rules in use detect it")]
+    public async Task ARecordingDetectedByEarlierRulesWaits()
+    {
+        Recording recording = await RecordedAsync();
+        await ReadAsync(recording.Id, Noon.AddDays(90), matched: true);
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        await ExecuteAsync(
+            connection,
+            $$"""
+            INSERT INTO segment_detection (recording_id, model_version, state, segments, cm_share, snaps, extraction_version, catalog_until, detected_at)
+            VALUES ('{{recording.Id.Value}}', 1, 'NothingFound', '[{"kind": "Programme", "startsAtSec": 0, "endsAtSec": 1800}]', 0, '[]', 2, timestamptz '2027-06-01T00:00:00Z', timestamptz '2027-06-01T00:00:00Z')
+            """);
+
+        Assert.Equal((0, null), ((await FindAsync(recording.Id, 1))!.RulesVersion, (await FindAsync(recording.Id, 1))!.ProgrammeFrom));
+        Assert.Equal(recording.Id, (await NextAsync(1, []))?.RecordingId);
+
+        await KeepAsync(Detection(recording.Id, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []), at: Noon.AddDays(120)));
+
+        Assert.NotEqual(recording.Id, (await NextAsync(1, []))?.RecordingId);
     }
 
     [Fact(DisplayName = "the earlier recordings on a station are those read on the same station that started strictly before the one judged, the most recently started first, never the one judged")]

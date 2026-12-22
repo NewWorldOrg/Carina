@@ -29,6 +29,8 @@ public sealed class RecordingDetectionConfiguration : IEntityTypeConfiguration<R
                 """);
             table.HasCheckConstraint("ck_segment_detection_cm_share", "cm_share BETWEEN 0 AND 1");
             table.HasCheckConstraint("ck_segment_detection_extraction_version", "extraction_version >= 1");
+            table.HasCheckConstraint("ck_segment_detection_rules_version", "rules_version >= 0");
+            table.HasCheckConstraint("ck_segment_detection_programme_from", "programme_from > interval '0'");
         });
 
         builder.HasKey(detection => new { detection.RecordingId, detection.ModelVersion });
@@ -68,6 +70,9 @@ public sealed class RecordingDetectionConfiguration : IEntityTypeConfiguration<R
         builder.Property(detection => detection.ExtractionVersionNumber).HasColumnName("extraction_version").IsRequired();
         builder.Property(detection => detection.CatalogUntil).IsRequired();
         builder.Property(detection => detection.DetectedAt).IsRequired();
+        builder.Property(detection => detection.RulesVersion).HasColumnName("rules_version").HasDefaultValue(0).IsRequired();
+        builder.Property(detection => detection.ProgrammeFrom).HasColumnName("programme_from");
+        builder.Ignore(detection => detection.InTheProgramme);
 
         builder.HasOne<SegmentModelVersion>()
             .WithMany()

@@ -186,7 +186,7 @@ public sealed class LearningCatalogTests
     [Fact(DisplayName = "an empty catalog hears nothing, and a context told what it hears keeps everything else")]
     public void AContextHearsWhatItIsTold()
     {
-        SegmentContext context = new(Story.Episode(0).NetworkId, Story.Episode(0).ServiceId, "架空の物語", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31), [], [], CornerLogo.None, []);
+        SegmentContext context = new(Story.Episode(0).NetworkId, Story.Episode(0).ServiceId, "架空の物語", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31), [], [], []);
         CatalogHeard heard = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(25), SegmentKind.Break, 3, 2, 2, 0.9);
 
         SegmentContext hearing = context.Hearing([heard]);

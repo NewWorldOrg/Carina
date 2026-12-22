@@ -31,7 +31,7 @@ public sealed class ViewerSeeksTests
     [Fact(DisplayName = "BR-CV-004: steps begun partway into a pod and run past its end are drawn to the cut nearest where they began and to the pod's end, not to the programme's cut after it")]
     public void StepsPastAPodAreDrawnToItsEnd()
     {
-        ViewerSeeks read = ViewerSeeks.Read([Forward(SeekMeans.Step, 621, 684)], AroundThePod);
+        ViewerSeeks read = Read([Forward(SeekMeans.Step, 621, 684)], AroundThePod);
 
         SeekSpan span = Assert.Single(read.Spans);
         Assert.Equal((Seconds(615), Seconds(675), ViewerSeeks.MostWeight, true), (span.Starts, span.Ends, span.Weight, span.OverAdverts));
@@ -40,7 +40,7 @@ public sealed class ViewerSeeksTests
     [Fact(DisplayName = "BR-CV-004: a jump by the bar from five seconds before a pod to six after it is drawn to the pod's two ends, past a quieter pause and a cut in the programme")]
     public void AJumpOverAPodIsDrawnToItsEnds()
     {
-        ViewerSeeks read = ViewerSeeks.Read([Forward(SeekMeans.Bar, 595, 681)], AroundThePod);
+        ViewerSeeks read = Read([Forward(SeekMeans.Bar, 595, 681)], AroundThePod);
 
         SeekSpan span = Assert.Single(read.Spans);
         Assert.Equal((Seconds(600), Seconds(675), ViewerSeeks.MostWeight, true), (span.Starts, span.Ends, span.Weight, span.OverAdverts));
@@ -51,7 +51,7 @@ public sealed class ViewerSeeksTests
     {
         BoundaryCandidate[] candidates = [.. AroundThePod.Where(candidate => candidate.At != Seconds(588)), Cut(596, BoundaryCue.Silence | BoundaryCue.SilentCut)];
 
-        ViewerSeeks read = ViewerSeeks.Read([Forward(SeekMeans.Bar, 595, 681)], candidates);
+        ViewerSeeks read = Read([Forward(SeekMeans.Bar, 595, 681)], candidates);
 
         Assert.Equal(Seconds(600), Assert.Single(read.Spans).Starts);
     }
@@ -61,7 +61,7 @@ public sealed class ViewerSeeksTests
     [InlineData(1000, 1300, 1008, 1292, ViewerSeeks.BothEndsLeftWeight)]
     public void AnEndWithNoCutIsDrawnIn(double from, double to, double starts, double ends, double weight)
     {
-        ViewerSeeks read = ViewerSeeks.Read([Forward(SeekMeans.Bar, from, to)], AroundThePod);
+        ViewerSeeks read = Read([Forward(SeekMeans.Bar, from, to)], AroundThePod);
 
         SeekSpan span = Assert.Single(read.Spans);
         Assert.Equal((Seconds(starts), Seconds(ends), weight, false), (span.Starts, span.Ends, span.Weight, span.OverAdverts));
@@ -70,7 +70,7 @@ public sealed class ViewerSeeksTests
     [Fact(DisplayName = "BR-CV-004: a seek whose start finds no cut but whose landing does keeps the landing and draws the start in")]
     public void OnlyTheLandingIsDrawn()
     {
-        ViewerSeeks read = ViewerSeeks.Read([Forward(SeekMeans.Bar, 1000, 1210)], [.. AroundThePod, Cut(1205, BoundaryCue.Silence | BoundaryCue.SilentCut)]);
+        ViewerSeeks read = Read([Forward(SeekMeans.Bar, 1000, 1210)], [.. AroundThePod, Cut(1205, BoundaryCue.Silence | BoundaryCue.SilentCut)]);
 
         SeekSpan span = Assert.Single(read.Spans);
         Assert.Equal((Seconds(1008), Seconds(1205), ViewerSeeks.OneEndLeftWeight), (span.Starts, span.Ends, span.Weight));
@@ -81,7 +81,7 @@ public sealed class ViewerSeeksTests
     [InlineData(SeekMeans.Step, 1000, 1029)]
     [InlineData(SeekMeans.Chapter, 1000, 1009.9)]
     public void ASeekTooShortIsNotUsed(SeekMeans means, double from, double to)
-        => Assert.Empty(ViewerSeeks.Read([Forward(means, from, to)], AroundThePod).Spans);
+        => Assert.Empty(Read([Forward(means, from, to)], AroundThePod).Spans);
 
     [Fact(DisplayName = "BR-CV-004: the same stretch passed twice is one, and a seek the viewer came back from within it is not used, ten seconds from where they came back being the programme")]
     public void TheSameStretchIsOneAndComingBackUndoesIt()
@@ -91,8 +91,8 @@ public sealed class ViewerSeeksTests
         ViewerSeek later = new(Evening.AddMinutes(9), SeekAction.Forward, SeekMeans.Bar, Seconds(595), Seconds(681));
         ViewerSeek back = new(Evening.AddMinutes(9).AddSeconds(20), SeekAction.Returned, SeekMeans.Key, Seconds(691), Seconds(640));
 
-        ViewerSeeks twice = ViewerSeeks.Read([first, again], AroundThePod);
-        ViewerSeeks cameBack = ViewerSeeks.Read([first, later, back], AroundThePod);
+        ViewerSeeks twice = Read([first, again], AroundThePod);
+        ViewerSeeks cameBack = Read([first, later, back], AroundThePod);
 
         Assert.Single(twice.Spans);
         Assert.Equal([Seconds(640)], cameBack.CameBackTo);
@@ -106,8 +106,8 @@ public sealed class ViewerSeeksTests
         ViewerSeek oneBack = new(Evening.AddSeconds(5), SeekAction.Returned, SeekMeans.Key, Seconds(684), Seconds(674));
         ViewerSeek twoBack = new(Evening.AddSeconds(5), SeekAction.Returned, SeekMeans.Key, Seconds(684), Seconds(664));
 
-        ViewerSeeks corrected = ViewerSeeks.Read([steps, oneBack], AroundThePod);
-        ViewerSeeks cameBack = ViewerSeeks.Read([steps, twoBack], AroundThePod);
+        ViewerSeeks corrected = Read([steps, oneBack], AroundThePod);
+        ViewerSeeks cameBack = Read([steps, twoBack], AroundThePod);
 
         Assert.Equal((Seconds(615), Seconds(675)), (Assert.Single(corrected.Spans).Starts, corrected.Spans[0].Ends));
         Assert.Empty(corrected.CameBackTo);
@@ -120,8 +120,8 @@ public sealed class ViewerSeeksTests
     {
         ViewerSeek bar = Forward(SeekMeans.Bar, 595, 681);
 
-        ViewerSeeks within = ViewerSeeks.Read([bar, new ViewerSeek(Evening.AddSeconds(5), SeekAction.Returned, SeekMeans.Key, Seconds(681), Seconds(673))], AroundThePod);
-        ViewerSeeks past = ViewerSeeks.Read([bar, new ViewerSeek(Evening.AddSeconds(5), SeekAction.Returned, SeekMeans.Key, Seconds(681), Seconds(672.9))], AroundThePod);
+        ViewerSeeks within = Read([bar, new ViewerSeek(Evening.AddSeconds(5), SeekAction.Returned, SeekMeans.Key, Seconds(681), Seconds(673))], AroundThePod);
+        ViewerSeeks past = Read([bar, new ViewerSeek(Evening.AddSeconds(5), SeekAction.Returned, SeekMeans.Key, Seconds(681), Seconds(672.9))], AroundThePod);
 
         Assert.Equal((1, 0), (within.Spans.Count, within.CameBackTo.Count));
         Assert.Equal((0, 1), (past.Spans.Count, past.CameBackTo.Count));
@@ -145,12 +145,26 @@ public sealed class ViewerSeeksTests
         ];
         SegmentPiece[] pieces = [Piece(before, 1000), Piece(1000, second), Piece(second, 1100)];
 
-        ViewerSeeks seeks = ViewerSeeks.Read([Forward(SeekMeans.Bar, 996, second + 4)], candidates);
+        ViewerSeeks seeks = Read([Forward(SeekMeans.Bar, 996, second + 4)], candidates);
         IReadOnlyList<SegmentLabel?> labels = SegmentLabels.Of(pieces, Context(), [], seeks: seeks);
 
         SeekSpan span = Assert.Single(seeks.Spans);
         Assert.Equal((Seconds(1000), Seconds(second), kind is not null), (span.Starts, span.Ends, span.OverAdverts));
         Assert.Equal([null, kind is SegmentKind given ? Viewer(given, ViewerSeeks.MostWeight) : null, null], labels);
+    }
+
+    [Theory(DisplayName = "BR-CV-004: a seek is over adverts where every segment it passed was decided to be one, whichever rule decided it")]
+    [InlineData(AdvertRule.WithoutTheLogo, AdvertRule.ShortBeside, true)]
+    [InlineData(AdvertRule.HeardElsewhere, AdvertRule.CutByTheEdge, true)]
+    [InlineData(AdvertRule.WithoutTheLogo, AdvertRule.None, false)]
+    public void ASeekIsOverAdvertsWhicheverRuleDecidedThem(AdvertRule first, AdvertRule second, bool over)
+    {
+        BoundaryCandidate[] candidates = [Cut(0, BoundaryCue.RecordingEdge), Cut(1000, BoundaryCue.Silence), Cut(1037, BoundaryCue.Silence), Cut(1080, BoundaryCue.Silence), Cut(1800, BoundaryCue.RecordingEdge)];
+        RecordingPieces read = new([Piece(0, 1000), Piece(1000, 1037) with { Advert = first }, Piece(1037, 1080) with { Advert = second }, Piece(1080, 1800)], [], Seconds(1800), "1:1", null) { Candidates = candidates };
+
+        SeekSpan span = Assert.Single(ViewerSeeks.Read([Forward(SeekMeans.Bar, 997, 1082)], read).Spans);
+
+        Assert.Equal((Seconds(1000), Seconds(1080), over), (span.Starts, span.Ends, span.OverAdverts));
     }
 
     [Fact(DisplayName = "BR-CV-004: what was passed takes the catalog's kind first, then a break when the shape decides every segment of it is an advert, and nothing otherwise; the catalog saying programme leaves it unused, and what the version in use found there is not read")]
@@ -177,7 +191,7 @@ public sealed class ViewerSeeksTests
     {
         SegmentPiece[] pieces = [Piece(520, 600), Piece(600, 645), Piece(645, 660), Piece(660, 675), Piece(675, 688), Piece(688, 1800)];
         JoinedPiece pod = new(1, 3, Piece(600, 675), [SegmentKind.Break]);
-        ViewerSeeks seeks = ViewerSeeks.Read([Forward(SeekMeans.Bar, 595, 681)], AroundThePod);
+        ViewerSeeks seeks = Read([Forward(SeekMeans.Bar, 595, 681)], AroundThePod);
         SegmentContext heard = Context([new CatalogHeard(Seconds(600), Seconds(645), SegmentKind.Break, 3, 2, 2, 0.6)]);
 
         IReadOnlyList<SegmentLabel?> labels = SegmentLabels.Of(pieces, heard, [], seeks: seeks);
@@ -193,13 +207,24 @@ public sealed class ViewerSeeksTests
     public void ComingBackLabelsTheProgramme()
     {
         SegmentPiece[] pieces = [Piece(520, 600), Piece(600, 612), Piece(612, 675), Piece(675, 1800)];
-        ViewerSeeks seeks = ViewerSeeks.Read(
+        ViewerSeeks seeks = Read(
             [Forward(SeekMeans.Bar, 595, 681), new ViewerSeek(Evening.AddSeconds(20), SeekAction.Returned, SeekMeans.Bar, Seconds(690), Seconds(601))],
             AroundThePod);
 
         IReadOnlyList<SegmentLabel?> labels = SegmentLabels.Of(pieces, Context(), [], seeks: seeks);
 
         Assert.Equal([null, Viewer(SegmentKind.Programme, 0.2), null, null], labels);
+    }
+
+    private static ViewerSeeks Read(ViewerSeek[] seeks, BoundaryCandidate[] candidates) => ViewerSeeks.Read(seeks, Decided(candidates));
+
+    private static RecordingPieces Decided(BoundaryCandidate[] candidates)
+    {
+        BoundaryCandidate[] ordered = [.. candidates.OrderBy(candidate => candidate.At)];
+        AdvertsByLength adverts = AdvertsByLength.Of(ordered);
+        SegmentPiece[] pieces = [.. ordered.Zip(ordered.Skip(1)).Select((pair, at) => Piece(pair.First.At.TotalSeconds, pair.Second.At.TotalSeconds) with { Advert = adverts.RuleOf(at) })];
+
+        return new RecordingPieces(pieces, [], ordered[^1].At, "1:1", "架空の物語") { Candidates = ordered };
     }
 
     private static ViewerSeek Forward(SeekMeans means, double from, double to) => new(Evening, SeekAction.Forward, means, Seconds(from), Seconds(to));
@@ -215,7 +240,7 @@ public sealed class ViewerSeeksTests
         => new(Seconds(from), Seconds(to), Seconds(to - from), SegmentFeatureValues.Of(new Dictionary<string, double?> { [SegmentFeature.OutsideGuide] = 0 }));
 
     private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(new NetworkId(1), new ServiceId(1), "架空の物語", null, null, [], catalog ?? [], CornerLogo.None, []);
+        => new(new NetworkId(1), new ServiceId(1), "架空の物語", null, null, [], catalog ?? [], []);
 
     private static TimeSpan Seconds(double seconds) => TimeSpan.FromSeconds(seconds);
 }

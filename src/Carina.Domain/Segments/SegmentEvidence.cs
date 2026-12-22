@@ -86,7 +86,9 @@ public sealed class SegmentEvidence
             ChannelDifference.PerChunk,
             new ChannelDifference(ChannelDifference.Unmeasured, SoundLoudness.Silent),
             part => part.Channels.ToArray());
-        byte[] outlines = Filled(held, LearningDataKind.CornerOutlines, CornerOutline.PerChunk * CornerOutline.Bytes, (byte)0, part => part.CornerOutlines.ToArray());
+        byte[] outlines = IsWithoutAGap(held, LearningDataKind.CornerOutlines)
+            ? Filled(held, LearningDataKind.CornerOutlines, CornerOutline.PerChunk * CornerOutline.Bytes, (byte)0, part => part.CornerOutlines.ToArray())
+            : [];
         PlacedFrame[] frames = [.. held.Where(part => part.Kind is LearningDataKind.FrameLights).SelectMany(Placed)];
         byte[]? captions = held.Any(part => part.Kind is LearningDataKind.CaptionPresence)
             ? Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray())
@@ -94,6 +96,9 @@ public sealed class SegmentEvidence
 
         return Of(length, loudness, channels, frames, outlines, captions);
     }
+
+    private static bool IsWithoutAGap(LearningDataPart[] parts, LearningDataKind kind)
+        => parts.Where(part => part.Kind == kind).Select((part, at) => part.Index == at).All(follows => follows);
 
     private static T[] Filled<T>(LearningDataPart[] parts, LearningDataKind kind, int perChunk, T missing, Func<LearningDataPart, T[]> readings)
     {

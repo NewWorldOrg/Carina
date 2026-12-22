@@ -418,7 +418,7 @@ public sealed class SegmentLearningTests
         IReadOnlyList<CatalogHeard> heard = catalog.HeardBy(recording.Id, recording.StartedAt);
         SegmentContext context = recording.Context.Hearing(heard);
         RecordingPieces inUse = SegmentDetector.Read(recording.Evidence, context, InUse.Thresholds);
-        ViewerSeeks seeks = ViewerSeeks.Read(recording.Seeks, inUse.Candidates);
+        ViewerSeeks seeks = ViewerSeeks.Read(recording.Seeks, inUse);
         RecordingPieces read = SegmentDetector.Read(
             recording.Evidence,
             recording.Context.Hearing([.. heard.Select(stretch => new CatalogHeard(stretch.Starts, stretch.Ends, stretch.Kind, stretch.Occurrences, stretch.Series, stretch.Stations, entry: stretch.Entry))]),

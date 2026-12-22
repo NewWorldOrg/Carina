@@ -358,7 +358,7 @@ public sealed class SegmentSequenceTests
         => [.. pieces.Select((piece, at) => fixes.Where(fix => fix.At == at).Select(fix => piece with { Fixed = new CatalogFix(fix.Kind, fix.Chance) }).SingleOrDefault() ?? piece)];
 
     private static SegmentPiece[] Adverts(SegmentPiece[] pieces, params int[] at)
-        => [.. pieces.Select((piece, index) => at.Contains(index) ? piece with { Advert = AdvertShapeRule.Run } : piece)];
+        => [.. pieces.Select((piece, index) => at.Contains(index) ? piece with { Advert = AdvertRule.Run } : piece)];
 
     private static SegmentPiece[] Placed(params double[] lengths)
     {

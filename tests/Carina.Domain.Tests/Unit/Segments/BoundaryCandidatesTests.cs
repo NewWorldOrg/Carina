@@ -123,31 +123,12 @@ public sealed class BoundaryCandidatesTests
         Assert.Equal([400.5, 401.65, 403.22], [.. found.Select(candidate => candidate.At.TotalSeconds)]);
     }
 
-    [Fact(DisplayName = "the channels turning from alike to unlike, and captions coming and going, are no candidates")]
-    public void ChannelsAndCaptionsAreNoCandidates()
-        => Assert.Empty(Inner(new SyntheticReadings(Length).Channels(250, Length, 100).Captioned(second => second is (>= 50 and < 90) or (>= 300 and < 400))));
-
-    [Fact(DisplayName = "the logo coming on or going off for more than a moment is a candidate, and a flicker is not")]
-    public void TheLogoComingAndGoingIsACandidate()
-    {
-        bool[] seen = [.. Enumerable.Range(0, (int)Length).Select(second => second is (>= 100 and < 160) or 400)];
-
-        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), Bare, seen, SegmentThresholds.Initial);
-
-        Assert.Equal([TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(160)], [.. found.Where(candidate => candidate.Cues is BoundaryCue.LogoChange).Select(candidate => candidate.At)]);
-    }
-
-    [Fact(DisplayName = "the logo showing for two seconds in an ending or an advert is no candidate, and the logo held for five seconds on each side of a switch is")]
-    public void OnlyALogoHeldOnBothSidesOfASwitchIsACandidate()
-    {
-        bool[] blinked = [.. Enumerable.Range(0, (int)Length).Select(second => second is (>= 200 and < 202) or (>= 300 and < 303))];
-        bool[] held = [.. Enumerable.Range(0, (int)Length).Select(second => second is >= 200 and < 205)];
-
-        Assert.DoesNotContain(BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), Bare, blinked, SegmentThresholds.Initial), candidate => candidate.Cues is BoundaryCue.LogoChange);
-        Assert.Equal(
-            [TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(205)],
-            [.. BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), Bare, held, SegmentThresholds.Initial).Where(candidate => candidate.Cues is BoundaryCue.LogoChange).Select(candidate => candidate.At)]);
-    }
+    [Fact(DisplayName = "the channels turning from alike to unlike, and captions and what is drawn in the corners coming and going, are no candidates")]
+    public void ChannelsCaptionsAndCornersAreNoCandidates()
+        => Assert.Empty(Inner(new SyntheticReadings(Length)
+            .Channels(250, Length, 100)
+            .Captioned(second => second is (>= 50 and < 90) or (>= 300 and < 400))
+            .Corners(SyntheticCorners.Drawn((int)Length, SyntheticCorners.TopRight, second => second is < 200 or >= 260, 1))));
 
     [Fact(DisplayName = "the edges of what the catalog heard as a kind it counts as and the programme's start and end by the guide are candidates, and the edges of a stretch of a kind it cannot tell are not")]
     public void CatalogAndGuideEdgesAreCandidates()
@@ -161,7 +142,7 @@ public sealed class BoundaryCandidatesTests
                 new CatalogHeard(TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(327), null, 2, 2, 2),
             ]);
 
-        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial);
+        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
 
         Assert.Equal(
             [(30d, BoundaryCue.GuideEdge), (200d, BoundaryCue.CatalogEdge), (215d, BoundaryCue.CatalogEdge), (570d, BoundaryCue.GuideEdge)],
@@ -190,7 +171,6 @@ public sealed class BoundaryCandidatesTests
                 .QuietAround(400).Cut(400, 0.9).QuietAround(401.5, level: SyntheticReadings.Pause)
                 .Evidence(),
             context,
-            null,
             SegmentThresholds.Initial);
         BoundaryCandidate cut = found.Single(candidate => candidate.At == TimeSpan.FromSeconds(300));
         BoundaryCandidate alone = found.Single(candidate => candidate.At == TimeSpan.FromSeconds(400));
@@ -205,7 +185,6 @@ public sealed class BoundaryCandidatesTests
         IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(
             new SyntheticReadings(Length, Length + 10).QuietAround(1.5).Cut(1.5, 0.9).QuietAround(598.5, level: SyntheticReadings.Pause).QuietAround(605).Evidence(),
             Bare,
-            null,
             SegmentThresholds.Initial);
 
         Assert.Equal(2, found.Count);
@@ -222,7 +201,6 @@ public sealed class BoundaryCandidatesTests
         IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(
             new SyntheticReadings(Length).QuietAround(1).QuietAround(100).QuietAround(101, level: SyntheticReadings.Pause).QuietAround(250).Evidence(),
             Bare,
-            null,
             SegmentThresholds.Initial);
 
         Assert.Equal([TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(250)], BoundaryCandidates.Snaps(found));
@@ -236,7 +214,7 @@ public sealed class BoundaryCandidatesTests
         SegmentThresholds used = sceneChange is double scene
             ? new SegmentThresholds(thresholds.SilenceDbfs, thresholds.BlackLevel, scene, thresholds.GridToleranceSec, thresholds.GridPenalty, thresholds.Lambda, thresholds.LambdaStation, thresholds.LambdaSeries)
             : thresholds;
-        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(readings.Evidence(), Bare, null, used);
+        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(readings.Evidence(), Bare, used);
 
         Assert.True(found[0].Cues.HasFlag(BoundaryCue.RecordingEdge));
         Assert.True(found[^1].Cues.HasFlag(BoundaryCue.RecordingEdge));
@@ -245,5 +223,5 @@ public sealed class BoundaryCandidatesTests
     }
 
     private static SegmentContext Context(TimeSpan? starts = null, TimeSpan? ends = null, IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(new NetworkId(1), new ServiceId(1), null, starts, ends, [], catalog ?? [], CornerLogo.None, []);
+        => new(new NetworkId(1), new ServiceId(1), null, starts, ends, [], catalog ?? [], []);
 }
