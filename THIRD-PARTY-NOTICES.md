@@ -101,6 +101,7 @@ contract between `app` and the driver, published from
 | `Microsoft.Extensions.Logging` | MIT | migrate |
 | `Microsoft.Extensions.Options.ConfigurationExtensions` | MIT | migrate |
 | `Microsoft.Extensions.Options.DataAnnotations` | MIT | migrate |
+| `Microsoft.NET.StringTools` | MIT | migrate |
 | `Microsoft.OpenApi` | MIT | app |
 | `Microsoft.VisualStudio.SolutionPersistence` | MIT | migrate |
 | `Mono.TextTemplating` | MIT | migrate |
