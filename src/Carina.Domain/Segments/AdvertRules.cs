@@ -226,7 +226,7 @@ public sealed class AdvertRules
 
     private bool IsAPreview(int piece) => piece >= starts && ByLength.IsAPreview(piece);
 
-    private bool IsInAPod(int piece) => !IsUndecided(piece) && rules[piece] is not AdvertRule.BeforeTheProgramme;
+    private bool IsInAPod(int piece) => piece >= starts && !IsUndecided(piece);
 
     private static TimeSpan Earlier(TimeSpan one, TimeSpan other) => one < other ? one : other;
 

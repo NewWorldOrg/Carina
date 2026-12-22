@@ -45,13 +45,14 @@ public sealed class AdvertRulesTests
         double[] logo =
         [
             CornerLogo.LeastInTheProgramme, CornerLogo.MostInAdverts, CornerLogo.InAdvertsUnseen, CornerLogo.LeastLikeness, CornerLogo.MostInTheProgrammeAround,
+            CornerLogo.RarestInTheProgramme, CornerLogo.RarestInAdverts, CornerLogo.MostOften,
             LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
         ];
 
         Assert.Equal(1, AdvertRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1], besides.Select(length => length.TotalSeconds));
-        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.85, 0.85, 0.2, 0.6, 1], logo);
+        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.85, 0.85, 0.2, 0.6, 1], logo);
         Assert.Equal(
             [4, 8, 5, 20, 8, 2],
             [AdvertsByLength.LongestSteps, AdvertRules.LongestWithoutTheLogoSteps, AdvertRules.LongestWithoutTheLogoInAnimeSteps, CornerLogo.FewestAdvertSeconds, CornerLogo.FewestBlocks, CornerLogo.BlocksAround]);
@@ -230,6 +231,22 @@ public sealed class AdvertRulesTests
             Rules([Edge(0), Cut(61.7), Cut(136.7), Edge(Length)], second => second >= 137, Context(starts: 60, genres: [new ProgrammeGenre(5, 0)])));
     }
 
+    [Fact(DisplayName = "BR-CD-016: adverts that end where the programme starts take nothing of the programme with them, neither a short stretch nor one without the logo nor what is left of the recording")]
+    public void AdvertsBeforeTheProgrammeTakeNothingOfIt()
+    {
+        SegmentContext variety = Context(starts: 60, genres: [new ProgrammeGenre(5, 0)]);
+
+        Assert.Equal(
+            [BeforeTheProgramme, Run, Run, None, None],
+            Rules([Edge(0), Cut(31.7), Cut(46.7), Cut(61.7), Cut(66.7), Edge(Length)], context: variety));
+        Assert.Equal(
+            [BeforeTheProgramme, Run, Run, None, None],
+            Rules([Edge(0), Cut(31.7), Cut(46.7), Cut(61.7), Cut(136.7), Edge(Length)], second => second >= 137, variety));
+        Assert.Equal(
+            [BeforeTheProgramme, Run, Run, None],
+            Rules([Edge(0), Cut(31.7), Cut(46.7), Cut(61.7), Edge(90)], context: variety));
+    }
+
     [Fact(DisplayName = "BR-CD-016: where the programme starts is told only when it starts inside the recording at a silence by the guide")]
     public void WhereTheProgrammeStartsIsTold()
     {
@@ -297,6 +314,7 @@ public sealed class AdvertRulesTests
     [Theory(DisplayName = "BR-CD-019: a stretch whose sound is known for an advert in two series or on two stations is one with nothing beside it, and one known less surely, as from one series alone, or for anything else is not")]
     [InlineData(SegmentKind.Break, 0.9, true)]
     [InlineData(SegmentKind.Break, 0.89, false)]
+    [InlineData(SegmentKind.Break, 0.6, false)]
     [InlineData(SegmentKind.Break, 0.5, false)]
     [InlineData(SegmentKind.Programme, 0.9, false)]
     [InlineData(SegmentKind.Opening, 0.9, false)]

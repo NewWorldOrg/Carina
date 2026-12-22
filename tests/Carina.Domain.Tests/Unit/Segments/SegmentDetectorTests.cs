@@ -195,11 +195,11 @@ public sealed class SegmentDetectorTests
         Assert.Equal(advert ? SegmentDetectionState.Marked : SegmentDetectionState.NothingFound, detection.State);
     }
 
-    [Theory(DisplayName = "BR-CD-007, BR-CD-009: two adverts side by side between cuts are a break at 1 and offered a skip at the threshold of 0.70, under the logo, by a version that takes them for the programme, and whatever the catalog hears them as")]
+    [Theory(DisplayName = "BR-CD-007, BR-CD-009: two adverts side by side between cuts are a break at 1 and offered a skip at the threshold of 0.70, in a recording whose logo cannot be learned, by a version that takes them for the programme, and whatever the catalog hears them as")]
     [InlineData(null)]
     [InlineData(SegmentKind.Programme)]
     [InlineData(SegmentKind.Opening)]
-    public void TheShapeDecidesABreakUnderTheLogoWhateverTheCatalogHears(SegmentKind? heardAs)
+    public void TheLengthsDecideABreakWhereNoLogoIsLearnedWhateverTheCatalogHears(SegmentKind? heardAs)
     {
         SegmentEvidence evidence = Seams(new SyntheticReadings(Length), 600, 615, 630).Corners(Drawn((int)Length, TopRight, _ => true, 3)).Evidence();
         CatalogHeard[] catalog = heardAs is SegmentKind kind ? [new(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(630), kind, 4, 2, 2, 0.9)] : [];
@@ -247,8 +247,8 @@ public sealed class SegmentDetectorTests
         Assert.Equal((TimeSpan.Zero, TimeSpan.FromSeconds(600), SegmentKind.Programme), (detection.Segments[0].Starts, detection.Segments[0].Ends, detection.Segments[0].Kind));
     }
 
-    [Fact(DisplayName = "BR-CD-007: the logo staying on screen through a stretch shaped as an advert does not take the break away")]
-    public void TheLogoDoesNotTakeAwayAnAdvertItStaysOnThrough()
+    [Fact(DisplayName = "BR-CD-012: what is drawn in the corner through the advert too is not learned for the logo, so a stretch as long as an advert stays a break, as it does when the logo is gone from it")]
+    public void WhatIsDrawnThroughAnAdvertTooIsNotTheLogo()
     {
         SyntheticReadings branded = Cuts(new SyntheticReadings(Length), 600, 660).Corners(Drawn((int)Length, TopRight, second => second is not (>= 1000 and < 1300), 6));
         SyntheticReadings dark = Cuts(new SyntheticReadings(Length), 600, 660).Corners(Drawn((int)Length, TopRight, second => second is not (>= 600 and < 900), 6));

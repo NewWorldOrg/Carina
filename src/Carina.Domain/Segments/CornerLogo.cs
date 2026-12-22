@@ -20,6 +20,12 @@ public sealed class CornerLogo
 
     public const double MostInTheProgrammeAround = 0.45;
 
+    public const double RarestInTheProgramme = 0.02;
+
+    public const double RarestInAdverts = 0.1;
+
+    public const double MostOften = 0.98;
+
     public static readonly TimeSpan AwayFromTheEdges = TimeSpan.FromSeconds(1);
 
     private static readonly TimeSpan ASecond = TimeSpan.FromSeconds(1);
@@ -132,12 +138,6 @@ public sealed class CornerLogo
 
     private readonly record struct Weight(int Block, double On, double Off)
     {
-        private const double RarestInTheProgramme = 0.02;
-
-        private const double RarestInAdverts = 0.1;
-
-        private const double MostOften = 0.98;
-
         public static Weight Of(int block, double inTheProgramme, double inAdverts)
         {
             double programme = Math.Clamp(inTheProgramme, RarestInTheProgramme, MostOften);
