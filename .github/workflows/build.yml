@@ -30,8 +30,8 @@ jobs:
       CARINA_DRIVER_SOCKET: /run/carina/driver.sock
       CARINA_DATA_PROTECTION_KEYS: /var/lib/carina/keys
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore
@@ -40,8 +40,8 @@ jobs:
   format:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore
@@ -50,8 +50,8 @@ jobs:
   every-test-is-selected-by-a-job:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore
@@ -62,8 +62,8 @@ jobs:
   unit-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore
@@ -90,8 +90,8 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - name: The matrix runs every shard the feature tests are split into
@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: postgres:18.6-trixie
+        image: postgres:18.7-trixie
         env:
           POSTGRES_DB: carina
           POSTGRES_USER: carina
@@ -139,8 +139,8 @@ jobs:
     env:
       CARINA_DB_CONNECTION: Host=127.0.0.1;Port=5432;Database=carina;Username=carina;Password=ci-only-not-a-deployment
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore
@@ -163,10 +163,10 @@ jobs:
   material-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: The develop image, which carries the ffmpeg the application itself runs
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: develop
@@ -194,7 +194,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: postgres:18.6-trixie
+        image: postgres:18.7-trixie
         env:
           POSTGRES_DB: carina
           POSTGRES_USER: carina
@@ -209,8 +209,8 @@ jobs:
     env:
       CARINA_DB_CONNECTION: Host=127.0.0.1;Port=5432;Database=carina;Username=carina;Password=ci-only-not-a-deployment
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
       - run: dotnet restore
