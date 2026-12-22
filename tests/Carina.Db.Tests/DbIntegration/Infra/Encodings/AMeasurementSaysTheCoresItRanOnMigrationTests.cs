@@ -15,6 +15,8 @@ public sealed class AMeasurementSaysTheCoresItRanOnMigrationTests
 
     private const string BeforeTheCoresWereKept = "20261219013751_TheQualityOfAnEncodeIsMeasured";
 
+    private const string TheCoresAreKept = "20261220024746_AMeasurementSaysTheCoresItRanOn";
+
     private const string Measured = "timestamptz '2026-12-20 03:00:00+00'";
 
     private const string TheColumn =
@@ -42,7 +44,7 @@ public sealed class AMeasurementSaysTheCoresItRanOnMigrationTests
         await RunAsync(Inserted(Before, string.Empty, string.Empty));
         string before = await TextAsync(OtherColumns);
 
-        await migrator.MigrateAsync(cancellationToken: Cancel);
+        await migrator.MigrateAsync(TheCoresAreKept, Cancel);
         await RunAsync(Inserted(Guid.NewGuid(), ", cores", ", 4"));
 
         Assert.Equal(1L, await CountAsync(TheColumn));

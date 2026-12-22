@@ -15,6 +15,8 @@ public sealed class TheQualityOfAnEncodeIsMeasuredMigrationTests
 
     private const string BeforeTheQualityWasMeasured = "20261218094841_TheEncodeSettingsAreOneSet";
 
+    private const string TheQualityIsMeasured = "20261219013751_TheQualityOfAnEncodeIsMeasured";
+
     private const string Defined = "timestamptz '2026-12-19 03:00:00+00'";
 
     private const string TablesAndColumns =
@@ -42,7 +44,7 @@ public sealed class TheQualityOfAnEncodeIsMeasuredMigrationTests
             """);
         string before = await TextAsync(TablesAndColumns);
 
-        await migrator.MigrateAsync(cancellationToken: Cancel);
+        await migrator.MigrateAsync(TheQualityIsMeasured, Cancel);
         await RunAsync(
             $"""
             INSERT INTO encode_quality_measurement (
@@ -61,7 +63,7 @@ public sealed class TheQualityOfAnEncodeIsMeasuredMigrationTests
         Assert.Equal(before, await TextAsync(TablesAndColumns));
         Assert.Equal(1L, await CountAsync("SELECT count(*) FROM encode_profile"));
 
-        await migrator.MigrateAsync(cancellationToken: Cancel);
+        await migrator.MigrateAsync(TheQualityIsMeasured, Cancel);
 
         Assert.Equal(0L, await CountAsync("SELECT count(*) FROM encode_quality_measurement"));
 
