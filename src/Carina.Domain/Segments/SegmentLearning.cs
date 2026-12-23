@@ -70,7 +70,7 @@ public static class SegmentLearning
             int left = judged[fold];
             SegmentModel apart = SegmentRegression.Fit(LeaveOneOut.Samples(each, left, Relabelled(labelled, left)), setting, full.Model, kept, inUse).Model;
 
-            compared.Add(labelled[left].Learner.Compared(SegmentDetector.Detect(prepared.Judged[fold], apart)));
+            compared.Add(labelled[left].Learner.Compared(SegmentDetector.DetectByModel(prepared.Judged[fold], apart)));
         }
 
         return new Trial(full.Model, compared, SegmentMetrics.Of(compared, SkipReturns.None));
@@ -128,7 +128,7 @@ public static class SegmentLearning
             if (inUse is null)
             {
                 inUse = judging.Evaluated(
-                    [.. judged.Select(at => learners[at].Compared(SegmentDetector.Detect(learners[at].Read(active.Thresholds, learners[at].SetAside), active.Model)))],
+                    [.. judged.Select(at => learners[at].Compared(SegmentDetector.DetectByModel(learners[at].Read(active.Thresholds, learners[at].SetAside), active.Model)))],
                     learner => SkipReturns.Of(learner.Recording.Actions, active.Number, now - ReturnsOver, now));
 
                 return;
@@ -272,7 +272,7 @@ public static class SegmentLearning
         {
             RecordingPieces read = Read(active.Thresholds, without);
 
-            return (read, SegmentDetector.Detect(read, active.Model));
+            return (read, SegmentDetector.DetectByModel(read, active.Model));
         }
 
         private ViewerSeeks ReadSeeks() => SeeksAgainst(InUse);

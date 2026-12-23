@@ -1,0 +1,112 @@
+using Carina.Domain.Segments;
+
+namespace Carina.Domain.Tests.Unit.Segments;
+
+[Trait("Category", "Unit")]
+public sealed class SegmentRulesTests
+{
+    private const SegmentKind Programme = SegmentKind.Programme;
+
+    private const SegmentKind Break = SegmentKind.Break;
+
+    private const SegmentKind Opening = SegmentKind.Opening;
+
+    private const SegmentKind Ending = SegmentKind.Ending;
+
+    [Fact(DisplayName = "BR-CD-020: the numbers openings and endings are decided by belong to the version of the rules: whoever changes one raises the version, which has every recording kept detected again")]
+    public void TheNumbersBelongToTheVersion()
+    {
+        TimeSpan[] byLength =
+        [
+            ThemesByLength.Length, ThemesByLength.ByPictureWithin, ThemesByLength.BySoundWithin, ThemesByLength.SilentHead, ThemesByLength.ShortestQuiet,
+            ThemesByLength.LongestQuiet, ThemesByLength.BesideTheQuiet, ThemesByLength.SponsorWithin,
+        ];
+        TimeSpan[] bySong =
+        [
+            ThemesBySong.LongestCall, ThemesBySong.JoinedWithin, ThemesBySong.Shortest, ThemesBySong.Longest, ThemesBySong.BeforeTheSong,
+            ThemesBySong.AfterTheSong, ThemesBySong.ShortestQuiet, ThemesBySong.LongestQuiet, ThemesBySong.ApartFromACut,
+        ];
+        TimeSpan[] around =
+        [
+            ThemeSurroundings.OutsideTheGuide, ThemeSurroundings.InsideTheGuide, ThemeSurroundings.MostInAdverts, ThemeSurroundings.BesideAnAdvert,
+            ThemeSurroundings.BesideTheRecordingsEdge, ThemePlace.SameWithin,
+        ];
+        TimeSpan[] sponsors = [SponsorPictures.Each, SponsorPictures.EachWithin, SponsorPictures.EndsWithin];
+
+        Assert.Equal(2, SegmentRules.Version);
+        Assert.Equal([90, 0.15, 0.25, 0.5, 0.3, 5, 0.05, 0.5], byLength.Select(length => length.TotalSeconds));
+        Assert.Equal([5, 10], ThemesByLength.Sponsors.Select(length => length.TotalSeconds));
+        Assert.Equal([12, 0.3, 59, 180, 1.5, 2.5, 0.15, 5, 0.5], bySong.Select(length => length.TotalSeconds));
+        Assert.Equal([15, 360, 1, 1, 2, 1], around.Select(length => length.TotalSeconds));
+        Assert.Equal([5, 0.25, 0.5], sponsors.Select(length => length.TotalSeconds));
+        Assert.Equal((20, 2, 0.25), (SponsorPictures.HardChange, SponsorPictures.Moving, SponsorPictures.MostMoving));
+        Assert.Equal((8, -70d, -90d), (ThemesByLength.LeastChange, ThemesByLength.QuietDbfs, ThemesBySong.QuietDbfs));
+        Assert.Equal((-55d, 0.10, 0.30), (SegmentRules.Thresholds.SilenceDbfs, SegmentRules.Thresholds.BlackLevel, SegmentRules.Thresholds.SceneChange));
+    }
+
+    [Fact(DisplayName = "BR-CD-023: what the rules decided is told with a probability of 1, and everything between is the programme with none")]
+    public void TheRestIsTheProgramme()
+        => Assert.Equal(
+            [
+                (0d, 60d, Programme, null), (60d, 150d, Opening, 1d), (150d, 210d, Break, 1d),
+                (210d, 1600d, Programme, null), (1600d, 1690d, Ending, 1d), (1690d, 1800d, Programme, null),
+            ],
+            Told([Advert(150, 210)], [Theme(Opening, 60, 150), Theme(Ending, 1600, 1690)]));
+
+    [Fact(DisplayName = "BR-CD-023: with nothing decided the whole recording is the programme, and what reaches an edge of the recording leaves none there")]
+    public void WhatReachesTheEdgesLeavesNoProgrammeThere()
+    {
+        Assert.Equal([(0d, 1800d, Programme, null)], Told([], []));
+        Assert.Equal([(0d, 60d, Break, 1d), (60d, 1700d, Programme, null), (1700d, 1800d, Break, 1d)], Told([Advert(0, 60), Advert(1700, 1800)], []));
+    }
+
+    [Fact(DisplayName = "BR-CD-023: a stretch of adverts stays one whatever is decided over it")]
+    public void AdvertsWinOverAnythingElse()
+    {
+        Assert.Equal(
+            [(0d, 60d, Programme, null), (60d, 90d, Opening, 1d), (90d, 120d, Break, 1d), (120d, 150d, Opening, 1d), (150d, 1800d, Programme, null)],
+            Told([Advert(90, 120)], [Theme(Opening, 60, 150)]));
+        Assert.Equal(
+            [(0d, 30d, Programme, null), (30d, 61d, Break, 1d), (61d, 149d, Opening, 1d), (149d, 180d, Break, 1d), (180d, 1800d, Programme, null)],
+            Told([Advert(30, 61), Advert(149, 180)], [Theme(Opening, 60, 150)]));
+    }
+
+    [Fact(DisplayName = "the edges are told to a hundredth of a second")]
+    public void TheEdgesAreToldToAHundredth()
+        => Assert.Equal(
+            [(0d, 60.12, Programme), (60.12, 150.35, Opening), (150.35, 1800.006, Programme)],
+            Laid(Theme(Opening, 60.1234, 150.3456), 1800.006));
+
+    [Theory(DisplayName = "an edge less than a hundredth of a second before the recording's end is that end, so that no stretch is left there that a hundredth cannot tell")]
+    [InlineData(1800.0055, 1800.006, true)]
+    [InlineData(1800, 1800.004, true)]
+    [InlineData(1799.996, 1800.004, true)]
+    [InlineData(1799.996, 1800.009, true)]
+    [InlineData(1799.99, 1800, false)]
+    [InlineData(1799.99, 1800.004, false)]
+    [InlineData(1799.994, 1800, false)]
+    public void NoStretchIsShorterThanAHundredth(double ends, double length, bool reaches)
+    {
+        (double Starts, double Ends, SegmentKind Kind)[] laid = Laid(Theme(Ending, 1710, ends), length);
+
+        Assert.Equal(reaches ? [(0d, 1710d, Programme), (1710d, length, Ending)] : [(0d, 1710d, Programme), (1710d, 1799.99, Ending), (1799.99, length, Programme)], laid);
+        Assert.All(laid, stretch => Assert.True(Math.Round(stretch.Starts, 2) < Math.Round(stretch.Ends, 2)));
+    }
+
+    [Fact(DisplayName = "nothing is told without what was decided")]
+    public void NothingIsToldWithoutWhatWasDecided()
+    {
+        Assert.Throws<ArgumentNullException>(() => SegmentRules.Spans(null!, [], TimeSpan.FromSeconds(1800)));
+        Assert.Throws<ArgumentNullException>(() => SegmentRules.Spans([], null!, TimeSpan.FromSeconds(1800)));
+    }
+
+    private static AdvertStretch Advert(double starts, double ends) => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends));
+
+    private static ThemePlace Theme(SegmentKind kind, double starts, double ends) => new(kind, TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends));
+
+    private static (double Starts, double Ends, SegmentKind Kind)[] Laid(ThemePlace theme, double length)
+        => [.. SegmentRules.Spans([], [theme], TimeSpan.FromSeconds(length)).Select(span => (span.Starts.TotalSeconds, span.Ends.TotalSeconds, span.Kind))];
+
+    private static (double Starts, double Ends, SegmentKind Kind, double? Probability)[] Told(IReadOnlyList<AdvertStretch> adverts, IReadOnlyList<ThemePlace> themes)
+        => [.. SegmentRules.Spans(adverts, themes, TimeSpan.FromSeconds(1800)).Select(span => (span.Starts.TotalSeconds, span.Ends.TotalSeconds, span.Kind, span.Probability))];
+}

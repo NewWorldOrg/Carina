@@ -54,6 +54,8 @@ public sealed record SegmentContext
 
     public string Station => SegmentModel.StationKey(NetworkId, ServiceId);
 
+    public bool MayBeAnime => Genres.Count is 0 || Genres.Any(genre => genre is { Kind: 7 } or { Kind: 6, Sort: 2 });
+
     public SegmentContext Hearing(IReadOnlyList<CatalogHeard> catalog)
         => new(NetworkId, ServiceId, Series, ProgrammeStarts, ProgrammeEnds, Genres, catalog, Past);
 

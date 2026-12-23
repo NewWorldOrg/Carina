@@ -22,6 +22,8 @@ public enum BoundaryCue
 
 public sealed record AdvertCut(TimeSpan At, TimeSpan Length)
 {
+    public TimeSpan Starts => At - (Length / 2);
+
     public TimeSpan Ends => At + (Length / 2);
 
     public bool StandsForLostSound { get; init; }

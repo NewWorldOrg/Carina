@@ -312,7 +312,7 @@ public static class SegmentSequence
         return steps;
     }
 
-    private static TimeSpan Rounded(TimeSpan at, TimeSpan length)
+    internal static TimeSpan Rounded(TimeSpan at, TimeSpan length)
         => at <= TimeSpan.Zero || at >= length
             ? at
             : TimeSpan.FromTicks((long)Math.Round(at.Ticks / (double)Resolution.Ticks, MidpointRounding.AwayFromZero) * Resolution.Ticks);

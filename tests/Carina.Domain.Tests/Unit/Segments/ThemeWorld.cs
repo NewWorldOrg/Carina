@@ -65,7 +65,7 @@ internal static class ThemeWorld
             Now);
 
     public static SegmentDetection Unheard(LearningRecording recording, SegmentModel model)
-        => SegmentDetector.Detect(recording.Evidence, recording.Context.Hearing([]).Remembering([]), model);
+        => ModelDetection.Of(recording.Evidence, recording.Context.Hearing([]).Remembering([]), model);
 
     public static (double Starts, double Ends, SegmentKind Kind)[] Themes(SegmentDetection detection)
         => [.. detection.Segments.Where(span => span.Kind is SegmentKind.Opening or SegmentKind.Ending).Select(span => (span.Starts.TotalSeconds, span.Ends.TotalSeconds, span.Kind))];

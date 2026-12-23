@@ -80,6 +80,8 @@ public sealed class AdvertsByLength
         return IsAsLongAsAnAdvert(tail.Cut.At - head.Cut.At) || IsAsLongAsAnAdvert(tail.Cut.Ends - head.Cut.Ends);
     }
 
+    public static bool IsAsLongAsAnAdvert(TimeSpan length) => length > TimeSpan.Zero && SegmentGrid.IsAsLongAsAnAdvert(length, length, Tolerance);
+
     public AdvertRule RuleOf(int piece) => rules[piece];
 
     public bool IsAPreview(int piece) => previews[piece];
@@ -131,8 +133,6 @@ public sealed class AdvertsByLength
                 || SegmentGrid.Off(tail.Ends - head.Ends) <= AloneOffTheGrid
                 || (IsAsSilentAsAnAdvertsEdge(head) && IsAsSilentAsAnAdvertsEdge(tail)));
     }
-
-    private static bool IsAsLongAsAnAdvert(TimeSpan length) => length > TimeSpan.Zero && SegmentGrid.IsAsLongAsAnAdvert(length, length, Tolerance);
 
     private static bool IsAsSilentAsAnAdvertsEdge(AdvertCut cut)
         => cut.Length >= AloneSilenceShortest && cut.Length <= AloneSilenceLongest;

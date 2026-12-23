@@ -151,30 +151,31 @@ public sealed class SegmentDetectionJobTests
         Assert.Equal([newer, older], new[] { first, second }.Select(look => look.Detected?.RecordingId));
         Assert.Null(third.Detected);
         Assert.Equal(2, harness.Detections.All().Count);
-        Assert.All(harness.Detections.All(), detection => Assert.Equal(AdvertRules.Version, detection.RulesVersion));
+        Assert.All(harness.Detections.All(), detection => Assert.Equal(SegmentRules.Version, detection.RulesVersion));
         Assert.Equal(SegmentDetectionState.Marked, harness.Detections.Of(newer, SegmentModelVersion.FirstNumber)!.State);
     }
 
-    [Fact(DisplayName = "BR-CD-007: once the first version of four kinds is in use, a recording detected before is detected again in spare time, the opening the catalog hears in it marked as the opening")]
-    public async Task TheFirstVersionOfFourKindsDetectsTheOpeningAgain()
+    [Fact(DisplayName = "BR-CD-004, BR-CD-022: a first episode with nothing known of its song has no opening, and once a later episode has the song taken for the opening it is detected again in spare time and the song marked as the opening")]
+    public async Task AFirstEpisodeIsDetectedAgainOnceItsSongIsKnown()
     {
         using SegmentDetectionHarness harness = new();
-        RecordingId recording = await harness.ReadAsync(1, "架空の物語");
-        Opened(harness, recording, 20, 110);
+        RecordingId recording = await harness.ReadAsync(7, "架空の物語");
         SegmentDetectionJob job = harness.Job();
         await job.LookAsync(CancellationToken.None);
+        SegmentDetectionState before = harness.Detections.Of(recording, SegmentModelVersion.FirstNumber)!.State;
 
-        harness.Versions.Active = SegmentModelVersion.Rehydrate(2, SegmentModelVersionState.Active, false, HandMadeModels.FirstOfFourKinds, Now.AddMinutes(-1), Now.AddMinutes(-1), null, null, null);
+        Opened(harness, recording, 20, 100);
+        LearningExtraction record = harness.Records.Row(recording)!;
+        Assert.True(record.CatalogChanged(Now.AddMinutes(1)));
+        harness.Records.Hold(record);
         SegmentDetectionLook again = await job.LookAsync(CancellationToken.None);
 
-        Assert.Equal(SegmentDetectionState.NothingFound, harness.Detections.Of(recording, SegmentModelVersion.FirstNumber)!.State);
-        RecordingDetection opened = harness.Detections.Of(recording, 2)!;
+        RecordingDetection opened = Assert.Single(harness.Detections.All());
+        Assert.Equal((SegmentDetectionState.NothingFound, SegmentDetectionState.Marked), (before, opened.State));
         Assert.Same(opened, again.Detected);
-        Assert.Equal(SegmentDetectionState.Marked, opened.State);
         Assert.Equal(
-            [(0d, 20d, SegmentKind.Programme), (20d, 110d, SegmentKind.Opening), (110d, 300d, SegmentKind.Programme)],
-            opened.Segments.Select(segment => (Math.Round(segment.Starts.TotalSeconds, 1), Math.Round(segment.Ends.TotalSeconds, 1), segment.Kind)));
-        Assert.True(opened.Segments[1].Probability >= SegmentSettingsStanding.DefaultSkipThreshold);
+            [(0d, 20d, SegmentKind.Programme, null), (20d, 100d, SegmentKind.Opening, 1d), (100d, 300d, SegmentKind.Programme, null)],
+            opened.Segments.Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds, segment.Kind, segment.Probability)));
         Assert.Equal(0, opened.CmShare);
     }
 
@@ -297,7 +298,7 @@ public sealed class SegmentDetectionJobTests
                 LearningData.ExtractionVersion,
                 Now,
                 Now,
-                AdvertRules.Version - 1),
+                SegmentRules.Version - 1),
             CancellationToken.None);
 
     private static void Opened(SegmentDetectionHarness harness, RecordingId recording, double from, double to)

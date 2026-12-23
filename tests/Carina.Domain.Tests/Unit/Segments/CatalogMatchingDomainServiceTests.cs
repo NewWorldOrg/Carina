@@ -109,6 +109,20 @@ public sealed class CatalogMatchingDomainServiceTests
         Assert.Empty(await Service.HeardAnewAsync(new CatalogChange([], [], [], [], [], []), Cancel));
     }
 
+    [Theory(DisplayName = "BR-CD-004: once a sound of a known kind is found in a recording matched before, that recording is detected again, and one of no kind changes no detection")]
+    [InlineData(CatalogKind.Opening, 0.8, true)]
+    [InlineData(CatalogKind.Cm, 0.9, true)]
+    [InlineData(CatalogKind.Unknown, null, false)]
+    public async Task ARecordingASoundIsFoundInLaterIsDetectedAgain(CatalogKind kind, double? confidence, bool again)
+    {
+        CatalogEntry joined = Entry(seriesCount: 1, kind, confidence);
+        RecordingId[] before = [RecordingId.New(), RecordingId.New()];
+        catalog.Occurrences.Add(Heard(joined, before[0], 0, 15));
+        CatalogOccurrence[] found = [Heard(joined, before[1], 0, 15), Heard(joined, before[1], 30, 45)];
+
+        Assert.Equal(again ? [before[1]] : [], await Service.HeardAnewAsync(new CatalogChange([], [joined], found, [], [], []), Cancel));
+    }
+
     private static HashSet<RecordingId> Set(params RecordingId[] recordings) => [.. recordings];
 
     private static LearningExtraction Record()
@@ -122,12 +136,12 @@ public sealed class CatalogMatchingDomainServiceTests
         return record;
     }
 
-    private static CatalogEntry Entry(int seriesCount)
+    private static CatalogEntry Entry(int seriesCount, CatalogKind kind = CatalogKind.Cm, double? confidence = 0.9)
         => CatalogEntry.Rehydrate(
             CatalogEntryId.New(),
-            CatalogKind.Cm,
-            0.9,
-            CatalogDecision.Pattern,
+            kind,
+            confidence,
+            kind is CatalogKind.Unknown ? null : CatalogDecision.Pattern,
             TimeSpan.FromSeconds(15),
             CatalogFingerprint.Write([1, 2, 3, 4]),
             2,

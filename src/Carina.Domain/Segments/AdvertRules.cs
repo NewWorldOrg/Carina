@@ -1,11 +1,7 @@
-using Carina.Domain.Programmes;
-
 namespace Carina.Domain.Segments;
 
 public sealed class AdvertRules
 {
-    public const int Version = 1;
-
     public const int LongestWithoutTheLogoSteps = 8;
 
     public const int LongestWithoutTheLogoInAnimeSteps = 5;
@@ -44,7 +40,7 @@ public sealed class AdvertRules
     {
         this.candidates = candidates;
         catalog = context.Catalog;
-        longestWithoutTheLogo = (SegmentGrid.Step * (MayBeAnime(context.Genres) ? LongestWithoutTheLogoInAnimeSteps : LongestWithoutTheLogoSteps)) + AdvertsByLength.Tolerance;
+        longestWithoutTheLogo = (SegmentGrid.Step * (context.MayBeAnime ? LongestWithoutTheLogoInAnimeSteps : LongestWithoutTheLogoSteps)) + AdvertsByLength.Tolerance;
 
         starts = StartOfTheProgramme(context.ProgrammeStarts);
 
@@ -61,6 +57,8 @@ public sealed class AdvertRules
         HeardElsewhere();
         BesideThePods();
         CutByTheEdge();
+        Stretches = StretchesOf(piece => rules[piece] is not AdvertRule.None);
+        Adverts = StretchesOf(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme));
     }
 
     public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestCutByTheEdgeSteps) + AdvertsByLength.Tolerance;
@@ -70,6 +68,10 @@ public sealed class AdvertRules
     public LogoSeconds? Logo { get; }
 
     public TimeSpan? ProgrammeFrom { get; }
+
+    public IReadOnlyList<AdvertStretch> Stretches { get; }
+
+    public IReadOnlyList<AdvertStretch> Adverts { get; }
 
     public static AdvertRules Of(IReadOnlyList<BoundaryCandidate> candidates, SegmentEvidence evidence, SegmentContext context)
     {
@@ -84,8 +86,6 @@ public sealed class AdvertRules
 
     public AdvertRule RuleOver(int first, int last)
         => rules.AsSpan(first..(last + 1)).Contains(AdvertRule.None) ? AdvertRule.None : rules[first];
-
-    private static bool MayBeAnime(IReadOnlyList<ProgrammeGenre> genres) => genres.Count is 0 || genres.Any(genre => genre is { Kind: 7 } or { Kind: 6, Sort: 2 });
 
     private int StartOfTheProgramme(TimeSpan? guide)
         => guide is { } start && start >= ShortestLead
@@ -233,6 +233,9 @@ public sealed class AdvertRules
     private bool IsAPreview(int piece) => piece >= starts && ByLength.IsAPreview(piece);
 
     private bool IsInAPod(int piece) => piece >= starts && !IsUndecided(piece);
+
+    private AdvertStretch[] StretchesOf(Func<int, bool> takes)
+        => [.. Runs(takes).Select(run => new AdvertStretch(candidates[run.First].At, candidates[run.End].At))];
 
     private static TimeSpan Earlier(TimeSpan one, TimeSpan other) => one < other ? one : other;
 
