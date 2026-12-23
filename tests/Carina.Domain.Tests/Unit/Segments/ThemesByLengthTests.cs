@@ -130,6 +130,18 @@ public sealed class ThemesByLengthTests
         Assert.Equal(found ? [(Opening, 60d, 150d)] : [], Found(readings.Silent(ended, started)));
     }
 
+    [Theory(DisplayName = "BR-CD-021: what a place and the adverts beside it share of the digital silence between them is not counted, however long that silence is")]
+    [InlineData(60, true)]
+    [InlineData(60.04, true)]
+    [InlineData(60.06, false)]
+    public void TheSilenceBesideAdvertsIsNotCounted(double silent, bool found)
+    {
+        (SegmentKind, double, double)[] opening = found ? [(Opening, 60d, 150d)] : [];
+
+        Assert.Equal(opening, Found(Readings.Seen(60, 150).Quiet(silent, silent + 2.4).Silent(silent + 1.2 - 30, silent + 1.2 - 15)));
+        Assert.Equal(opening, Found(Readings.Seen(60, 150).Quiet(210 - silent - 2.4, 210 - silent).Silent(210 - silent - 1.2 + 15, 210 - silent - 1.2 + 30)));
+    }
+
     [Theory(DisplayName = "BR-CD-021: a place that starts more than a second before the programme does is none")]
     [InlineData(61, true)]
     [InlineData(61.05, false)]
@@ -147,6 +159,15 @@ public sealed class ThemesByLengthTests
         SyntheticReadings readings = Readings.Seen(1600, 1690).Silent(ended - 30, ended - 15, ended, started, started + 15, started + 30);
 
         Assert.Equal(found ? [(Ending, 1600d, 1690d)] : [], Found(readings, Context(genres: anime ? [Anime] : [])));
+    }
+
+    [Fact(DisplayName = "BR-CD-021: in a programme of no known genre, a part that shares its silences with the adverts at both its edges lies between them, however long those silences are")]
+    public void APartBetweenLongSilencesIsNoThemeWithoutAGenre()
+    {
+        SyntheticReadings readings = Readings.Seen(1600, 1690).Quiet(1597.6, 1600).Silent(1568.8, 1583.8).Quiet(1690, 1692.4).Silent(1706.2, 1721.2);
+
+        Assert.Empty(Found(readings, Context(genres: [])));
+        Assert.Equal([(Ending, 1600d, 1690d)], Found(readings));
     }
 
     [Theory(DisplayName = "BR-CD-021: in a programme of no known genre, a part between adverts is no theme though a silence cuts its last seconds off")]

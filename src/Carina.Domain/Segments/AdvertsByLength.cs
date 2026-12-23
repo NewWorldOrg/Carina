@@ -24,18 +24,24 @@ public sealed class AdvertsByLength
 
     private readonly BoundaryCandidate[] cuts;
 
+    private readonly bool[] bySound;
+
     private readonly bool[] adverts;
 
     private readonly AdvertRule[] rules;
 
     private readonly bool[] previews;
 
-    private AdvertsByLength(IReadOnlyList<BoundaryCandidate> candidates, Func<TimeSpan, TimeSpan, bool> isTheProgramme)
+    private AdvertsByLength(IReadOnlyList<BoundaryCandidate> candidates, IReadOnlyList<PlacedFrame> pictureChanges, Func<TimeSpan, TimeSpan, bool> isTheProgramme)
     {
         int[] at = [.. Enumerable.Range(0, candidates.Count).Where(index => candidates[index].Cut is not null)];
 
         cuts = [.. at.Select(index => candidates[index])];
-        adverts = [.. cuts.Zip(cuts.Skip(1)).Select(pair => IsAsLongAsAnAdvert(pair.First, pair.Second) && !isTheProgramme(pair.First.Cut!.At, pair.Second.Cut!.At))];
+        bySound = [.. cuts.Zip(cuts.Skip(1), IsAsLongAsAnAdvert)];
+
+        TimeSpan?[] changes = [.. cuts.Select(cut => StrongestIn(cut, pictureChanges))];
+
+        adverts = [.. Enumerable.Range(0, bySound.Length).Select(between => Measured(between, changes) is { } advert && !isTheProgramme(advert.Starts, advert.Ends))];
         rules = new AdvertRule[Math.Max(0, candidates.Count - 1)];
         previews = new bool[rules.Length];
 
@@ -50,14 +56,13 @@ public sealed class AdvertsByLength
 
     public static TimeSpan SliverWithin => BoundaryCandidates.MergedWithin;
 
-    public static AdvertsByLength Of(IReadOnlyList<BoundaryCandidate> candidates) => Of(candidates, (_, _) => false);
-
-    public static AdvertsByLength Of(IReadOnlyList<BoundaryCandidate> candidates, Func<TimeSpan, TimeSpan, bool> isTheProgramme)
+    public static AdvertsByLength Of(IReadOnlyList<BoundaryCandidate> candidates, IReadOnlyList<PlacedFrame> pictureChanges, Func<TimeSpan, TimeSpan, bool> isTheProgramme)
     {
         ArgumentNullException.ThrowIfNull(candidates);
+        ArgumentNullException.ThrowIfNull(pictureChanges);
         ArgumentNullException.ThrowIfNull(isTheProgramme);
 
-        return new AdvertsByLength(candidates, isTheProgramme);
+        return new AdvertsByLength(candidates, pictureChanges, isTheProgramme);
     }
 
     public static bool MayEndAnAdvert(BoundaryCandidate candidate)
@@ -130,16 +135,34 @@ public sealed class AdvertsByLength
 
     private bool InARun(int between) => Has(between) && (Has(between - 1) || Has(between + 1));
 
+    private AdvertStretch? Measured(int between, TimeSpan?[] changes)
+    {
+        if (bySound[between])
+        {
+            return new AdvertStretch(cuts[between].Cut!.At, cuts[between + 1].Cut!.At);
+        }
+
+        return changes[between] is { } starts && changes[between + 1] is { } ends && SegmentGrid.IsAsLongAsAnAdvert(ends - starts, ends - starts, ThemesByLength.ByPictureWithin)
+            ? new AdvertStretch(starts, ends)
+            : null;
+    }
+
     private bool IsAlone(int between)
     {
         AdvertCut head = cuts[between].Cut!;
         AdvertCut tail = cuts[between + 1].Cut!;
 
         return Has(between)
+            && bySound[between]
             && (SegmentGrid.Off(tail.At - head.At) <= AloneOffTheGrid
                 || SegmentGrid.Off(tail.Ends - head.Ends) <= AloneOffTheGrid
                 || (IsAsSilentAsAnAdvertsEdge(head) && IsAsSilentAsAnAdvertsEdge(tail)));
     }
+
+    private static TimeSpan? StrongestIn(BoundaryCandidate cut, IReadOnlyList<PlacedFrame> pictureChanges)
+        => MayEndAnAdvert(cut)
+            ? pictureChanges.Where(change => ThemesByLength.IsIn(change.At, cut.Cut!)).OrderByDescending(change => change.Light.Change).Select(change => (TimeSpan?)change.At).FirstOrDefault()
+            : null;
 
     private static bool IsAsSilentAsAnAdvertsEdge(AdvertCut cut)
         => cut.Length >= AloneSilenceShortest && cut.Length <= AloneSilenceLongest;

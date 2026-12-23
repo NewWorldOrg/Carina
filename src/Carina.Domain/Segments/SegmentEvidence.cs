@@ -54,6 +54,8 @@ public sealed class SegmentEvidence
                 .Where(quiet => quiet.Length >= shortest && quiet.Length <= longest && !Gaps.Any(gap => gap.From < quiet.To && gap.Until > quiet.From)),
         ];
 
+    public IReadOnlyList<PlacedFrame> Changes(byte least) => [.. frames.Where(frame => frame.Light.Change >= least)];
+
     public static SegmentEvidence Of(
         TimeSpan length,
         ReadOnlySpan<byte> loudness,
