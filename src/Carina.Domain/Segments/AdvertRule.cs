@@ -17,4 +17,6 @@ public enum AdvertRule
     CutByTheEdge = 6,
 
     BeforeTheProgramme = 7,
+
+    InTwoParts = 8,
 }

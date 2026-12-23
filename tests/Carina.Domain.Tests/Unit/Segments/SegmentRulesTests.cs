@@ -39,7 +39,7 @@ public sealed class SegmentRulesTests
         Assert.Equal([12, 0.3, 59, 180, 1.5, 2.5, 0.15, 5, 0.5], bySong.Select(length => length.TotalSeconds));
         Assert.Equal([15, 360, 1, 1, 2, 1], around.Select(length => length.TotalSeconds));
         Assert.Equal([5, 0.25, 0.5], sponsors.Select(length => length.TotalSeconds));
-        Assert.Equal((20, 2, 0.25), (SponsorPictures.HardChange, SponsorPictures.Moving, SponsorPictures.MostMoving));
+        Assert.Equal((20, 2, 0.25, 0.1), (SponsorPictures.HardChange, SponsorPictures.Moving, SponsorPictures.MostMoving, SponsorPictures.MostMovingInAll));
         Assert.Equal((8, -70d, -90d), (ThemesByLength.LeastChange, ThemesByLength.QuietDbfs, ThemesBySong.QuietDbfs));
         Assert.Equal((-55d, 0.10, 0.30), (SegmentRules.Thresholds.SilenceDbfs, SegmentRules.Thresholds.BlackLevel, SegmentRules.Thresholds.SceneChange));
     }

@@ -14,6 +14,8 @@ public sealed class CornerLogo
 
     public const int FewestBlocks = 8;
 
+    public const double MostBelowTheSteadiest = 0.15;
+
     public const int BlocksAround = 2;
 
     public const double LeastLikeness = 0.3;
@@ -50,11 +52,16 @@ public sealed class CornerLogo
 
     public IReadOnlyList<int> Blocks { get; }
 
-    public static CornerLogo? Learn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme)
+    public static CornerLogo? Learn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme) => Learn(outlines, adverts, adverts, programme);
+
+    public static CornerLogo? Learn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, IReadOnlyList<AdvertStretch> pieces, AdvertStretch programme)
     {
         ArgumentNullException.ThrowIfNull(adverts);
+        ArgumentNullException.ThrowIfNull(pieces);
 
-        return LearnedFrom(outlines, adverts, adverts, programme) ?? LearnedWithoutTheProgrammesOwn(outlines, adverts, programme);
+        return LearnedFrom(outlines, adverts, adverts, programme)
+            ?? LearnedWithoutTheProgrammesOwn(outlines, adverts, adverts, programme)
+            ?? LearnedWithoutTheProgrammesOwn(outlines, adverts, pieces, programme);
     }
 
     public LogoSeconds Read(ReadOnlySpan<byte> outlines)
@@ -71,13 +78,17 @@ public sealed class CornerLogo
         return new LogoSeconds(seconds);
     }
 
-    private static CornerLogo? LearnedWithoutTheProgrammesOwn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme)
+    private static CornerLogo? LearnedWithoutTheProgrammesOwn(
+        ReadOnlySpan<byte> outlines,
+        IReadOnlyList<AdvertStretch> adverts,
+        IReadOnlyList<AdvertStretch> pieces,
+        AdvertStretch programme)
     {
         LogoSeconds? steady = LearnedFrom(outlines, adverts, [], programme)?.Read(outlines);
-        AdvertStretch[] own = [.. adverts.Where(advert => steady?.StaysAsUsual(advert.Starts, advert.Ends) is true)];
-        TimeSpan total = own.Aggregate(TimeSpan.Zero, (sum, advert) => sum + (advert.Ends - advert.Starts));
+        AdvertStretch[] own = [.. pieces.Where(piece => steady?.StaysAsUsual(piece.Starts, piece.Ends) is true)];
+        TimeSpan total = own.Aggregate(TimeSpan.Zero, (sum, piece) => sum + (piece.Ends - piece.Starts));
 
-        return total > TimeSpan.Zero && total <= MostTakenForTheProgramme ? LearnedFrom(outlines, adverts, [.. adverts.Except(own)], programme) : null;
+        return total > TimeSpan.Zero && total <= MostTakenForTheProgramme ? LearnedFrom(outlines, adverts, [.. pieces.Except(own)], programme) : null;
     }
 
     private static CornerLogo? LearnedFrom(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> besides, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme)
@@ -99,7 +110,14 @@ public sealed class CornerLogo
         double[] advertised = inAdverts.Count(counted => counted) < FewestAdvertSeconds ? [.. shown.Select(_ => InAdvertsUnseen)] : Shares(outlines, inAdverts);
         int[] blocks = [.. CornerOutline.BlocksOffTheScreensEdge.Where(block => shown[block] >= LeastInTheProgramme && advertised[block] < MostInAdverts)];
 
-        return blocks.Length < FewestBlocks ? null : new CornerLogo(blocks, shown, advertised);
+        return blocks.Length < FewestBlocks ? null : new CornerLogo(Steadiest(blocks, shown), shown, advertised);
+    }
+
+    private static int[] Steadiest(int[] blocks, double[] shown)
+    {
+        double steady = blocks.Select(block => shown[block]).OrderDescending().ElementAt(FewestBlocks - 1);
+
+        return [.. blocks.Where(block => shown[block] >= steady - MostBelowTheSteadiest)];
     }
 
     private static double Share(ReadOnlySpan<byte> outline, IReadOnlyList<int> blocks)

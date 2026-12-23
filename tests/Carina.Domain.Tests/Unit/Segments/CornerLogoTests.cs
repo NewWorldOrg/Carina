@@ -45,6 +45,42 @@ public sealed class CornerLogoTests
         Assert.False(CornerLogo.Learn(among, [Stretch(100, 160), Stretch(300, 420)], Whole)!.Read(among).Shown[350]);
     }
 
+    [Fact(DisplayName = "BR-CD-012: when a run of adverts shows the corner too often as a whole, the parts of it between two silences are looked at one by one, and the one that shows what the programme shows is no advert to learn from")]
+    public void APartOfARunThatShowsWhatTheProgrammeShowsIsNoAdvertToLearnFrom()
+    {
+        byte[] outlines = Drawn(Length, TopRight, second => second is not (>= 300 and < 330), 15);
+        AdvertStretch[] run = [Stretch(300, 345)];
+
+        Assert.Null(CornerLogo.Learn(outlines, run, Whole));
+        Assert.Null(CornerLogo.Learn(outlines, run, run, Whole));
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(outlines, run, [Stretch(300, 315), Stretch(315, 330), Stretch(330, 345)], Whole)!.Blocks.Order());
+    }
+
+    [Fact(DisplayName = "BR-CD-012: a run that shows what the programme shows as a whole is no advert to learn from, though the corner cannot be read for a moment in some parts of it")]
+    public void ARunThatShowsWhatTheProgrammeShowsAsAWholeIsNoAdvertToLearnFrom()
+    {
+        byte[] outlines = Drawn(Length, TopRight, second => second is not ((>= 335 and < 338) or (>= 350 and < 353)), 23);
+
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(outlines, [Stretch(300, 360)], Quarters(300), Whole)!.Blocks.Order());
+    }
+
+    [Fact(DisplayName = "BR-CD-012: the parts of a run that show what the programme shows take no room from a whole one, when the logo is learned from the rest of the run")]
+    public void APartOfARunTakesNoRoomFromAWholeOne()
+    {
+        byte[] outlines = Drawn(Length, TopRight, second => second is not (>= 415 and < 475), 24);
+
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(outlines, [Stretch(300, 360), Stretch(400, 475)], [Stretch(300, 360), Stretch(400, 415), .. Quarters(415)], Whole)!.Blocks.Order());
+    }
+
+    [Fact(DisplayName = "BR-CD-012: no more than a minute is taken out of the adverts, however many parts of them show what the programme shows")]
+    public void NoMoreThanAMinuteIsTakenOutOfTheAdverts()
+    {
+        byte[] outlines = Drawn(Length, TopRight, second => second is not (>= 300 and < 330), 16);
+
+        Assert.NotNull(CornerLogo.Learn(outlines, [Stretch(300, 390)], [Stretch(300, 330), Stretch(330, 360), Stretch(360, 390)], Whole));
+        Assert.Null(CornerLogo.Learn(outlines, [Stretch(300, 405)], [Stretch(300, 330), Stretch(330, 360), Stretch(360, 390), Stretch(390, 405)], Whole));
+    }
+
     [Fact(DisplayName = "BR-CD-012: what is drawn in part of an advert only leaves that advert one, and no logo is learned from a recording whose corner shows it as much there as in the programme")]
     public void WhatIsDrawnInPartOfAnAdvertLeavesItOne()
         => Assert.Null(CornerLogo.Learn(Drawn(Length, TopRight, second => second is not (>= 330 and < 360), 14), [Pod], Whole));
@@ -67,6 +103,49 @@ public sealed class CornerLogoTests
         byte[] outlines = Drawn(Length, Rectangle(1, 10, 5, columns, rows), second => second is not (>= 300 and < 360), 4);
 
         Assert.Equal(learned, CornerLogo.Learn(outlines, [Pod], Whole) is not null);
+    }
+
+    [Fact(DisplayName = "BR-CD-012: what the programme writes beside the station's mark and takes away again is left out of the logo, so the logo is still seen, and stays as usual, while the writing is gone")]
+    public void WhatComesAndGoesBesideTheLogoIsLeftOutOfIt()
+    {
+        byte[] outlines = Over(
+            Drawn(Length, TopRight, second => second is not (>= 300 and < 360), 17),
+            Drawn(Length, Rectangle(1, 10, 1, 8, 3), second => second is not (>= 300 and < 360) && second % 100 < 70, 18));
+
+        CornerLogo logo = CornerLogo.Learn(outlines, [Pod], Whole)!;
+        LogoSeconds seconds = logo.Read(outlines);
+
+        Assert.Equal(TopRight.Order(), logo.Blocks.Order());
+        Assert.True(seconds.StaysAsUsual(TimeSpan.FromSeconds(175), TimeSpan.FromSeconds(190)));
+        Assert.False(seconds.IsGone(TimeSpan.FromSeconds(175), TimeSpan.FromSeconds(190)));
+        Assert.False(seconds.StaysAsUsual(TimeSpan.FromSeconds(315), TimeSpan.FromSeconds(330)));
+    }
+
+    [Theory(DisplayName = "BR-CD-012: a block belongs to the logo when it is drawn no more than 15 points less often than the eighth steadiest one")]
+    [InlineData(17, true)]
+    [InlineData(16, false)]
+    public void ABlockOfTheLogoIsDrawnAboutAsOftenAsTheSteadiest(int drawnOfTwenty, bool belongs)
+    {
+        int[] beside = Rectangle(1, 10, 1, 8, 3);
+        byte[] outlines = Over(
+            Drawn(Length, TopRight, second => second is not (>= 300 and < 360), 19),
+            Drawn(Length, beside, second => second is not (>= 300 and < 360) && second % 20 < drawnOfTwenty, 20));
+
+        Assert.Equal((belongs ? TopRight.Concat(beside) : TopRight).Order(), CornerLogo.Learn(outlines, [Pod], Whole)!.Blocks.Order());
+    }
+
+    [Theory(DisplayName = "BR-CD-012: a logo keeps eight blocks at least, so when fewer than eight are steady, what comes and goes beside them belongs to it")]
+    [InlineData(4, 2, false)]
+    [InlineData(7, 1, true)]
+    public void ALogoKeepsEightBlocks(int columns, int rows, bool belongs)
+    {
+        int[] steady = Rectangle(1, 20, 5, columns, rows);
+        int[] beside = Rectangle(1, 10, 1, 8, 3);
+        byte[] outlines = Over(
+            Drawn(Length, steady, second => second is not (>= 300 and < 360), 21),
+            Drawn(Length, beside, second => second is not (>= 300 and < 360) && second % 10 < 7, 22));
+
+        Assert.Equal((belongs ? steady.Concat(beside) : steady).Order(), CornerLogo.Learn(outlines, [Pod], Whole)!.Blocks.Order());
     }
 
     [Fact(DisplayName = "BR-CD-012: what lies along the screen's own edge is no logo")]
@@ -123,6 +202,10 @@ public sealed class CornerLogoTests
         Assert.Null(CornerLogo.Learn(outlines, [], Stretch(400, 600)));
         Assert.Null(CornerLogo.Learn(outlines, [], Stretch(-60, 0)));
     }
+
+    private static byte[] Over(byte[] one, byte[] other) => [.. one.Zip(other, (first, second) => (byte)(first | second))];
+
+    private static AdvertStretch[] Quarters(double starts) => [.. Enumerable.Range(0, 4).Select(at => Stretch(starts + (at * 15), starts + ((at + 1) * 15)))];
 
     private static AdvertStretch Stretch(double starts, double ends) => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends));
 }

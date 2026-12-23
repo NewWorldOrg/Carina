@@ -27,6 +27,8 @@ public sealed class AdvertRulesTests
 
     private const AdvertRule BeforeTheProgramme = AdvertRule.BeforeTheProgramme;
 
+    private const AdvertRule InTwoParts = AdvertRule.InTwoParts;
+
     [Fact(DisplayName = "BR-CD-020: the numbers the rules go by belong to their version: whoever changes one raises the version, which has every recording kept detected again")]
     public void TheNumbersBelongToTheVersion()
     {
@@ -40,19 +42,19 @@ public sealed class AdvertRulesTests
         [
             AdvertRules.StationAnnouncement, AdvertRules.Announcement, AdvertRules.ShortTolerance, AdvertRules.LongestCutByTheEdge,
             AdvertRules.ShortestLead, AdvertRules.EarliestAfterTheGuide, AdvertRules.UsuallyAfterTheGuide, AdvertRules.LatestAfterTheGuide,
-            AdvertRules.ProgrammeAfterTheGuidesEnd, AdvertRules.MostOfAThemeInAdverts, CornerLogo.MostTakenForTheProgramme,
+            AdvertRules.ProgrammeAfterTheGuidesEnd, AdvertRules.MostOfAThemeInAdverts, CornerLogo.MostTakenForTheProgramme, AdvertRules.ShortPart,
         ];
         double[] logo =
         [
             CornerLogo.LeastInTheProgramme, CornerLogo.MostInAdverts, CornerLogo.InAdvertsUnseen, CornerLogo.LeastLikeness, CornerLogo.MostInTheProgrammeAround,
-            CornerLogo.RarestInTheProgramme, CornerLogo.RarestInAdverts, CornerLogo.MostOften,
+            CornerLogo.RarestInTheProgramme, CornerLogo.RarestInAdverts, CornerLogo.MostOften, CornerLogo.MostBelowTheSteadiest,
             LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
         ];
 
         Assert.Equal(2, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
-        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5], besides.Select(length => length.TotalSeconds));
-        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.85, 0.85, 0.2, 0.6, 1], logo);
+        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3], besides.Select(length => length.TotalSeconds));
+        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1], logo);
         Assert.Equal(
             [4, 8, 5, 20, 8, 2],
             [AdvertsByLength.LongestSteps, AdvertRules.LongestWithoutTheLogoSteps, AdvertRules.LongestWithoutTheLogoInAnimeSteps, CornerLogo.FewestAdvertSeconds, CornerLogo.FewestBlocks, CornerLogo.BlocksAround]);
@@ -283,6 +285,58 @@ public sealed class AdvertRulesTests
             Rules(candidates, Shows, Context(starts: 300, genres: [new ProgrammeGenre(5, 0)])));
     }
 
+    [Theory(DisplayName = "BR-CD-012: a part of the programme as long as an advert beside the only adverts keeps no logo from being learned, and stays the programme")]
+    [InlineData(15)]
+    [InlineData(30)]
+    [InlineData(45)]
+    [InlineData(60)]
+    public void APartOfTheProgrammeBesideTheOnlyAdvertsStaysTheProgramme(double seconds)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(630 + seconds), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, None, None], Rules(candidates, second => second is not (>= 600 and < 630)));
+        Assert.Equal([None, None, Run, Run, None], Rules([Edge(0), Cut(600 - seconds), Cut(600), Cut(615), Cut(630), Edge(Length)], second => second is not (>= 600 and < 630)));
+    }
+
+    [Fact(DisplayName = "BR-CD-012: what the logo stays through stays the programme, though the logo cannot be read for a moment in the parts beside it, and though real adverts elsewhere begin with a part of the programme")]
+    public void WhatTheLogoStaysThroughStaysTheProgramme()
+    {
+        BoundaryCandidate[] parted = [Edge(0), Cut(300), Cut(315), Cut(330), Cut(345), Cut(360), Edge(Length)];
+        BoundaryCandidate[] held = [Edge(0), Cut(300), Cut(360), Cut(900), Cut(915), Cut(930), Cut(945), Cut(960), Cut(975), Edge(Length)];
+
+        Assert.Equal([None, None, None, Run, Run, None], Rules(parted, second => second is not ((>= 335 and < 338) or (>= 350 and < 353))));
+        Assert.Equal([None, None, None, None, Run, Run, Run, Run, None], Rules(held, second => second is not (>= 915 and < 975)));
+    }
+
+    [Theory(DisplayName = "BR-CD-012: a run of adverts is parted at its digital silences only, not where the picture changes or the sound is merely low, so an advert that shows something in the corner for a part of its time stays an advert, and no logo is learned while that is on for too long")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARunIsPartedAtItsSilencesOnly(bool low)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(600), low ? Shallow(610) : Plain(610), Cut(630), Cut(645), Cut(660), Cut(735), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, Run, Run, WithoutTheLogo, None], Rules(candidates, second => second is not (>= 600 and < 735)));
+        Assert.Equal([None, Run, Run, Run, Run, None, None], Rules(candidates, second => second is not ((>= 600 and < 610) or (>= 630 and < 735))));
+    }
+
+    [Theory(DisplayName = "BR-CD-012: the next episode's preview counts as an advert while the logo is learned, so what is drawn through most of it is no logo")]
+    [InlineData(589, true)]
+    [InlineData(597, false)]
+    public void ThePreviewCountsAsAnAdvertWhileTheLogoIsLearned(int shownUntil, bool learned)
+        => Assert.Equal(
+            [None, None, Run, learned ? WithoutTheLogo : None, None],
+            Rules([Edge(0), Cut(585, 3), Cut(600, 2), Cut(615), Cut(690), Edge(Length)], second => second < shownUntil || second >= 690, Variety));
+
+    [Fact(DisplayName = "BR-CD-012: still pictures every 5 seconds count as no advert while the logo is learned, so it is learned though it is drawn through most of them")]
+    public void StillPicturesCountAsNoAdvertWhileTheLogoIsLearned()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(525), Cut(600), Cut(615), Cut(630), Edge(Length)];
+        bool Shows(int second) => second is < 525 or (>= 615 and < 627) or >= 630;
+
+        Assert.Equal([None, WithoutTheLogo, Alone, None, None], Rules(candidates, Shows, Variety, Sponsors(615, 630)));
+        Assert.Equal([None, None, Run, Run, None], Rules(candidates, Shows, Variety));
+    }
+
     [Theory(DisplayName = "BR-CD-017: a stretch of 10 seconds the programme's logo stays through is the programme's own announcement, while one of 5 seconds is the station's, which leaves the logo on")]
     [InlineData(5, false, true)]
     [InlineData(5, true, true)]
@@ -290,9 +344,12 @@ public sealed class AdvertRulesTests
     [InlineData(10, true, false)]
     public void TenSecondsWithTheLogoOnAreTheProgramme(double seconds, bool stays, bool advert)
     {
-        BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(630 + seconds), Edge(Length)];
+        BoundaryCandidate[] after = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(630 + seconds), Edge(Length)];
+        BoundaryCandidate[] before = [Edge(0), Cut(600 - seconds), Cut(600), Cut(615), Cut(630), Edge(Length)];
+        AdvertRule beside = advert ? ShortBeside : None;
 
-        Assert.Equal([None, Run, Run, advert ? ShortBeside : None, None], Rules(candidates, second => second < 600 || second >= (stays ? 630 : 630 + seconds)));
+        Assert.Equal([None, Run, Run, beside, None], Rules(after, second => second < 600 || second >= (stays ? 630 : 630 + seconds)));
+        Assert.Equal([None, beside, Run, Run, None], Rules(before, second => second < (stays ? 600 : 600 - seconds) || second >= 630));
     }
 
     [Theory(DisplayName = "BR-CD-017: beside adverts, the stretch to the very next silence is with them when it lasts 5 or 10 seconds, within 0.06 of a second")]
@@ -320,6 +377,159 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, Alone, ShortBeside, ShortBeside, None], Rules([Edge(0), Cut(600), Cut(630), Cut(635), Cut(645), Edge(Length)]));
         Assert.Equal([None, Alone, None, None, None], Rules([Edge(0), Cut(600), Cut(630), Cut(632), Cut(635), Edge(Length)]));
         Assert.Equal([None, None, None, None], Rules([Edge(0), Cut(600), Cut(605), Cut(615.6), Edge(Length)]));
+    }
+
+    [Theory(DisplayName = "BR-CD-017: beside adverts, 15 seconds parted by a silence into 3 and 12 are one advert, whichever comes first: the 3 within 0.06 of a second, and the 15 within a tenth")]
+    [InlineData(3, 12, true)]
+    [InlineData(12, 3, true)]
+    [InlineData(2.94, 12.06, true)]
+    [InlineData(2.93, 12.07, false)]
+    [InlineData(3.06, 11.94, true)]
+    [InlineData(3.07, 11.93, false)]
+    [InlineData(3, 12.1, true)]
+    [InlineData(3, 12.11, false)]
+    [InlineData(3, 11.9, true)]
+    [InlineData(3, 11.89, false)]
+    [InlineData(12.1, 3, true)]
+    [InlineData(12.11, 3, false)]
+    [InlineData(7, 8, false)]
+    [InlineData(3, 27, false)]
+    [InlineData(3, 57, false)]
+    public void FifteenSecondsInTwoPartsBesideAdvertsAreOneAdvert(double first, double second, bool advert)
+    {
+        AdvertRule beside = advert ? InTwoParts : None;
+
+        Assert.Equal([None, Run, Run, beside, beside, None], Rules([Edge(0), Cut(600), Cut(615), Cut(630), Cut(630 + first), Cut(630 + first + second), Edge(Length)]));
+        Assert.Equal([None, beside, beside, Run, Run, None], Rules([Edge(0), Cut(600 - first - second), Cut(600 - second), Cut(600), Cut(615), Cut(630), Edge(Length)]));
+    }
+
+    [Fact(DisplayName = "BR-CD-017: 15 seconds in two parts are no advert beside none, in three parts, or where the programme's logo stays on")]
+    public void FifteenSecondsInTwoPartsMayBeTheProgramme()
+    {
+        BoundaryCandidate[] after = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(633), Cut(645), Edge(Length)];
+        BoundaryCandidate[] before = [Edge(0), Cut(585), Cut(597), Cut(600), Cut(615), Cut(630), Edge(Length)];
+
+        Assert.Equal([None, None, None, None], Rules([Edge(0), Cut(600), Cut(603), Cut(615), Edge(Length)]));
+        Assert.Equal([None, Run, Run, None, None, None, None], Rules([Edge(0), Cut(600), Cut(615), Cut(630), Cut(633), Cut(639), Cut(645), Edge(Length)]));
+        Assert.Equal([None, Run, Run, InTwoParts, InTwoParts, None], Rules(after, second => second is not (>= 600 and < 645)));
+        Assert.Equal([None, Run, Run, None, None, None], Rules(after, second => second is not (>= 600 and < 630)));
+        Assert.Equal([None, InTwoParts, InTwoParts, Run, Run, None], Rules(before, second => second is not (>= 585 and < 630)));
+        Assert.Equal([None, None, None, Run, Run, None], Rules(before, second => second is not (>= 600 and < 630)));
+    }
+
+    [Theory(DisplayName = "BR-CD-017: 15 seconds in two parts after a silence of at least 2.5 seconds and before one of at least 1.3 seconds are the next episode's preview, as 15 seconds in one part are")]
+    [InlineData(3, 2, false)]
+    [InlineData(2.5, 1.3, false)]
+    [InlineData(2.48, 1.3, true)]
+    [InlineData(2.5, 1.28, true)]
+    public void APreviewInTwoPartsStaysTheProgramme(double head, double tail, bool advert)
+    {
+        AdvertRule beside = advert ? InTwoParts : None;
+
+        Assert.Equal([None, Run, Run, beside, beside, None], Rules([Edge(0), Cut(600), Cut(615), Cut(630, head), Cut(642), Cut(645, tail), Edge(Length)]));
+        Assert.Equal([None, beside, beside, Run, Run, None], Rules([Edge(0), Cut(585, head), Cut(597), Cut(600, tail), Cut(615), Cut(630), Edge(Length)]));
+    }
+
+    [Fact(DisplayName = "BR-CD-017: 15 seconds in two parts are no advert where a known opening or ending is heard, unless adverts hold more than a second of it")]
+    public void AKnownThemeInTwoPartsStaysTheProgramme()
+    {
+        BoundaryCandidate[] after = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(633), Cut(645), Edge(Length)];
+        BoundaryCandidate[] before = [Edge(0), Cut(585), Cut(597), Cut(600), Cut(615), Cut(630), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, None, None, None], Rules(after, context: Context(catalog: [Sound(630, 720, SegmentKind.Opening, 0.8)])));
+        Assert.Equal([None, None, None, Run, Run, None], Rules(before, context: Context(catalog: [Sound(510, 600, SegmentKind.Ending, 0.8)])));
+        Assert.Equal([None, Run, Run, InTwoParts, InTwoParts, None], Rules(after, context: Context(catalog: [Sound(620, 645, SegmentKind.Opening, 0.8)])));
+    }
+
+    [Theory(DisplayName = "BR-CD-017: 15 seconds in two parts are the programme's own announcement where its logo stays on for the 12, though it is gone from the other 3")]
+    [InlineData(12, 630, 642, false)]
+    [InlineData(3, 633, 645, false)]
+    [InlineData(12, 642, 645, true)]
+    [InlineData(3, 630, 633, true)]
+    public void TheProgrammesOwnAnnouncementStaysTheProgramme(double first, int shownFrom, int shownUntil, bool advert)
+    {
+        AdvertRule beside = advert ? InTwoParts : None;
+
+        Assert.Equal(
+            [None, Run, Run, beside, beside, None],
+            Rules(
+                [Edge(0), Cut(600), Cut(615), Cut(630), Cut(630 + first), Cut(645), Edge(Length)],
+                second => second is < 600 or >= 645 || (second >= shownFrom && second < shownUntil)));
+        Assert.Equal(
+            [None, beside, beside, Run, Run, None],
+            Rules(
+                [Edge(0), Cut(585), Cut(585 + first), Cut(600), Cut(615), Cut(630), Edge(Length)],
+                second => second is < 585 or >= 630 || (second >= shownFrom - 45 && second < shownUntil - 45)));
+    }
+
+    [Fact(DisplayName = "BR-CD-017: 15 seconds in two parts take what lies beside them in turn")]
+    public void FifteenSecondsInTwoPartsAreTakenInTurn()
+        => Assert.Equal(
+            [None, Alone, InTwoParts, InTwoParts, ShortBeside, InTwoParts, InTwoParts, None],
+            Rules([Edge(0), Cut(600), Cut(630), Cut(642), Cut(645), Cut(650), Cut(653), Cut(665), Edge(Length)]));
+
+    [Fact(DisplayName = "BR-CD-014: a stretch as long as an advert in which nothing but still pictures follow one another every 5 seconds is the programme's title or its sponsors, in the middle of adverts too")]
+    public void StillPicturesEveryFiveSecondsAreTheProgramme()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(645), Cut(660), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, Run, Run, None], Rules(candidates));
+        Assert.Equal([None, Run, Run, Run, Run, None], Rules(candidates, pictures: readings => readings.Still(615, 630)));
+        Assert.Equal([None, Alone, None, Run, Run, None], Rules(candidates, pictures: Sponsors(615, 630)));
+        Assert.Equal([None, Alone, None, Run, Run, None], Rules(candidates, second => second is < 600 or >= 660, pictures: Sponsors(615, 630)));
+    }
+
+    [Fact(DisplayName = "BR-CD-019: a sound known for an advert is one over still pictures every 5 seconds too")]
+    public void AKnownAdvertMayBeStillPictures()
+        => Assert.Equal(
+            [None, Heard, None],
+            Rules([Edge(0), Cut(600), Cut(620), Edge(Length)], context: Context(catalog: [Sound(600, 620, SegmentKind.Break, 0.9)]), pictures: Sponsors(600, 620)));
+
+    [Fact(DisplayName = "BR-CD-018: still pictures every 5 seconds before the first adverts or after the last are no advert the recording's edge cuts, and neither is what holds them between its silences")]
+    public void StillPicturesAtTheEdgeAreTheProgramme()
+    {
+        BoundaryCandidate[] start = [Edge(0), Cut(15), Cut(30), Cut(45), Edge(Length)];
+        BoundaryCandidate[] end = [Edge(0), Cut(1755), Cut(1770), Cut(1785), Edge(Length)];
+        BoundaryCandidate[] startParted = [Edge(0), Cut(10), Cut(17), Cut(32), Cut(47), Edge(Length)];
+        BoundaryCandidate[] endParted = [Edge(0), Cut(1755), Cut(1770), Cut(1785), Cut(1795), Edge(Length)];
+
+        Assert.Equal([ByTheEdge, Run, Run, None], Rules(start));
+        Assert.Equal([None, Run, Run, None], Rules(start, pictures: Sponsors(0, 15)));
+        Assert.Equal([None, Run, Run, ByTheEdge], Rules(end));
+        Assert.Equal([None, Run, Run, None], Rules(end, pictures: Sponsors(1785, 1800)));
+        Assert.Equal([ByTheEdge, ByTheEdge, Run, Run, None], Rules(startParted));
+        Assert.Equal([None, None, Run, Run, None], Rules(startParted, pictures: Sponsors(0, 10)));
+        Assert.Equal([None, Run, Run, ShortBeside, ByTheEdge], Rules(endParted));
+        Assert.Equal([None, Run, Run, None, None], Rules(endParted, pictures: Sponsors(1785, 1795)));
+    }
+
+    [Fact(DisplayName = "BR-CD-015, BR-CD-017: still pictures every 5 seconds stay the programme beside adverts, though the logo is gone from them and whatever their length")]
+    public void StillPicturesEveryFiveSecondsAreNotTakenWithTheAdvertsBeside()
+    {
+        BoundaryCandidate[] parted = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(637), Cut(645), Edge(Length)];
+        BoundaryCandidate[] ten = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(640), Edge(Length)];
+        BoundaryCandidate[] twoParts = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(633), Cut(645), Edge(Length)];
+        bool Shows(int second) => second is < 600 or >= 645;
+
+        Assert.Equal([None, Run, Run, WithoutTheLogo, WithoutTheLogo, None], Rules(parted, Shows));
+        Assert.Equal([None, Run, Run, None, None, None], Rules(parted, Shows, pictures: Sponsors(630, 645)));
+        Assert.Equal([None, Run, Run, ShortBeside, None], Rules(ten));
+        Assert.Equal([None, Run, Run, None, None], Rules(ten, pictures: Sponsors(630, 640)));
+        Assert.Equal([None, Run, Run, None, None, None], Rules(twoParts, pictures: Sponsors(630, 645)));
+    }
+
+    [Fact(DisplayName = "BR-CD-015, BR-CD-017: still pictures every 5 seconds between two silences keep all that lies up to the next advert's length the programme, though the logo is gone from it")]
+    public void StillPicturesInAPartKeepTheWholeTheProgramme()
+    {
+        BoundaryCandidate[] title = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(633), Cut(645), Edge(Length)];
+        BoundaryCandidate[] titleLast = [Edge(0), Cut(585), Cut(597), Cut(600), Cut(615), Cut(630), Edge(Length)];
+        BoundaryCandidate[] amidst = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(637), Cut(647), Cut(660), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, None, None, None], Rules(title, pictures: Sponsors(633, 645)));
+        Assert.Equal([None, Run, Run, None, None, None], Rules(title, second => second is < 600 or >= 645, pictures: Sponsors(633, 645)));
+        Assert.Equal([None, None, None, Run, Run, None], Rules(titleLast, pictures: Sponsors(585, 597)));
+        Assert.Equal([None, Run, Run, WithoutTheLogo, WithoutTheLogo, WithoutTheLogo, None], Rules(amidst, second => second is < 600 or >= 660));
+        Assert.Equal([None, Run, Run, None, None, None, None], Rules(amidst, second => second is < 600 or >= 660, pictures: Sponsors(637, 647)));
     }
 
     [Theory(DisplayName = "BR-CD-019: a stretch whose sound is known for an advert in two series or on two stations is one with nothing beside it, and one known less surely, as from one series alone, or for anything else is not")]
@@ -430,6 +640,8 @@ public sealed class AdvertRulesTests
 
         Assert.Equal([BeforeTheProgramme, Run, Run, None], Rules(start, context: Context(starts: 5)));
         Assert.Equal([ByTheEdge, Run, Run, None], Rules(start));
+        Assert.Equal([ByTheEdge, Run, Run, None], Rules(start, second => second >= 37));
+        Assert.Equal([None, Run, Run, None], Rules(start, second => second is < 7 or >= 37));
         Assert.Equal([None, Run, Run, ByTheEdge], Rules(end, second => second < Length - 50));
         Assert.Equal([None, Run, Run, None], Rules(end, second => second is < (int)Length - 50 or >= (int)Length - 20));
     }
@@ -457,9 +669,11 @@ public sealed class AdvertRulesTests
         Assert.Equal([None], Rules([Edge(0), Edge(Length)]));
     }
 
-    private static AdvertRule[] Rules(BoundaryCandidate[] candidates, Func<int, bool>? shows = null, SegmentContext? context = null)
+    private static Func<SyntheticReadings, SyntheticReadings> Sponsors(double from, double to) => readings => readings.Still(from, to).Cut(from + 5, SponsorPictures.HardChange / 255.0);
+
+    private static AdvertRule[] Rules(BoundaryCandidate[] candidates, Func<int, bool>? shows = null, SegmentContext? context = null, Func<SyntheticReadings, SyntheticReadings>? pictures = null)
     {
-        SyntheticReadings readings = new(Length);
+        SyntheticReadings readings = pictures is null ? new(Length) : pictures(new(Length));
         SegmentEvidence evidence = (shows is null ? readings : readings.Corners(Drawn((int)Length, TopRight, shows, 1))).Evidence();
         AdvertRules adverts = AdvertRules.Of(candidates, evidence, context ?? Context());
 
