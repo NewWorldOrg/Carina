@@ -6,96 +6,41 @@ public sealed class HeldSegmentModelVersions : ISegmentModelVersionRepository
 {
     public static readonly DateTime Installed = new(2026, 10, 18, 0, 0, 0, DateTimeKind.Utc);
 
-    public SegmentModelVersion Active { get; set; } = InUse(SegmentModelVersion.FirstNumber, Installed);
+    private readonly List<SegmentModelVersion> kept = [SegmentModelVersion.Rehydrate(SegmentModelVersion.FirstNumber, Installed)];
 
-    public List<SegmentModelVersion> Others { get; } = [];
+    public IReadOnlyList<SegmentModelVersion> Kept => [.. kept];
+
+    public SegmentModelVersion InUse => kept.MaxBy(version => version.Number)!;
 
     public int Reads { get; private set; }
 
-    public List<SegmentModelVersion> Written { get; } = [];
+    public SegmentModelVersion Keep(int number, AdoptedModel? model = null)
+    {
+        SegmentModelVersion version = SegmentModelVersion.Rehydrate(number, Installed.AddDays(number), model);
 
-    public List<SegmentModelVersion> Added { get; } = [];
+        kept.Add(version);
 
-    public List<(SegmentModel Model, DateTime At)> BuiltInAsked { get; } = [];
+        return version;
+    }
 
-    public Exception? BuiltInFailure { get; set; }
-
-    public int RememberedElsewhere { get; set; }
-
-    public HashSet<int> Named { get; } = [];
-
-    public List<int> LetGo { get; } = [];
-
-    private SegmentModelVersion[] Kept => [Active, .. Others];
-
-    private int HighestGiven => new[] { RememberedElsewhere, LetGo.DefaultIfEmpty().Max(), Kept.Max(version => version.Number) }.Max();
-
-    public static SegmentModelVersion InUse(int number, DateTime adoptedAt)
-        => SegmentModelVersion.Rehydrate(number, SegmentModelVersionState.Active, false, HandMadeModels.First, adoptedAt, adoptedAt, null, null, null);
-
-    public Task<IReadOnlyList<SegmentModelVersion>> ListAsync(CancellationToken cancellationToken)
+    public Task<SegmentModelVersion> InUseAsync(CancellationToken cancellationToken)
     {
         Reads++;
 
-        return Task.FromResult<IReadOnlyList<SegmentModelVersion>>([.. Kept.OrderByDescending(version => version.Number)]);
+        return Task.FromResult(InUse);
     }
 
-    public Task<SegmentModelVersion?> ChangeAsync(SegmentVersionChange change, DateTime at, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<SegmentKind>> EverAnsweredForAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<SegmentKind>>([.. kept.SelectMany(version => version.Model?.Kinds ?? []).Distinct().Order()]);
+
+    public Task<bool> IsKeptAsync(int number, CancellationToken cancellationToken) => Task.FromResult(kept.Any(version => version.Number == number));
+
+    public Task<SegmentModelVersion> AddAsync(AdoptedModel? model, DateTime madeAt, CancellationToken cancellationToken)
     {
-        if (SegmentModelVersion.Change(Kept, change, at) is not { } changed)
-        {
-            return Task.FromResult<SegmentModelVersion?>(null);
-        }
+        SegmentModelVersion added = SegmentModelVersion.Rehydrate(InUse.Number + 1, madeAt, model);
 
-        SegmentModelVersion[] after = [.. Kept.Select(version => changed.Written.FirstOrDefault(written => written.Number == version.Number) ?? version)];
+        kept.Add(added);
 
-        Active = changed.Active;
-        Others.Clear();
-        Others.AddRange(after.Where(version => version.Number != changed.Active.Number));
-        Written.AddRange(changed.Written);
-
-        return Task.FromResult<SegmentModelVersion?>(changed.Active);
+        return Task.FromResult(added);
     }
-
-    public Task<SegmentModelVersion> AddCandidateAsync(SegmentModel model, SegmentEvaluation evaluation, DateTime trainedAt, CancellationToken cancellationToken)
-    {
-        SegmentModelVersion candidate = SegmentModelVersion.Learned(SegmentModelVersion.NumberAfter(HighestGiven), model, evaluation, trainedAt);
-
-        Others.Add(candidate);
-        Added.Add(candidate);
-
-        return Task.FromResult(candidate);
-    }
-
-    public Task<IReadOnlySet<int>> NamedAmongAsync(IReadOnlyCollection<int> numbers, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlySet<int>>(numbers.Where(Named.Contains).ToHashSet());
-
-    public Task<IReadOnlyList<int>> LetGoAsync(IReadOnlyCollection<int> numbers, CancellationToken cancellationToken)
-    {
-        int[] letGo = [.. Kept.Where(version => numbers.Contains(version.Number) && version.IsLetGoBefore(int.MaxValue, Named.Contains(version.Number))).Select(version => version.Number).Order()];
-
-        Others.RemoveAll(version => letGo.Contains(version.Number));
-        LetGo.AddRange(letGo);
-
-        return Task.FromResult<IReadOnlyList<int>>(letGo);
-    }
-
-    public Task<SegmentBuiltInKept?> KeepBuiltInAsync(SegmentModel builtIn, DateTime at, CancellationToken cancellationToken)
-    {
-        BuiltInAsked.Add((builtIn, at));
-
-        return BuiltInFailure is { } failure
-            ? Task.FromException<SegmentBuiltInKept?>(failure)
-            : Task.FromResult<SegmentBuiltInKept?>(null);
-    }
-
-    public Task<SegmentModelVersion> ActiveAsync(CancellationToken cancellationToken)
-    {
-        Reads++;
-
-        return Task.FromResult(Active);
-    }
-
-    public Task<SegmentModelVersion?> FindAsync(int number, CancellationToken cancellationToken)
-        => Task.FromResult(Active.Number == number ? Active : Others.FirstOrDefault(version => version.Number == number));
 }

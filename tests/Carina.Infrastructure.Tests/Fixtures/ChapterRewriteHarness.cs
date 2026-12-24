@@ -50,6 +50,8 @@ internal sealed class ChapterRewriteHarness : IDisposable
 
     public DateTime Now => Encodes.Clock.GetUtcNow().UtcDateTime;
 
+    public DateTime? DetectedAt { get; set; }
+
     public EncodeJob Stood(TimeSpan recorded, IReadOnlyList<ChapterSegment> carried, byte[] artefact)
     {
         RecordingId recording = RecordingId.New();
@@ -80,18 +82,26 @@ internal sealed class ChapterRewriteHarness : IDisposable
     }
 
     public RecordingDetection Awaiting(EncodeJob job, SegmentDetectionState state, DateTime? lastRewrittenAt, params SegmentSpan[] stretches)
+        => Awaiting(job, SegmentModelVersion.FirstNumber, state, lastRewrittenAt, stretches);
+
+    public RecordingDetection Awaiting(
+        EncodeJob job,
+        int modelVersion,
+        SegmentDetectionState state,
+        DateTime? lastRewrittenAt,
+        params SegmentSpan[] stretches)
     {
         double breaks = stretches.Where(stretch => stretch.Kind is SegmentKind.Break).Sum(stretch => stretch.Length.Ticks);
         RecordingDetection detection = RecordingDetection.Rehydrate(
             job.RecordingId,
-            SegmentModelVersion.FirstNumber,
+            modelVersion,
             state,
             stretches,
             breaks / stretches[^1].Ends.Ticks,
             [],
             2,
-            Now,
-            Now);
+            DetectedAt ?? Now,
+            DetectedAt ?? Now);
         Worklist.Subjects.Add(new ChapterRewriteSubject(job, detection, lastRewrittenAt));
 
         return detection;
@@ -104,16 +114,15 @@ internal sealed class HeldChapterRewriteWorklist : IChapterRewriteWorklist
 {
     public List<ChapterRewriteSubject> Subjects { get; } = [];
 
-    public List<(int ModelVersion, DateTime RewrittenSince, IReadOnlyCollection<EncodeJobId> PassedOver, int AtMost)> Asked { get; } = [];
+    public List<(DateTime RewrittenSince, IReadOnlyCollection<EncodeJobId> PassedOver, int AtMost)> Asked { get; } = [];
 
     public Task<IReadOnlyList<ChapterRewriteSubject>> AwaitingAsync(
-        int modelVersion,
         DateTime rewrittenSince,
         IReadOnlyCollection<EncodeJobId> passedOver,
         int atMost,
         CancellationToken cancellationToken)
     {
-        Asked.Add((modelVersion, rewrittenSince, passedOver, atMost));
+        Asked.Add((rewrittenSince, passedOver, atMost));
 
         return Task.FromResult<IReadOnlyList<ChapterRewriteSubject>>([.. Subjects.Where(subject => !passedOver.Contains(subject.Job.Id)).Take(atMost)]);
     }

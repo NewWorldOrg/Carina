@@ -31,8 +31,6 @@ public sealed class RecordingDetection
 
     public TimeSpan? ProgrammeFrom { get; private set; }
 
-    public IReadOnlyList<SegmentSpan> InTheProgramme => ProgrammeFrom is { } from ? SegmentSpan.From(Segments, from) : Segments;
-
     public static RecordingDetection Of(
         RecordingId recordingId,
         int modelVersion,
@@ -117,7 +115,7 @@ public sealed class RecordingDetection
             : throw new ArgumentException(fault);
     }
 
-    public static bool IsAwaited(LearningExtraction record, RecordingDetection? kept)
+    public static bool IsAwaited(LearningExtraction record, RecordingDetection? kept, int versionInUse)
     {
         ArgumentNullException.ThrowIfNull(record);
 
@@ -129,7 +127,7 @@ public sealed class RecordingDetection
         return record.State is LearningExtractionState.Done or LearningExtractionState.Partial
                && record.ReadThrough > TimeSpan.Zero
                && !record.AwaitsMatching
-               && (kept is null || kept.DetectedAt < record.MatchedAt || kept.RulesVersion < SegmentRules.Version);
+               && (kept is null || kept.DetectedAt < record.MatchedAt || kept.RulesVersion < SegmentRules.Version || kept.ModelVersion < versionInUse);
     }
 
     private static string? Untiled(IReadOnlyList<SegmentSpan> segments)

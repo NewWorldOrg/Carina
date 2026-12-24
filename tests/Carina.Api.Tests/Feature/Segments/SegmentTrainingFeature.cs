@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.Base;
+using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
 using Carina.TestSupport;
@@ -27,15 +29,14 @@ internal sealed class SegmentTrainingFeature : IAsyncDisposable
         {
             services.RemoveAll<IHostedService>();
             services.AddSingleton<TimeProvider>(new MovingClock(Now));
-            services.AddSingleton<ILearningDataAmountReader>(new HeldLearningDataAmount());
-            services.AddSingleton<ICatalogCountsReader>(new HeldCatalogCounts());
+            services.AddSingleton<IRecordingDetectionRepository>(new HeldRecordingDetections());
             services.AddSingleton<ISegmentModelVersionRepository>(Versions);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
-            services.AddSingleton<ISkipEventRepository>(new HeldSkipEvents());
-            services.AddSingleton<ICatalogEvidenceReader>(new HeldCatalogEvidence());
             services.AddSingleton<ISegmentLearningRoundRepository>(Rounds);
             services.AddSingleton<ILearningMaterialChanges>(new HeldLearningMaterialChanges());
-            services.AddSingleton<IOccupancyReader>(new SegmentVersionFeature.Unoccupied());
+            services.AddSingleton<IAtomicWrite, UnguardedWrites>();
+            services.AddSingleton<IOccupancyReader>(new Unoccupied());
+            services.AddSingleton<IDetectionWorklist>(Worklist);
             services.AddSingleton<ISegmentTrainer>(Trainer);
         }));
 
@@ -52,6 +53,8 @@ internal sealed class SegmentTrainingFeature : IAsyncDisposable
     public HeldSegmentSettings Settings { get; } = new();
 
     public HeldSegmentLearningRounds Rounds { get; } = new();
+
+    public AskedWorklist Worklist { get; } = new();
 
     public CannedTrainer Trainer { get; } = new();
 
@@ -73,23 +76,35 @@ internal sealed class SegmentTrainingFeature : IAsyncDisposable
         await factory.DisposeAsync();
     }
 
+    internal sealed class Unoccupied : IOccupancyReader
+    {
+        public Task<Occupancy> ReadAsync(DateTime now, CancellationToken cancellationToken)
+            => Task.FromResult(new Occupancy(false, false, null));
+    }
+
+    internal sealed class AskedWorklist : IDetectionWorklist
+    {
+        public List<int> Asked { get; } = [];
+
+        public Task<LearningExtraction?> NextAsync(int versionInUse, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken)
+        {
+            Asked.Add(versionInUse);
+
+            return Task.FromResult<LearningExtraction?>(null);
+        }
+
+        public Task<IReadOnlyList<LearningExtraction>> RecordsAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<LearningExtraction>>([]);
+
+        public Task<IReadOnlyList<LearningDataPart>> PartsAsync(RecordingId recording, IReadOnlyCollection<LearningDataKind> kinds, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<LearningDataPart>>([]);
+    }
+
     internal sealed class CannedTrainer : ISegmentTrainer
     {
-        public SegmentEvaluation Candidate { get; set; } = Evaluation(0.85, 0.9, 12);
+        public IReadOnlyList<ThemeQuestion> Questions { get; set; } = [];
 
-        public SegmentEvaluation InUse { get; set; } = Evaluation(0.85, 0.9, 12);
-
-        public static SegmentEvaluation Evaluation(double recall, double seconds, int recordings)
-            => new(
-                new SegmentMetrics(recall, 0.8, [new KindMetrics(SegmentKind.Break, seconds)], null, 0),
-                [new StationMetrics(new Carina.Domain.Channels.NetworkId(1), new Carina.Domain.Channels.ServiceId(1), recordings, new SegmentMetrics(recall, 0.8, [], null, 0))],
-                new EvaluationEvidence(recordings, 148, Now.AddDays(-1)));
-
-        public Task<Trained> TrainAsync(
-            SegmentModelVersion active,
-            DateTime now,
-            Func<CancellationToken, Task<bool>> mayGoOn,
-            CancellationToken cancellationToken)
-            => Task.FromResult(new Trained(new SegmentLearned(HandMadeModels.First, Candidate, InUse, SegmentAdoption.Judge(active, InUse, Candidate)), false));
+        public Task<LearningResult> TrainAsync(AdoptedModel? inUse, Func<CancellationToken, Task<bool>> mayGoOn, CancellationToken cancellationToken)
+            => Task.FromResult(LearningResult.Of(Questions, SeriesLinks.None, inUse));
     }
 }

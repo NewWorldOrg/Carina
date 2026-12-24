@@ -12,239 +12,248 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 [Trait("Category", "Unit")]
 public sealed class SegmentTrainerTests : IDisposable
 {
+    private const int Weeks = 4;
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
-
-    private static readonly uint[] Fifteen = [.. Enumerable.Range(1, 938).Select(frame => (uint)frame * 2_654_435_761u)];
-
-    private static readonly SegmentTrainingSettings OneSetting = new() { Search = new SegmentSearch([SegmentThresholds.Initial], [1], [10]) };
 
     private readonly SegmentDetectionHarness harness = new();
 
     private readonly ListedSkips skips = new();
 
-    private readonly HeldSeekEvents seeks = new();
+    private readonly ListedSeeks seeks = new();
 
     private readonly KeptLines<SegmentTrainer> log = new();
 
     public void Dispose() => harness.Dispose();
 
-    [Fact(DisplayName = "BR-CD-006: learning reads every recording with data read from it and a stretch of the catalog, a skip event or a seek, kept or not, and no other, each with its skip events and its seeks")]
-    public async Task LearningReadsEveryRecordingWithSomethingToLearnItBy()
+    [Fact(DisplayName = "BR-CD-004: a round reads the recordings chosen to learn from, the latest ones of each series, each once and no other")]
+    public async Task OnlyTheChosenRecordingsAreRead()
     {
-        RecordingId skipped = await harness.ReadAsync(5, "架空の物語", cuts: [100]);
-        RecordingId sought = await harness.ReadAsync(4, "架空の物語");
-        RecordingId heard = await harness.ReadAsync(3, "架空のクイズ");
-        await harness.ReadAsync(1, "架空の物語");
-        harness.Worklist.Kept.Remove(skipped);
-        await SkippedAsync(skipped);
-        await seeks.TakeAsync(SeekEvent.Of(sought, new ViewerSeek(Now, SeekAction.Forward, SeekMeans.Step, TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(140))), Cancel);
-        HeardIn(CatalogEntryId.New(), (heard, 100), (heard, 200));
+        RecordingId another = await harness.ReadAsync(30, "べつの航海", anime: true);
+        List<RecordingId> daily = [];
 
-        TrainingMaterial material = (await Trainer().GatherAsync(harness.Versions.Active, Now, GoOn, Cancel))!;
+        for (int daysAgo = LearningSelection.MostOfASeries + 2; daysAgo > 0; daysAgo--)
+        {
+            daily.Add(await harness.ReadAsync(daysAgo, "架空の物語", anime: true));
+        }
 
-        Assert.Equal([skipped, sought, heard], material.Recordings.Select(recording => recording.Id));
-        LearningRecording first = material.Recordings[0];
-        Assert.Equal(TimeSpan.FromSeconds(Seconds), first.Evidence.Length);
-        Assert.Equal(harness.Records.Row(skipped)!.Programme.RecordingStartedAt, first.StartedAt);
-        Assert.Equal([ViewerActionKind.Skipped], first.Actions.Select(action => action.Action));
-        Assert.Empty(first.Seeks);
-        Assert.Equal([(SeekMeans.Step, TimeSpan.FromSeconds(140))], material.Recordings[1].Seeks.Select(seek => (seek.Means, seek.To)));
-        Assert.Empty(material.Recordings[2].Actions);
-        Assert.Empty(material.Recordings[2].Seeks);
+        await Trainer().TrainAsync(null, GoOn, Cancel);
+
+        Assert.Equal([another, .. daily.Skip(2)], harness.Worklist.Read);
     }
 
-    [Fact(DisplayName = "BR-CD-005: the catalog is handed over with every stretch, as each recording would have heard it and as it stands now")]
-    public async Task TheCatalogIsHandedOverWithEveryStretch()
+    [Theory(DisplayName = "BR-CD-006, BR-CD-027: the place a viewer skipped or sought past in a recording is learned from in that recording and in no other the round reads")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatAViewerPassedIsLearnedFromInItsOwnRecording(bool skipped)
     {
-        RecordingId earlier = await harness.ReadAsync(3, "架空の物語");
-        RecordingId later = await harness.ReadAsync(1, "架空のクイズ");
-        CatalogEntryId advert = CatalogEntryId.New();
-        HeardIn(advert, (earlier, 100), (later, 50));
-        DateTime earlierStarted = harness.Records.Row(earlier)!.Programme.RecordingStartedAt;
-        DateTime laterStarted = harness.Records.Row(later)!.Programme.RecordingStartedAt;
+        RecordingId early = await harness.ReadAsync(2, "架空の物語", cuts: [40, 110], anime: true);
+        RecordingId late = await harness.ReadAsync(1, "べつの航海", cuts: AnOpening, anime: true);
+        await PassedAsync(early, 60, 130, skipped);
+        await PassedAsync(late, 40, 110, skipped);
 
-        TrainingMaterial material = (await Trainer().GatherAsync(harness.Versions.Active, Now, GoOn, Cancel))!;
+        LearningResult eachTheOthers = await Trainer().TrainAsync(null, GoOn, Cancel);
+        await PassedAsync(late, 60, 130, skipped);
+        LearningResult itsOwn = await Trainer().TrainAsync(null, GoOn, Cancel);
 
-        Assert.Empty(material.Catalog.HeardBy(earlier, earlierStarted));
-        Assert.Equal(
-            [(50d, (SegmentKind?)SegmentKind.Break, (double?)0.9, (CatalogEntryId?)advert)],
-            material.Catalog.HeardBy(later, laterStarted).Select(stretch => (stretch.Starts.TotalSeconds, stretch.Kind, stretch.Confidence, stretch.Entry)));
-        Assert.Equal([(100d, (double?)0.9)], material.Catalog.HeardNow(earlier).Select(stretch => (stretch.Starts.TotalSeconds, stretch.Confidence)));
-        Assert.True(material.Catalog.SetAsideFor(earlier, earlierStarted).Contains(advert));
+        Assert.Equal((SegmentTrainingOutcome.NothingToLearnFrom, SegmentTrainingOutcome.NotYet), (eachTheOthers.Outcome, itsOwn.Outcome));
     }
 
-    [Fact(DisplayName = "a recording whose data cannot be read is left out of the round and said so, and the rest are learned from")]
+    [Fact(DisplayName = "BR-CD-004: only the skip events and the seeks of the recordings a round reads are read")]
+    public async Task OnlyTheRoundsSkipsAndSeeksAreRead()
+    {
+        RecordingId read = await harness.ReadAsync(2, "架空の物語", cuts: AnOpening, anime: true);
+        RecordingId unread = await harness.ReadAsync(1, "架空のクイズ", cuts: AnOpening);
+        await PassedAsync(unread, 60, 130, skipped: true);
+        await PassedAsync(unread, 60, 130, skipped: false);
+
+        LearningResult result = await Trainer().TrainAsync(null, GoOn, Cancel);
+
+        Assert.Equal([read], skips.Listed.SelectMany(asked => asked));
+        Assert.Equal([read], seeks.Listed.SelectMany(asked => asked));
+        Assert.Equal(SegmentTrainingOutcome.NothingToLearnFrom, result.Outcome);
+    }
+
+    [Theory(DisplayName = "BR-CD-004: learning told to stop after a recording is read, the last one too, stops there, reads no further recording and learns nothing")]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task LearningStopsAtARecordingBoundary(int stopAt)
+    {
+        RecordingId first = await harness.ReadAsync(3, "架空の物語", cuts: AnOpening, anime: true);
+        RecordingId second = await harness.ReadAsync(2, "架空の物語", cuts: AnOpening, anime: true);
+        RecordingId third = await harness.ReadAsync(1, "架空の物語", cuts: AnOpening, anime: true);
+        RecordingId[] recordings = [first, second, third];
+
+        foreach (RecordingId recording in recordings)
+        {
+            await PassedAsync(recording, 60, 130, skipped: true);
+        }
+
+        Counted goOn = new(stopAt);
+
+        LearningResult result = await Trainer().TrainAsync(null, goOn.AskedAsync, Cancel);
+
+        Assert.Same(LearningResult.Stopped, result);
+        Assert.Equal(stopAt, goOn.Asked);
+        Assert.Equal(recordings.Take(stopAt), harness.Worklist.Read);
+    }
+
+    [Fact(DisplayName = "BR-CD-004: a recording whose data cannot be read is left out of the round and said so, and the round goes on and learns from the rest")]
     public async Task ARecordingThatCannotBeReadIsLeftOut()
     {
-        RecordingId unreadable = await harness.ReadAsync(3, "架空の物語", station: 2);
-        RecordingId readable = await harness.ReadAsync(2, "架空の物語");
-        await SkippedAsync(unreadable);
-        await SkippedAsync(readable);
+        RecordingId unreadable = await harness.ReadAsync(60, "架空の旅", cuts: AnOpening, anime: true);
         harness.Worklist.Unreadable.Add(unreadable);
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("架空の物語", station: 1));
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("べつの航海", station: 2));
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("さらに別の庭", station: 3));
+        Counted goOn = new(stopAt: int.MaxValue);
 
-        TrainingMaterial material = (await Trainer().GatherAsync(harness.Versions.Active, Now, GoOn, Cancel))!;
+        LearningResult result = await Trainer().TrainAsync(null, goOn.AskedAsync, Cancel);
 
-        Assert.Equal([readable], material.Recordings.Select(recording => recording.Id));
+        Assert.Equal(SegmentTrainingOutcome.Adopted, result.Outcome);
+        Assert.Equal(1 + (3 * Weeks), goOn.Asked);
         (LogLevel level, string line, Exception? failure) = Assert.Single(log.Lines);
         Assert.Equal(LogLevel.Error, level);
         Assert.Contains(unreadable.Wire, line, StringComparison.Ordinal);
         Assert.IsType<InvalidDataException>(failure);
     }
 
-    [Fact(DisplayName = "BR-CD-008: with nothing to learn from no candidate is learned; with something, one is learned on the lowest priority and judged against the version in use on the recordings the catalog is sure of an advert in")]
-    public async Task ACandidateIsLearnedOnlyFromSomething()
+    [Theory(DisplayName = "BR-CD-004: with a model in use, a round in which too few recordings are left because some could not be read ends as failed and says why, and the same recordings read whole let the model go")]
+    [InlineData(true, SegmentTrainingOutcome.Failed)]
+    [InlineData(false, SegmentTrainingOutcome.WentBack)]
+    public async Task AModelInUseIsNotLetGoForRecordingsThatCannotBeRead(bool unreadable, SegmentTrainingOutcome outcome)
     {
-        Assert.Null((await Trainer().TrainAsync(harness.Versions.Active, Now, GoOn, Cancel)).Learned);
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("架空の物語", station: 1));
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("べつの航海", station: 2));
+        RecordingId[] third = await WeeklyAsync("さらに別の庭", station: 3);
 
-        RecordingId recording = await harness.ReadAsync(2, "架空の物語", cuts: [100, 115]);
-        RecordingId elsewhere = await harness.ReadAsync(1, "架空のクイズ");
-        HeardIn(CatalogEntryId.New(), (recording, 100), (elsewhere, 50));
-        long ran = harness.Lowest.Ran;
-
-        SegmentLearned? learned = (await Trainer().TrainAsync(harness.Versions.Active, Now, GoOn, Cancel)).Learned;
-
-        Assert.NotNull(learned);
-        Assert.Equal(AdoptionVerdict.TooLittleEvidence, learned.Verdict);
-        Assert.Equal(2, learned.Evaluation.Evidence.Recordings);
-        Assert.Equal(learned.Evaluation.Evidence, learned.InUse.Evidence);
-        Assert.Equal(SegmentThresholds.Initial.SilenceDbfs, learned.Candidate.Thresholds.SilenceDbfs);
-        Assert.True(harness.Lowest.Ran > ran);
-    }
-
-    [Fact(DisplayName = "BR-CD-004: learning told to stop after a recording is read stops there, reads no further recording and learns nothing")]
-    public async Task LearningStopsAtARecordingBoundary()
-    {
-        RecordingId first = await harness.ReadAsync(3, "架空の物語");
-        RecordingId second = await harness.ReadAsync(2, "架空の物語");
-        RecordingId third = await harness.ReadAsync(1, "架空の物語");
-
-        foreach (RecordingId recording in new[] { first, second, third })
+        if (unreadable)
         {
-            await SkippedAsync(recording);
+            harness.KnowTheOpening(61, 129, third);
+            harness.Worklist.Unreadable.UnionWith(third);
         }
 
-        Counted goOn = new(stopAt: 2);
+        LearningResult result = await Trainer().TrainAsync(HandMadeModels.Answering(2, SegmentKind.Opening), GoOn, Cancel);
 
-        Trained trained = await Trainer().TrainAsync(harness.Versions.Active, Now, goOn.AskedAsync, Cancel);
-
-        Assert.Equal(Trained.StoppedPartway, trained);
-        Assert.Equal(2, goOn.Asked);
-        Assert.Contains(second, harness.Worklist.Read);
-        Assert.DoesNotContain(third, harness.Worklist.Read);
+        Assert.Equal((outcome, null), (result.Outcome, result.Model));
+        Assert.Equal(unreadable ? Weeks : 0, log.Lines.Count(line => line.Level is LogLevel.Error));
+        Assert.Equal(unreadable ? 1 : 0, log.Lines.Count(line => line.Level is LogLevel.Warning && line.Line.Contains($"{Weeks} recording(s)", StringComparison.Ordinal)));
     }
 
-    [Fact(DisplayName = "BR-CD-004: learning told to stop after a setting is tried stops there and learns nothing, each step its own piece of work at the lowest priority")]
-    public async Task LearningStopsAtASettingBoundary()
+    [Fact(DisplayName = "BR-CD-004, BR-CD-029: recordings whose openings are known by their songs teach a model, handed back with its figures once it is right in enough of them, and learning them again with that model in use changes nothing")]
+    public async Task RecordingsThatTeachEnoughGiveAModel()
     {
-        RecordingId recording = await harness.ReadAsync(2, "架空の物語", cuts: [100, 115]);
-        RecordingId elsewhere = await harness.ReadAsync(1, "架空のクイズ");
-        HeardIn(CatalogEntryId.New(), (recording, 100), (elsewhere, 50));
-        SegmentTrainingSettings threeSettings = new() { Search = new SegmentSearch([SegmentThresholds.Initial], [0.1, 1, 10], [10]) };
-        Counted goOn = new(stopAt: 4);
-        Counted throughout = new(stopAt: int.MaxValue);
-        long before = harness.Lowest.Ran;
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("架空の物語", station: 1));
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("べつの航海", station: 2));
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("さらに別の庭", station: 3));
 
-        Trained stopped = await Trainer(threeSettings).TrainAsync(harness.Versions.Active, Now, goOn.AskedAsync, Cancel);
-        long ranUntilTheStop = harness.Lowest.Ran - before;
-        Trained learned = await Trainer(threeSettings).TrainAsync(harness.Versions.Active, Now, throughout.AskedAsync, Cancel);
+        LearningResult learned = await Trainer().TrainAsync(null, GoOn, Cancel);
+        LearningResult again = await Trainer().TrainAsync(learned.Model, GoOn, Cancel);
 
-        Assert.Equal(Trained.StoppedPartway, stopped);
-        Assert.Equal(4, goOn.Asked);
-        Assert.NotNull(learned.Learned);
-        Assert.Equal(2 + 1 + 1 + 3, throughout.Asked);
-        Assert.True(ranUntilTheStop >= 4);
+        Assert.Equal((SegmentTrainingOutcome.Adopted, new LearningFigures(new ThemeFigures(3 * Weeks, 3, 1), null)), (learned.Outcome, learned.Figures));
+        Assert.Equal([SegmentKind.Opening], learned.Model?.Kinds);
+        Assert.Equal((SegmentTrainingOutcome.Unchanged, (AdoptedModel?)null), (again.Outcome, again.Model));
+        Assert.Empty(log.Lines);
     }
 
-    [Fact(DisplayName = "a stop asked for by the process stopping interrupts learning between steps")]
+    [Fact(DisplayName = "BR-CD-029: two series the catalog heard one song in count as one when it is judged whether the answers are right in enough series")]
+    public async Task SeriesHeardWithOneSongCountAsOne()
+    {
+        harness.KnowTheOpening(61, 129, [.. await WeeklyAsync("架空の物語", station: 1), .. await WeeklyAsync("べつの航海", station: 2)]);
+        harness.KnowTheOpening(61, 129, await WeeklyAsync("さらに別の庭", station: 3));
+
+        LearningResult result = await Trainer().TrainAsync(null, GoOn, Cancel);
+
+        Assert.Equal((SegmentTrainingOutcome.NotYet, 2), (result.Outcome, result.Figures?.Opening?.Series));
+    }
+
+    [Theory(DisplayName = "BR-CD-004, BR-CD-029: recordings that teach nothing, or none at all, give nothing to learn from, and with a model in use the round goes back to the rules alone")]
+    [InlineData(false, SegmentTrainingOutcome.NothingToLearnFrom)]
+    [InlineData(true, SegmentTrainingOutcome.WentBack)]
+    public async Task RecordingsThatTeachNothingGiveNoModel(bool hasModel, SegmentTrainingOutcome outcome)
+    {
+        AdoptedModel? inUse = hasModel ? HandMadeModels.ForBothThemes : null;
+
+        LearningResult fromNone = await Trainer().TrainAsync(inUse, GoOn, Cancel);
+        await harness.ReadAsync(1, "架空の物語", cuts: AnOpening, anime: true);
+        LearningResult fromOne = await Trainer().TrainAsync(inUse, GoOn, Cancel);
+
+        Assert.Equal([outcome, outcome], new[] { fromNone, fromOne }.Select(result => result.Outcome));
+        Assert.All([fromNone, fromOne], result => Assert.Null(result.Model));
+    }
+
+    [Fact(DisplayName = "a stop asked for by the process stopping interrupts learning between recordings, and no recording is said to be unreadable for it")]
     public async Task TheProcessStoppingInterruptsLearning()
     {
-        RecordingId recording = await harness.ReadAsync(2, "架空の物語", cuts: [100, 130]);
-        await SkippedAsync(recording);
+        await harness.ReadAsync(2, "架空の物語", cuts: AnOpening, anime: true);
+        await harness.ReadAsync(1, "架空の物語", cuts: AnOpening, anime: true);
         using CancellationTokenSource stopping = new();
-        Counted goOn = new(stopAt: int.MaxValue, whenAsked: 2, then: stopping.Cancel);
+        Counted goOn = new(stopAt: int.MaxValue, whenAsked: 1, then: stopping.Cancel);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Trainer().TrainAsync(harness.Versions.Active, Now, goOn.AskedAsync, stopping.Token));
-        Assert.Equal(2, goOn.Asked);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Trainer().TrainAsync(null, goOn.AskedAsync, stopping.Token));
+        Assert.Equal(1, goOn.Asked);
+        Assert.Empty(log.Lines);
     }
 
-    [Fact(DisplayName = "BR-CD-004: only the skip events of the recordings a round reads are read")]
-    public async Task OnlyTheRoundsSkipsAreRead()
+    [Fact(DisplayName = "BR-CD-004: the counting of a round runs on the lowest priority scheduler, each recording's readings and questions and the learning itself pieces of work of their own")]
+    public async Task TheCountingRunsOnTheLowestPriorityScheduler()
     {
-        RecordingId read = await harness.ReadAsync(2, "架空の物語");
-        RecordingId unread = RecordingId.New();
-        await SkippedAsync(unread);
-        await SkippedAsync(read);
+        await harness.ReadAsync(2, "架空の物語", cuts: AnOpening, anime: true);
+        await harness.ReadAsync(1, "架空の物語", cuts: AnOpening, anime: true);
+        long before = harness.Lowest.Ran;
 
-        TrainingMaterial material = (await Trainer().GatherAsync(harness.Versions.Active, Now, GoOn, Cancel))!;
+        await Trainer().TrainAsync(null, GoOn, Cancel);
 
-        LearningRecording learned = Assert.Single(material.Recordings);
-        Assert.Equal(read, learned.Id);
-        Assert.Single(learned.Actions);
-        Assert.Equal([read], skips.Listed.SelectMany(asked => asked).Distinct());
+        Assert.Equal(before + (2 * 2) + 1, harness.Lowest.Ran);
     }
 
     private static Task<bool> GoOn(CancellationToken cancellationToken) => Task.FromResult(true);
 
-    private SegmentTrainer Trainer(SegmentTrainingSettings? settings = null)
+    private SegmentTrainer Trainer()
         => new(
             harness.Detecting(),
-            new HeldTrainingWorklist(harness.Records, harness.Catalog, skips, seeks),
+            new HeldTrainingWorklist(harness.Records),
             harness.Worklist,
             harness.Catalog,
-            new HeldCatalogWorklist(harness.Records, harness.Data),
             skips,
             seeks,
             harness.Lowest,
-            settings ?? OneSetting,
             log);
 
-    private async Task SkippedAsync(RecordingId recording)
-        => await skips.TakeAsync(SkipEvent.Of(recording, new ViewerAction(Now, ViewerActionKind.Skipped, SegmentKind.Break, TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(115), 1)), Cancel);
-
-    private void HeardIn(CatalogEntryId id, params (RecordingId Recording, double At)[] stretches)
+    private async Task<RecordingId[]> WeeklyAsync(string series, int station)
     {
-        CatalogOccurrence[] heard =
-        [
-            .. stretches.Select(stretch => CatalogOccurrence.Found(
-                id,
-                stretch.Recording,
-                new SoundSpan(TimeSpan.FromSeconds(stretch.At), TimeSpan.FromSeconds(stretch.At + 15)),
-                harness.Records.Row(stretch.Recording)!.Programme,
-                0.05,
-                Now)),
-        ];
+        List<RecordingId> recordings = [];
 
-        harness.Catalog.Entries.Add(CatalogEntry.Start(id, Fifteen, [.. heard.Select(occurrence => PlacedOccurrence.Of(occurrence, null))], SeriesLinks.None, Now));
-        harness.Catalog.Occurrences.AddRange(heard);
+        for (int week = 1; week <= Weeks; week++)
+        {
+            recordings.Add(await harness.ReadAsync(7 * week, series, station, AnOpening, anime: true));
+        }
+
+        return [.. recordings];
+    }
+
+    private async Task PassedAsync(RecordingId recording, double from, double to, bool skipped)
+    {
+        if (skipped)
+        {
+            await skips.TakeAsync(SkipEvent.Of(recording, new ViewerAction(Now, ViewerActionKind.Skipped, SegmentKind.Opening, TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to), 1)), Cancel);
+
+            return;
+        }
+
+        await seeks.TakeAsync(SeekEvent.Of(recording, new ViewerSeek(Now, SeekAction.Forward, SeekMeans.Bar, TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to))), Cancel);
     }
 }
 
-internal sealed class HeldTrainingWorklist(HeldLearningExtractions records, HeldCatalog catalog, ISkipEventRepository skips, ISeekEventRepository seeks) : ITrainingWorklist
+internal sealed class HeldTrainingWorklist(HeldLearningExtractions records) : ITrainingWorklist
 {
-    public async Task<IReadOnlyList<LearningCandidate>> CandidatesAsync(CancellationToken cancellationToken)
-    {
-        List<LearningCandidate> candidates = [];
-
-        foreach (LearningExtraction record in records.All().Where(record => record.State is LearningExtractionState.Done or LearningExtractionState.Partial && record.ReadThrough > TimeSpan.Zero))
-        {
-            CatalogOccurrence[] heard = [.. catalog.Occurrences.Where(occurrence => occurrence.RecordingId.Equals(record.RecordingId))];
-            bool adverts = heard.Any(occurrence => catalog.Entries.Any(entry => entry.Id.Equals(occurrence.EntryId) && entry.Kind is CatalogKind.Cm));
-
-            if (heard.Length > 0
-                || (await skips.ListAsync([record.RecordingId], cancellationToken)).Count > 0
-                || (await seeks.ListAsync([record.RecordingId], cancellationToken)).Count > 0)
-            {
-                candidates.Add(new LearningCandidate(
-                    record.RecordingId,
-                    record.Programme.RecordingStartedAt,
-                    record.ReadThrough,
-                    adverts ? LearningGround.CatalogAdverts : LearningGround.Other));
-            }
-        }
-
-        return candidates;
-    }
+    public Task<IReadOnlyList<LearningCandidate>> CandidatesAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<LearningCandidate>>(
+        [
+            .. records.All()
+                .Where(record => record.State is LearningExtractionState.Done && record.ReadThrough > TimeSpan.Zero && record.Programme.IsAnime)
+                .Select(record => new LearningCandidate(record.Programme.MemberAs(record.RecordingId), record.ReadThrough)),
+        ]);
 }
 
 internal sealed class Counted(int stopAt, int whenAsked = 0, Action? then = null)
@@ -278,7 +287,20 @@ internal sealed class ListedSkips : ISkipEventRepository
 
         return held.ListAsync(recordings, cancellationToken);
     }
+}
 
-    public Task<SkipReturns> ReturnsAsync(int modelVersion, DateTime from, DateTime until, CancellationToken cancellationToken)
-        => held.ReturnsAsync(modelVersion, from, until, cancellationToken);
+internal sealed class ListedSeeks : ISeekEventRepository
+{
+    private readonly HeldSeekEvents held = new();
+
+    public List<IReadOnlyCollection<RecordingId>> Listed { get; } = [];
+
+    public Task<bool> TakeAsync(SeekEvent seek, CancellationToken cancellationToken) => held.TakeAsync(seek, cancellationToken);
+
+    public Task<IReadOnlyList<SeekEvent>> ListAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken)
+    {
+        Listed.Add(recordings);
+
+        return held.ListAsync(recordings, cancellationToken);
+    }
 }

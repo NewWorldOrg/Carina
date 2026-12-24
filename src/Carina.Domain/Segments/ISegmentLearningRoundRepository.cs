@@ -6,11 +6,9 @@ public interface ISegmentLearningRoundRepository
 
     Task<bool> TakeAsync(SegmentLearningRound round, CancellationToken cancellationToken);
 
-    Task<DateTime?> LastLearnedAsync(CancellationToken cancellationToken);
+    Task<DateTime?> LastReadAsync(CancellationToken cancellationToken);
 
-    Task<SegmentLearningRound?> LatestAsync(CancellationToken cancellationToken);
-
-    Task<SegmentLearningRound?> LatestMeasuredAsync(int version, CancellationToken cancellationToken);
+    Task<LearningFigures?> LatestFiguresAsync(CancellationToken cancellationToken);
 
     Task<IAsyncDisposable?> HoldAsync(CancellationToken cancellationToken);
 }

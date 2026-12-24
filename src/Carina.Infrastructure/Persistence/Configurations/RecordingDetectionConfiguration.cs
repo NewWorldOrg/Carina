@@ -33,7 +33,7 @@ public sealed class RecordingDetectionConfiguration : IEntityTypeConfiguration<R
             table.HasCheckConstraint("ck_segment_detection_programme_from", "programme_from > interval '0'");
         });
 
-        builder.HasKey(detection => new { detection.RecordingId, detection.ModelVersion });
+        builder.HasKey(detection => detection.RecordingId);
 
         builder.Property(detection => detection.RecordingId)
             .HasConversion(id => id.Value, value => new RecordingId(value))
@@ -72,7 +72,6 @@ public sealed class RecordingDetectionConfiguration : IEntityTypeConfiguration<R
         builder.Property(detection => detection.DetectedAt).IsRequired();
         builder.Property(detection => detection.RulesVersion).HasColumnName("rules_version").HasDefaultValue(0).IsRequired();
         builder.Property(detection => detection.ProgrammeFrom).HasColumnName("programme_from");
-        builder.Ignore(detection => detection.InTheProgramme);
 
         builder.HasOne<SegmentModelVersion>()
             .WithMany()

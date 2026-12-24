@@ -10,7 +10,7 @@ public sealed class SegmentContextTests
 {
     private static readonly DateTime Started = new(2026, 10, 5, 12, 0, 0, DateTimeKind.Utc);
 
-    [Fact(DisplayName = "the copy of the programme gives the station, the series, the genres and the guide's start and end in the recording's own time")]
+    [Fact(DisplayName = "the copy of the programme gives the genres and the guide's start and end in the recording's own time")]
     public void TheProgrammeCopyGivesTheContext()
     {
         ProgrammeCopy programme = new(
@@ -26,10 +26,8 @@ public sealed class SegmentContextTests
             AudioMode.Stereo,
             null);
 
-        SegmentContext context = SegmentContext.Of(programme, [], []);
+        SegmentContext context = SegmentContext.Of(programme, []);
 
-        Assert.Equal("32736:1024", context.Station);
-        Assert.Equal("架空の物語", context.Series);
         Assert.Equal(TimeSpan.FromMinutes(1), context.ProgrammeStarts);
         Assert.Equal(TimeSpan.FromMinutes(31), context.ProgrammeEnds);
         Assert.Equal(7, Assert.Single(context.Genres).Kind);
@@ -39,14 +37,24 @@ public sealed class SegmentContextTests
     public void AProgrammeEndsAfterItStarts()
     {
         Assert.Throws<ArgumentException>(() => new SegmentContext(
-            new NetworkId(1),
-            new ServiceId(1),
-            null,
             TimeSpan.FromSeconds(60),
             TimeSpan.FromSeconds(60),
-            [],
             [],
             []));
-        Assert.Null(new SegmentContext(new NetworkId(1), new ServiceId(1), null, TimeSpan.FromSeconds(60), null, [], [], []).ProgrammeEnds);
+        Assert.Null(new SegmentContext(TimeSpan.FromSeconds(60), null, [], []).ProgrammeEnds);
+    }
+
+    [Fact(DisplayName = "a context told what the catalog hears keeps everything else, and tells what it hears in the order of its starts")]
+    public void AContextHearsWhatItIsTold()
+    {
+        SegmentContext context = new(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31), [new ProgrammeGenre(7, 0)], []);
+        CatalogHeard later = new(TimeSpan.FromSeconds(700), TimeSpan.FromSeconds(715), SegmentKind.Break, 0.9);
+        CatalogHeard earlier = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(25), SegmentKind.Break, 0.9);
+
+        SegmentContext hearing = context.Hearing([later, earlier]);
+
+        Assert.Equal([earlier, later], hearing.Catalog);
+        Assert.Equal((context.ProgrammeStarts, context.ProgrammeEnds), (hearing.ProgrammeStarts, hearing.ProgrammeEnds));
+        Assert.Equal(context.Genres, hearing.Genres);
     }
 }

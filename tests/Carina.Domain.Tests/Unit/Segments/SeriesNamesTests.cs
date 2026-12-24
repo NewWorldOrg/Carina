@@ -108,6 +108,81 @@ public sealed class SeriesNamesTests
         Assert.Equal(series, SeriesNames.Of(name));
     }
 
+    [Theory(DisplayName = "BR-CD-027: names that share five characters in a row, spaces aside, may be one work told apart by a season, a rerun or a word before it")]
+    [InlineData("架空の物語", "架空の物語", true)]
+    [InlineData("アニメ 架空の物語", "架空の物語", true)]
+    [InlineData("二十周年企画 架空の物語傑作選", "架空の物語 PART2", true)]
+    [InlineData("架空 の物語", "続・架空の 物語", true)]
+    [InlineData("架空の物", "架空の物語", true)]
+    [InlineData("続・架空の物", "架空の物語", false)]
+    [InlineData("架空の庭", "架空の物語", false)]
+    [InlineData("庭", "庭", true)]
+    [InlineData("架空", "架空", true)]
+    [InlineData("架空", "架空の町", false)]
+    [InlineData("", "架空の物語", false)]
+    [InlineData(null, "架空の物語", false)]
+    [InlineData(null, null, false)]
+    [InlineData("架空の物語 第2期", "アニメ 架空の物語 Season3", true)]
+    [InlineData("アニメ 架空の庭", "架空の庭 第2期", true)]
+    [InlineData("TVアニメ「架空の物語」", "テレビアニメ「架空の物語」", true)]
+    [InlineData("アニメ「架空の庭」", "架空の庭 第2期", true)]
+    [InlineData("アニメ『架空の庭』", "「架空の庭」", true)]
+    [InlineData("アニメ「庭」", "アニメ「町」", false)]
+    [InlineData("第2期 架空の庭", "架空の庭", true)]
+    [InlineData("アニメ 庭", "庭", true)]
+    [InlineData("アニメ 庭", "アニメ 庭 架空の副題", true)]
+    [InlineData("アニメ 庭", "アニメ", false)]
+    [InlineData("TVアニメ", "TVアニメ", true)]
+    [InlineData("TVアニメ", "アニメ スペシャル", true)]
+    [InlineData("TVアニメ", "TVアニメ「架空の物語」", false)]
+    [InlineData("続・架空のスペシャル物語", "架空の物語", false)]
+    public void NamesMayBeOneWork(string? one, string? other, bool may)
+    {
+        Assert.Equal(may, SeriesNames.MayBeOneWork(one, other));
+        Assert.Equal(may, SeriesNames.MayBeOneWork(other, one));
+    }
+
+    [Theory(DisplayName = "BR-CD-027: words that many programmes carry, for an anime, a season or the way it is broadcast, make no two works one")]
+    [InlineData("TVアニメ")]
+    [InlineData("テレビアニメ")]
+    [InlineData("ミニアニメ")]
+    [InlineData("ショートアニメ")]
+    [InlineData("アニメーション")]
+    [InlineData("アニメ化記念")]
+    [InlineData("Season2")]
+    [InlineData("SEASON 2")]
+    [InlineData("2nd Season")]
+    [InlineData("Second Season")]
+    [InlineData("First Season")]
+    [InlineData("Third Season")]
+    [InlineData("Fourth Season")]
+    [InlineData("Final Season")]
+    [InlineData("TVシリーズ")]
+    [InlineData("シーズン 10")]
+    [InlineData("第2シーズン")]
+    [InlineData("第十二クール")]
+    [InlineData("第 2 シリーズ")]
+    [InlineData("放送開始25周年記念")]
+    [InlineData("劇場版公開記念")]
+    [InlineData("映画公開記念特番")]
+    [InlineData("放送直前特別番組")]
+    [InlineData("新番組スペシャル")]
+    [InlineData("最終回一挙放送")]
+    [InlineData("再放送特別編")]
+    [InlineData("総集編傑作選")]
+    [InlineData("セレクション放送")]
+    [InlineData("HDリマスター版")]
+    [InlineData("デジタルリマスター")]
+    [InlineData("10月スタート")]
+    [InlineData("ロードショー")]
+    [InlineData("クリスマス特番")]
+    public void CommonWordsMakeNoTwoWorksOne(string words)
+    {
+        Assert.False(SeriesNames.MayBeOneWork($"架空の庭 {words}", $"べつの町 {words}"));
+        Assert.False(SeriesNames.MayBeOneWork($"{words} 架空の庭", $"{words} べつの町"));
+        Assert.True(SeriesNames.MayBeOneWork($"{words} 架空の庭", $"架空の庭 {words}"));
+    }
+
     [Theory(DisplayName = "a series name read again is the same, and one kept by the rule before subtitles went is made as it is now")]
     [InlineData("アニメ 架空の忍者「架空の段」", "アニメ 架空の忍者")]
     [InlineData("架空の物語 第2期", "架空の物語 第2期")]

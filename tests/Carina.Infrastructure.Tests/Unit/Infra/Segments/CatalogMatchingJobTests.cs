@@ -477,7 +477,7 @@ public sealed class CatalogMatchingJobTests
         TimeSpan slot = TimeSpan.FromSeconds(14);
         Kept(harness, [weeks[0], quiz], CatalogKind.Cm, 0.9, Into + TimeSpan.FromSeconds(15), slot, CatalogKinds.Version);
         CatalogEntry sponsor = Kept(harness, weeks, CatalogKind.ProgrammeFixture, 0.7, Into, slot, CatalogKinds.Version - 1);
-        bool awaitedBefore = weeks.Any(week => RecordingDetection.IsAwaited(harness.Records.Row(week)!, detected[week]));
+        bool awaitedBefore = weeks.Any(week => RecordingDetection.IsAwaited(harness.Records.Row(week)!, detected[week], SegmentModelVersion.FirstNumber));
 
         CatalogMatchingLook look = await harness.Job().LookAsync(CancellationToken.None);
 
@@ -486,7 +486,7 @@ public sealed class CatalogMatchingJobTests
         Assert.False(awaitedBefore);
         Assert.All(weeks, week => Assert.Equal(
             ((DateTime?)Now, true),
-            (harness.Records.Row(week)!.MatchedAt, RecordingDetection.IsAwaited(harness.Records.Row(week)!, detected[week]))));
+            (harness.Records.Row(week)!.MatchedAt, RecordingDetection.IsAwaited(harness.Records.Row(week)!, detected[week], SegmentModelVersion.FirstNumber))));
     }
 
     [Theory(DisplayName = "BR-CD-004: an entry estimated again as another kind has every recording that hears it taken as matched again, so that it is detected again, and one estimated again as the kind and confidence it had has none")]
@@ -505,7 +505,7 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal((CatalogKind.Opening, 0.8), (entry.Kind, entry.Confidence));
         Assert.All(hearing, recording => Assert.Equal(
             (asItWas ? Now.AddMinutes(-10) : Now, !asItWas),
-            (harness.Records.Row(recording)!.MatchedAt, RecordingDetection.IsAwaited(harness.Records.Row(recording)!, detected[recording]))));
+            (harness.Records.Row(recording)!.MatchedAt, RecordingDetection.IsAwaited(harness.Records.Row(recording)!, detected[recording], SegmentModelVersion.FirstNumber))));
     }
 
     [Fact(DisplayName = "BR-CD-004: a match that starts an advert heard in a recording matched before has that recording taken as matched again, and a later recording joining the advert as it was has none taken again")]

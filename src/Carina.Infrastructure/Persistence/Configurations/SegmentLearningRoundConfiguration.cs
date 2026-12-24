@@ -11,6 +11,10 @@ public sealed class SegmentLearningRoundConfiguration : IEntityTypeConfiguration
 
     private const string Stopped = nameof(SegmentTrainingOutcome.Stopped);
 
+    private const string Adopted = nameof(SegmentTrainingOutcome.Adopted);
+
+    private const string WentBack = nameof(SegmentTrainingOutcome.WentBack);
+
     public void Configure(EntityTypeBuilder<SegmentLearningRound> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -20,20 +24,11 @@ public sealed class SegmentLearningRoundConfiguration : IEntityTypeConfiguration
             table.HasCheckConstraint(
                 "ck_segment_learning_round_outcome",
                 $"outcome IN ({SegmentVocabulary.Names<SegmentTrainingOutcome>()}) AND outcome <> '{Stopped}'");
-            table.HasCheckConstraint("ck_segment_learning_round_verdict", $"verdict IN ({SegmentVocabulary.Names<AdoptionVerdict>()})");
             table.HasCheckConstraint(
-                "ck_segment_learning_round_judged",
-                "(candidate IS NOT NULL OR (verdict IS NULL AND in_use_metrics IS NULL AND in_use_version IS NULL)) AND (in_use_metrics IS NULL OR jsonb_typeof(in_use_metrics) = 'object')");
-            table.HasCheckConstraint("ck_segment_learning_round_in_use_version", $"in_use_version >= {SegmentModelVersion.FirstNumber}");
-            table.HasCheckConstraint(
-                "ck_segment_learning_round_candidate_figures",
-                """
-                (candidate IS NOT NULL OR (candidate_metrics IS NULL AND candidate_evidence IS NULL))
-                AND (candidate_metrics IS NULL OR jsonb_typeof(candidate_metrics) = 'object')
-                AND (candidate_evidence IS NULL OR jsonb_typeof(candidate_evidence) = 'object')
-                """);
+                "ck_segment_learning_round_version",
+                $"(version IS NOT NULL) = (outcome IN ('{Adopted}', '{WentBack}')) AND (version IS NULL OR version >= {SegmentModelVersion.FirstNumber})");
+            table.HasCheckConstraint("ck_segment_learning_round_figures", "jsonb_typeof(figures) = 'object'");
         });
-
         builder.HasKey(round => round.Day);
 
         builder.Property(round => round.Day)
@@ -43,33 +38,17 @@ public sealed class SegmentLearningRoundConfiguration : IEntityTypeConfiguration
 
         builder.Property(round => round.TakenAt).IsRequired();
 
-        builder.Property(round => round.Candidate).HasColumnName("candidate");
-
         builder.Property(round => round.Outcome)
             .HasColumnName("outcome")
             .HasConversion<string>()
-            .HasMaxLength(SegmentVocabulary.NameLength);
+            .HasMaxLength(SegmentVocabulary.NameLength)
+            .IsRequired();
 
-        builder.Property(round => round.Verdict)
-            .HasColumnName("verdict")
-            .HasConversion<string>()
-            .HasMaxLength(SegmentVocabulary.NameLength);
+        builder.Property(round => round.Version).HasColumnName("version");
 
-        builder.Property(round => round.InUseMetrics)
-            .HasConversion(metrics => SegmentJson.Written(metrics!), stored => SegmentJson.Metrics(stored), SegmentJson.ComparedAsWritten<SegmentMetrics>(SegmentJson.Written))
-            .HasColumnName("in_use_metrics")
-            .HasColumnType("jsonb");
-
-        builder.Property(round => round.InUseVersion).HasColumnName("in_use_version");
-
-        builder.Property(round => round.CandidateMetrics)
-            .HasConversion(metrics => SegmentJson.Written(metrics!), stored => SegmentJson.Metrics(stored), SegmentJson.ComparedAsWritten<SegmentMetrics>(SegmentJson.Written))
-            .HasColumnName("candidate_metrics")
-            .HasColumnType("jsonb");
-
-        builder.Property(round => round.CandidateEvidence)
-            .HasConversion(evidence => SegmentJson.Written(evidence!), stored => SegmentJson.Evidence(stored), SegmentJson.ComparedAsWritten<EvaluationEvidence>(SegmentJson.Written))
-            .HasColumnName("candidate_evidence")
+        builder.Property(round => round.Figures)
+            .HasConversion(figures => SegmentJson.Written(figures!), stored => SegmentJson.Figures(stored), SegmentJson.ComparedAsWritten<LearningFigures>(SegmentJson.Written))
+            .HasColumnName("figures")
             .HasColumnType("jsonb");
     }
 }

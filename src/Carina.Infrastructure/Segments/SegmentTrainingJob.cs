@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
 
@@ -7,24 +9,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Segments;
 
-public sealed record SegmentTrainingRound(
-    DateOnly Day,
-    SegmentRollback? Rollback,
-    SegmentTrainingOutcome Outcome,
-    SegmentModelVersion? Candidate,
-    AdoptionVerdict? Verdict,
-    SegmentModelVersion Active)
-{
-    public SpareTimeVerdict? StoppedBy { get; init; }
-
-    public SegmentMetrics? InUseMetrics { get; init; }
-
-    public int? InUseVersion { get; init; }
-
-    public IReadOnlyList<int> LetGo { get; init; } = [];
-}
-
-public sealed record SegmentTrainingLook(SpareTimeVerdict? Verdict, SegmentTrainingRound? Round);
+public sealed record SegmentTrainingLook(SpareTimeVerdict? Verdict, SegmentLearningRound? Round);
 
 public sealed class SegmentTrainingJob(
     IServiceScopeFactory scopes,
@@ -37,7 +22,6 @@ public sealed class SegmentTrainingJob(
     public async Task<SegmentTrainingLook> LookAsync(CancellationToken cancellationToken)
     {
         await using AsyncServiceScope holding = scopes.CreateAsyncScope();
-        ISegmentLearningRoundRepository turns = holding.ServiceProvider.GetRequiredService<ISegmentLearningRoundRepository>();
         DateTime now = Now();
         DateOnly day = SegmentLearningRound.DayOf(now);
 
@@ -53,21 +37,30 @@ public sealed class SegmentTrainingJob(
             return new SegmentTrainingLook(verdict, null);
         }
 
-        await using IAsyncDisposable? turn = await turns.HoldAsync(cancellationToken);
+        await using IAsyncDisposable? turn = await holding.ServiceProvider.GetRequiredService<ISegmentLearningRoundRepository>().HoldAsync(cancellationToken);
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-        IServiceProvider services = scope.ServiceProvider;
-        ISegmentLearningRoundRepository rounds = services.GetRequiredService<ISegmentLearningRoundRepository>();
+        SegmentLearningRoundDomainService rounds = scope.ServiceProvider.GetRequiredService<SegmentLearningRoundDomainService>();
 
-        if (turn is null || !await services.GetRequiredService<SegmentLearningRoundDomainService>().IsDueAsync(day, cancellationToken))
+        if (turn is null || !await rounds.IsDueAsync(day, cancellationToken))
         {
             return new SegmentTrainingLook(null, null);
         }
 
-        SegmentTrainingRound made = await FinishedAsync(services, rounds, day, now, cancellationToken);
+        LearningResult result = await LearnedAsync(scope.ServiceProvider, rounds, day, now, cancellationToken);
 
-        Told(made);
+        if (!SegmentLearningRound.IsKept(result.Outcome))
+        {
+            logger.LogInformation(
+                "The round of learning of {Day:O} stopped partway, because the machine was needed, and threw what it learned away; it is taken again in spare time.",
+                day);
 
-        return new SegmentTrainingLook(verdict, made);
+            return new SegmentTrainingLook(verdict, null);
+        }
+
+        SegmentLearningRound round = await rounds.EndAsync(day, now, result, cancellationToken);
+        Told(round);
+
+        return new SegmentTrainingLook(verdict, round);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -89,18 +82,26 @@ public sealed class SegmentTrainingJob(
         return SpareTime.Judge(await services.GetRequiredService<IOccupancyReader>().ReadAsync(now, cancellationToken), now);
     }
 
-    private async Task<SegmentTrainingRound> FinishedAsync(
+    private async Task<LearningResult> LearnedAsync(
         IServiceProvider services,
-        ISegmentLearningRoundRepository rounds,
+        SegmentLearningRoundDomainService rounds,
         DateOnly day,
         DateTime started,
         CancellationToken cancellationToken)
     {
-        SegmentTrainingRound made;
-
         try
         {
-            made = await RoundAsync(services, day, started, cancellationToken);
+            if (!await rounds.HasNewsAsync(cancellationToken))
+            {
+                return LearningResult.NothingNew;
+            }
+
+            SegmentModelVersion inUse = await services.GetRequiredService<ISegmentModelVersionRepository>().InUseAsync(cancellationToken);
+
+            return await services.GetRequiredService<ISegmentTrainer>().TrainAsync(
+                inUse.Model,
+                async token => await SpareAsync(services, token) is SpareTimeVerdict.Spare,
+                cancellationToken);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -108,93 +109,18 @@ public sealed class SegmentTrainingJob(
 
             throw;
         }
-
-        if (SegmentLearningRound.IsKept(made.Outcome))
-        {
-            await rounds.TakeAsync(
-                SegmentLearningRound.Ended(
-                    day,
-                    started,
-                    made.Outcome,
-                    made.Candidate?.Number,
-                    made.Verdict,
-                    made.InUseMetrics,
-                    made.InUseVersion,
-                    made.Candidate?.Metrics,
-                    made.Candidate?.Evidence),
-                cancellationToken);
-        }
-
-        return made;
     }
 
-    private async Task KeepFailedAsync(ISegmentLearningRoundRepository rounds, DateOnly day, DateTime started)
+    private async Task KeepFailedAsync(SegmentLearningRoundDomainService rounds, DateOnly day, DateTime started)
     {
         try
         {
-            await rounds.TakeAsync(SegmentLearningRound.Ended(day, started, SegmentTrainingOutcome.Failed), CancellationToken.None);
+            await rounds.EndAsync(day, started, LearningResult.Failed, CancellationToken.None);
         }
         catch (Exception failure)
         {
-            logger.LogError(failure, "The failed round of learning of {Day} could not be kept as finished; it is taken again at the next look.", day);
+            logger.LogError(failure, "The failed round of learning of {Day:O} could not be kept as finished; it is taken again at the next look.", day);
         }
-    }
-
-    private async Task<SegmentTrainingRound> RoundAsync(IServiceProvider services, DateOnly day, DateTime started, CancellationToken cancellationToken)
-    {
-        SegmentVersionDomainService versions = services.GetRequiredService<SegmentVersionDomainService>();
-        (SegmentRollback? rollback, SegmentModelVersion active) = await versions.RollBackWhenDueAsync(started, cancellationToken);
-
-        if (!await services.GetRequiredService<SegmentLearningRoundDomainService>().HasNewsAsync(cancellationToken))
-        {
-            return new SegmentTrainingRound(day, rollback, SegmentTrainingOutcome.NothingNew, null, null, active);
-        }
-
-        SpareTimeVerdict stoppedBy = SpareTimeVerdict.Spare;
-
-        async Task<bool> MayGoOnAsync(CancellationToken token)
-        {
-            stoppedBy = await SpareAsync(services, token);
-
-            return stoppedBy is SpareTimeVerdict.Spare;
-        }
-
-        Trained trained = await services.GetRequiredService<ISegmentTrainer>().TrainAsync(active, started, MayGoOnAsync, cancellationToken);
-
-        if (trained.Stopped)
-        {
-            return new SegmentTrainingRound(day, rollback, SegmentTrainingOutcome.Stopped, null, null, active) { StoppedBy = stoppedBy };
-        }
-
-        if (trained.Learned is not { IsKept: true } learned)
-        {
-            return new SegmentTrainingRound(day, rollback, SegmentTrainingOutcome.NothingToLearnFrom, null, null, active);
-        }
-
-        (SegmentModelVersion candidate, IReadOnlyList<int> letGo, AdoptionVerdict verdict) = await versions.KeepCandidateAsync(learned, cancellationToken);
-
-        SegmentTrainingRound decided = verdict switch
-        {
-            AdoptionVerdict.Adopted => await AdoptAsync(versions, day, rollback, candidate, active, cancellationToken),
-            AdoptionVerdict.HeldAfterRollback => new SegmentTrainingRound(day, rollback, SegmentTrainingOutcome.HeldAfterRollback, candidate, verdict, active),
-            _ => new SegmentTrainingRound(day, rollback, SegmentTrainingOutcome.Kept, candidate, verdict, active),
-        };
-
-        return decided with { InUseMetrics = learned.InUse.Metrics, InUseVersion = active.Number, LetGo = letGo };
-    }
-
-    private static async Task<SegmentTrainingRound> AdoptAsync(
-        SegmentVersionDomainService versions,
-        DateOnly day,
-        SegmentRollback? rollback,
-        SegmentModelVersion candidate,
-        SegmentModelVersion judgedAgainst,
-        CancellationToken cancellationToken)
-    {
-        (bool adopted, SegmentModelVersion inUse) = await versions.AdoptAsync(candidate, judgedAgainst, cancellationToken);
-        SegmentTrainingOutcome outcome = adopted ? SegmentTrainingOutcome.Adopted : SegmentTrainingOutcome.InUseChangedMeanwhile;
-
-        return new SegmentTrainingRound(day, rollback, outcome, candidate, AdoptionVerdict.Adopted, inUse);
     }
 
     private async Task OnceAsync(CancellationToken stoppingToken)
@@ -218,50 +144,30 @@ public sealed class SegmentTrainingJob(
         }
     }
 
-    private void Told(SegmentTrainingRound round)
+    private static string Told(ThemeFigures? figures, string themes)
+        => figures is null
+            ? $"no {themes} to try"
+            : string.Create(CultureInfo.InvariantCulture, $"{figures.Right} {themes} right in {figures.Series} series ({figures.RightShare:P1})");
+
+    private void Told(SegmentLearningRound round)
     {
-        if (round.Rollback is { } rollback)
+        if (round.Figures is not { } figures)
         {
-            logger.LogWarning(
-                "The version in use went back to version {Version}: viewers came back from {Share:P1} of {Skips} skips, against {Previous:P1} before it.",
-                rollback.BackTo,
-                rollback.ReturnedAfterSkipShare,
-                rollback.Skips,
-                rollback.PreviousShare);
+            logger.LogInformation("The round of learning of {Day:O} ended {Outcome}.", round.Day, round.Outcome);
+
+            return;
         }
 
-        switch (round.Outcome)
+        logger.LogInformation(
+            "The round of learning of {Day:O} ended {Outcome}: {Openings}, {Endings}.",
+            round.Day,
+            round.Outcome,
+            Told(figures.Opening, "openings"),
+            Told(figures.Ending, "endings"));
+
+        if (round.Version is int made)
         {
-            case SegmentTrainingOutcome.NothingNew:
-                logger.LogInformation(
-                    "The round of learning of {Day} learned nothing: nothing it reads has changed since the last round that kept a candidate.",
-                    round.Day);
-                break;
-
-            case SegmentTrainingOutcome.Stopped:
-                logger.LogInformation(
-                    "The round of learning of {Day} stopped partway ({StoppedBy}) and threw what it learned away; it is taken again in spare time.",
-                    round.Day,
-                    round.StoppedBy);
-                break;
-
-            default:
-                logger.LogInformation(
-                    "The round of learning of {Day} ended {Outcome}: candidate {Candidate} ({Verdict}), version {Active} in use.",
-                    round.Day,
-                    round.Outcome,
-                    round.Candidate?.Number,
-                    round.Verdict,
-                    round.Active.Number);
-                break;
-        }
-
-        if (round.LetGo.Count is not 0)
-        {
-            logger.LogInformation(
-                "The round of learning of {Day} let go of candidates {LetGo}, never used and not taken.",
-                round.Day,
-                string.Join(", ", round.LetGo));
+            logger.LogInformation("Version {Version} of the model is in use from now on, and the recordings are detected again with it in spare time.", made);
         }
     }
 }

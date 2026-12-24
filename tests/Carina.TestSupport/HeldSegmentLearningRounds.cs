@@ -43,29 +43,11 @@ public sealed class HeldSegmentLearningRounds : ISegmentLearningRoundRepository
         }
     }
 
-    public Task<DateTime?> LastLearnedAsync(CancellationToken cancellationToken)
-    {
-        lock (gate)
-        {
-            return Task.FromResult(taken.Values.Where(round => round.Candidate is not null).Max(round => (DateTime?)round.TakenAt));
-        }
-    }
+    public Task<DateTime?> LastReadAsync(CancellationToken cancellationToken)
+        => Task.FromResult(Taken.Where(round => SegmentLearningRound.IsRead(round.Outcome)).Max(round => (DateTime?)round.TakenAt));
 
-    public Task<SegmentLearningRound?> LatestAsync(CancellationToken cancellationToken)
-    {
-        lock (gate)
-        {
-            return Task.FromResult(taken.Values.Where(round => round.Outcome is not null).MaxBy(round => round.Day));
-        }
-    }
-
-    public Task<SegmentLearningRound?> LatestMeasuredAsync(int version, CancellationToken cancellationToken)
-    {
-        lock (gate)
-        {
-            return Task.FromResult(taken.Values.Where(round => round.InUseVersion == version && round.InUseMetrics is not null).MaxBy(round => round.Day));
-        }
-    }
+    public Task<LearningFigures?> LatestFiguresAsync(CancellationToken cancellationToken)
+        => Task.FromResult(Taken.LastOrDefault(round => round.Figures is not null)?.Figures);
 
     public Task<IAsyncDisposable?> HoldAsync(CancellationToken cancellationToken)
     {

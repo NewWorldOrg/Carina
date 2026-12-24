@@ -9,6 +9,4 @@ public sealed record SegmentDetectionSettings
     public TimeSpan BetweenLooks { get; init; } = TimeSpan.FromMinutes(1);
 
     public TimeSpan AfterADetection { get; init; } = TimeSpan.FromSeconds(5);
-
-    public int EpisodesAmong { get; init; } = 200;
 }

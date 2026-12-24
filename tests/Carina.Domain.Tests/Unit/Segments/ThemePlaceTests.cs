@@ -26,6 +26,39 @@ public sealed class ThemePlaceTests
         Assert.False(without.IsTheSamePlaceAs(Place(60, 140)));
     }
 
+    [Theory(DisplayName = "BR-CD-026: a theme told without its sponsors' screen is the one that ends there, and the one that ends after the screen")]
+    [InlineData(60, 150, true)]
+    [InlineData(60, 151, true)]
+    [InlineData(60, 151.01, false)]
+    [InlineData(60, 140, true)]
+    [InlineData(60, 139, true)]
+    [InlineData(60, 138.99, false)]
+    [InlineData(60, 145, false)]
+    [InlineData(61, 140, true)]
+    [InlineData(61.01, 140, false)]
+    [InlineData(61.01, 150, false)]
+    public void AThemeIsTheSameWithOrWithoutItsSponsors(double starts, double ends, bool same)
+    {
+        ThemePlace without = Place(60, 140) with { SlotEnds = TimeSpan.FromSeconds(150) };
+
+        Assert.Equal(same, without.IsTheSameThemeAs(Place(starts, ends)));
+        Assert.Equal(same, Place(starts, ends).IsTheSameThemeAs(without));
+    }
+
+    [Theory(DisplayName = "BR-CD-029: two themes are shown alike when they start and end within a second of each other, the sponsors' screen left out of both")]
+    [InlineData(61, 141, true)]
+    [InlineData(59, 139, true)]
+    [InlineData(61.01, 140, false)]
+    [InlineData(60, 141.01, false)]
+    [InlineData(60, 150, false)]
+    public void ThemesAreShownAlikeWithinASecond(double starts, double ends, bool alike)
+    {
+        ThemePlace without = Place(60, 140) with { SlotEnds = TimeSpan.FromSeconds(150) };
+
+        Assert.Equal(alike, without.IsShownAs(Place(starts, ends)));
+        Assert.Equal(alike, Place(starts, ends).IsShownAs(without));
+    }
+
     [Theory(DisplayName = "BR-CD-023: a place holds most of a song when more than half of the song lies in it, a sponsor's screen at its end included")]
     [InlineData(100, 200, false)]
     [InlineData(99.9, 199.9, true)]
@@ -40,6 +73,8 @@ public sealed class ThemePlaceTests
     public void APlaceIsComparedWithAnother()
     {
         Assert.Throws<ArgumentNullException>(() => Place(60, 150).IsTheSamePlaceAs(null!));
+        Assert.Throws<ArgumentNullException>(() => Place(60, 150).IsTheSameThemeAs(null!));
+        Assert.Throws<ArgumentNullException>(() => Place(60, 150).IsShownAs(null!));
         Assert.Throws<ArgumentNullException>(() => Place(60, 150).HoldsMostOf(null!));
     }
 

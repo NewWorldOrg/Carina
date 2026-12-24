@@ -7,10 +7,8 @@ namespace Carina.Infrastructure.Persistence.Repositories;
 
 public sealed class LearningBacklogReader(CarinaDbContext context) : ILearningBacklog
 {
-    public static IQueryable<Recording> Awaiting(CarinaDbContext context)
+    private static IQueryable<Recording> Awaiting(CarinaDbContext context)
     {
-        ArgumentNullException.ThrowIfNull(context);
-
         int number = ExtractionVersion.Current.Number;
         ExtractionOrigin origin = ExtractionVersion.Current.Origin;
         IQueryable<LearningExtraction> records = context.Set<LearningExtraction>().AsNoTracking();

@@ -16,9 +16,9 @@ public sealed class SegmentEvidence
 
     private readonly byte[] outlines;
 
-    private readonly byte[]? captions;
+    private readonly byte[] captions;
 
-    private SegmentEvidence(TimeSpan length, byte[] loudness, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[]? captions, LearningDataGap[] gaps)
+    private SegmentEvidence(TimeSpan length, byte[] loudness, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[] captions, LearningDataGap[] gaps)
     {
         Length = length;
         this.loudness = loudness;
@@ -38,8 +38,6 @@ public sealed class SegmentEvidence
     public ReadOnlySpan<PlacedFrame> Frames => frames;
 
     public ReadOnlySpan<byte> Outlines => outlines;
-
-    public bool Captioned => captions is not null;
 
     public ReadOnlySpan<byte> Captions => captions;
 
@@ -62,11 +60,12 @@ public sealed class SegmentEvidence
         ReadOnlySpan<ChannelDifference> channels,
         IReadOnlyList<PlacedFrame> frames,
         ReadOnlySpan<byte> outlines,
-        IReadOnlyList<byte>? captions,
+        IReadOnlyList<byte> captions,
         IReadOnlyList<LearningDataGap> gaps)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(length, TimeSpan.Zero);
         ArgumentNullException.ThrowIfNull(frames);
+        ArgumentNullException.ThrowIfNull(captions);
         ArgumentNullException.ThrowIfNull(gaps);
 
         for (int at = 1; at < frames.Count; at++)
@@ -82,12 +81,12 @@ public sealed class SegmentEvidence
             throw new ArgumentException($"Corner outlines come {CornerOutline.Bytes} bytes a second.", nameof(outlines));
         }
 
-        if (captions is not null && captions.Any(second => second is not (CaptionPresence.Hidden or CaptionPresence.Shown)))
+        if (captions.Any(second => second is not (CaptionPresence.Hidden or CaptionPresence.Shown)))
         {
             throw new ArgumentException("A second either shows captions or does not.", nameof(captions));
         }
 
-        return new SegmentEvidence(length, loudness.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), captions is null ? null : [.. captions], [.. gaps]);
+        return new SegmentEvidence(length, loudness.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), [.. captions], [.. gaps]);
     }
 
     public static SegmentEvidence Of(IEnumerable<LearningDataPart> parts, TimeSpan length, IReadOnlyList<LearningDataGap> gaps)
@@ -106,9 +105,7 @@ public sealed class SegmentEvidence
             ? Filled(held, LearningDataKind.CornerOutlines, CornerOutline.PerChunk * CornerOutline.Bytes, (byte)0, part => part.CornerOutlines.ToArray())
             : [];
         PlacedFrame[] frames = [.. held.Where(part => part.Kind is LearningDataKind.FrameLights).SelectMany(Placed)];
-        byte[]? captions = held.Any(part => part.Kind is LearningDataKind.CaptionPresence)
-            ? Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray())
-            : null;
+        byte[] captions = Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray());
 
         return Of(length, loudness, channels, frames, outlines, captions, gaps);
     }

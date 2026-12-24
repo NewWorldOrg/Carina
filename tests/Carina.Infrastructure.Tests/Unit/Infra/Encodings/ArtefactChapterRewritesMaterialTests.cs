@@ -50,13 +50,13 @@ public sealed class ArtefactChapterRewritesMaterialTests
         rewrites.Worklist.Subjects.Add(new ChapterRewriteSubject(job, moved, null));
         int asked = 0;
 
-        ChapterRewriteRound dropped = await rewrites.Rewrites.RewriteAsync(1, 4, [], _ => Task.FromResult(++asked is 1), Cancel);
+        ChapterRewriteRound dropped = await rewrites.Rewrites.RewriteAsync(4, [], _ => Task.FromResult(++asked is 1), Cancel);
 
         Assert.Equal(1, dropped.Abandoned);
         Assert.Equal(before, await File.ReadAllBytesAsync(artefact, Cancel));
         Assert.Equal([artefact], Directory.EnumerateFiles(harness.Shelf.Root));
 
-        ChapterRewriteRound round = await rewrites.Rewrites.RewriteAsync(1, 4, [], _ => Task.FromResult(true), Cancel);
+        ChapterRewriteRound round = await rewrites.Rewrites.RewriteAsync(4, [], _ => Task.FromResult(true), Cancel);
 
         Assert.Equal(1, round.Rewritten);
         IReadOnlyList<(TimeSpan Starts, TimeSpan Ends, string Title)> carried = await ChaptersOfAsync(artefact);
@@ -67,7 +67,7 @@ public sealed class ArtefactChapterRewritesMaterialTests
         Assert.Equal(
             carried.Select(chapter => chapter.Starts.TotalSeconds).Select(Rounded),
             harness.Chapters.Chapters.Select(chapter => chapter.StartsAt.TotalSeconds).Select(Rounded));
-        Assert.Equal((ChapterDetectorName.Segments, rewrites.Now), (job.Chapters!.Detector, job.Chapters.DecidedAt));
+        Assert.Equal((ChapterDetectorName.Segments, moved.DetectedAt), (job.Chapters!.Detector, job.Chapters.DecidedAt));
         Assert.Contains(harness.Scratch.Files, scratch => scratch.Kind is EncodeScratchKind.ChapteredWork && scratch.Fate is EncodeScratchFate.BecameTheArtefact);
         Assert.Equal([artefact], Directory.EnumerateFiles(harness.Shelf.Root));
 
@@ -92,7 +92,7 @@ public sealed class ArtefactChapterRewritesMaterialTests
         var rewrites = new ChapterRewriteHarness(harness);
         rewrites.Worklist.Subjects.Add(new ChapterRewriteSubject(job, named, null));
 
-        ChapterRewriteRound round = await rewrites.Rewrites.RewriteAsync(1, 4, [], _ => Task.FromResult(true), Cancel);
+        ChapterRewriteRound round = await rewrites.Rewrites.RewriteAsync(4, [], _ => Task.FromResult(true), Cancel);
 
         Assert.Equal(1, round.Rewritten);
         IReadOnlyList<(TimeSpan Starts, TimeSpan Ends, string Title)> carried = await ChaptersOfAsync(artefact);

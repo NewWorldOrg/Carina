@@ -1,7 +1,10 @@
+using Carina.Domain.Base;
+using Carina.Domain.Channels;
+using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
+using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
-using Carina.Infrastructure.Tests.Unit.Infra.Segments;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,122 +19,119 @@ public sealed class TrainingWorklistTests(RepositoryDatabase database) : IAsyncL
 
     private static readonly DateTime Started = new(2033, 3, 1, 12, 0, 0, DateTimeKind.Utc);
 
+    private static readonly TimeSpan HalfAnHour = TimeSpan.FromMinutes(30);
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
-    private static readonly uint[] Fifteen = [.. Enumerable.Range(1, 938).Select(frame => (uint)frame * 2_654_435_761u)];
+    private static readonly ProgrammeGenre Anime = new(7, 0);
 
-    private readonly RecordingId advertised = RecordingId.New();
+    private static readonly ProgrammeGenre AnimeFilm = new(6, 2);
 
-    private readonly RecordingId unknown = RecordingId.New();
+    private static readonly ProgrammeGenre Drama = new(3, 0);
 
-    private readonly RecordingId skipped = RecordingId.New();
+    private readonly List<RecordingId> ours = [];
 
-    private readonly RecordingId sought = RecordingId.New();
-
-    private readonly RecordingId nothing = RecordingId.New();
-
-    private readonly RecordingId unread = RecordingId.New();
-
-    private readonly CatalogEntryId advert = CatalogEntryId.New();
-
-    private readonly CatalogEntryId notKnown = CatalogEntryId.New();
-
-    private RecordingId[] Ours => [advertised, unknown, skipped, sought, nothing, unread];
-
-    public Task InitializeAsync() => ClearAsync();
+    public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
     {
-        await ClearAsync();
+        Guid[] recordings = [.. ours.Select(recording => recording.Value)];
+
+        await using (CarinaDbContext context = database.Open())
+        {
+            await context.Database.ExecuteSqlAsync($"DELETE FROM segment_extraction WHERE recording_id = ANY({recordings})", Cancel);
+            await context.Database.ExecuteSqlAsync($"DELETE FROM recording WHERE id = ANY({recordings})", Cancel);
+        }
+
         await container.DisposeAsync();
     }
 
-    [Fact(DisplayName = "BR-CD-004: a round could read every recording read through with a stretch of the catalog, a skip event or a seek, those the catalog hears an advert in first, and no other")]
-    public async Task EveryRecordingWithSomethingToLearnItByIsACandidate()
+    [Fact(DisplayName = "BR-CD-004: a round could read every recording read through to its end whose first genre is anime, those thrown away since included, and no other")]
+    public async Task EveryAnimeRecordingReadThroughIsACandidate()
     {
-        foreach (RecordingId recording in Ours.Where(recording => !recording.Equals(unread)))
-        {
-            await KeepRecordAsync(recording, readThrough: true);
-        }
-
-        await KeepRecordAsync(unread, readThrough: false);
-
-        await using (AsyncServiceScope scope = container.CreateAsyncScope())
-        {
-            CarinaDbContext writing = scope.ServiceProvider.GetRequiredService<CarinaDbContext>();
-            await Skips(scope).TakeAsync(
-                SkipEvent.Of(skipped, new ViewerAction(Started.AddDays(1), ViewerActionKind.Skipped, SegmentKind.Break, TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(115), null)),
-                Cancel);
-            await Seeks(scope).TakeAsync(
-                SeekEvent.Of(sought, new ViewerSeek(Started.AddDays(1), SeekAction.Forward, SeekMeans.Bar, TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(190))),
-                Cancel);
-            CatalogOccurrence[] adverts = [Found(advert, advertised, 100), Found(advert, advertised, 200), Found(advert, unread, 100)];
-            CatalogOccurrence[] unknowns = [Found(notKnown, unknown, 100), Found(notKnown, unknown, 300)];
-            CatalogEntry heardTwice = CatalogEntry.Start(advert, Fifteen, [.. adverts.Take(2).Select(occurrence => PlacedOccurrence.Of(occurrence, null))], SeriesLinks.None, Started.AddDays(1));
-            writing.Add(heardTwice);
-            writing.Add(CatalogEntry.Rehydrate(notKnown, CatalogKind.Unknown, null, null, TimeSpan.FromSeconds(15), CatalogFingerprint.Write(Fifteen), 2, 1, 1, Started, Started, Started.AddDays(1), CatalogKinds.Version));
-            writing.AddRange([.. adverts, .. unknowns]);
-            await writing.SaveChangesAsync(Cancel);
-
-            Assert.Equal(CatalogKind.Cm, heardTwice.Kind);
-        }
+        LearningExtraction kept = await KeepAsync(LearningExtractionState.Done, HalfAnHour, [Anime]);
+        LearningExtraction thrownAway = await KeepAsync(LearningExtractionState.Done, TimeSpan.FromMinutes(24), [Anime, Drama], thrownAway: true);
+        await KeepAsync(LearningExtractionState.Done, HalfAnHour, [Drama, Anime]);
+        await KeepAsync(LearningExtractionState.Done, HalfAnHour, [AnimeFilm, Anime]);
+        await KeepAsync(LearningExtractionState.Done, HalfAnHour, [Drama]);
+        await KeepAsync(LearningExtractionState.Done, HalfAnHour, []);
+        await KeepAsync(LearningExtractionState.Done, TimeSpan.Zero, [Anime]);
+        await KeepAsync(LearningExtractionState.Partial, HalfAnHour, [Anime]);
+        await KeepAsync(LearningExtractionState.Following, HalfAnHour, [Anime]);
+        await KeepAsync(LearningExtractionState.Reading, HalfAnHour, [Anime]);
+        await KeepAsync(LearningExtractionState.Waiting, HalfAnHour, [Anime]);
+        await KeepAsync(LearningExtractionState.Failed, HalfAnHour, [Anime]);
 
         await using AsyncServiceScope reading = container.CreateAsyncScope();
         IReadOnlyList<LearningCandidate> candidates = await Worklist(reading).CandidatesAsync(Cancel);
 
         Assert.Equal(
-            [(advertised, LearningGround.CatalogAdverts), (unknown, LearningGround.Other), (skipped, LearningGround.Other), (sought, LearningGround.Other)],
-            candidates.Where(candidate => Ours.Contains(candidate.Recording)).OrderBy(candidate => Array.IndexOf(Ours, candidate.Recording)).Select(candidate => (candidate.Recording, candidate.Ground)));
-        Assert.All(
-            candidates.Where(candidate => Ours.Contains(candidate.Recording)),
-            candidate => Assert.Equal((Started, TimeSpan.FromMinutes(5)), (candidate.StartedAt, candidate.ReadThrough)));
+            new[] { kept, thrownAway }.Select(record => new LearningCandidate(record.Programme.MemberAs(record.RecordingId), record.ReadThrough)),
+            candidates.Where(candidate => ours.Contains(candidate.Recording.RecordingId)).OrderBy(candidate => candidate.Recording.StartedAt));
+        Assert.Equal("架空の物語", candidates.Single(candidate => candidate.Recording.RecordingId.Equals(kept.RecordingId)).Recording.SeriesName);
     }
 
-    private static CatalogOccurrence Found(CatalogEntryId entry, RecordingId recording, double at)
-        => CatalogOccurrence.Found(
-            entry,
-            recording,
-            new SoundSpan(TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at + 15)),
-            SegmentDetectionHarness.Copy("架空の物語", Started),
-            0.05,
-            Started.AddDays(1));
-
-    private async Task KeepRecordAsync(RecordingId recording, bool readThrough)
+    private async Task<LearningExtraction> KeepAsync(
+        LearningExtractionState state,
+        TimeSpan readThrough,
+        IReadOnlyList<ProgrammeGenre> genres,
+        bool thrownAway = false)
     {
-        LearningExtraction record = LearningExtraction.Waiting(recording, SegmentDetectionHarness.Copy("架空の物語", Started), Started);
+        Recording recording = Recorded(ours.Count, genres);
+        ExtractionFailureDetail? failure = state is LearningExtractionState.Failed ? new ExtractionFailureDetail(ExtractionFailure.Other, "it stopped") : null;
+        LearningExtraction record = LearningExtraction.Rehydrate(
+            recording.Id,
+            state,
+            ExtractionVersion.Current,
+            readThrough,
+            [],
+            null,
+            failure,
+            failure is null ? 0 : 1,
+            ProgrammeCopy.Of(recording, null),
+            recording.StartedAtActual,
+            recording.StartedAtActual + HalfAnHour);
+        ours.Add(recording.Id);
 
-        if (readThrough)
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        await Extractions(writing).AddAsync(record, Cancel);
+
+        if (!thrownAway)
         {
-            record.Read(ExtractionVersion.Current, Started);
-            record.Reached(TimeSpan.FromMinutes(5), Started.AddMinutes(5));
-            record.Finish(Started.AddMinutes(5));
+            await Recordings(writing).AddAsync(recording, Cancel);
         }
 
-        await using AsyncServiceScope scope = container.CreateAsyncScope();
-        await Extractions(scope).AddAsync(record, Cancel);
+        return record;
     }
 
-    private async Task ClearAsync()
+    private static Recording Recorded(int day, IReadOnlyList<ProgrammeGenre> genres)
     {
-        Guid[] recordings = [.. Ours.Select(recording => recording.Value)];
-        Guid[] entries = [advert.Value, notKnown.Value];
+        RecordingId id = RecordingId.New();
+        DateTime startedAt = Started.AddDays(day);
+        Recording recording = Recording.Begin(
+            id,
+            null,
+            new ProgrammeRef(new NetworkId(40_005), new ServiceId(60_005), new EventId(8_700 + day), startedAt),
+            new OutputRoot("primary"),
+            RecordingFileName.For(id, ".m2ts"),
+            startedAt,
+            startedAt + HalfAnHour,
+            new ProgrammeSnapshot("架空の物語 #3", string.Empty, string.Empty, genres, startedAt, AudioMode.Stereo, ProgrammeSnapshot.SoundsUnannounced),
+            null,
+            BroadcastGroupRole.Standalone,
+            startedAt);
+        recording.Wrote(HalfAnHour);
+        recording.Abort(startedAt + HalfAnHour);
+        recording.Settle(RecordingOutcome.Complete, 3_400_000, startedAt + HalfAnHour);
 
-        await using CarinaDbContext context = database.Open();
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM segment_skip_event WHERE recording_id = ANY({recordings})", Cancel);
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM segment_seek_event WHERE recording_id = ANY({recordings})", Cancel);
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM segment_catalog_occurrence WHERE entry_id = ANY({entries})", Cancel);
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM segment_catalog_entry WHERE id = ANY({entries})", Cancel);
-        await context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM segment_extraction WHERE recording_id = ANY({recordings})", Cancel);
+        return recording;
     }
 
     private static ILearningExtractionRepository Extractions(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<ILearningExtractionRepository>();
 
-    private static ISeekEventRepository Seeks(AsyncServiceScope scope)
-        => scope.ServiceProvider.GetRequiredService<ISeekEventRepository>();
-
-    private static ISkipEventRepository Skips(AsyncServiceScope scope)
-        => scope.ServiceProvider.GetRequiredService<ISkipEventRepository>();
+    private static IRecordingRepository Recordings(AsyncServiceScope scope)
+        => scope.ServiceProvider.GetRequiredService<IRecordingRepository>();
 
     private static ITrainingWorklist Worklist(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<ITrainingWorklist>();

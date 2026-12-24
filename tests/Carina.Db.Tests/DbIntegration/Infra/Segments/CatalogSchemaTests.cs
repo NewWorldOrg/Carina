@@ -151,20 +151,6 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         Assert.Equal(SegmentKind.Break, written3.Single(stretch => stretch.Id == stretches[0].Id).KindOverride);
     }
 
-    [Fact(DisplayName = "the catalog is counted by kind")]
-    public async Task TheCatalogIsCountedByKind()
-    {
-        CatalogCounts before = await CountsAsync();
-        (CatalogEntry advert, CatalogOccurrence[] heard) = Started(RecordingId.New(), RecordingId.New());
-
-        await KeepAsync(new CatalogChange([advert], [], heard, [], [], []));
-
-        CatalogCounts after = await CountsAsync();
-
-        Assert.Equal(before.Cm + 1, after.Cm);
-        Assert.Equal(before with { Cm = before.Cm + 1 }, after);
-    }
-
     [Fact(DisplayName = "BR-CD-011: the openings, endings and programme fixtures are read as the recordings their whole stretches are heard in, leaving out a stretch taken for an advert and every advert")]
     public async Task TheSoundsThatLinkSeriesAreReadAsTheirRecordings()
     {
@@ -730,13 +716,6 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         await using CarinaDbContext context = Context();
 
         await new CatalogRepository(context).KeepAsync(change, CancellationToken.None);
-    }
-
-    private async Task<CatalogCounts> CountsAsync()
-    {
-        await using CarinaDbContext context = Context();
-
-        return await new CatalogCountsReader(context).ReadAsync(CancellationToken.None);
     }
 
     private async Task<LearningExtraction?> NextAsync(DateTime? at = null)

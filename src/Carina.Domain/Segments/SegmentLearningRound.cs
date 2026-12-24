@@ -6,14 +6,6 @@ public sealed class SegmentLearningRound
 {
     public static readonly TimeSpan DueAt = TimeSpan.FromHours(3);
 
-    private static readonly SegmentTrainingOutcome[] Learned =
-    [
-        SegmentTrainingOutcome.Kept,
-        SegmentTrainingOutcome.Adopted,
-        SegmentTrainingOutcome.HeldAfterRollback,
-        SegmentTrainingOutcome.InUseChangedMeanwhile,
-    ];
-
     private SegmentLearningRound()
     {
     }
@@ -22,46 +14,18 @@ public sealed class SegmentLearningRound
 
     public DateTime TakenAt { get; private set; }
 
-    public int? Candidate { get; private set; }
+    public SegmentTrainingOutcome Outcome { get; private set; }
 
-    public SegmentTrainingOutcome? Outcome { get; private set; }
+    public int? Version { get; private set; }
 
-    public AdoptionVerdict? Verdict { get; private set; }
-
-    public SegmentMetrics? InUseMetrics { get; private set; }
-
-    public int? InUseVersion { get; private set; }
-
-    public SegmentMetrics? CandidateMetrics { get; private set; }
-
-    public EvaluationEvidence? CandidateEvidence { get; private set; }
-
-    public static SegmentLearningRound Taken(DateTime at, int? candidate = null) => Rehydrate(DayOf(at), at, candidate);
-
-    public static SegmentLearningRound Ended(
-        DateOnly day,
-        DateTime takenAt,
-        SegmentTrainingOutcome outcome,
-        int? candidate = null,
-        AdoptionVerdict? verdict = null,
-        SegmentMetrics? inUseMetrics = null,
-        int? inUseVersion = null,
-        SegmentMetrics? candidateMetrics = null,
-        EvaluationEvidence? candidateEvidence = null)
-        => Rehydrate(day, takenAt, candidate, outcome, verdict, inUseMetrics, inUseVersion, candidateMetrics, candidateEvidence);
+    public LearningFigures? Figures { get; private set; }
 
     public static bool IsKept(SegmentTrainingOutcome outcome) => outcome is not SegmentTrainingOutcome.Stopped;
 
-    public static SegmentLearningRound Rehydrate(
-        DateOnly day,
-        DateTime takenAt,
-        int? candidate,
-        SegmentTrainingOutcome? outcome = null,
-        AdoptionVerdict? verdict = null,
-        SegmentMetrics? inUseMetrics = null,
-        int? inUseVersion = null,
-        SegmentMetrics? candidateMetrics = null,
-        EvaluationEvidence? candidateEvidence = null)
+    public static bool IsRead(SegmentTrainingOutcome outcome)
+        => outcome is not (SegmentTrainingOutcome.NothingNew or SegmentTrainingOutcome.Failed or SegmentTrainingOutcome.Stopped);
+
+    public static SegmentLearningRound Rehydrate(DateOnly day, DateTime takenAt, SegmentTrainingOutcome outcome, int? version = null, LearningFigures? figures = null)
     {
         DateTime taken = UtcTimes.Required(takenAt, nameof(takenAt));
 
@@ -70,56 +34,38 @@ public sealed class SegmentLearningRound
             throw new ArgumentException("A round is taken no earlier than the day it is for.", nameof(takenAt));
         }
 
-        if (candidate < SegmentModelVersion.FirstNumber)
-        {
-            throw new ArgumentOutOfRangeException(nameof(candidate), candidate, "A version is numbered from the first.");
-        }
-
-        if (inUseVersion < SegmentModelVersion.FirstNumber)
-        {
-            throw new ArgumentOutOfRangeException(nameof(inUseVersion), inUseVersion, "A version is numbered from the first.");
-        }
-
-        if (outcome is SegmentTrainingOutcome given && !IsKept(given))
+        if (!Enum.IsDefined(outcome) || !IsKept(outcome))
         {
             throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "A round that stopped partway is taken again, not kept as finished.");
         }
 
-        if (outcome is SegmentTrainingOutcome said && Learned.Contains(said) != (candidate is not null && verdict is not null))
+        if (version < SegmentModelVersion.FirstNumber)
         {
-            throw new ArgumentException("A round keeps a candidate, and the verdict on it, exactly when it learned one.", nameof(outcome));
+            throw new ArgumentOutOfRangeException(nameof(version), version, "A version is numbered from the first.");
         }
 
-        if (candidate is null && (verdict is not null || inUseMetrics is not null || inUseVersion is not null || candidateMetrics is not null || candidateEvidence is not null))
+        if ((outcome is SegmentTrainingOutcome.Adopted or SegmentTrainingOutcome.WentBack) != (version is not null))
         {
-            throw new ArgumentException("Only a round that kept a candidate says how it was judged.", nameof(candidate));
+            throw new ArgumentException("A round names a version exactly when it made one.", nameof(version));
+        }
+
+        if ((IsRead(outcome) && outcome is not SegmentTrainingOutcome.NothingToLearnFrom) != (figures is not null))
+        {
+            throw new ArgumentException("A round keeps figures exactly when it tried what it learned.", nameof(figures));
         }
 
         return new SegmentLearningRound
         {
             Day = day,
             TakenAt = taken,
-            Candidate = candidate,
             Outcome = outcome,
-            Verdict = verdict,
-            InUseMetrics = inUseMetrics,
-            InUseVersion = inUseVersion,
-            CandidateMetrics = candidateMetrics,
-            CandidateEvidence = candidateEvidence,
+            Version = version,
+            Figures = figures,
         };
     }
 
     public static DateOnly DayOf(DateTime at)
         => DateOnly.FromDateTime(JapanTimeZone.FromUtc(UtcTimes.Required(at, nameof(at))) - DueAt);
 
-    public static DateTime NextNotBefore(DateTime now, bool finishedToday)
-    {
-        DateOnly today = DayOf(now);
-        DateOnly due = finishedToday ? today.AddDays(1) : today;
-
-        return TimeZoneInfo.ConvertTimeToUtc(due.ToDateTime(TimeOnly.FromTimeSpan(DueAt)), JapanTimeZone.Instance);
-    }
-
-    public static bool HasNews(DateTime? lastLearnedFrom, DateTime? lastChanged)
-        => lastLearnedFrom is not DateTime since || lastChanged > since;
+    public static bool HasNews(DateTime? lastRead, DateTime? lastChanged) => lastRead is not DateTime since || lastChanged > since;
 }

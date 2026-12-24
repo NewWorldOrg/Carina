@@ -7,9 +7,24 @@ public sealed class HeldRecordingDetections : IRecordingDetectionRepository
 {
     private readonly Lock gate = new();
 
-    private readonly Dictionary<(RecordingId Recording, int Version), RecordingDetection> held = [];
+    private readonly Dictionary<RecordingId, RecordingDetection> held = [];
+
+    private readonly List<double> countedAt = [];
 
     public int Keeps { get; private set; }
+
+    public SkippableRecordings Skippable { get; set; } = SkippableRecordings.None;
+
+    public IReadOnlyList<double> CountedAt
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. countedAt];
+            }
+        }
+    }
 
     public IReadOnlyList<RecordingDetection> All()
     {
@@ -19,27 +34,24 @@ public sealed class HeldRecordingDetections : IRecordingDetectionRepository
         }
     }
 
-    public RecordingDetection? Of(RecordingId recording, int modelVersion)
+    public RecordingDetection? Of(RecordingId recording)
     {
         lock (gate)
         {
-            return held.GetValueOrDefault((recording, modelVersion));
+            return held.GetValueOrDefault(recording);
         }
     }
 
-    public Task<RecordingDetection?> FindAsync(RecordingId recording, int modelVersion, CancellationToken cancellationToken)
-        => Task.FromResult(Of(recording, modelVersion));
+    public Task<RecordingDetection?> FindAsync(RecordingId recording, CancellationToken cancellationToken) => Task.FromResult(Of(recording));
 
-    public Task<IReadOnlyList<RecordingDetection>> ListAsync(
-        IReadOnlyCollection<RecordingId> recordings,
-        int modelVersion,
-        CancellationToken cancellationToken)
+    public Task<SkippableRecordings> CountSkippableAsync(double threshold, CancellationToken cancellationToken)
     {
         lock (gate)
         {
-            return Task.FromResult<IReadOnlyList<RecordingDetection>>(
-                [.. held.Values.Where(detection => detection.ModelVersion == modelVersion && recordings.Contains(detection.RecordingId))]);
+            countedAt.Add(threshold);
         }
+
+        return Task.FromResult(Skippable);
     }
 
     public Task KeepAsync(RecordingDetection detection, CancellationToken cancellationToken)
@@ -48,7 +60,7 @@ public sealed class HeldRecordingDetections : IRecordingDetectionRepository
 
         lock (gate)
         {
-            held[(detection.RecordingId, detection.ModelVersion)] = detection;
+            held[detection.RecordingId] = detection;
             Keeps++;
         }
 

@@ -34,7 +34,7 @@ internal sealed class SyntheticReadings
 
     private byte[] outlines = [];
 
-    private byte[]? captions;
+    private byte[] captions = [];
 
     public SyntheticReadings(double lengthSeconds, double? reachSeconds = null, int framesASecond = FramesASecond)
     {
@@ -57,11 +57,13 @@ internal sealed class SyntheticReadings
         return this;
     }
 
-    public SyntheticReadings Lost(double from, double to)
+    public SyntheticReadings Lost(double from, double to) => Unseen(from, to).Quiet(from, to);
+
+    public SyntheticReadings Unseen(double from, double to)
     {
         gaps.Add(new LearningDataGap(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)));
 
-        return Quiet(from, to);
+        return this;
     }
 
     public SyntheticReadings QuietAround(double at, double lasting = 0.5, byte level = SoundLoudness.Silent)

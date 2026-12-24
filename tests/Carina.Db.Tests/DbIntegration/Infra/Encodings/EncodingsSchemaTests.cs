@@ -785,7 +785,7 @@ public sealed class EncodingsSchemaTests(MigratedScratchDatabase database) : ICl
     [InlineData("'Running'", Started, "'Somebody', 'Marked', 0.31, " + Ended, "ck_encode_job_chapters")]
     [InlineData("'Running'", Started, "'Ffmpeg', 'Marked', 1.01, " + Ended, "ck_encode_job_chapters")]
     [InlineData("'Running'", Started, "'Ffmpeg', 'Marked', -0.01, " + Ended, "ck_encode_job_chapters")]
-    [InlineData("'Running'", Started, "'Ffmpeg', 'Marked', 0.31, " + Queued, "ck_encode_job_chapters")]
+    [InlineData("'Running'", Started, "'Ffmpeg', 'Marked', 0.31, " + Queued, null)]
     [InlineData("'Queued'", "NULL", "'Ffmpeg', 'Marked', 0.31, " + Ended, "ck_encode_job_chapters")]
     public async Task WhatARunMadeOfTheBreaksIsAReaderAVerdictAShareAndATimeTogether(
         string status,

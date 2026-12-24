@@ -6,6 +6,7 @@ using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Carina.Infrastructure.Tests.DbIntegration.Domain.Segments;
@@ -30,11 +31,10 @@ public sealed class LearningBacklogTests(MigratedRepositoryDatabase database)
 
     public async Task DisposeAsync() => await container.DisposeAsync();
 
-    [Fact(DisplayName = "the recordings waiting to be read are the ended ones the record says wait or that have none, under the roots named, the most recently started first, a page at a time, and as many as the figures count")]
+    [Fact(DisplayName = "the recordings waiting to be read are the ended ones the record says wait or that have none, under the roots named, the most recently started first, a page at a time")]
     public async Task TheRecordingsWaitingAreThoseTheRecordSaysWait()
     {
         OutputRoot root = new($"backlog-{Guid.NewGuid():N}");
-        int countedBefore = await CountedWaitingAsync();
         List<(Recording Recording, LearningExtraction? Record)> kept = [];
 
         foreach ((LearningExtractionState State, ExtractionVersion Version, int Failures, TimeSpan SettledAfterTheStart) shape in Shapes())
@@ -71,8 +71,26 @@ public sealed class LearningBacklogTests(MigratedRepositoryDatabase database)
         Assert.Equal(expected[..2], (await AwaitingAsync(root, 2)).Select(next => next.Recording.Id));
         Assert.Equal(expected[2..5], (await AwaitingAsync(root, 3, skip: 2)).Select(next => next.Recording.Id));
         Assert.Empty(await AwaitingAsync(root, 3, skip: expected.Length));
-        Assert.Equal(awaiting.Count + 1, await CountedWaitingAsync() - countedBefore);
         Assert.Single(await AwaitingAsync(elsewhere.OutputRoot, 100));
+    }
+
+    [Fact(DisplayName = "a recording being written is not waiting to be read though its record says it waits, and one thrown away waits no longer")]
+    public async Task OnlyAnEndedRecordingThatIsStillKeptIsWaiting()
+    {
+        OutputRoot root = new($"backlog-{Guid.NewGuid():N}");
+        Recording beingWritten = await RecordedAsync(root, Noon, ended: false);
+        Recording ended = await RecordedAsync(root, Noon.AddMinutes(-60));
+
+        foreach (Recording recording in new[] { beingWritten, ended })
+        {
+            await AddAsync(LearningExtraction.Waiting(recording.Id, ProgrammeCopy.Of(recording, null), Noon));
+        }
+
+        Assert.Equal(ended.Id, Assert.Single(await AwaitingAsync(root, 100)).Recording.Id);
+
+        await ThrowAwayAsync(ended.Id);
+
+        Assert.Empty(await AwaitingAsync(root, 100));
     }
 
     [Fact(DisplayName = "a record read or partway is given whether captions are shown once the captions are ready, and again once either changes")]
@@ -240,11 +258,11 @@ public sealed class LearningBacklogTests(MigratedRepositoryDatabase database)
         return await Backlog(scope).AwaitingAsync([root], skip, atMost, Cancel);
     }
 
-    private async Task<int> CountedWaitingAsync()
+    private async Task ThrowAwayAsync(RecordingId recording)
     {
         await using AsyncServiceScope scope = container.CreateAsyncScope();
 
-        return (await Amounts(scope).ReadAsync(Cancel)).Waiting;
+        Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<CarinaDbContext>().Set<Recording>().Where(kept => kept.Id == recording).ExecuteDeleteAsync(Cancel));
     }
 
     private async Task<IReadOnlyList<LearningExtraction>> UncaptionedAsync(int atMost, int skip = 0)
@@ -253,9 +271,6 @@ public sealed class LearningBacklogTests(MigratedRepositoryDatabase database)
 
         return await Backlog(scope).UncaptionedAsync(skip, atMost, Cancel);
     }
-
-    private static ILearningDataAmountReader Amounts(AsyncServiceScope scope)
-        => scope.ServiceProvider.GetRequiredService<ILearningDataAmountReader>();
 
     private static ILearningBacklog Backlog(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<ILearningBacklog>();

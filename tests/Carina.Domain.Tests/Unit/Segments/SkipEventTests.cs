@@ -27,8 +27,8 @@ public sealed class SkipEventTests
             property => property.Name.Contains("Viewer", StringComparison.Ordinal) || property.Name.Contains("User", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "BR-CV-003: a skip event from a chapter an encode marked names no version")]
-    public void ASkipEventFromAnAnswerNamesNoVersion()
+    [Fact(DisplayName = "BR-CV-003: a skip event from a screen that could not read the version names none")]
+    public void ASkipEventWithoutTheVersionNamesNone()
         => Assert.Null(SkipEvent.Rehydrate(7, RecordingId.New(), Noon, ViewerActionKind.Returned, SegmentKind.Ending, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(5), null).ModelVersion);
 
     [Fact(DisplayName = "BR-CV-003: a skip button offers a break, an opening or an ending, never the programme, and names moments from the recording's zero")]

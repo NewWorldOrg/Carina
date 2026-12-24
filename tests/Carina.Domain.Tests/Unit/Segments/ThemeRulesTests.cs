@@ -221,7 +221,7 @@ public sealed class ThemeRulesTests
     public void NothingIsDecidedWithoutWhatItReads()
     {
         SegmentEvidence evidence = Readings.Evidence();
-        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence, SegmentThresholds.Initial);
+        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence);
         AdvertRules adverts = AdvertRules.Of(candidates, evidence, Context());
 
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(null!, Context(), candidates, adverts));
@@ -238,7 +238,7 @@ public sealed class ThemeRulesTests
     private static IReadOnlyList<ThemePlace> Places(SyntheticReadings readings, SegmentContext context)
     {
         SegmentEvidence evidence = readings.Evidence();
-        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence, context, SegmentThresholds.Initial);
+        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence, context);
 
         return ThemeRules.Of(evidence, context, candidates, AdvertRules.Of(candidates, evidence, context));
     }

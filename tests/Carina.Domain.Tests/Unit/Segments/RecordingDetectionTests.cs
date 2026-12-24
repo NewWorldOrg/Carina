@@ -69,7 +69,7 @@ public sealed class RecordingDetectionTests
         Assert.Throws<ArgumentException>(() => Rehydrated(SegmentDetectionState.NothingFound, [Span(0, 1800, SegmentKind.Programme)], programmeFrom: HalfAnHour));
     }
 
-    [Theory(DisplayName = "a recording waits to be detected once its data was read and matched, and only while no detection by the version in use was made since")]
+    [Theory(DisplayName = "a recording waits to be detected once its data was read and matched, and only while no detection was made since")]
     [InlineData(LearningExtractionState.Done, true)]
     [InlineData(LearningExtractionState.Partial, true)]
     [InlineData(LearningExtractionState.Following, false)]
@@ -80,14 +80,14 @@ public sealed class RecordingDetectionTests
     {
         LearningExtraction record = Record(state, matchedAt: state is LearningExtractionState.Done or LearningExtractionState.Partial ? Noon : null);
 
-        Assert.Equal(awaited, RecordingDetection.IsAwaited(record, null));
+        Assert.Equal(awaited, RecordingDetection.IsAwaited(record, null, 1));
     }
 
     [Fact(DisplayName = "a recording whose data still waits to be matched does not wait to be detected")]
     public void ARecordingAwaitingMatchingIsNotDetectedYet()
     {
-        Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: null), null));
-        Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon.AddMinutes(-20), updatedAt: Noon.AddMinutes(-10)), null));
+        Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: null), null, 1));
+        Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon.AddMinutes(-20), updatedAt: Noon.AddMinutes(-10)), null, 1));
     }
 
     [Fact(DisplayName = "a recording detected since it was matched waits no longer, and waits again once it is matched again")]
@@ -95,10 +95,10 @@ public sealed class RecordingDetectionTests
     {
         LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
 
-        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon)));
-        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon.AddMinutes(1))));
-        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon.AddMinutes(-1))));
-        Assert.Throws<ArgumentException>(() => RecordingDetection.IsAwaited(record, Detected(RecordingId.New(), Noon)));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon), 1));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon.AddMinutes(1)), 1));
+        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon.AddMinutes(-1)), 1));
+        Assert.Throws<ArgumentException>(() => RecordingDetection.IsAwaited(record, Detected(RecordingId.New(), Noon), 1));
     }
 
     [Fact(DisplayName = "BR-CD-020: a recording detected by earlier rules waits to be detected again, and one detected by the rules in use or by later ones does not")]
@@ -106,15 +106,26 @@ public sealed class RecordingDetectionTests
     {
         LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
 
-        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version - 1)));
-        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version)));
-        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version + 1)));
+        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version - 1), 1));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version), 1));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version + 1), 1));
+    }
+
+    [Fact(DisplayName = "BR-CS-002, BR-CD-029: a recording detected with a version of the model before the one in use waits to be detected again, and one detected with the version in use or a later one does not")]
+    public void ADetectionByAnEarlierVersionIsMadeAgain()
+    {
+        LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
+        RecordingDetection kept = RecordingDetection.Of(record.RecordingId, 4, SegmentDetection.Judged(Tiled(1800), HalfAnHour, []), 2, Noon, Noon);
+
+        Assert.True(RecordingDetection.IsAwaited(record, kept, 5));
+        Assert.False(RecordingDetection.IsAwaited(record, kept, 4));
+        Assert.False(RecordingDetection.IsAwaited(record, kept, 3));
     }
 
     [Fact(DisplayName = "a recording whose data reached no further than zero has nothing to detect")]
     public void NothingReadIsNothingToDetect()
     {
-        Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon, readThrough: TimeSpan.Zero), null));
+        Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon, readThrough: TimeSpan.Zero), null, 1));
     }
 
     private static RecordingDetection Detected(RecordingId recording, DateTime at)

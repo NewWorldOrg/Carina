@@ -33,9 +33,10 @@ internal sealed class SeamProbe : IAsyncDisposable
             services.AddSingleton<IQualityLedgerReader>(Ledger);
             services.AddSingleton<IQualityThresholdRepository>(Thresholds);
             services.AddSingleton<IQualityThresholdChangeRepository>(Changes);
-            services.AddSingleton<ILearningDataAmountReader>(LearningData);
-            services.AddSingleton<ICatalogCountsReader>(Catalog);
+            services.AddSingleton<IRecordingDetectionRepository>(Detections);
             services.AddSingleton<ISegmentModelVersionRepository>(Versions);
+            services.AddSingleton<ISegmentSettingsRepository>(SegmentSettings);
+            services.AddSingleton<ISegmentLearningRoundRepository>(Rounds);
         }));
 
         Client = credentialled ? wired.CreateAuthenticatedClient() : wired.WithTestScheme().CreateClient();
@@ -63,11 +64,13 @@ internal sealed class SeamProbe : IAsyncDisposable
 
     public HeldQualityThresholdChanges Changes { get; } = new();
 
-    public HeldLearningDataAmount LearningData { get; } = new();
-
-    public HeldCatalogCounts Catalog { get; } = new();
+    public HeldRecordingDetections Detections { get; } = new();
 
     public HeldSegmentModelVersions Versions { get; } = new();
+
+    public HeldSegmentSettings SegmentSettings { get; } = new();
+
+    public HeldSegmentLearningRounds Rounds { get; } = new();
 
     public static SeamProbe CarryingNoCredentials() => new(credentialled: false);
 

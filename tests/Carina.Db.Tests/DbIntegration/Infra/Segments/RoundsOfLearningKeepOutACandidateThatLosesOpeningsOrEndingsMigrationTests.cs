@@ -15,6 +15,8 @@ public sealed class RoundsOfLearningKeepOutACandidateThatLosesOpeningsOrEndingsM
 
     private const string BeforeTheVerdict = "20261026094813_SeeksAreKeptBesideTheSkipsWithoutAKeyIntoTheRecording";
 
+    private const string TheVerdict = "20261026110822_RoundsOfLearningKeepOutACandidateThatLosesOpeningsOrEndings";
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     [Fact(DisplayName = "BR-CD-008: a round may say it kept out a candidate that loses openings or endings once the migration is in, the rounds kept before stay as they were, and going back leaves such a round without a verdict")]
@@ -24,6 +26,7 @@ public sealed class RoundsOfLearningKeepOutACandidateThatLosesOpeningsOrEndingsM
         await context.Database.EnsureDeletedAsync(Cancel);
 
         IMigrator migrator = context.GetService<IMigrator>();
+        await migrator.MigrateAsync(cancellationToken: Cancel);
         await migrator.MigrateAsync(BeforeTheVerdict, Cancel);
 
         await using (NpgsqlConnection before = await OpenAsync())
@@ -32,7 +35,7 @@ public sealed class RoundsOfLearningKeepOutACandidateThatLosesOpeningsOrEndingsM
             Assert.Equal("23514", await RefusedAsync(before, Round("2026-10-26", "'LosesOpeningsOrEndings'")));
         }
 
-        await migrator.MigrateAsync(cancellationToken: Cancel);
+        await migrator.MigrateAsync(TheVerdict, Cancel);
 
         await using (NpgsqlConnection forward = await OpenAsync())
         {

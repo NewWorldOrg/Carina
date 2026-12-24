@@ -6,11 +6,7 @@ public sealed record CatalogHeard
         TimeSpan starts,
         TimeSpan ends,
         SegmentKind? kind,
-        int occurrences,
-        int series,
-        int stations,
-        double? confidence = null,
-        CatalogEntryId? entry = null)
+        double? confidence = null)
     {
         if (starts < TimeSpan.Zero || ends <= starts)
         {
@@ -22,10 +18,6 @@ public sealed record CatalogHeard
             throw new ArgumentOutOfRangeException(nameof(kind), kind, "A stretch counts as one of the kinds of segment.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfNegative(occurrences);
-        ArgumentOutOfRangeException.ThrowIfNegative(series);
-        ArgumentOutOfRangeException.ThrowIfNegative(stations);
-
         if (confidence is double sure && !(sure is >= 0 and <= 1))
         {
             throw new ArgumentOutOfRangeException(nameof(confidence), confidence, "A confidence lies from 0 to 1.");
@@ -34,11 +26,7 @@ public sealed record CatalogHeard
         Starts = starts;
         Ends = ends;
         Kind = kind;
-        Occurrences = occurrences;
-        Series = series;
-        Stations = stations;
         Confidence = confidence;
-        Entry = entry;
     }
 
     public TimeSpan Starts { get; }
@@ -47,15 +35,7 @@ public sealed record CatalogHeard
 
     public SegmentKind? Kind { get; }
 
-    public int Occurrences { get; }
-
-    public int Series { get; }
-
-    public int Stations { get; }
-
     public double? Confidence { get; }
-
-    public CatalogEntryId? Entry { get; }
 
     public static CatalogHeard Of(CatalogOccurrence occurrence, CatalogEntry entry)
     {
@@ -71,11 +51,7 @@ public sealed record CatalogHeard
             occurrence.StartsAt,
             occurrence.EndsAt,
             KindOf(occurrence.KindOverride, entry.Kind),
-            entry.OccurrenceCount,
-            entry.SeriesCount,
-            entry.StationCount,
-            entry.Confidence,
-            entry.Id);
+            entry.Confidence);
     }
 
     public static SegmentKind? KindOf(SegmentKind? alone, CatalogKind kind)

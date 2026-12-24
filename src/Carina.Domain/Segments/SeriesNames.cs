@@ -10,9 +10,13 @@ public static partial class SeriesNames
 {
     public const int ShortestSharedHead = 4;
 
+    public const int ShortestSharedRun = 5;
+
     private const char FullWidthSpace = '　';
 
     private const char Cut = '';
+
+    private const char Removed = '\t';
 
     private static readonly string[] MarkSymbols = [.. ProgrammeMarks.Symbols.Select(symbol => symbol.Symbol)];
 
@@ -61,6 +65,26 @@ public static partial class SeriesNames
         return string.Equals(shorter, longer, StringComparison.Ordinal)
                || (shorter.Length >= ShortestSharedHead && longer.StartsWith(shorter, StringComparison.Ordinal));
     }
+
+    public static bool MayBeOneWork(string? one, string? other)
+    {
+        if (one is null || other is null)
+        {
+            return false;
+        }
+
+        (string ones, string others) = (WithoutCommonParts(one), WithoutCommonParts(other));
+
+        return Link(ones, others) || (ones.Length > 0 && others.Length > 0 && Link(one, other)) || Runs(ones).Overlaps(Runs(others));
+    }
+
+    private static string WithoutCommonParts(string name) => CommonParts().Replace(name, $"{Removed}").Trim(Ends);
+
+    private static HashSet<string> Runs(string name)
+        => [.. name.Replace(" ", string.Empty, StringComparison.Ordinal).Split(Removed).SelectMany(RunsOf)];
+
+    private static IEnumerable<string> RunsOf(string part)
+        => Enumerable.Range(0, Math.Max(0, part.Length - ShortestSharedRun + 1)).Select(at => part.Substring(at, ShortestSharedRun));
 
     private static string Folded(string name)
     {
@@ -115,6 +139,18 @@ public static partial class SeriesNames
         @"(?:第(?<number>[0-9]+)[話回]|第(?<kanji>[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])話|#(?<number>[0-9]+)|(?<number>[0-9]+)話)[ \t]*(?:「[^」]*」)?",
         RegexOptions.CultureInvariant)]
     private static partial Regex Episode();
+
+    [GeneratedRegex(
+        @"[「」『』]"
+        + @"|(?:TV|テレビ|ミニ|ショート)?アニメ(?:ーション|化)?"
+        + @"|(?:(?:[0-9]+(?:st|nd|rd|th)|first|second|third|fourth|final)[ \t]*)?season[ \t]*[0-9]*"
+        + @"|(?:第[ \t]*)?(?:[0-9]+|[一二三四五六七八九十]+)[ \t]*(?:期|クール|シーズン|シリーズ|周年)"
+        + @"|シーズン[ \t]*[0-9]*|(?:TV|テレビ)?シリーズ"
+        + @"|放送(?:開始|直前)?|再放送|一挙放送|公開|記念|[0-9]+月スタート"
+        + @"|新番組|最終回|特別番組|特別編|特番|総集編|傑作選|スペシャル|セレクション|クリスマス"
+        + @"|劇場版|映画|ロードショー|(?:HD|デジタル)?リマスター版?",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex CommonParts();
 
     [GeneratedRegex(@"(?:「[^「」]*」|『[^『』]*』|▽.*)\z", RegexOptions.CultureInvariant)]
     private static partial Regex Subtitle();

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -13,7 +14,7 @@ namespace Carina.Api.Tests.Feature.Recordings;
 [Trait("Category", "Feature")]
 public sealed class GetRecordingSegmentsActionTests
 {
-    [Fact(DisplayName = "BR-CS-002: the stretches the version in use detected are answered in the recording's own time, and nothing of an answer a person gave or of where boundaries could be drawn")]
+    [Fact(DisplayName = "BR-CS-002: the stretches detected in a recording are answered in the recording's own time, and nothing of an answer a person gave or of where boundaries could be drawn")]
     public async Task TheDetectedStretchesAreAnsweredInTheRecordingsOwnTime()
     {
         await using var feature = new RecordingSegmentsFeature();
@@ -38,6 +39,7 @@ public sealed class GetRecordingSegmentsActionTests
         Assert.Equal(1, data.GetProperty("modelVersion").GetInt32());
         Assert.Equal(RecordingFeature.Noon.AddMinutes(32), data.GetProperty("detectedAt").GetDateTime().ToUniversalTime());
         Assert.Equal(0.05, data.GetProperty("cmShare").GetDouble());
+        Assert.Equal(1, feature.Answered.Reads);
         Assert.Equal(
             [(0d, 912.3d, "programme", 0.98), (912.3d, 1002.3d, "break", 0.93), (1002.3d, 1800d, "programme", 0.99)],
             data.GetProperty("segments").EnumerateArray().Select(segment => (
@@ -47,7 +49,7 @@ public sealed class GetRecordingSegmentsActionTests
                 segment.GetProperty("probability").GetDouble())));
     }
 
-    [Fact(DisplayName = "BR-CS-002: an opening and an ending the version in use detected are answered by their own kinds beside the programme and a break")]
+    [Fact(DisplayName = "BR-CS-002: an opening and an ending detected are answered by their own kinds beside the programme and a break")]
     public async Task AnOpeningAndAnEndingAreAnsweredByTheirOwnKinds()
     {
         await using var feature = new RecordingSegmentsFeature();
@@ -66,6 +68,64 @@ public sealed class GetRecordingSegmentsActionTests
         Assert.Equal(
             ["opening", "programme", "break", "programme", "ending"],
             data.GetProperty("segments").EnumerateArray().Select(segment => segment.GetProperty("kind").GetString()));
+    }
+
+    [Fact(DisplayName = "BR-CS-002: a recording an earlier version detected still answers the stretches of that detection, and the version that made it, once a newer version is in use")]
+    public async Task ADetectionByAnEarlierVersionIsStillAnswered()
+    {
+        await using var feature = new RecordingSegmentsFeature();
+        Recording recording = feature.Ended();
+        await feature.DetectedAsync(recording.Id, [], (0, 912.3, SegmentKind.Programme, null), (912.3, 1002.3, SegmentKind.Break, 1), (1002.3, 1800, SegmentKind.Programme, null));
+        feature.Versions.Keep(2, HandMadeModels.ForBothThemes);
+
+        (HttpStatusCode status, JsonElement body) = await feature.GetAsync(RecordingSegmentsFeature.Path(recording.Id));
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(
+            ("detected", "marked", 1),
+            (data.GetProperty("source").GetString(), data.GetProperty("state").GetString(), data.GetProperty("modelVersion").GetInt32()));
+        Assert.Equal([0d, 912.3, 1002.3], data.GetProperty("segments").EnumerateArray().Select(segment => segment.GetProperty("startsAtSec").GetDouble()));
+        Assert.Equal(
+            ["programme", "break", "programme"],
+            data.GetProperty("segments").EnumerateArray().Select(segment => segment.GetProperty("kind").GetString()));
+    }
+
+    [Fact(DisplayName = "BR-CS-002, BR-CD-020: a recording detected by earlier rules still answers the stretches of that detection until the rules in use detect it again")]
+    public async Task ADetectionByEarlierRulesIsStillAnswered()
+    {
+        await using var feature = new RecordingSegmentsFeature();
+        Recording recording = feature.Ended();
+        await feature.DetectedAsync(recording.Id, [], (0, 912.3, SegmentKind.Programme, null), (912.3, 1002.3, SegmentKind.Break, 1), (1002.3, 1800, SegmentKind.Programme, null));
+        await EarlierRules.MadeAsync(feature.Detections, recording.Id);
+
+        JsonElement data = (await feature.GetAsync(RecordingSegmentsFeature.Path(recording.Id))).Body.GetProperty("data");
+
+        Assert.Equal(("detected", "marked"), (data.GetProperty("source").GetString(), data.GetProperty("state").GetString()));
+        Assert.Equal(
+            [(0d, "programme"), (912.3, "break"), (1002.3, "programme")],
+            data.GetProperty("segments").EnumerateArray().Select(segment => (segment.GetProperty("startsAtSec").GetDouble(), segment.GetProperty("kind").GetString()!)));
+    }
+
+    [Fact(DisplayName = "BR-CD-029: an opening and a break the rules decided are answered with a probability of 1, an ending a learned model answered with the one it gave to two decimals, and the programme with none")]
+    public async Task WhatALearnedModelAnsweredCarriesItsProbability()
+    {
+        await using var feature = new RecordingSegmentsFeature();
+        Recording recording = feature.Ended();
+        await feature.DetectedAsync(
+            recording.Id,
+            [],
+            (0, 90, SegmentKind.Opening, 1),
+            (90, 900, SegmentKind.Programme, null),
+            (900, 960, SegmentKind.Break, 1),
+            (960, 1710, SegmentKind.Programme, null),
+            (1710, 1800, SegmentKind.Ending, 0.8349));
+
+        JsonElement data = (await feature.GetAsync(RecordingSegmentsFeature.Path(recording.Id))).Body.GetProperty("data");
+
+        Assert.Equal(
+            [("opening", "1"), ("programme", "null"), ("break", "1"), ("programme", "null"), ("ending", "0.83")],
+            data.GetProperty("segments").EnumerateArray().Select(segment => (segment.GetProperty("kind").GetString()!, segment.GetProperty("probability").GetRawText())));
     }
 
     [Fact(DisplayName = "BR-CS-002: a recording where only the programme was found is answered as nothing found, apart from one not detected")]
@@ -152,16 +212,18 @@ public sealed class GetRecordingSegmentsActionTests
         Assert.Equal(keeps, feature.Detections.Keeps);
     }
 
-    [Fact(DisplayName = "a caller who has not signed in cannot read the stretches of a recording")]
+    [Fact(DisplayName = "a caller who has not signed in cannot read the stretches of a recording, is answered nothing of them, and no detection is read for them")]
     public async Task ACallerWhoHasNotSignedInCannotRead()
     {
         await using var feature = new RecordingSegmentsFeature();
         Recording recording = feature.Ended();
+        await feature.DetectedAsync(recording.Id, [], (0, 1800, SegmentKind.Programme, null));
         using HttpClient anonymous = feature.Anonymous();
 
-        (HttpStatusCode status, _) = await feature.GetAsync(RecordingSegmentsFeature.Path(recording.Id), anonymous);
+        (HttpStatusCode status, JsonElement body) = await feature.GetAsync(RecordingSegmentsFeature.Path(recording.Id), anonymous);
 
         Assert.Equal(HttpStatusCode.Unauthorized, status);
-        Assert.Equal(0, feature.Versions.Reads);
+        Assert.Equal(JsonValueKind.Undefined, body.ValueKind);
+        Assert.Equal(0, feature.Answered.Reads);
     }
 }

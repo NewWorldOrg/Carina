@@ -60,8 +60,6 @@ public sealed class LearningExtraction
 
     public bool IsMatchedAtOnce => State is LearningExtractionState.Done && AwaitsMatching;
 
-    public bool IsLearnedFrom => ReadThrough > TimeSpan.Zero && Version is not null;
-
     private bool MadeFromAReducedCopy => Version?.Origin is ExtractionOrigin.ReducedCopy;
 
     public static LearningExtraction Following(

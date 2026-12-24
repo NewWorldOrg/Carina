@@ -95,11 +95,9 @@ internal sealed class EncodeHarness : IDisposable
 
     public HeldEncodeChapters Chapters { get; } = new();
 
-    public HeldSegmentModelVersions Versions { get; } = new();
-
     public HeldRecordingDetections Detections { get; } = new();
 
-    public EncodeChapterChoices ChapterChoices => new(Versions, Detections);
+    public EncodeChapterChoices ChapterChoices => new(Detections);
 
     public MachineSettings Programmes { get; set; } = new();
 
@@ -148,11 +146,14 @@ internal sealed class EncodeHarness : IDisposable
         RunnerLog);
 
     public RecordingDetection Detected(Recording recording, SegmentDetectionState state, params SegmentSpan[] stretches)
+        => Detected(recording, SegmentModelVersion.FirstNumber, state, stretches);
+
+    public RecordingDetection Detected(Recording recording, int modelVersion, SegmentDetectionState state, params SegmentSpan[] stretches)
     {
         double breaks = stretches.Where(stretch => stretch.Kind is SegmentKind.Break).Sum(stretch => stretch.Length.Ticks);
         RecordingDetection detection = RecordingDetection.Rehydrate(
             recording.Id,
-            Versions.Active.Number,
+            modelVersion,
             state,
             stretches,
             breaks / stretches[^1].Ends.Ticks,

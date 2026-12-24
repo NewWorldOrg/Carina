@@ -560,16 +560,6 @@ public sealed class CarinaDbContextTests
                    && key.Properties.Any(property => property.GetColumnName() == "recording_id"));
     }
 
-    [Fact(DisplayName = "the room the learning data takes is measured over every segment table, and over no other")]
-    public void TheRoomTheLearningDataTakesIsMeasuredOverEverySegmentTable()
-    {
-        using CarinaDbContext context = Context();
-
-        Assert.Equal(
-            PersistenceBoundaryRules.TablesOf(context.Model, PersistenceFamily.Segments),
-            LearningDataAmountReader.MeasuredTables(context.Model));
-    }
-
     [Fact]
     public void WhatCouldNotBeMigratedIsNeverCountedByAnotherDomain()
     {

@@ -440,6 +440,12 @@ public sealed class CatalogKindsTests
         Assert.False(CatalogKinds.LinksSeries(CatalogKind.Unknown, length, whole));
     }
 
+    [Theory(DisplayName = "BR-CD-011: a stretch that lacks no more than a second of the opening links series, and one that lacks more does not")]
+    [InlineData(88, true)]
+    [InlineData(87.99, false)]
+    public void AStretchLinksWhenItLacksNoMoreThanASecond(double seconds, bool links)
+        => Assert.Equal(links, CatalogKinds.LinksSeries(CatalogKind.Opening, TimeSpan.FromSeconds(89), At(Entry, Drama.Episode(0), 0, seconds).Occurrence));
+
     [Fact(DisplayName = "BR-CD-011: a series of a name that only begins with the series' own on another station is not joined by the sound, and a sound on the grid there is an advert")]
     public void APrefixNameOnAnotherStationIsNotJoined()
     {

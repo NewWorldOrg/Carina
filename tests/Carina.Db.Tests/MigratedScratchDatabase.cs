@@ -1,6 +1,4 @@
-using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
-using Carina.Infrastructure.Persistence.Repositories;
 
 using Microsoft.EntityFrameworkCore;
 
@@ -10,8 +8,6 @@ namespace Carina.Db.Tests;
 
 public sealed class MigratedScratchDatabase : IAsyncLifetime
 {
-    public static readonly DateTime Installed = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
-
     private const string ScratchDatabase = "carina_channel_scan_test";
 
     public string ConnectionString { get; } = Scratch();
@@ -21,7 +17,6 @@ public sealed class MigratedScratchDatabase : IAsyncLifetime
         await using CarinaDbContext context = CarinaDbContextFactory.Create(ConnectionString);
         await context.Database.EnsureDeletedAsync();
         await context.Database.MigrateAsync();
-        await new SegmentModelVersionRepository(context).KeepBuiltInAsync(SegmentModel.BuiltIn, Installed, CancellationToken.None);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;

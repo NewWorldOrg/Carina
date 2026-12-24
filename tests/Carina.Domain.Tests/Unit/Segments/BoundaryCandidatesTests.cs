@@ -1,4 +1,3 @@
-using Carina.Domain.Channels;
 using Carina.Domain.Segments;
 
 namespace Carina.Domain.Tests.Unit.Segments;
@@ -10,19 +9,17 @@ public sealed class BoundaryCandidatesTests
 
     private static readonly SegmentContext Bare = Context();
 
-    [Fact(DisplayName = "sound quieter than -50 dBFS for 0.15 seconds or more is a silence at its middle; shorter, or at -50 dBFS, is not")]
+    [Fact(DisplayName = "BR-CD-023: sound quieter than -55 dBFS for 0.15 seconds or more is a silence at its middle; shorter, or at -55 dBFS, is not")]
     public void QuietLongEnoughIsASilence()
     {
         IReadOnlyList<BoundaryCandidate> found = Inner(new SyntheticReadings(Length)
-            .Quiet(100, 100.16, 101)
-            .Quiet(200, 200.14, 101)
-            .Quiet(300, 300.5, 100));
+            .Quiet(100, 100.16, 111)
+            .Quiet(200, 200.14, 111)
+            .Quiet(300, 300.5, 110));
 
         BoundaryCandidate silence = Assert.Single(found);
-        Assert.Equal(BoundaryCue.Silence, silence.Cues);
-        Assert.Equal(TimeSpan.FromSeconds(100.08), silence.At);
-        Assert.Equal(TimeSpan.FromSeconds(0.16), silence.SilenceLength);
-        Assert.Equal(0.5, silence.SilenceDepth, 9);
+
+        Assert.Equal((BoundaryCue.Silence, TimeSpan.FromSeconds(100.08)), (silence.Cues, silence.At));
     }
 
     [Fact(DisplayName = "frames darker than a tenth of full scale for 0.15 seconds or more are black; brighter or briefer are not")]
@@ -47,8 +44,7 @@ public sealed class BoundaryCandidatesTests
             .QuietAround(200, level: SyntheticReadings.Pause).Cut(200, 0.29)
             .QuietAround(300, level: SyntheticReadings.Pause).Cut(300, 0.2);
 
-        Assert.Equal([true, false, false], [.. Inner(readings).Select(candidate => candidate.IsSilentCut)]);
-        Assert.Equal([true, true, true], [.. Inner(readings, SegmentThresholds.Initial, sceneChange: 0.2).Select(candidate => candidate.IsSilentCut)]);
+        Assert.Equal([true, false, false], [.. Inner(readings).Select(IsSilentCut)]);
         Assert.Equal([TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(300)], [.. Inner(readings).Select(candidate => candidate.At)]);
     }
 
@@ -60,9 +56,9 @@ public sealed class BoundaryCandidatesTests
             .QuietAround(200, level: SyntheticReadings.Pause).Black(199.8, 200.2)
             .QuietAround(300, level: SyntheticReadings.Pause).Cut(300.8, 0.9));
 
-        Assert.True(found[0].IsSilentCut);
-        Assert.True(found[1].IsSilentCut);
-        Assert.False(found[2].IsSilentCut);
+        Assert.True(IsSilentCut(found[0]));
+        Assert.True(IsSilentCut(found[1]));
+        Assert.False(IsSilentCut(found[2]));
         Assert.Equal(BoundaryCue.Silence | BoundaryCue.SilentCut, found[0].Cues);
         Assert.Equal(BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.Black, found[1].Cues);
         Assert.Equal(BoundaryCue.Silence, found[2].Cues);
@@ -79,7 +75,7 @@ public sealed class BoundaryCandidatesTests
             .QuietAround(400, level: SyntheticReadings.Pause));
 
         Assert.Equal([100d, 200, 300, 400], [.. found.Select(candidate => candidate.At.TotalSeconds)]);
-        Assert.Equal([true, true, false, false], [.. found.Select(candidate => candidate.IsSilentCut)]);
+        Assert.Equal([true, true, false, false], [.. found.Select(IsSilentCut)]);
     }
 
     [Fact(DisplayName = "BR-CD-007: a stretch of digital silence of 0.4 seconds or more is a cut between adverts at its middle that carries its own length, and a shorter one, or a silence one step above digital however long, is none")]
@@ -95,7 +91,7 @@ public sealed class BoundaryCandidatesTests
         Assert.Null(found[1].Cut);
         Assert.Null(found[2].Cut);
         Assert.Equal([true, false, false], [.. found.Select(candidate => candidate.Cues.HasFlag(BoundaryCue.AdvertCut))]);
-        Assert.Equal([true, true, true], [.. found.Select(candidate => candidate.IsSilentCut)]);
+        Assert.Equal([true, true, true], [.. found.Select(IsSilentCut)]);
     }
 
     [Fact(DisplayName = "BR-CD-007: a cut between adverts stands in the middle of its own digital silence with that silence's length, whatever it took in: a shallower silence before it, a longer quiet around it, or the pause after it")]
@@ -109,7 +105,6 @@ public sealed class BoundaryCandidatesTests
         Assert.Equal([132.68, 301.5, 400.5], [.. found.Select(candidate => candidate.At.TotalSeconds)]);
         Assert.Equal([0.56, 0.6, 1], [.. found.Select(candidate => Math.Round(candidate.Cut!.Length.TotalSeconds, 9))]);
         Assert.Equal([132.68, 301.5, 400.5], [.. found.Select(candidate => candidate.Cut!.At.TotalSeconds)]);
-        Assert.Equal(TimeSpan.FromSeconds(2), found[1].SilenceLength);
     }
 
     [Fact(DisplayName = "BR-CD-007: a silence any part of which stands for sound that never came says so, and one beside it that was broadcast does not")]
@@ -149,11 +144,11 @@ public sealed class BoundaryCandidatesTests
             ends: TimeSpan.FromSeconds(570),
             catalog:
             [
-                new CatalogHeard(TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(215), SegmentKind.Break, 3, 2, 1),
-                new CatalogHeard(TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(327), null, 2, 2, 2),
+                new CatalogHeard(TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(215), SegmentKind.Break),
+                new CatalogHeard(TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(327), null),
             ]);
 
-        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
+        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(new SyntheticReadings(Length).Evidence(), context);
 
         Assert.Equal(
             [(30d, BoundaryCue.GuideEdge), (200d, BoundaryCue.CatalogEdge), (215d, BoundaryCue.CatalogEdge), (570d, BoundaryCue.GuideEdge)],
@@ -171,23 +166,16 @@ public sealed class BoundaryCandidatesTests
         Assert.Equal(BoundaryCue.Black | BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, found[0].Cues);
     }
 
-    [Fact(DisplayName = "a merged candidate stretches over the silent cuts and catalog edges it took in, and is its own second otherwise")]
-    public void AMergedCandidateStretchesOverItsCuts()
+    [Fact(DisplayName = "an edge of what the catalog heard is taken in by a cut within two seconds of it, and stands on its own otherwise")]
+    public void ACatalogEdgeIsTakenInByACut()
     {
-        SegmentContext context = Context(catalog: [new CatalogHeard(TimeSpan.FromSeconds(301.2), TimeSpan.FromSeconds(316.2), SegmentKind.Break, 3, 2, 1)]);
+        SegmentContext context = Context(catalog: [new CatalogHeard(TimeSpan.FromSeconds(301.2), TimeSpan.FromSeconds(316.2), SegmentKind.Break)]);
 
-        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(
-            new SyntheticReadings(Length)
-                .QuietAround(300).Cut(300, 0.9).QuietAround(301.9, level: SyntheticReadings.Pause)
-                .QuietAround(400).Cut(400, 0.9).QuietAround(401.5, level: SyntheticReadings.Pause)
-                .Evidence(),
-            context,
-            SegmentThresholds.Initial);
-        BoundaryCandidate cut = found.Single(candidate => candidate.At == TimeSpan.FromSeconds(300));
-        BoundaryCandidate alone = found.Single(candidate => candidate.At == TimeSpan.FromSeconds(400));
+        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(new SyntheticReadings(Length).QuietAround(300).Cut(300, 0.9).Evidence(), context);
 
-        Assert.Equal((TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(301.2)), (cut.Earliest, cut.Latest));
-        Assert.Equal((TimeSpan.FromSeconds(400), TimeSpan.FromSeconds(400)), (alone.Earliest, alone.Latest));
+        Assert.Equal(
+            [(300d, BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut | BoundaryCue.CatalogEdge), (316.2, BoundaryCue.CatalogEdge)],
+            [.. found.Skip(1).SkipLast(1).Select(candidate => (candidate.At.TotalSeconds, candidate.Cues))]);
     }
 
     [Fact(DisplayName = "the recording's own ends are candidates that take in what lies within two seconds of them, and nothing past the end is one")]
@@ -195,11 +183,10 @@ public sealed class BoundaryCandidatesTests
     {
         IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(
             new SyntheticReadings(Length, Length + 10).QuietAround(1.5).Cut(1.5, 0.9).QuietAround(598.5, level: SyntheticReadings.Pause).QuietAround(605).Evidence(),
-            Bare,
-            SegmentThresholds.Initial);
+            Bare);
 
         Assert.Equal(2, found.Count);
-        Assert.Equal((TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromSeconds(1.5)), (found[0].At, found[0].Earliest, found[0].Latest));
+        Assert.Equal(TimeSpan.Zero, found[0].At);
         Assert.Equal(BoundaryCue.RecordingEdge | BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, found[0].Cues);
         Assert.Equal(new AdvertCut(TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(0.52)), found[0].Cut);
         Assert.Equal(TimeSpan.FromSeconds(Length), found[1].At);
@@ -211,28 +198,23 @@ public sealed class BoundaryCandidatesTests
     {
         IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(
             new SyntheticReadings(Length).QuietAround(1).QuietAround(100).QuietAround(101, level: SyntheticReadings.Pause).QuietAround(250).Evidence(),
-            Bare,
-            SegmentThresholds.Initial);
+            Bare);
 
         Assert.Equal([TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(250)], BoundaryCandidates.Snaps(found));
     }
 
     private static IReadOnlyList<BoundaryCandidate> Inner(SyntheticReadings readings)
-        => Inner(readings, SegmentThresholds.Initial);
-
-    private static IReadOnlyList<BoundaryCandidate> Inner(SyntheticReadings readings, SegmentThresholds thresholds, double? sceneChange = null)
     {
-        SegmentThresholds used = sceneChange is double scene
-            ? new SegmentThresholds(thresholds.SilenceDbfs, thresholds.BlackLevel, scene, thresholds.GridToleranceSec, thresholds.GridPenalty, thresholds.Lambda, thresholds.LambdaStation, thresholds.LambdaSeries)
-            : thresholds;
-        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(readings.Evidence(), Bare, used);
+        IReadOnlyList<BoundaryCandidate> found = BoundaryCandidates.Find(readings.Evidence(), Bare);
 
-        Assert.True(found[0].Cues.HasFlag(BoundaryCue.RecordingEdge));
-        Assert.True(found[^1].Cues.HasFlag(BoundaryCue.RecordingEdge));
+        Assert.True(found[0].IsRecordingEdge);
+        Assert.True(found[^1].IsRecordingEdge);
 
         return [.. found.Skip(1).SkipLast(1)];
     }
 
+    private static bool IsSilentCut(BoundaryCandidate candidate) => candidate.Cues.HasFlag(BoundaryCue.SilentCut);
+
     private static SegmentContext Context(TimeSpan? starts = null, TimeSpan? ends = null, IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(new NetworkId(1), new ServiceId(1), null, starts, ends, [], catalog ?? [], []);
+        => new(starts, ends, [], catalog ?? []);
 }

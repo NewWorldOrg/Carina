@@ -5,13 +5,8 @@ namespace Carina.Domain.Segments;
 public interface IDetectionWorklist
 {
     Task<LearningExtraction?> NextAsync(
-        int modelVersion,
+        int versionInUse,
         IReadOnlyCollection<RecordingId> passedOver,
-        CancellationToken cancellationToken);
-
-    Task<IReadOnlyList<LearningExtraction>> EarlierOnTheStationAsync(
-        SeriesMember judged,
-        int most,
         CancellationToken cancellationToken);
 
     Task<IReadOnlyList<LearningExtraction>> RecordsAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken);

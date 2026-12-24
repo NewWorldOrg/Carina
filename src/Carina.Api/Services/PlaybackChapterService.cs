@@ -10,7 +10,6 @@ public sealed record PlayedChapters(IReadOnlyList<PlaybackChapter> Chapters, Pla
 
 public sealed class PlaybackChapterService(
     ISegmentSettingsRepository settings,
-    ISegmentModelVersionRepository versions,
     IRecordingDetectionRepository detections,
     IEncodeJobRepository jobs)
 {
@@ -25,8 +24,7 @@ public sealed class PlaybackChapterService(
         EncodeJobId? artefact = offer.Plan.Route is PlaybackRoute.Direct ? offer.Artefact : null;
         PlaybackFileClock? clock = artefact is { } encoded ? ClockOf(await jobs.FindAsync(encoded, cancellationToken)) : PlaybackFileClock.AsItIs;
         SegmentSettingsStanding standing = SegmentSettingsStanding.Over(await settings.ReadAsync(cancellationToken));
-        SegmentModelVersion version = await versions.ActiveAsync(cancellationToken);
-        SegmentStanding segments = SegmentStanding.Of(await detections.FindAsync(id, version.Number, cancellationToken));
+        SegmentStanding segments = SegmentStanding.Of(await detections.FindAsync(id, cancellationToken));
         IReadOnlyList<PlaybackChapter> chapters = clock is null ? [] : PlaybackChapter.Of(segments.Played, clock, standing.SkipThreshold);
 
         return ServiceResult<PlayedChapters>.Success(new PlayedChapters(chapters, clock));

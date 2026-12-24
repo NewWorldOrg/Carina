@@ -116,17 +116,31 @@ public sealed class SeriesLinksTests
         Assert.Equal([elsewhere], groups[1]);
     }
 
-    [Fact(DisplayName = "the series of a recording is the others joined to it through one another, in the order handed over, never itself")]
-    public void TheSeriesOfARecordingIsTheOthersJoinedToIt()
+    [Fact(DisplayName = "BR-CD-027: for learning, recordings whose names may be of one work are one series whatever station and hour they were broadcast at, and so are those the sound joins")]
+    public void RecordingsOfOneWorkAreGrouped()
     {
-        SeriesMember judged = Member(1, "架空の物語", Evening.AddDays(14).AddMinutes(160));
-        SeriesMember week1 = Member(1, "架空の物語", Evening);
-        SeriesMember week2 = Member(1, "架空の物語", Evening.AddDays(7).AddMinutes(80));
-        SeriesMember elsewhere = Member(2, "架空の物語", Evening);
-        SeriesMember another = Member(1, "架空のクイズ", Evening);
+        SeriesMember first = Member(1, "架空の物語", Evening);
+        SeriesMember rerun = Member(2, "特別編 架空の物語", Evening.AddDays(3).AddHours(5));
+        SeriesMember other = Member(1, "べつの航海", Evening.AddDays(1));
+        SeriesMember joined = Member(3, "ある夜の番組", Evening.AddDays(2));
+        SeriesMember nameless = Member(1, null, Evening.AddDays(9).AddHours(3));
+        SeriesLinks links = SeriesLinks.SharingSound([[other.RecordingId, joined.RecordingId]]);
 
-        Assert.Equal([week1, week2], SeriesLinks.None.SeriesOf(judged, [week1, elsewhere, judged, another, week2]));
-        Assert.Empty(SeriesLinks.None.SeriesOf(judged, [elsewhere, another]));
+        IReadOnlyList<IReadOnlyList<SeriesMember>> groups = links.GroupByWork([first, rerun, other, joined, nameless], member => member);
+
+        Assert.Equal([[first, rerun], [other, joined], [nameless]], groups);
+    }
+
+    [Fact(DisplayName = "BR-CD-027: for learning, works that share only words such as a season or a kind of programme stay apart, though each shares other words with the next")]
+    public void WorksThatShareCommonWordsStayApart()
+    {
+        SeriesMember first = Member(1, "架空の物語 Season2", Evening);
+        SeriesMember second = Member(2, "TVアニメ「べつの航海」Season2", Evening.AddDays(1));
+        SeriesMember third = Member(3, "TVアニメ「さらに別の庭」", Evening.AddDays(2));
+
+        IReadOnlyList<IReadOnlyList<SeriesMember>> groups = SeriesLinks.None.GroupByWork([first, second, third], member => member);
+
+        Assert.Equal([[first], [second], [third]], groups);
     }
 
     [Fact(DisplayName = "BR-CD-011: two days of a daily programme kept under names that differ only in the subtitle are one series")]

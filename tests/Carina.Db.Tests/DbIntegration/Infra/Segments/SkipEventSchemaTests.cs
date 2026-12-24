@@ -86,12 +86,7 @@ public sealed class SkipEventSchemaTests(MigratedScratchDatabase database)
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
-        await ExecuteAsync(
-            connection,
-            """
-            INSERT INTO segment_model_version (number, state, by_hand, kinds, weights, station_offsets, series_offsets, thresholds, standardisation, trained_at, adopted_at, retired_at)
-            VALUES (41, 'Retired', false, 2, '{}', '{}', '{}', '{}', '{}', now(), now(), now())
-            """);
+        await ExecuteAsync(connection, "INSERT INTO segment_model_version (number, made_at) VALUES (41, now())");
         await ExecuteAsync(connection, InsertSkip("41"));
         await ExecuteAsync(connection, "SAVEPOINT named");
 

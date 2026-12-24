@@ -28,7 +28,7 @@ public sealed class SegmentEvidenceTests
         Assert.Equal(TimeSpan.FromSeconds(1200), evidence.Frames[6000].At);
         Assert.Equal(TimeSpan.FromSeconds(599.9), evidence.Frames[5999].At);
         Assert.Equal(0, evidence.Outlines.Length);
-        Assert.False(evidence.Captioned);
+        Assert.Equal(0, evidence.Captions.Length);
     }
 
     [Fact(DisplayName = "corners read through to a chunk are placed at their seconds")]
@@ -55,7 +55,6 @@ public sealed class SegmentEvidenceTests
 
         SegmentEvidence evidence = SegmentEvidence.Of([LearningDataPart.OfCaptions(1, shown)], TimeSpan.FromSeconds(1200), []);
 
-        Assert.True(evidence.Captioned);
         Assert.Equal(1200, evidence.Captions.Length);
         Assert.Equal(CaptionPresence.Hidden, evidence.Captions[0]);
         Assert.Equal(CaptionPresence.Shown, evidence.Captions[600]);
@@ -66,9 +65,9 @@ public sealed class SegmentEvidenceTests
     {
         PlacedFrame frame = new(TimeSpan.FromSeconds(1), new FrameLight(0, 0));
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentEvidence.Of(TimeSpan.Zero, [], [], [], [], null, []));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [frame, frame], [], null, []));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], new byte[3], null, []));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentEvidence.Of(TimeSpan.Zero, [], [], [], [], [], []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [frame, frame], [], [], []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], new byte[3], [], []));
         Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [2], []));
     }
 

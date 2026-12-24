@@ -2,19 +2,19 @@ namespace Carina.Domain.Segments;
 
 public enum SegmentTrainingOutcome
 {
-    NothingToLearnFrom = 1,
+    NothingNew = 1,
 
-    Kept = 2,
+    NothingToLearnFrom = 2,
 
-    Adopted = 3,
+    NotYet = 3,
 
-    Stopped = 4,
+    Adopted = 4,
 
-    InUseChangedMeanwhile = 5,
+    Unchanged = 5,
 
-    NothingNew = 6,
+    WentBack = 6,
 
-    HeldAfterRollback = 7,
+    Failed = 7,
 
-    Failed = 8,
+    Stopped = 8,
 }

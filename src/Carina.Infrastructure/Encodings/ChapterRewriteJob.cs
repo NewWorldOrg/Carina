@@ -56,9 +56,7 @@ public sealed class ChapterRewriteJob(
             return new ChapterRewriteLook(verdict, null);
         }
 
-        SegmentModelVersion version = await services.GetRequiredService<ISegmentModelVersionRepository>().ActiveAsync(cancellationToken);
         ChapterRewriteRound round = await services.GetRequiredService<ArtefactChapterRewrites>().RewriteAsync(
-            version.Number,
             settings.AtMostALook,
             PassedOver(),
             async token => await JudgedAsync(occupancy, token) is SpareTimeVerdict.Spare,

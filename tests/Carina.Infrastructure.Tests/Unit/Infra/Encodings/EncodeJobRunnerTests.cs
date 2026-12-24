@@ -1443,11 +1443,11 @@ public sealed class EncodeJobRunnerTests
     {
         using var harness = new EncodeHarness();
         Run run = Watched(harness);
-        harness.Versions.Active = HeldSegmentModelVersions.InUse(2, HeldSegmentModelVersions.Installed);
         Recording recording = harness.Recorded();
         harness.Heads.Reading = SourceHeadReading.Read(MeasuredHeads.Start, MeasuredHeads.Start + Skipped);
         RecordingDetection detection = harness.Detected(
             recording,
+            2,
             SegmentDetectionState.Marked,
             Span(0, 3, SegmentKind.Programme),
             Span(3, 6.25, SegmentKind.Break),
@@ -1576,6 +1576,52 @@ public sealed class EncodeJobRunnerTests
         Assert.Equal([EncodeScratchKind.WorkFile], harness.Scratch.Files.Select(scratch => scratch.Kind));
     }
 
+    [Theory(DisplayName = "BR-CD-010: the chapters are kept as decided when their detection was begun, before the job too, and with no detection when the encoder looked for one")]
+    [InlineData(-600, -600)]
+    [InlineData(60, 60)]
+    [InlineData(null, 3595)]
+    public async Task TheChaptersAreDecidedWhenTheirDetectionWas(int? detected, int decided)
+    {
+        using var harness = new EncodeHarness();
+        Watched(harness);
+        Recording recording = harness.Recorded();
+
+        if (detected is int after)
+        {
+            await harness.Detections.KeepAsync(Detection(recording, EncodeHarness.Started.AddSeconds(after)), Cancel);
+        }
+
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
+        Assert.Equal(EncodeHarness.Started.AddSeconds(decided), job.Chapters!.DecidedAt);
+    }
+
+    [Fact(DisplayName = "BR-CD-010: the log says which version made the detection an encode takes its chapters from, what that detection came to and how many chapters are embedded, and says of an encode with none that its recording has not been detected yet")]
+    public async Task TheLogSaysWhereTheChaptersComeFrom()
+    {
+        using var harness = new EncodeHarness();
+        Watched(harness);
+        Recording recording = harness.Recorded();
+        harness.Detected(recording, 2, SegmentDetectionState.Marked, Span(0, 3, SegmentKind.Programme), Span(3, 10, SegmentKind.Break));
+        EncodeJob detected = harness.Running(recording.Id, harness.Defined().Id);
+        EncodeJob undetected = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        await harness.Runner.RunAsync(detected, Cancel);
+        await harness.Runner.RunAsync(undetected, Cancel);
+
+        HeardLine taken = Assert.Single(harness.RunnerLog.Saying("takes its chapters from the detection of its recording"));
+        Assert.Equal(LogLevel.Information, taken.Level);
+        Assert.Equal(detected.Id.Wire, taken.Value("Job"));
+        Assert.Equal(2, taken.Value("Version"));
+        Assert.Equal(SegmentDetectionState.Marked, taken.Value("State"));
+        Assert.Equal(2, taken.Value("Chapters"));
+
+        HeardLine none = Assert.Single(harness.RunnerLog.Saying("its recording has not been detected yet"));
+        Assert.Equal(LogLevel.Information, none.Level);
+        Assert.Equal(undetected.Id.Wire, none.Value("Job"));
+    }
+
     private static Recording APodInTheMiddle(EncodeHarness harness)
     {
         Recording recording = harness.Recorded();
@@ -1690,6 +1736,9 @@ public sealed class EncodeJobRunnerTests
 
         return new Run(arguments, chapters);
     }
+
+    private static RecordingDetection Detection(Recording recording, DateTime at)
+        => RecordingDetection.Rehydrate(recording.Id, SegmentModelVersion.FirstNumber, SegmentDetectionState.NothingFound, [Span(0, 10, SegmentKind.Programme)], 0, [], 2, at, at);
 
     private static SegmentSpan Span(double starts, double ends, SegmentKind kind)
         => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends), kind, 0.9);

@@ -63,10 +63,10 @@ public sealed class ViewerActionIntakeDomainServiceTests
     public void ASeekGoesItsWay(SeekAction action, double from, double to, bool goes)
         => Assert.Equal(goes, ViewerSeek.GoesItsWay(action, TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)));
 
-    [Fact(DisplayName = "BR-CV-003: a skip button naming a version kept, or none for a chapter an encode marked, could have been offered, and one naming a version no longer kept could not")]
+    [Fact(DisplayName = "BR-CV-003: a skip button naming a version kept, or none where the screen could not read it, could have been offered, and one naming a version no longer kept could not")]
     public async Task OnlyAVersionKeptOffersAButton()
     {
-        Assert.True(await Service.IsOfferedByAVersionKeptAsync(versions.Active.Number, Cancel));
+        Assert.True(await Service.IsOfferedByAVersionKeptAsync(versions.InUse.Number, Cancel));
         Assert.True(await Service.IsOfferedByAVersionKeptAsync(null, Cancel));
         Assert.False(await Service.IsOfferedByAVersionKeptAsync(99, Cancel));
         Assert.False(await Service.IsOfferedByAVersionKeptAsync(0, Cancel));

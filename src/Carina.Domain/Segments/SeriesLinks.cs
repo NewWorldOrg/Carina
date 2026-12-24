@@ -80,7 +80,12 @@ public sealed class SeriesLinks
 
     public IReadOnlyList<IReadOnlyList<SeriesMember>> Group(IReadOnlyList<SeriesMember> members) => Group(members, member => member);
 
-    public IReadOnlyList<IReadOnlyList<T>> Group<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member)
+    public IReadOnlyList<IReadOnlyList<T>> Group<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member) => Group(items, member, Link);
+
+    public IReadOnlyList<IReadOnlyList<T>> GroupByWork<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member)
+        => Group(items, member, (one, other) => SeriesNames.MayBeOneWork(one.SeriesName, other.SeriesName) || Link(one, other));
+
+    private static IReadOnlyList<IReadOnlyList<T>> Group<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member, Func<SeriesMember, SeriesMember, bool> link)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(member);
@@ -92,7 +97,7 @@ public sealed class SeriesLinks
         {
             for (int other = one + 1; other < members.Length; other++)
             {
-                if (Link(members[one], members[other]))
+                if (link(members[one], members[other]))
                 {
                     parents[Root(parents, other)] = Root(parents, one);
                 }
@@ -106,16 +111,6 @@ public sealed class SeriesLinks
                 .OrderBy(group => group.Min())
                 .Select(group => (IReadOnlyList<T>)[.. group.Order().Select(at => items[at])]),
         ];
-    }
-
-    public IReadOnlyList<SeriesMember> SeriesOf(SeriesMember judged, IReadOnlyList<SeriesMember> others)
-    {
-        ArgumentNullException.ThrowIfNull(judged);
-        ArgumentNullException.ThrowIfNull(others);
-
-        IReadOnlyList<SeriesMember> series = Group([judged, .. others.Where(other => !other.RecordingId.Equals(judged.RecordingId))])[0];
-
-        return [.. series.Skip(1)];
     }
 
     private bool ShareSound(SeriesMember one, SeriesMember other)

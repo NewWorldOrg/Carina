@@ -1,8 +1,6 @@
 using System.Globalization;
 
-using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
-using Carina.Infrastructure.Persistence.Repositories;
 
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -47,7 +45,7 @@ public sealed class VersionsBuiltInAreMarkedAndThoseNeverUsedLetGoMigrationTests
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
-    [Fact(DisplayName = "BR-CS-003: the versions made by hand are marked built in, those never put in use and referred to by nothing are let go, the first used before, the one in use and a learned candidate stay under their numbers, and the built-in version of this release is the one in use")]
+    [Fact(DisplayName = "BR-CS-003: the versions made by hand are marked built in, those never put in use and referred to by nothing are let go, and the first used before, the one in use and a learned candidate stay under their numbers")]
     public async Task VersionsNeverUsedAreLetGo()
     {
         await using CarinaDbContext context = CarinaDbContextFactory.Create(Scratch());
@@ -72,11 +70,6 @@ public sealed class VersionsBuiltInAreMarkedAndThoseNeverUsedLetGoMigrationTests
         await using (NpgsqlConnection after = await OpenAsync())
         {
             Assert.Equal("1:Retired:t 7:Active:t 8:Candidate:f", await StatesAsync(after));
-        }
-
-        await using (CarinaDbContext keeping = CarinaDbContextFactory.Create(Scratch()))
-        {
-            Assert.Null(await new SegmentModelVersionRepository(keeping).KeepBuiltInAsync(SegmentModel.BuiltIn, DateTime.UtcNow, Cancel));
         }
 
         await DropAsync();
@@ -141,13 +134,13 @@ public sealed class VersionsBuiltInAreMarkedAndThoseNeverUsedLetGoMigrationTests
         await DropAsync();
     }
 
-    [Fact(DisplayName = "BR-CS-003: a database made from nothing keeps no version after every migration, so the built-in version of this release is the first")]
+    [Fact(DisplayName = "BR-CS-003: a database made from nothing keeps no version once the versions never used are let go")]
     public async Task ADatabaseMadeFromNothingKeepsNoVersion()
     {
         await using (CarinaDbContext context = CarinaDbContextFactory.Create(Scratch()))
         {
             await context.Database.EnsureDeletedAsync(Cancel);
-            await context.GetService<IMigrator>().MigrateAsync(cancellationToken: Cancel);
+            await context.GetService<IMigrator>().MigrateAsync(TheMark, Cancel);
         }
 
         await using (NpgsqlConnection made = await OpenAsync())

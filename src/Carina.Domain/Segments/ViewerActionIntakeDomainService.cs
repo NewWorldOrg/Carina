@@ -6,7 +6,7 @@ public sealed class ViewerActionIntakeDomainService(
     ISeekEventRepository seeks)
 {
     public async Task<bool> IsOfferedByAVersionKeptAsync(int? modelVersion, CancellationToken cancellationToken)
-        => modelVersion is not { } number || await versions.FindAsync(number, cancellationToken) is not null;
+        => modelVersion is not { } number || await versions.IsKeptAsync(number, cancellationToken);
 
     public async Task<bool> TakeAsync(SkipEvent skip, CancellationToken cancellationToken)
     {
