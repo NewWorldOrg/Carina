@@ -82,6 +82,14 @@ public sealed class AdvertsByLength
 
     public static bool IsAsLongAsAnAdvert(TimeSpan length) => length > TimeSpan.Zero && SegmentGrid.IsAsLongAsAnAdvert(length, length, Tolerance);
 
+    public static bool IsBetweenAPreviewsSilences(BoundaryCandidate head, BoundaryCandidate tail)
+    {
+        ArgumentNullException.ThrowIfNull(head);
+        ArgumentNullException.ThrowIfNull(tail);
+
+        return head.Cut?.Length >= SilenceBeforeAPreview && tail.Cut?.Length >= SilenceAfterAPreview;
+    }
+
     public AdvertRule RuleOf(int piece) => rules[piece];
 
     public bool IsAPreview(int piece) => previews[piece];
@@ -110,8 +118,7 @@ public sealed class AdvertsByLength
         return IsAlone(between) ? AdvertRule.Alone : AdvertRule.None;
     }
 
-    private bool IsAPreviewBetween(int between)
-        => IsAnAdvert(between) && cuts[between].Cut!.Length >= SilenceBeforeAPreview && cuts[between + 1].Cut!.Length >= SilenceAfterAPreview;
+    private bool IsAPreviewBetween(int between) => IsAnAdvert(between) && IsBetweenAPreviewsSilences(cuts[between], cuts[between + 1]);
 
     private bool IsAnAdvert(int between) => InARun(between) || (Has(between) && IsAlone(between));
 

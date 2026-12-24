@@ -90,6 +90,112 @@ public sealed class SponsorPicturesTests
         Assert.Throws<ArgumentNullException>(() => SponsorPictures.Before(null!, TimeSpan.FromSeconds(131)));
     }
 
+    [Theory(DisplayName = "BR-CD-014: a stretch is filled by still pictures when each of them lasts 5 seconds or a multiple, and there are two of them at least")]
+    [InlineData(new double[] { 5 }, true)]
+    [InlineData(new double[] { 10 }, true)]
+    [InlineData(new double[] { 5, 10 }, true)]
+    [InlineData(new double[0], false)]
+    [InlineData(new double[] { 7 }, false)]
+    [InlineData(new double[] { 5, 7 }, false)]
+    [InlineData(new double[] { 4.7 }, false)]
+    [InlineData(new double[] { 4.8 }, true)]
+    [InlineData(new double[] { 5.2 }, true)]
+    [InlineData(new double[] { 5.3 }, false)]
+    [InlineData(new double[] { 9.8 }, true)]
+    [InlineData(new double[] { 10.3 }, false)]
+    [InlineData(new double[] { 2 }, false)]
+    [InlineData(new double[] { 13 }, false)]
+    public void StillPicturesFillAStretch(double[] changes, bool filled) => Assert.Equal(filled, Fill(Stills, changes));
+
+    [Theory(DisplayName = "BR-CD-014: the 5 seconds are counted from the stretch's start, or from the last hard change within half a second of it")]
+    [InlineData(0.3, 5.3, true)]
+    [InlineData(0.3, 5.55, true)]
+    [InlineData(0.3, 5.6, false)]
+    [InlineData(0.3, 5, true)]
+    [InlineData(0.45, 5.45, true)]
+    [InlineData(0.5, 5.5, false)]
+    [InlineData(-0.3, 4.7, true)]
+    [InlineData(-0.5, 4.5, true)]
+    [InlineData(-0.55, 4.45, false)]
+    public void ThePicturesAreCountedFromWhereTheFirstOneStarts(double first, double second, bool filled) => Assert.Equal(filled, Fill(Stills, first, second));
+
+    [Fact(DisplayName = "BR-CD-014: all the pictures are counted from the same start, and of several changes there from the last")]
+    public void ThePicturesAreCountedFromOneStart()
+    {
+        Assert.True(Fill(Stills, 0.3, 5.3, 10.3));
+        Assert.False(Fill(Stills, 0.45, 5.45, 10));
+        Assert.True(Fill(Stills, -0.3, 0.4, 5.4));
+        Assert.False(Fill(Stills, -0.4, 0.4, 4.6));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: a picture that changes twice as the stretch starts, and never again, fills none")]
+    [InlineData(0.3, 0.5)]
+    [InlineData(0.4, 0.6)]
+    public void APictureThatChangesAtTheStartAloneFillsNoStretch(double first, double second)
+    {
+        Assert.False(Fill(Stills, first, second));
+        Assert.True(Fill(Stills, first, second, first + 5));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: what changes within half a second of either end of the stretch belongs to its edge")]
+    [InlineData(0.4, true)]
+    [InlineData(0.5, false)]
+    [InlineData(14.5, false)]
+    [InlineData(14.6, true)]
+    public void AChangeAtTheEdgeIsTheEdges(double at, bool filled)
+    {
+        Assert.Equal(filled, Fill(Stills, 5, at));
+        Assert.False(Fill(Stills, at));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: the pictures that fill a stretch are still while no more than a tenth of the frames move")]
+    [InlineData(28, true)]
+    [InlineData(29, false)]
+    public void PicturesThatMoveFillNoStretch(int moving, bool filled)
+    {
+        SyntheticReadings readings = Stills;
+
+        for (int frame = 1; frame <= moving; frame++)
+        {
+            readings.Cut(117 + (frame / (double)FramesASecond), Moves);
+        }
+
+        Assert.Equal(filled, Fill(readings, 5));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: a frame moves from a change of 2 on, so the grain of a still picture is no movement")]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void TheGrainOfAStillPictureIsNoMovement(int change, bool filled)
+    {
+        SyntheticReadings readings = Stills;
+
+        for (int frame = 1; frame < 15 * FramesASecond; frame++)
+        {
+            readings.Cut(110 + (frame / (double)FramesASecond), (change - 0.5) / 255);
+        }
+
+        Assert.Equal(filled, Fill(readings, 5));
+    }
+
+    [Fact(DisplayName = "BR-CD-014: a softer change makes no other picture, and without pictures or readings nothing is filled")]
+    public void WithoutPicturesNothingIsFilled()
+    {
+        Assert.False(SponsorPictures.Fill(Stills.Cut(115, (SponsorPictures.HardChange - 1) / 255.0).Evidence(), TimeSpan.FromSeconds(110), TimeSpan.FromSeconds(125)));
+        Assert.False(Fill(new SyntheticReadings(Length, reachSeconds: 100, framesASecond: FramesASecond), 5));
+        Assert.Throws<ArgumentNullException>(() => SponsorPictures.Fill(null!, TimeSpan.Zero, TimeSpan.FromSeconds(15)));
+    }
+
+    private static bool Fill(SyntheticReadings readings, params double[] changes)
+    {
+        foreach (double at in changes)
+        {
+            readings.Cut(110 + at, Changes);
+        }
+
+        return SponsorPictures.Fill(readings.Evidence(), TimeSpan.FromSeconds(110), TimeSpan.FromSeconds(125));
+    }
+
     private static double? Before(SyntheticReadings readings, params double[] changes)
     {
         foreach (double at in changes)
