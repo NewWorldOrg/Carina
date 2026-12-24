@@ -62,7 +62,7 @@ public sealed class CatalogOccurrence
             span.Ends,
             programme.NetworkId,
             programme.ServiceId,
-            SeriesNames.Of(programme.SeriesName ?? programme.Name),
+            SeriesNames.Of(programme.Name),
             programme.RecordingStartedAt,
             (float)bitErrorRate,
             null,

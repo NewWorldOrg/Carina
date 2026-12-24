@@ -93,26 +93,26 @@ public sealed class ProgrammeCopyTests
                 null));
     }
 
-    [Fact(DisplayName = "the recording of a programme belongs to a series by its station, its series name, when it started and when its programme starts, the name made from the programme's when none was kept")]
+    [Fact(DisplayName = "BR-CD-011: the recording of a programme belongs to a series by its station, when it started, when its programme starts, and the series name and the episode its name is read to hold now, whatever was kept")]
     public void TheRecordingOfAProgrammeBelongsToASeries()
     {
         RecordingId recording = RecordingId.New();
 
-        SeriesMember named = Copy(null, "架空の連続物").MemberAs(recording);
-        SeriesMember unnamed = Copy(null, null).MemberAs(recording);
+        SeriesMember kept = Copy(null, "前の作り方の架空の名前", "[再]架空の連続物（３）「架空の副題」").MemberAs(recording);
+        SeriesMember unnamed = Copy(4, null).MemberAs(recording);
 
-        Assert.Equal(new SeriesMember(recording, new NetworkId(40_001), new ServiceId(60_001), "架空の連続物", Noon, Noon), named);
-        Assert.Equal(SeriesNames.Of("架空の番組"), unnamed.SeriesName);
+        Assert.Equal(new SeriesMember(recording, new NetworkId(40_001), new ServiceId(60_001), "架空の連続物", Noon, Noon, new NumberedEpisode("架空の連続物", 3), "架空の連続物(3)「架空の副題」"), kept);
+        Assert.Equal(new SeriesMember(recording, new NetworkId(40_001), new ServiceId(60_001), "架空の番組", Noon, Noon, ProgrammeName: "架空の番組"), unnamed);
     }
 
-    private static ProgrammeCopy Copy(int? episode, string? seriesName)
+    private static ProgrammeCopy Copy(int? episode, string? seriesName, string name = "架空の番組")
         => new(
             new NetworkId(40_001),
             new ServiceId(60_001),
             Noon,
             Noon.AddMinutes(30),
             Noon,
-            "架空の番組",
+            name,
             [],
             [],
             episode,

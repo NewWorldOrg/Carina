@@ -6,6 +6,8 @@ using Carina.Domain.Programmes;
 
 namespace Carina.Domain.Segments;
 
+public sealed record NumberedEpisode(string Title, int Number);
+
 public static partial class SeriesNames
 {
     public const int ShortestSharedHead = 4;
@@ -22,33 +24,40 @@ public static partial class SeriesNames
 
     private static readonly string[] BracketedMarks = [.. MarkSymbols.Select(symbol => $"[{symbol.Normalize(NormalizationForm.FormKC)}]").Distinct()];
 
+    private static readonly string[] WordsForAnAnime = ["アニメ", "アニメーション"];
+
     private static readonly char[] Ends = [' ', '\t', Cut];
 
     public static string? Of(string programmeName)
     {
         ArgumentNullException.ThrowIfNull(programmeName);
 
-        string folded = Folded(programmeName).Trim(Ends);
-        int cut = folded.IndexOf(Cut, StringComparison.Ordinal);
-        string head = cut < 0 ? folded : folded[..cut];
-        string series = WithoutSubtitles(Episode().Replace(head, string.Empty).Trim(Ends));
+        string series = WithoutSubtitles(Spaced(Head(WithoutEpisodes(Folded(programmeName)))));
 
         return series.Length is 0 ? null : series;
+    }
+
+    public static string? ProgrammeNameOf(string programmeName)
+    {
+        ArgumentNullException.ThrowIfNull(programmeName);
+
+        string name = Spaced(Folded(programmeName));
+
+        return name.Length is 0 ? null : name;
     }
 
     public static int? EpisodeOf(string programmeName)
     {
         ArgumentNullException.ThrowIfNull(programmeName);
 
-        foreach (Match match in Episode().Matches(Folded(programmeName)))
-        {
-            if (Counted(match) is int episode)
-            {
-                return episode;
-            }
-        }
+        return FirstNumbered(Folded(programmeName))?.Number;
+    }
 
-        return null;
+    public static NumberedEpisode? NumberedEpisodeOf(string programmeName)
+    {
+        ArgumentNullException.ThrowIfNull(programmeName);
+
+        return FirstNumbered(Folded(programmeName)) is { } episode && HoldsATitle(episode.Title) ? episode : null;
     }
 
     public static bool Same(string? one, string? other) => one is not null && string.Equals(one, other, StringComparison.Ordinal);
@@ -75,10 +84,17 @@ public static partial class SeriesNames
 
         (string ones, string others) = (WithoutCommonParts(one), WithoutCommonParts(other));
 
-        return Link(ones, others) || (ones.Length > 0 && others.Length > 0 && Link(one, other)) || Runs(ones).Overlaps(Runs(others));
+        return Link(Spaced(ones), Spaced(others)) || BeginInTheSameWords(Spaced(ones), Spaced(others)) || Runs(ones).Overlaps(Runs(others));
     }
 
     private static string WithoutCommonParts(string name) => CommonParts().Replace(name, $"{Removed}").Trim(Ends);
+
+    private static bool HoldsATitle(string words) => WithoutCommonParts(words).EnumerateRunes().Any(Rune.IsLetterOrDigit);
+
+    private static string Spaced(string name) => string.Join(' ', name.Split(Ends, StringSplitOptions.RemoveEmptyEntries));
+
+    private static bool BeginInTheSameWords(string one, string other)
+        => $"{one} ".StartsWith($"{other} ", StringComparison.Ordinal) || $"{other} ".StartsWith($"{one} ", StringComparison.Ordinal);
 
     private static HashSet<string> Runs(string name)
         => [.. name.Replace(" ", string.Empty, StringComparison.Ordinal).Split(Removed).SelectMany(RunsOf)];
@@ -94,6 +110,27 @@ public static partial class SeriesNames
         return BracketedMarks.Aggregate(folded, (text, mark) => text.Replace(mark, string.Empty, StringComparison.Ordinal));
     }
 
+    private static string WithoutEpisodes(string folded)
+    {
+        string before = folded[..Episode().Match(folded).Index].Trim(Ends);
+
+        return SaysItIsAnAnime(before) && HoldsATitle(before) ? before : Episode().Replace(folded, string.Empty);
+    }
+
+    private static string Head(string folded)
+    {
+        string[] parts = folded.Split(Cut, 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        return parts switch
+        {
+            [] => string.Empty,
+            [string words, string title, ..] when SaysItIsAnAnime(words) => $"{words} {title}",
+            _ => parts[0],
+        };
+    }
+
+    private static bool SaysItIsAnAnime(string words) => WordsForAnAnime.Any(word => words.EndsWith(word, StringComparison.Ordinal));
+
     private static string WithoutSubtitles(string name)
     {
         Match subtitle = Subtitle().Match(name);
@@ -105,8 +142,13 @@ public static partial class SeriesNames
 
         string before = name[..subtitle.Index].Trim(Ends);
 
-        return before.Length < ShortestSharedHead ? name : WithoutSubtitles(before);
+        return before.Length < ShortestSharedHead || (SaysItIsAnAnime(before) && subtitle.Value[0] is not '▽') ? name : WithoutSubtitles(before);
     }
+
+    private static NumberedEpisode? FirstNumbered(string folded)
+        => Episode().Matches(folded)
+            .Select(match => Counted(match) is int number ? new NumberedEpisode(Spaced(folded[..match.Index]), number) : null)
+            .FirstOrDefault(episode => episode is not null);
 
     private static int? Counted(Match match)
     {
@@ -136,7 +178,7 @@ public static partial class SeriesNames
     private static int Digit(char kanji) => "一二三四五六七八九".IndexOf(kanji, StringComparison.Ordinal) + 1;
 
     [GeneratedRegex(
-        @"(?:第(?<number>[0-9]+)[話回]|第(?<kanji>[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])話|#(?<number>[0-9]+)|(?<number>[0-9]+)話)[ \t]*(?:「[^」]*」)?",
+        @"(?:第(?<number>[0-9]+)[話回]|第(?<kanji>[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])話|#(?<number>[0-9]+)|(?<number>[0-9]+)話|\((?<number>[0-9]{1,3})\)(?=[ \t]*(?:\z|[「」『』▽\uE000])))[ \t]*(?:「[^」]*」|『[^』]*』)?",
         RegexOptions.CultureInvariant)]
     private static partial Regex Episode();
 

@@ -23,6 +23,14 @@ public sealed class SeriesNamesTests
     [InlineData("架空の物語 第十二話", 12)]
     [InlineData("架空の物語 第二十話", 20)]
     [InlineData("架空の物語 第九十九話", 99)]
+    [InlineData("架空の物語(3)", 3)]
+    [InlineData("架空の物語 （１２）", 12)]
+    [InlineData("架空の物語(120)「架空の副題」", 120)]
+    [InlineData("架空の物語 (4) 『架空の副題』", 4)]
+    [InlineData("架空の物語(5)▽架空の話題", 5)]
+    [InlineData("架空の物語(6)　架空の副題", 6)]
+    [InlineData("架空の物語「架空の題(7)」", 7)]
+    [InlineData("架空の物語『架空の題（８）』", 8)]
     public void AnEpisodeIsReadInEachForm(string name, int episode)
     {
         Assert.Equal(episode, SeriesNames.EpisodeOf(name));
@@ -43,6 +51,9 @@ public sealed class SeriesNamesTests
     [Theory(DisplayName = "a number that is part of the name is not an episode")]
     [InlineData("架空の旅2001年")]
     [InlineData("架空の学園3年B組")]
+    [InlineData("架空の旅(2001)")]
+    [InlineData("架空の男(30)の旅")]
+    [InlineData("架空の物語(HD版)")]
     public void ANumberInsideTheNameIsNotAnEpisode(string name)
     {
         Assert.Null(SeriesNames.EpisodeOf(name));
@@ -56,21 +67,47 @@ public sealed class SeriesNamesTests
         Assert.Equal(5, SeriesNames.EpisodeOf("架空の物語 第2期 #5"));
     }
 
-    [Fact(DisplayName = "the marks are taken out, whether written as symbols or in brackets")]
+    [Fact(DisplayName = "the marks are taken out, whether written as symbols or in brackets, and leave one space where they stood between two")]
     public void TheMarksAreTakenOut()
     {
         Assert.Equal("架空の物語", SeriesNames.Of($"{New}架空の物語 #1{Captioned}"));
         Assert.Equal("架空の物語", SeriesNames.Of("[新]架空の物語[字] #1"));
         Assert.Equal("架空の物語", SeriesNames.Of("［終］架空の物語 #12"));
         Assert.Equal("架空の物語", SeriesNames.Of($"架空の物語 #12{Final}"));
+        Assert.Equal("架空の物語 春の花", SeriesNames.Of("架空の物語 [再] 春の花"));
+        Assert.Equal("架空の物語 春の花", SeriesNames.Of($"架空の物語 {New} 春の花 #1"));
     }
 
-    [Fact(DisplayName = "the subtitle in brackets after an episode goes with it")]
-    public void TheSubtitleAfterAnEpisodeGoes()
+    [Theory(DisplayName = "BR-CD-011: the subtitle in 「」 or 『』 after an episode goes with it, however short the title before it, and whether or not a full-width space stands in it")]
+    [InlineData("架空の物語 #3「架空の副題」", "架空の物語")]
+    [InlineData("架空の物語 第3話 「架空の副題」", "架空の物語")]
+    [InlineData("庭 #3「架空の副題」", "庭")]
+    [InlineData("庭 #3 『架空の副題』", "庭")]
+    [InlineData("庭 #3「架空の　長い　副題」", "庭")]
+    [InlineData("庭 #3「架空の副題", "庭 「架空の副題")]
+    public void TheSubtitleAfterAnEpisodeGoes(string name, string series)
     {
-        Assert.Equal("架空の物語", SeriesNames.Of("架空の物語 #3「架空の副題」"));
-        Assert.Equal("架空の物語", SeriesNames.Of("架空の物語 第3話 「架空の副題」"));
+        Assert.Equal(series, SeriesNames.Of(name));
+        Assert.Equal(3, SeriesNames.EpisodeOf(name));
     }
+
+    [Theory(DisplayName = "BR-CD-011: an episode goes before the name is cut at its first full-width space, so a name that begins with one keeps its title")]
+    [InlineData("#5　架空の物語", "架空の物語")]
+    [InlineData("第5話「架空の副題」　架空の物語　架空の添え書き", "架空の物語")]
+    [InlineData("アニメ #5　架空の忍者", "アニメ 架空の忍者")]
+    [InlineData("アニメ　#5　架空の忍者　架空の副題", "アニメ 架空の忍者")]
+    [InlineData("☆アニメ #5　架空の忍者", "☆アニメ 架空の忍者")]
+    [InlineData("【架空】アニメ #5　架空の副題", "【架空】アニメ")]
+    public void ANameThatBeginsWithAnEpisodeKeepsItsTitle(string name, string series)
+        => Assert.Equal(series, SeriesNames.Of(name));
+
+    [Theory(DisplayName = "BR-CD-011: a number right behind a title that ends in アニメ ends the name, so what follows it is the subtitle and goes")]
+    [InlineData("架空の庭アニメ #5　架空の副題", "架空の庭アニメ")]
+    [InlineData("架空の庭アニメ　第5話　架空の副題", "架空の庭アニメ")]
+    [InlineData("アニメ　架空の庭アニメ(5)　架空の副題", "アニメ 架空の庭アニメ")]
+    [InlineData("架空の枠　架空の庭アニメ #5　架空の副題", "架空の枠")]
+    public void ANumberEndsATitleThatEndsInAnime(string name, string series)
+        => Assert.Equal(series, SeriesNames.Of(name));
 
     [Theory(DisplayName = "BR-CD-011: a subtitle that ends the name goes without an episode, in 「」 or 『』 or after ▽, half-width brackets folded")]
     [InlineData("アニメ 架空の忍者「架空の段」", "アニメ 架空の忍者")]
@@ -80,6 +117,7 @@ public sealed class SeriesNamesTests
     [InlineData("アニメ 架空の忍者「架空の『巻』の段」", "アニメ 架空の忍者")]
     [InlineData("架空のニュース ▽架空の話題▽別の「架空の」話題", "架空のニュース")]
     [InlineData("架空の物語「架空の題」", "架空の物語")]
+    [InlineData("架空の庭アニメ▽架空の話題", "架空の庭アニメ")]
     public void ASubtitleThatEndsTheNameGoes(string name, string series)
     {
         Assert.Equal(series, SeriesNames.Of(name));
@@ -108,6 +146,80 @@ public sealed class SeriesNamesTests
         Assert.Equal(series, SeriesNames.Of(name));
     }
 
+    [Theory(DisplayName = "BR-CD-011: a numbered episode is told by its number and by all that the name says before it")]
+    [InlineData("架空の物語 #5", "架空の物語", 5)]
+    [InlineData("[再]架空の物語　第５話「架空の副題」", "架空の物語", 5)]
+    [InlineData("架空の物語 第五話　架空の副題", "架空の物語", 5)]
+    [InlineData("架空の物語(5)", "架空の物語", 5)]
+    [InlineData("架空の物語 #5 #6", "架空の物語", 5)]
+    [InlineData("架空の枠　架空の物語１１　#18", "架空の枠 架空の物語11", 18)]
+    [InlineData("架空の枠 架空の物語3 #18", "架空の枠 架空の物語3", 18)]
+    [InlineData("架空の物語▽架空の旅(2)", "架空の物語▽架空の旅", 2)]
+    [InlineData("海外ドラマ「架空の約束」 第５５話", "海外ドラマ「架空の約束」", 55)]
+    [InlineData("架空の物語　架空の予告!5話の見どころ", "架空の物語 架空の予告!", 5)]
+    [InlineData("アニメ　架空の物語　第5話", "アニメ 架空の物語", 5)]
+    [InlineData("アニメ庭　第5話", "アニメ庭", 5)]
+    [InlineData("アニメ𠮷 #5", "アニメ𠮷", 5)]
+    [InlineData("アニメ24 #5", "アニメ24", 5)]
+    [InlineData("＜架空の枠＞アニメ #5", "<架空の枠>アニメ", 5)]
+    [InlineData("架空の物語 [再] 春の花 #5", "架空の物語 春の花", 5)]
+    [InlineData("架空の物語　🈞　春の花　#5", "架空の物語 春の花", 5)]
+    [InlineData("架空の枠 　架空の物語 #5", "架空の枠 架空の物語", 5)]
+    public void ANumberedEpisodeIsToldByWhatStandsBeforeItsNumber(string name, string title, int number)
+        => Assert.Equal(new NumberedEpisode(title, number), SeriesNames.NumberedEpisodeOf(name));
+
+    [Theory(DisplayName = "BR-CD-011: a name without a number, or with nothing before it but words that many programmes carry, in brackets or beside a sign too, tells no numbered episode")]
+    [InlineData("架空の物語")]
+    [InlineData("架空の物語 第2期")]
+    [InlineData("第105回架空の大会")]
+    [InlineData("[新]　#1 架空の物語")]
+    [InlineData("アニメ　第5話　架空の物語")]
+    [InlineData("TVアニメ「第5話」架空の物語")]
+    [InlineData("新番組 スペシャル #5")]
+    [InlineData("＜アニメ＞　#5　架空の物語")]
+    [InlineData("【アニメ】#5「架空の副題」　架空の物語")]
+    [InlineData("アニメ！ #5　架空の物語")]
+    [InlineData("アニメ・第5話　架空の物語")]
+    [InlineData("☆アニメ #5　架空の物語")]
+    [InlineData("◇ #5　架空の物語")]
+    public void ANameWithoutATitledNumberTellsNoEpisode(string name) => Assert.Null(SeriesNames.NumberedEpisodeOf(name));
+
+    [Theory(DisplayName = "BR-CD-011: a programme's name is told without its marks, in letters of one width and with single spaces, and an empty one is none")]
+    [InlineData("[新]架空の物語　＃１「架空の副題」🈑", "架空の物語 #1「架空の副題」")]
+    [InlineData("架空の物語 #1「架空の副題」[字]", "架空の物語 #1「架空の副題」")]
+    [InlineData("架空の物語", "架空の物語")]
+    [InlineData("[新] 架空の物語 [字]", "架空の物語")]
+    [InlineData("架空の物語 [字] 春の花", "架空の物語 春の花")]
+    [InlineData("架空の物語　🈟　前編🈑", "架空の物語 前編")]
+    [InlineData("架空の物語 　春の花", "架空の物語 春の花")]
+    [InlineData("　[字]　", null)]
+    [InlineData("[新]", null)]
+    [InlineData("", null)]
+    public void AProgrammesNameIsToldWithoutItsMarks(string name, string? told) => Assert.Equal(told, SeriesNames.ProgrammeNameOf(name));
+
+    [Theory(DisplayName = "BR-CD-011: words that end in アニメ or アニメーション say what kind of programme it is, so the name in brackets or after a full-width space right behind them is the title, and stays")]
+    [InlineData("TVアニメ「架空の物語」", "TVアニメ「架空の物語」")]
+    [InlineData("ＴＶアニメ『架空の物語』 #3「架空の副題」", "TVアニメ『架空の物語』")]
+    [InlineData("テレビアニメ「架空の物語」「架空の副題」", "テレビアニメ「架空の物語」")]
+    [InlineData("架空のアニメーション「架空の物語」", "架空のアニメーション「架空の物語」")]
+    [InlineData("＜架空の枠＞TVアニメ　架空の物語", "<架空の枠>TVアニメ 架空の物語")]
+    [InlineData("アニメ　架空の忍者「架空の段」", "アニメ 架空の忍者")]
+    [InlineData("アニメ　架空の忍者　第3話　架空の副題", "アニメ 架空の忍者")]
+    [InlineData("[新]アニメーション　　架空の忍者　架空の副題", "アニメーション 架空の忍者")]
+    [InlineData("アニメ　「架空の忍者」　第1話", "アニメ 「架空の忍者」")]
+    [InlineData("TVアニメ 　 架空の忍者 　架空の副題", "TVアニメ 架空の忍者")]
+    [InlineData("架空のアニメ", "架空のアニメ")]
+    [InlineData("アニメ　第3話", "アニメ")]
+    [InlineData("TVアニメ「架空の物語(3)」", "TVアニメ「架空の物語」")]
+    [InlineData("アニメ▽架空の特集", "アニメ▽架空の特集")]
+    [InlineData("アニメ館の夜「架空の副題」", "アニメ館の夜")]
+    [InlineData("アニメ館の夜　架空の副題", "アニメ館の夜")]
+    public void ATitleBehindWordsForAnAnimeStays(string name, string series)
+    {
+        Assert.Equal(series, SeriesNames.Of(name));
+        Assert.Equal(series, SeriesNames.Of(series));
+    }
+
     [Theory(DisplayName = "BR-CD-027: names that share five characters in a row, spaces aside, may be one work told apart by a season, a rerun or a word before it")]
     [InlineData("架空の物語", "架空の物語", true)]
     [InlineData("アニメ 架空の物語", "架空の物語", true)]
@@ -132,6 +244,12 @@ public sealed class SeriesNamesTests
     [InlineData("アニメ 庭", "庭", true)]
     [InlineData("アニメ 庭", "アニメ 庭 架空の副題", true)]
     [InlineData("アニメ 庭", "アニメ", false)]
+    [InlineData("アニメ 庭", "アニメ 庭球の王子", false)]
+    [InlineData("アニメ「庭」", "アニメ「庭」架空の副題", true)]
+    [InlineData("新アニメ「架空の庭」", "新アニメ 架空の庭", true)]
+    [InlineData("新アニメ「庭園の物」", "新アニメ 庭園の物語", true)]
+    [InlineData("深夜アニメ『庭園』", "深夜アニメ 庭園 第2期", true)]
+    [InlineData("新アニメ「庭園」", "新アニメ 庭球", false)]
     [InlineData("TVアニメ", "TVアニメ", true)]
     [InlineData("TVアニメ", "アニメ スペシャル", true)]
     [InlineData("TVアニメ", "TVアニメ「架空の物語」", false)]

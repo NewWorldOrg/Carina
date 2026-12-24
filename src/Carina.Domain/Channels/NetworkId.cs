@@ -12,6 +12,8 @@ public sealed class NetworkId : CommonValueObject<int>
     {
     }
 
+    public bool IsOfASatellite => Value is 4 or 6 or 7;
+
     private static int Validated(int value)
     {
         if (value is < MinValue or > MaxValue)

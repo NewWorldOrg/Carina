@@ -83,6 +83,19 @@ public sealed class LearningSelectionTests
         Assert.Equal(Told(another, main), LearningSelection.Choose([main with { ReadThrough = TimeSpan.FromHours(0.6) }, another, beside]));
     }
 
+    [Fact(DisplayName = "BR-CD-004: an episode broadcast again under its number is read once, and so is a broadcast whose name the guide changed between two recordings of it")]
+    public void AnEpisodeBroadcastAgainIsReadOnce()
+    {
+        LearningCandidate first = Numbered(Candidate("架空の物語", 3, 0.6), 5);
+        LearningCandidate rerun = Numbered(Candidate("架空の物語", 6, station: 2), 5);
+        LearningCandidate next = Numbered(Candidate("架空の物語", 10), 6);
+        LearningCandidate renamed = Candidate("架空の物語スペシャル", 3, 0.7, begun: 300);
+        LearningCandidate beside = Candidate("架空の物語", 3, 0.65, service: 2, begun: 60);
+
+        Assert.Equal(Told(next, first), LearningSelection.Choose([rerun, next, first]));
+        Assert.Equal(Told(renamed), LearningSelection.Choose([beside, renamed, first]));
+    }
+
     [Fact(DisplayName = "BR-CD-004: without a series, a start on one service is one broadcast, two services of a station broadcast two programmes, and without a start by the guide every recording is a broadcast of its own")]
     public void WhatIsNotKnownToBeOneBroadcastIsReadApart()
     {
@@ -104,8 +117,11 @@ public sealed class LearningSelectionTests
 
     private static LearningCandidate Candidate(string? series, int day, double hours = 0.5, int station = 1, int service = 1, double begun = 0, double starts = 0)
         => new(
-            new SeriesMember(RecordingId.New(), new NetworkId(station), new ServiceId(service), series, Monday.AddDays(day).AddSeconds(begun), Monday.AddDays(day).AddSeconds(starts)),
+            new SeriesMember(RecordingId.New(), new NetworkId(station), new ServiceId(service), series, Monday.AddDays(day).AddSeconds(begun), Monday.AddDays(day).AddSeconds(starts), ProgrammeName: series),
             TimeSpan.FromHours(hours));
+
+    private static LearningCandidate Numbered(LearningCandidate candidate, int episode)
+        => candidate with { Recording = candidate.Recording with { Episode = new NumberedEpisode("架空の物語", episode) } };
 
     private static LearningCandidate Unguided(LearningCandidate candidate) => candidate with { Recording = candidate.Recording with { ProgrammeStartsAt = null } };
 }

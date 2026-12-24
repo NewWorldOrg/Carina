@@ -174,12 +174,11 @@ public sealed class CatalogRepository(CarinaDbContext context) : ICatalogReposit
                     reestimation_failed_at = NULL,
                     reestimation_retry_at = NULL,
                     reestimation_failed_version = NULL
-                WHERE NOT (id = ANY ({relinking}))
-                  AND id IN (
-                      SELECT heard.entry_id
-                      FROM segment_catalog_occurrence heard
-                      JOIN segment_catalog_occurrence linking ON linking.recording_id = heard.recording_id
-                      WHERE linking.entry_id = ANY ({relinking}))
+                WHERE id IN (
+                    SELECT heard.entry_id
+                    FROM segment_catalog_occurrence heard
+                    JOIN segment_catalog_occurrence linking ON linking.recording_id = heard.recording_id
+                    WHERE linking.entry_id = ANY ({relinking}))
                 """,
                 cancellationToken);
         }

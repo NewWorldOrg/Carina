@@ -1,4 +1,3 @@
-using Carina.Domain.Channels;
 using Carina.Domain.Recordings;
 
 namespace Carina.Domain.Segments;
@@ -19,7 +18,7 @@ public static class LearningSelection
         List<RecordingId> chosen = [];
         TimeSpan left = MostAtOnce;
 
-        foreach (LearningCandidate candidate in NewestFirst(OnePerBroadcast(candidates)))
+        foreach (LearningCandidate candidate in NewestFirst(OnePerEpisode(candidates)))
         {
             string series = candidate.Recording.SeriesName ?? candidate.Recording.RecordingId.Wire;
             int already = chosenOf.GetValueOrDefault(series);
@@ -35,18 +34,10 @@ public static class LearningSelection
         return chosen;
     }
 
-    private static IEnumerable<LearningCandidate> OnePerBroadcast(IEnumerable<LearningCandidate> candidates)
-        => NewestFirst(candidates)
-            .OrderByDescending(candidate => candidate.ReadThrough)
-            .DistinctBy(candidate => candidate.Recording.Episode)
-            .DistinctBy(candidate => BroadcastOf(candidate.Recording));
+    private static IEnumerable<LearningCandidate> OnePerEpisode(IReadOnlyList<LearningCandidate> candidates)
+        => SeriesLinks.GroupByEpisode(candidates, candidate => candidate.Recording)
+            .Select(episode => NewestFirst(episode).MaxBy(candidate => candidate.ReadThrough)!);
 
     private static IEnumerable<LearningCandidate> NewestFirst(IEnumerable<LearningCandidate> candidates)
         => candidates.OrderByDescending(candidate => candidate.Recording.StartedAt).ThenBy(candidate => candidate.Recording.RecordingId.Value);
-
-    private static (NetworkId Station, DateTime? Starts, string Series) BroadcastOf(SeriesMember recording)
-        => (
-            recording.NetworkId,
-            recording.ProgrammeStartsAt,
-            recording is { ProgrammeStartsAt: not null, SeriesName: string series } ? series : recording.RecordingId.Wire);
 }

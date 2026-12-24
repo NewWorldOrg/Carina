@@ -30,16 +30,11 @@ public sealed class CatalogMatchingDomainService(ICatalogWorklist worklist, ICat
 
         HashSet<CatalogEntryId> named = [.. matches.Select(match => match.Other).OfType<EntrySound>().Select(entry => entry.Entry)];
         IReadOnlyList<CatalogOccurrence> occurrences = await catalog.OccurrencesOfAsync(named, cancellationToken);
-        RecordingId[] recorded = [.. matches.Select(match => match.Other).OfType<RecordedSound>().Select(other => other.Recording).Append(id).Distinct()];
-        RecordingId[] involved = [.. recorded.Concat(occurrences.Select(occurrence => occurrence.RecordingId)).Distinct()];
+        IEnumerable<RecordingId> recorded = matches.Select(match => match.Other).OfType<RecordedSound>().Select(other => other.Recording);
+        RecordingId[] involved = [.. recorded.Append(id).Concat(occurrences.Select(occurrence => occurrence.RecordingId)).Distinct()];
         IReadOnlyList<CatalogEntry> kept = named.Count is 0 ? [] : await catalog.EntriesAsync(named, cancellationToken);
-        HashSet<CatalogEntryId> ofOneSeries = [.. kept.Where(entry => entry.SeriesCount == 1).Select(entry => entry.Id)];
-        RecordingId[] beside =
-        [
-            .. recorded.Concat(occurrences.Where(occurrence => ofOneSeries.Contains(occurrence.EntryId)).Select(occurrence => occurrence.RecordingId)).Distinct(),
-        ];
 
-        return await KnowingAsync(kept, occurrences, involved, beside, cancellationToken);
+        return await KnowingAsync(kept, occurrences, involved, cancellationToken);
     }
 
     public async Task<CatalogKnowledge> KnowledgeOfEntryAsync(CatalogEntry entry, CancellationToken cancellationToken)
@@ -49,7 +44,7 @@ public sealed class CatalogMatchingDomainService(ICatalogWorklist worklist, ICat
         IReadOnlyList<CatalogOccurrence> occurrences = await catalog.OccurrencesOfAsync([entry.Id], cancellationToken);
         RecordingId[] involved = [.. occurrences.Select(occurrence => occurrence.RecordingId).Distinct()];
 
-        return await KnowingAsync([entry], occurrences, involved, entry.SeriesCount == 1 ? involved : [], cancellationToken);
+        return await KnowingAsync([entry], occurrences, involved, cancellationToken);
     }
 
     public async Task<IReadOnlyList<RecordingId>> HeardAnewAsync(CatalogChange change, CancellationToken cancellationToken)
@@ -73,12 +68,11 @@ public sealed class CatalogMatchingDomainService(ICatalogWorklist worklist, ICat
         IReadOnlyList<CatalogEntry> entries,
         IReadOnlyList<CatalogOccurrence> occurrences,
         RecordingId[] involved,
-        RecordingId[] beside,
         CancellationToken cancellationToken)
         => new(
             entries,
             occurrences,
             await worklist.ProgrammesAsync(involved, cancellationToken),
             SeriesLinks.SharingSound(await catalog.SoundSharersAsync(cancellationToken)),
-            beside.Length is 0 ? CatalogSurroundings.None : await catalog.SurroundingsAsync(beside, cancellationToken));
+            await catalog.SurroundingsAsync(involved, cancellationToken));
 }

@@ -35,12 +35,14 @@ public sealed class CatalogOccurrenceTests
         Assert.Equal(Evening.AddDays(1), occurrence.MatchedAt);
     }
 
-    [Fact(DisplayName = "a copy kept before series names were made has its series name made from its programme name")]
-    public void AnOldCopyHasItsSeriesNameMade()
+    [Theory(DisplayName = "BR-CD-011: a stretch found keeps the series name its programme's name is read to hold now, whatever its copy kept")]
+    [InlineData("架空の物語 第3話「架空の副題」", null, "架空の物語")]
+    [InlineData("TVアニメ「架空の物語」 #3", "TVアニメ", "TVアニメ「架空の物語」")]
+    public void AStretchFoundIsNamedByItsProgrammesName(string name, string? kept, string series)
     {
-        CatalogOccurrence occurrence = CatalogOccurrence.Found(CatalogEntryId.New(), RecordingId.New(), Stretch, Copy("架空の物語 第3話「架空の副題」", null), 0, Evening);
+        CatalogOccurrence occurrence = CatalogOccurrence.Found(CatalogEntryId.New(), RecordingId.New(), Stretch, Copy(name, kept), 0, Evening);
 
-        Assert.Equal("架空の物語", occurrence.SeriesName);
+        Assert.Equal(series, occurrence.SeriesName);
     }
 
     [Fact(DisplayName = "a stretch ends after it starts, at no time before the recording's own zero, and agrees to within three tenths")]

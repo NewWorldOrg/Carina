@@ -103,7 +103,15 @@ public sealed record ProgrammeCopy
     {
         ArgumentNullException.ThrowIfNull(recordingId);
 
-        return new SeriesMember(recordingId, NetworkId, ServiceId, SeriesNames.Of(SeriesName ?? Name), RecordingStartedAt, ProgrammeStartsAt);
+        return new SeriesMember(
+            recordingId,
+            NetworkId,
+            ServiceId,
+            SeriesNames.Of(Name),
+            RecordingStartedAt,
+            ProgrammeStartsAt,
+            SeriesNames.NumberedEpisodeOf(Name),
+            SeriesNames.ProgrammeNameOf(Name));
     }
 
     public bool Equals(ProgrammeCopy? other)

@@ -227,18 +227,22 @@ internal sealed class SegmentDetectionHarness : IDisposable
     }
 
     private static ProgrammeCopy Copy(string series, DateTime startedAt, int station, IReadOnlyList<ProgrammeGenre> genres)
-        => new(
+    {
+        int episode = (startedAt - DateTime.UnixEpoch).Days;
+
+        return new ProgrammeCopy(
             new NetworkId(station),
             new ServiceId(station),
             startedAt,
             startedAt.AddSeconds(Seconds),
             startedAt,
-            $"{series} #1",
+            $"{series} #{episode}",
             genres,
             [],
-            1,
+            episode,
             AudioMode.Stereo,
             series);
+    }
 
     private static byte[] Loudness(double[] cuts)
     {
