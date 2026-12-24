@@ -83,12 +83,14 @@ public sealed class ThemeSurroundings
             Beside(place.Ends, length, stretches.Select(stretch => stretch.Starts)));
     }
 
-    private static TimeSpan Beside(TimeSpan at, TimeSpan recordingsEdge, IEnumerable<TimeSpan> advertEdges)
+    private TimeSpan Beside(TimeSpan at, TimeSpan recordingsEdge, IEnumerable<TimeSpan> advertEdges)
         => (at - recordingsEdge).Duration() <= BesideTheRecordingsEdge
             ? recordingsEdge
             : advertEdges.FirstOrDefault(edge => IsBeside(edge, at), at);
 
-    private static bool IsBeside(TimeSpan advertsEdge, TimeSpan at) => (advertsEdge - at).Duration() <= BesideAnAdvert;
+    private bool IsBeside(TimeSpan advertsEdge, TimeSpan at) => (advertsEdge - at).Duration() <= BesideAnAdvert || AreInOneSilence(advertsEdge, at);
+
+    private bool AreInOneSilence(TimeSpan one, TimeSpan other) => Cuts.Any(cut => ThemesByLength.IsIn(one, cut) && ThemesByLength.IsIn(other, cut));
 
     private bool IsAtADigitalSilence(TimeSpan edge) => Cuts.Any(cut => ThemesByLength.IsIn(edge, cut));
 
@@ -100,6 +102,6 @@ public sealed class ThemeSurroundings
 
     private TimeSpan InAdverts(TimeSpan starts, TimeSpan ends)
         => stretches
-            .Where(stretch => stretch.Starts < ends && stretch.Ends > starts)
+            .Where(stretch => stretch.Starts < ends && stretch.Ends > starts && !AreInOneSilence(stretch.Ends, starts) && !AreInOneSilence(stretch.Starts, ends))
             .Aggregate(TimeSpan.Zero, (total, stretch) => total + (stretch.Ends < ends ? stretch.Ends : ends) - (stretch.Starts > starts ? stretch.Starts : starts));
 }

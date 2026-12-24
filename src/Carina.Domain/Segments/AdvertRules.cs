@@ -50,12 +50,13 @@ public sealed class AdvertRules
         starts = StartOfTheProgramme(context.ProgrammeStarts);
 
         TimeSpan ends = context.ProgrammeEnds is { } guide ? guide + ProgrammeAfterTheGuidesEnd : evidence.Length;
-        AdvertsByLength byLength = AdvertsByLength.Of(candidates, IsTheProgramme);
+        IReadOnlyList<PlacedFrame> pictureChanges = evidence.Changes(ThemesByLength.LeastChange);
+        AdvertsByLength byLength = AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme);
         IReadOnlyList<(int First, int End)> runs = Runs(piece => byLength.RuleOf(piece) is not AdvertRule.None || byLength.IsAPreview(piece));
         AdvertStretch[] adverts = [.. runs.Select(run => new AdvertStretch(At(run.First), At(run.End)))];
 
         Logo = CornerLogo.Learn(evidence.Outlines, adverts, [.. runs.SelectMany(BetweenItsSilences)], new AdvertStretch(At(starts), ends))?.Read(evidence.Outlines);
-        ByLength = Logo is null ? byLength : AdvertsByLength.Of(candidates, IsTheProgramme);
+        ByLength = Logo is null ? byLength : AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme);
         ProgrammeFrom = starts > 0 ? candidates[starts].At : null;
         rules = [.. Enumerable.Range(0, Math.Max(0, candidates.Count - 1)).Select(ByLength.RuleOf)];
 
@@ -254,7 +255,10 @@ public sealed class AdvertRules
     private TimeSpan InAdverts(CatalogHeard heard)
         => Pieces()
             .Where(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme) && At(piece) < heard.Ends && At(piece + 1) > heard.Starts)
+            .Where(piece => !IsInTheSilence(piece + 1, heard.Starts) && !IsInTheSilence(piece, heard.Ends))
             .Aggregate(TimeSpan.Zero, (total, piece) => total + Shared(heard, piece));
+
+    private bool IsInTheSilence(int candidate, TimeSpan at) => candidates[candidate].Cut is { } cut && ThemesByLength.IsIn(at, cut);
 
     private TimeSpan Shared(CatalogHeard heard, int piece) => Earlier(At(piece + 1), heard.Ends) - Later(At(piece), heard.Starts);
 

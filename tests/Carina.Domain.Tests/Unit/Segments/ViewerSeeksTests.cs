@@ -221,7 +221,7 @@ public sealed class ViewerSeeksTests
     private static RecordingPieces Decided(BoundaryCandidate[] candidates)
     {
         BoundaryCandidate[] ordered = [.. candidates.OrderBy(candidate => candidate.At)];
-        AdvertsByLength adverts = AdvertsByLength.Of(ordered);
+        AdvertsByLength adverts = AdvertsByLength.Of(ordered, [], (_, _) => false);
         SegmentPiece[] pieces = [.. ordered.Zip(ordered.Skip(1)).Select((pair, at) => Piece(pair.First.At.TotalSeconds, pair.Second.At.TotalSeconds) with { Advert = adverts.RuleOf(at) })];
 
         return new RecordingPieces(pieces, [], ordered[^1].At, "1:1", "架空の物語") { Candidates = ordered };

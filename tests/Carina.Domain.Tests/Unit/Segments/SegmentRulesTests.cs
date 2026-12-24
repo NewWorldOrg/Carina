@@ -33,7 +33,7 @@ public sealed class SegmentRulesTests
         ];
         TimeSpan[] sponsors = [SponsorPictures.Each, SponsorPictures.EachWithin, SponsorPictures.EndsWithin];
 
-        Assert.Equal(2, SegmentRules.Version);
+        Assert.Equal(3, SegmentRules.Version);
         Assert.Equal([90, 0.15, 0.25, 0.5, 0.3, 5, 0.05, 0.5], byLength.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10], ThemesByLength.Sponsors.Select(length => length.TotalSeconds));
         Assert.Equal([12, 0.3, 59, 180, 1.5, 2.5, 0.15, 5, 0.5], bySong.Select(length => length.TotalSeconds));

@@ -2,7 +2,7 @@ namespace Carina.Domain.Segments;
 
 public static class SegmentRules
 {
-    public const int Version = 2;
+    public const int Version = 3;
 
     public static SegmentThresholds Thresholds { get; } = new(-55, 0.10, 0.30, 1.0, -3.0, 1, 10, 10);
 

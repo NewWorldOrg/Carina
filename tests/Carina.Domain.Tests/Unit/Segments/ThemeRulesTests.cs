@@ -186,6 +186,22 @@ public sealed class ThemeRulesTests
     public void AThemeStartsWhereTheAdvertsEnd(double adverts, double decided)
         => Assert.Equal([(Opening, decided, 150d)], Decided(Readings.Silent(adverts - 30, adverts - 15, adverts).Seen(60, 150)));
 
+    [Theory(DisplayName = "BR-CD-023: a theme's edge in the same digital silence as an advert's edge is that edge, however long the silence is")]
+    [InlineData(57.6, 60, 58.8)]
+    [InlineData(60, 62.4, 61.2)]
+    [InlineData(57.5, 59.9, 60)]
+    public void AThemeStartsInTheSilenceTheAdvertsEndIn(double from, double to, double decided)
+    {
+        double middle = (from + to) / 2;
+
+        Assert.Equal([(Opening, decided, 150d)], Decided(Readings.Seen(60, 150).Quiet(from, to).Silent(middle - 30, middle - 15)));
+        Assert.Equal([(Opening, 60d, 210 - decided)], Decided(Readings.Seen(60, 150).Quiet(210 - to, 210 - from).Silent(210 - middle + 15, 210 - middle + 30)));
+    }
+
+    [Fact(DisplayName = "BR-CD-021, BR-CD-014: an opening stays one when the advert before it is found by the changes of the picture, though the silence between them reaches far into the opening")]
+    public void AnOpeningBesideAnAdvertFoundByThePictureStays()
+        => Assert.Equal([(Opening, 61.15, 150d)], Decided(Readings.Seen(60, 150).Quiet(59.9, 62.4).Silent(30, 45).Cut(45, 0.9)));
+
     [Theory(DisplayName = "BR-CD-023: an opening that starts within a second of the programme's start starts there")]
     [InlineData(61, 61)]
     [InlineData(59, 59)]

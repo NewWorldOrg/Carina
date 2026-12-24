@@ -100,6 +100,86 @@ public sealed class AdvertsByLengthTests
         Assert.Equal([None, advert ? Alone : None, None], Rules(candidates));
     }
 
+    [Theory(DisplayName = "BR-CD-014: beside another, a stretch is as long as an advert too when the picture changes in the digital silence at its head and in the one at its tail a multiple of 15 seconds of at most a minute apart, within 0.15 of a second, wherever in the silences that is")]
+    [InlineData(15, 0, true)]
+    [InlineData(15, -0.15, true)]
+    [InlineData(15, -0.16, false)]
+    [InlineData(15, 0.15, true)]
+    [InlineData(15, 0.16, false)]
+    [InlineData(30, 0, true)]
+    [InlineData(45, 0, true)]
+    [InlineData(60, 0.15, true)]
+    [InlineData(75, 0, false)]
+    [InlineData(20, 0, false)]
+    public void AStretchIsMeasuredBetweenTheChangesOfThePictureToo(double apart, double off, bool advert)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(585), Over(599.7, 600.3), Over(596.6 + apart, 601.4 + apart), Edge(Length)];
+
+        Assert.False(AdvertsByLength.IsAsLongAsAnAdvert(candidates[2], candidates[3]));
+        Assert.Equal([None, Alone, None, None], Rules(candidates));
+        Assert.Equal([None, advert ? Run : Alone, advert ? Run : None, None], Rules(candidates, 600, 600 + apart + off));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: where the picture changes more than once in a digital silence, the strongest change is the one that is measured, and the first of those equally strong")]
+    [InlineData(new byte[] { 40, 41, 40 }, new byte[] { 40, 41, 40 }, true)]
+    [InlineData(new byte[] { 41, 40, 40 }, new byte[] { 40, 41, 40 }, false)]
+    [InlineData(new byte[] { 40, 40, 41 }, new byte[] { 40, 41, 40 }, false)]
+    [InlineData(new byte[] { 40, 41, 40 }, new byte[] { 41, 40, 40 }, false)]
+    [InlineData(new byte[] { 40, 41, 40 }, new byte[] { 40, 40, 41 }, false)]
+    [InlineData(new byte[] { 8, 41, 41 }, new byte[] { 8, 41, 41 }, true)]
+    [InlineData(new byte[] { 41, 41, 8 }, new byte[] { 8, 41, 8 }, false)]
+    public void TheStrongestChangeInASilenceIsMeasured(byte[] head, byte[] tail, bool advert)
+    {
+        ArgumentNullException.ThrowIfNull(head);
+        ArgumentNullException.ThrowIfNull(tail);
+
+        BoundaryCandidate[] candidates = [Edge(0), Cut(585), Over(599.7, 600.3), Over(611.6, 616.4), Edge(Length)];
+        PlacedFrame[] changes =
+        [
+            Change(598, byte.MaxValue), Change(599.7, head[0]), Change(600, head[1]), Change(600.3, head[2]), Change(607, byte.MaxValue),
+            Change(612, tail[0]), Change(615, tail[1]), Change(616.4, tail[2]), Change(617, byte.MaxValue),
+        ];
+
+        Assert.Equal([None, advert ? Run : Alone, advert ? Run : None, None], Rules(candidates, changes));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: a change of the picture belongs to a digital silence when it lies in it or within 0.05 of a second of it")]
+    [InlineData(599.65, 614.65, true)]
+    [InlineData(599.64, 614.64, false)]
+    [InlineData(600.35, 615.35, true)]
+    [InlineData(600.36, 615.36, false)]
+    [InlineData(600.3, 611.55, false)]
+    [InlineData(596.55, 611.55, false)]
+    public void AChangeOutsideTheSilenceMeasuresNothing(double head, double tail, bool advert)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(585), Over(599.7, 600.3), Over(611.6, 616.4), Edge(Length)];
+
+        Assert.Equal([None, advert ? Run : Alone, advert ? Run : None, None], Rules(candidates, head, tail));
+    }
+
+    [Fact(DisplayName = "BR-CD-014: two stretches side by side that are as long as adverts between the changes of the picture alone are a run, and one with none beside it is nothing, even between silences of a second")]
+    public void OnlyARunIsMeasuredBetweenTheChangesOfThePicture()
+    {
+        BoundaryCandidate[] two = [Edge(0), Over(599.7, 600.3), Over(611.6, 616.4), Over(629.7, 630.3), Edge(Length)];
+        BoundaryCandidate[] one = [Edge(0), Over(599.5, 600.5), Over(615.1, 616.1), Edge(Length)];
+
+        Assert.Equal([None, None, None, None], Rules(two));
+        Assert.Equal([None, Run, Run, None], Rules(two, 600, 615, 630));
+        Assert.Equal([None, None, None, None], Rules(two, 600, 615, 631));
+        Assert.Equal([None, None, None], Rules(one, 600.4, 615.4));
+    }
+
+    [Fact(DisplayName = "BR-CD-014: a stretch as long as an advert between the changes of the picture alone is the next episode's preview between the same silences as any other")]
+    public void APreviewMeasuredBetweenTheChangesOfThePictureIsOneToo()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Over(1696, 1700), Over(1711.3, 1713.3), Over(1726.2, 1726.8), Edge(Length)];
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [Change(1696.5), Change(1711.5), Change(1726.5)], (_, _) => false);
+
+        Assert.Equal([None, None, None, None], Rules(candidates));
+        Assert.Equal([None, None, Run, None], Enumerable.Range(0, 4).Select(adverts.RuleOf));
+        Assert.Equal([false, true, false, false], Enumerable.Range(0, 4).Select(adverts.IsAPreview));
+    }
+
     [Theory(DisplayName = "BR-CD-014: a stretch as long as an advert after a silence of at least 2.5 seconds and before one of at least 1.3 seconds is the next episode's preview, no advert itself while the adverts beside it stay adverts")]
     [InlineData(3, 2, true)]
     [InlineData(2.5, 1.3, true)]
@@ -109,7 +189,7 @@ public sealed class AdvertsByLengthTests
     public void WhatLiesBetweenTwoLongSilencesIsThePreview(double head, double tail, bool preview)
     {
         BoundaryCandidate[] candidates = [Edge(0), Cut(1700, head), Plain(1706), Cut(1715, tail), Cut(1730.2, 0.5), Edge(Length)];
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates);
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [], (_, _) => false);
         AdvertRule first = preview ? None : Run;
 
         Assert.Equal([None, first, first, Run, None], Rules(candidates));
@@ -118,11 +198,30 @@ public sealed class AdvertsByLengthTests
         Assert.Equal(1, adverts.Beside(candidates[3], candidates[4]));
     }
 
+    [Fact(DisplayName = "BR-CD-014: whether a stretch is the programme is asked from the middle of a silence to the middle of the next when it is as long as an advert by the silences, and from one change of the picture to the other when it is by those alone")]
+    public void TheStretchThatWasMeasuredIsAskedAbout()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(585), Over(599.7, 600.3), Over(611.6, 616.4), Over(640, 640.6), Edge(Length)];
+        List<(double From, double To)> asked = [];
+        AdvertsByLength adverts = AdvertsByLength.Of(
+            candidates,
+            [Change(585.1), Change(600.1), Change(615.2)],
+            (from, to) =>
+            {
+                asked.Add((from.TotalSeconds, to.TotalSeconds));
+
+                return from == Seconds(600.1);
+            });
+
+        Assert.Equal([(585, 600), (600.1, 615.2)], asked);
+        Assert.Equal([None, Alone, None, None, None], Enumerable.Range(0, 5).Select(adverts.RuleOf));
+    }
+
     [Fact(DisplayName = "BR-CD-014: a stretch said to be the programme is no advert whatever its length, and lies beside none")]
     public void AStretchSaidToBeTheProgrammeIsNoAdvert()
     {
         BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630.2), Cut(645.4), Edge(Length)];
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates, (from, to) => from == Seconds(615) && to == Seconds(630.2));
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [Change(615), Change(630)], (from, to) => from == Seconds(615) && to == Seconds(630.2));
 
         Assert.Equal([None, Run, Run, Run, None], Rules(candidates));
         Assert.Equal([None, Alone, None, None, None], Enumerable.Range(0, 5).Select(adverts.RuleOf));
@@ -171,6 +270,8 @@ public sealed class AdvertsByLengthTests
         BoundaryCandidate[] candidates = [Edge(0), Cut(585), Cut(600), Cut(615), Cut(630, lasting), Cut(645), Edge(Length)];
 
         Assert.Equal([None, Run, Run, beside, beside, None], Rules(candidates));
+        Assert.Equal([None, Run, Run, beside, beside, None], Rules(candidates, 585, 600, 615, 630, 645));
+        Assert.Equal([None, beside, beside is Run ? Run : Alone, None], Rules([Edge(0), Cut(630, lasting), Cut(645), Cut(660), Edge(Length)], 630, 645, 660));
         Assert.Equal(beside is Run, AdvertsByLength.MayEndAnAdvert(candidates[4]));
         Assert.False(AdvertsByLength.MayEndAnAdvert(Shallow(624)));
     }
@@ -183,6 +284,7 @@ public sealed class AdvertsByLengthTests
         lost = lost with { Cut = lost.Cut! with { StandsForLostSound = true } };
 
         Assert.Equal([None, Run, Run, None, None, None], Rules([Edge(0), Cut(585), Cut(600), Cut(615), lost, Cut(645), Edge(Length)]));
+        Assert.Equal([None, Run, Run, None, None, None], Rules([Edge(0), Cut(585), Cut(600), Cut(615), lost, Cut(645), Edge(Length)], 585, 600, 615, 630, 645));
         Assert.Equal([None, None, None, None], Rules([Edge(0), Cut(615), lost, Cut(645), Edge(Length)]));
         Assert.False(AdvertsByLength.MayEndAnAdvert(lost));
     }
@@ -200,12 +302,16 @@ public sealed class AdvertsByLengthTests
         Assert.Equal([None, Alone, None, None, None], Rules([Edge(0), Cut(300), Cut(360), Cut(361.5), Cut(700), Edge(Length)]));
     }
 
-    private static AdvertRule[] Rules(BoundaryCandidate[] candidates)
+    private static AdvertRule[] Rules(BoundaryCandidate[] candidates, params double[] changes) => Rules(candidates, [.. changes.Select(at => Change(at))]);
+
+    private static AdvertRule[] Rules(BoundaryCandidate[] candidates, IReadOnlyList<PlacedFrame> changes)
     {
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates);
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, changes, (_, _) => false);
 
         return [.. Enumerable.Range(0, candidates.Length - 1).Select(adverts.RuleOf)];
     }
+
+    private static PlacedFrame Change(double at, byte change = 100) => new(Seconds(at), new FrameLight(128, change));
 
     private static BoundaryCandidate Edge(double at) => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.RecordingEdge, 0, TimeSpan.Zero);
 

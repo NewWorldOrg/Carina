@@ -47,7 +47,7 @@ public static class ThemesByLength
 
     private static IEnumerable<Slot> ByPicture(SegmentEvidence evidence)
     {
-        PlacedFrame[] changes = [.. evidence.Frames.ToArray().Where(frame => frame.Light.Change >= LeastChange)];
+        IReadOnlyList<PlacedFrame> changes = evidence.Changes(LeastChange);
         PlacedFrame[][] quiets = [.. evidence.Quiets(QuietDbfs, ShortestQuiet, LongestQuiet).Select(quiet => In(quiet, changes)).Where(inside => inside.Length > 0)];
 
         return quiets.SelectMany((head, at) => quiets
@@ -57,7 +57,7 @@ public static class ThemesByLength
             .OfType<Slot>());
     }
 
-    private static PlacedFrame[] In(QuietStretch quiet, PlacedFrame[] changes) => [.. changes.Where(change => IsIn(change.At, quiet.From, quiet.To))];
+    private static PlacedFrame[] In(QuietStretch quiet, IReadOnlyList<PlacedFrame> changes) => [.. changes.Where(change => IsIn(change.At, quiet.From, quiet.To))];
 
     private static bool IsIn(TimeSpan change, TimeSpan from, TimeSpan to) => change >= from - BesideTheQuiet && change <= to + BesideTheQuiet;
 

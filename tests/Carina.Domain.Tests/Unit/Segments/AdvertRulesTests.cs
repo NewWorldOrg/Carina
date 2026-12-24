@@ -51,7 +51,7 @@ public sealed class AdvertRulesTests
             LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
         ];
 
-        Assert.Equal(2, SegmentRules.Version);
+        Assert.Equal(3, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3], besides.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1], logo);
@@ -168,15 +168,32 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, Run, Run, beside, beside, None], Rules(candidates, second => second is < 600 or >= 800, context));
     }
 
-    [Theory(DisplayName = "BR-CD-015: a known opening of which more than a second was decided to be adverts is taken for none")]
-    [InlineData(629, false)]
-    [InlineData(628.9, true)]
-    public void AnOpeningInsideAdvertsIsNone(double starts, bool advert)
+    [Theory(DisplayName = "BR-CD-015: a known opening of which more than a second was decided to be adverts is taken for none, whatever lies in the digital silence the two share left out")]
+    [InlineData(629, 0.5, false)]
+    [InlineData(628.9, 0.5, true)]
+    [InlineData(628.9, 2.4, false)]
+    [InlineData(628.75, 2.4, false)]
+    [InlineData(628.7, 2.4, true)]
+    public void AnOpeningInsideAdvertsIsNone(double starts, double lasting, bool advert)
     {
-        BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(705), Edge(Length)];
+        BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630, lasting), Cut(705), Edge(Length)];
         SegmentContext context = Context(genres: [new ProgrammeGenre(5, 0)], catalog: [Sound(starts, 700, SegmentKind.Opening, 0.8)]);
 
         Assert.Equal([None, Run, Run, advert ? WithoutTheLogo : None, None], Rules(candidates, second => second is < 600 or >= 800, context));
+    }
+
+    [Theory(DisplayName = "BR-CD-015: a known ending of which more than a second was decided to be adverts is taken for none, whatever lies in the digital silence the two share left out")]
+    [InlineData(601, 0.5, false)]
+    [InlineData(601.1, 0.5, true)]
+    [InlineData(601.1, 2.4, false)]
+    [InlineData(601.25, 2.4, false)]
+    [InlineData(601.3, 2.4, true)]
+    public void AnEndingInsideAdvertsIsNone(double ends, double lasting, bool advert)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(525), Cut(600, lasting), Cut(615), Cut(630), Edge(Length)];
+        SegmentContext context = Context(genres: [new ProgrammeGenre(5, 0)], catalog: [Sound(530, ends, SegmentKind.Ending, 0.8)]);
+
+        Assert.Equal([None, advert ? WithoutTheLogo : None, Run, Run, None], Rules(candidates, second => second is < 430 or >= 630, context));
     }
 
     [Theory(DisplayName = "BR-CD-014: a silence of more than five seconds ends no advert, whichever rule asks")]
@@ -477,6 +494,36 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, Run, Run, Run, Run, None], Rules(candidates, pictures: readings => readings.Still(615, 630)));
         Assert.Equal([None, Alone, None, Run, Run, None], Rules(candidates, pictures: Sponsors(615, 630)));
         Assert.Equal([None, Alone, None, Run, Run, None], Rules(candidates, second => second is < 600 or >= 660, pictures: Sponsors(615, 630)));
+    }
+
+    [Theory(DisplayName = "BR-CD-014: two adverts whose silences reach far to one side are found where the picture changes, by a change of at least 8 of 255, unless the programme's logo stays as usual")]
+    [InlineData(8, true)]
+    [InlineData(7, false)]
+    public void AdvertsBetweenLopsidedSilencesAreFoundByThePicture(int change, bool adverts)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Over(675.7, 676.7), Over(735.2, 736.9), Over(793.5, 795.7), Edge(Length)];
+        AdvertRule rule = adverts ? Run : None;
+        SyntheticReadings Changing(SyntheticReadings readings) => readings.Cut(675.7, change / 255.0).Cut(735.7, change / 255.0).Cut(795.7, change / 255.0);
+
+        Assert.Equal([None, None, None, None], Rules(candidates));
+        Assert.Equal([None, rule, rule, None], Rules(candidates, pictures: Changing));
+        Assert.Equal([None, rule, rule, None], Rules(candidates, second => second is < 676 or >= 795, pictures: Changing));
+        Assert.Equal(
+            [None, Run, Run, Run, Run, Run, Run, None, None, None, None],
+            Rules([Edge(0), Cut(240), Cut(300), Cut(360), Cut(420), Cut(480), Cut(540), Cut(600), .. candidates[1..]], second => second is not (>= 240 and < 600), pictures: Changing));
+    }
+
+    [Fact(DisplayName = "BR-CD-014: between silences that reach far to one side, still pictures every 5 seconds and the programme's logo are looked for between the changes of the picture")]
+    public void TheProgrammeIsLookedForBetweenTheChangesOfThePicture()
+    {
+        BoundaryCandidate[] sponsored = [Edge(0), Cut(670), Cut(685), Over(697, 700), Over(714.9, 716), Edge(Length)];
+        BoundaryCandidate[] pods = [Edge(0), Cut(240), Cut(300), Cut(360), Cut(420), Cut(670), Cut(685), Over(695, 700), Over(714.9, 716.1), Edge(Length)];
+        SyntheticReadings Changing(SyntheticReadings readings) => readings.Cut(700, 0.2).Cut(715, 0.2);
+
+        Assert.Equal([None, Run, Run, None, None], Rules(sponsored, pictures: readings => Changing(readings.Still(700, 715).Cut(705, 0.2).Cut(710, 0.2))));
+        Assert.Equal([None, Run, Run, Run, None], Rules(sponsored, pictures: Changing));
+        Assert.Equal([None, Run, Run, Run, None, Run, Run, None, None], Rules(pods, second => second is not ((>= 240 and < 420) or (>= 670 and < 700) or 705 or 710 or 715), pictures: Changing));
+        Assert.Equal([None, Run, Run, Run, None, Run, Run, Run, None], Rules(pods, second => second is not ((>= 240 and < 420) or (>= 670 and < 716)), pictures: Changing));
     }
 
     [Fact(DisplayName = "BR-CD-019: a sound known for an advert is one over still pictures every 5 seconds too")]
