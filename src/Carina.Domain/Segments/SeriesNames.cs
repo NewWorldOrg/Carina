@@ -32,7 +32,8 @@ public static partial class SeriesNames
     {
         ArgumentNullException.ThrowIfNull(programmeName);
 
-        string series = WithoutSubtitles(Spaced(Head(WithoutEpisodes(Folded(programmeName)))));
+        string folded = Folded(programmeName);
+        string series = TitleBeforeAnEpisode(folded) ?? WithoutSubtitles(Spaced(Head(Episode().Replace(folded, string.Empty))));
 
         return series.Length is 0 ? null : series;
     }
@@ -110,12 +111,15 @@ public static partial class SeriesNames
         return BracketedMarks.Aggregate(folded, (text, mark) => text.Replace(mark, string.Empty, StringComparison.Ordinal));
     }
 
-    private static string WithoutEpisodes(string folded)
+    private static string? TitleBeforeAnEpisode(string folded)
     {
-        string before = folded[..Episode().Match(folded).Index].Trim(Ends);
+        string before = folded[..Episode().Match(folded).Index];
+        string title = Spaced(Head(SignsAtTheEnd().Replace(TopicAtTheEnd().Replace(before, string.Empty), string.Empty)));
 
-        return SaysItIsAnAnime(before) && HoldsATitle(before) ? before : Episode().Replace(folded, string.Empty);
+        return HoldsATitle(title) && EveryBracketCloses(title) ? title : null;
     }
+
+    private static bool EveryBracketCloses(string words) => words.Count(letter => letter is '「' or '『') == words.Count(letter => letter is '」' or '』');
 
     private static string Head(string folded)
     {
@@ -178,7 +182,7 @@ public static partial class SeriesNames
     private static int Digit(char kanji) => "一二三四五六七八九".IndexOf(kanji, StringComparison.Ordinal) + 1;
 
     [GeneratedRegex(
-        @"(?:第(?<number>[0-9]+)[話回]|第(?<kanji>[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])話|#(?<number>[0-9]+)|(?<number>[0-9]+)話|\((?<number>[0-9]{1,3})\)(?=[ \t]*(?:\z|[「」『』▽\uE000])))[ \t]*(?:「[^」]*」|『[^』]*』)?",
+        @"(?:第(?<number>[0-9]+)(?:話|回(?=\z|[ \t「」『』【〔(▽\uE000]))|第(?<kanji>[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])話|#(?<number>[0-9]+)|(?<number>[0-9]+)話(?!連続|一挙)|\((?<number>[0-9]{1,3})\)(?=[ \t]*(?:\z|[「」『』▽\uE000]|第[0-9]+週)))[ \t]*(?:「[^」]*」|『[^』]*』)?",
         RegexOptions.CultureInvariant)]
     private static partial Regex Episode();
 
@@ -193,6 +197,12 @@ public static partial class SeriesNames
         + @"|劇場版|映画|ロードショー|(?:HD|デジタル)?リマスター版?",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex CommonParts();
+
+    [GeneratedRegex(@"(?<=.{4})▽.*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TopicAtTheEnd();
+
+    [GeneratedRegex(@"[ \t\uE000★☆◆◇▼▽]+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SignsAtTheEnd();
 
     [GeneratedRegex(@"(?:「[^「」]*」|『[^『』]*』|▽.*)\z", RegexOptions.CultureInvariant)]
     private static partial Regex Subtitle();

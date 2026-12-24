@@ -28,7 +28,7 @@ public sealed class SegmentStatusServiceTests
     [InlineData(0.6, 0.6)]
     public async Task TheRecordingsAreCountedAtTheThresholdInForce(double? held, double inForce)
     {
-        SkippableRecordings counted = new(40, 38, new SkippableAnime(12, new SkippableThemes(7, 0), new SkippableThemes(11, 7)));
+        SkippableRecordings counted = new(40, 38, new SkippableThemes(7, 0), new SkippableThemes(11, 7));
         detections.Skippable = counted;
 
         if (held is double threshold)

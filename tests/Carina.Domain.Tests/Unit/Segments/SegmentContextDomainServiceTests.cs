@@ -13,9 +13,13 @@ public sealed class SegmentContextDomainServiceTests
 
     private static readonly DateTime Now = new(2026, 10, 22, 12, 0, 0, DateTimeKind.Utc);
 
+    private static readonly LearningDataGap Lost = new(TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(4));
+
     private readonly CatalogShelf catalog = new();
 
-    private SegmentContextDomainService Service => new(catalog);
+    private readonly EpisodesHeld episodes = new();
+
+    private SegmentContextDomainService Service => new(catalog, episodes, episodes);
 
     [Fact(DisplayName = "BR-CD-007: the catalog's stretches heard in the recording are read with their entry, and a stretch whose entry is gone, or heard in another recording, is not")]
     public async Task TheStretchesHeardAreReadWithTheirEntry()
@@ -50,23 +54,82 @@ public sealed class SegmentContextDomainServiceTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => Service.OfAsync(null!, Cancel));
     }
 
-    private static LearningExtraction Record()
+    [Fact(DisplayName = "BR-CD-022: the pictures and the sound of the two episodes before and the two after come along, with where the programme lies in each and what was lost, whether a sound of theirs is known or not")]
+    public async Task TheEpisodesAroundComeAlong()
+    {
+        LearningExtraction[] season = [.. Enumerable.Range(1, 6).Select(number => Record($"架空の物語 第{number}話", 7 * number))];
+
+        Hold([.. season, Record("別の番組", 21)]);
+
+        IReadOnlyList<OtherEpisode> others = (await Service.OfAsync(season[2], Cancel)).Others;
+
+        Assert.Equal([1, 2, 4, 5], others.Select(other => (int)other.Frames.Span[0].Light.Brightness));
+        Assert.Equal([1u, 2, 4, 5], others.Select(other => other.Fingerprints.Span[0]));
+        Assert.All(others, other => Assert.Equal([Lost], other.Gaps));
+        Assert.All(others, other => Assert.Equal(new ProgrammeSpan(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31)), other.Programme));
+        Assert.All(episodes.Read, read => Assert.Equal([LearningDataKind.FrameLights, LearningDataKind.SoundFingerprints], read.Kinds));
+        Assert.Equal((season[2].RecordingId, season[2].Programme.RecordingStartedAt, EpisodesAround.Within), episodes.AskedAround);
+    }
+
+    [Fact(DisplayName = "BR-CD-022: another recording of the same episode does not come along")]
+    public async Task AnotherRecordingOfTheEpisodeStaysAway()
+    {
+        LearningExtraction[] recorded = [Record("架空の物語 第1話", 7), Record("架空の物語 第1話", 9), Record("架空の物語 第2話", 14)];
+
+        Hold(recorded);
+
+        Assert.Equal([3], (await Service.OfAsync(recorded[0], Cancel)).Others.Select(other => (int)other.Frames.Span[0].Light.Brightness));
+    }
+
+    [Fact(DisplayName = "BR-CD-022: an episode whose pictures were not kept stays away, and no pictures are read of other programmes")]
+    public async Task AnEpisodeWithoutPicturesStaysAway()
+    {
+        LearningExtraction[] recorded = [Record("架空の物語 第1話", 7), Record("架空の物語 第2話", 14), Record("別の番組", 15)];
+
+        Hold(recorded);
+        episodes.Lose(recorded[1]);
+
+        Assert.Empty((await Service.OfAsync(recorded[0], Cancel)).Others);
+        Assert.Equal([recorded[1].RecordingId], episodes.Read.Select(read => read.Recording));
+    }
+
+    [Fact(DisplayName = "BR-CD-022: a programme whose end the guide does not tell ends with its pictures")]
+    public async Task AProgrammeWithoutAnEndEndsWithItsPictures()
+    {
+        LearningExtraction[] recorded = [Record("架空の物語 第1話", 7), Record("架空の物語 第2話", 14, minutes: null)];
+
+        Hold(recorded);
+
+        OtherEpisode other = Assert.Single((await Service.OfAsync(recorded[0], Cancel)).Others);
+
+        Assert.Equal((TimeSpan.FromMinutes(1), other.Frames.Span[^1].At), (other.Programme.Starts, other.Programme.Ends));
+    }
+
+    private void Hold(LearningExtraction[] recorded)
+    {
+        foreach ((int at, LearningExtraction episode) in recorded.Index())
+        {
+            episodes.Hold(episode, (byte)(at + 1));
+        }
+    }
+
+    private static LearningExtraction Record(string name = "架空の番組", int days = 0, int? minutes = 30)
         => LearningExtraction.Rehydrate(
             RecordingId.New(),
             LearningExtractionState.Done,
             ExtractionVersion.Current,
             TimeSpan.FromMinutes(32),
-            [],
+            [Lost],
             null,
             null,
             0,
             new ProgrammeCopy(
                 new NetworkId(40_001),
                 new ServiceId(60_001),
-                Now,
-                Now.AddMinutes(30),
-                Now.AddMinutes(-1),
-                "架空の番組",
+                Now.AddDays(days),
+                minutes is { } lasting ? Now.AddDays(days).AddMinutes(lasting) : null,
+                Now.AddDays(days).AddMinutes(-1),
+                name,
                 [new ProgrammeGenre(7, 0)],
                 [],
                 null,
@@ -74,4 +137,46 @@ public sealed class SegmentContextDomainServiceTests
                 null),
             Now,
             Now.AddMinutes(31));
+
+    private sealed class EpisodesHeld : ICatalogWorklist, IDetectionWorklist
+    {
+        private readonly Dictionary<RecordingId, (LearningExtraction Record, LearningDataPart[] Pictures)> held = [];
+
+        public (RecordingId Heard, DateTime StartedAt, TimeSpan Within)? AskedAround { get; private set; }
+
+        public List<(RecordingId Recording, IReadOnlyCollection<LearningDataKind> Kinds)> Read { get; } = [];
+
+        public void Hold(LearningExtraction record, byte brightness)
+        {
+            LearningDataChunk chunk = LearningDataChunk.Of(0, FrameClock.Of(30, 1, TimeSpan.Zero), [brightness], [], [], [new FrameLight(brightness, 0)], []);
+
+            held[record.RecordingId] = (record, [LearningDataPart.Of(chunk, LearningDataKind.FrameLights), LearningDataPart.Of(chunk, LearningDataKind.SoundFingerprints)]);
+        }
+
+        public void Lose(LearningExtraction record) => held[record.RecordingId] = (record, []);
+
+        public Task<IReadOnlyList<LearningExtraction>> AroundAsync(RecordingId heard, DateTime startedAt, TimeSpan within, CancellationToken cancellationToken)
+        {
+            AskedAround = (heard, startedAt, within);
+
+            return Task.FromResult<IReadOnlyList<LearningExtraction>>([.. held.Values.Select(kept => kept.Record).Where(record => !record.RecordingId.Equals(heard))]);
+        }
+
+        public Task<IReadOnlyList<LearningDataPart>> PartsAsync(RecordingId recording, IReadOnlyCollection<LearningDataKind> kinds, CancellationToken cancellationToken)
+        {
+            Read.Add((recording, kinds));
+
+            return Task.FromResult<IReadOnlyList<LearningDataPart>>(held[recording].Pictures);
+        }
+
+        public Task<LearningExtraction?> NextAsync(DateTime at, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<LearningExtraction?> NextAsync(int versionInUse, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<RecordingId, ProgrammeCopy>> ProgrammesAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<LearningExtraction>> RecordsAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<SoundTrack> SoundAsync(RecordingId recording, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
 }

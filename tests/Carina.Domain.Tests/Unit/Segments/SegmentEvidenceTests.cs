@@ -10,11 +10,8 @@ public sealed class SegmentEvidenceTests
     {
         LearningDataChunk first = Chunk(0, 600, loudness: 40, correlation: 190);
         LearningDataChunk third = Chunk(2, 10, loudness: 60, correlation: 120);
-        LearningDataPart[] parts =
-        [
-            .. new[] { third, first }.SelectMany(chunk => new[] { LearningDataKind.Loudness, LearningDataKind.ChannelDifferences, LearningDataKind.FrameLights, LearningDataKind.CornerOutlines }
-                .Select(kind => LearningDataPart.Of(chunk, kind))),
-        ];
+        LearningDataKind[] kinds = [LearningDataKind.Loudness, LearningDataKind.SoundFingerprints, LearningDataKind.ChannelDifferences, LearningDataKind.FrameLights, LearningDataKind.CornerOutlines];
+        LearningDataPart[] parts = [.. new[] { third, first }.SelectMany(chunk => kinds.Select(kind => LearningDataPart.Of(chunk, kind)))];
 
         SegmentEvidence evidence = SegmentEvidence.Of(parts, TimeSpan.FromSeconds(1210), []);
 
@@ -22,6 +19,8 @@ public sealed class SegmentEvidenceTests
         Assert.Equal(40, evidence.Loudness[0]);
         Assert.Equal(SoundLoudness.Silent, evidence.Loudness[SoundLoudness.PerChunk]);
         Assert.Equal(60, evidence.Loudness[2 * SoundLoudness.PerChunk]);
+        Assert.Equal((2 * SoundFingerprint.PerChunk) + 625, evidence.Fingerprints.Length);
+        Assert.Equal((40u, 0u, 60u), (evidence.Fingerprints[0], evidence.Fingerprints[SoundFingerprint.PerChunk], evidence.Fingerprints[2 * SoundFingerprint.PerChunk]));
         Assert.Equal(ChannelDifference.Unmeasured, evidence.Channels[ChannelDifference.PerChunk].Correlation);
         Assert.Equal(120, evidence.Channels[2 * ChannelDifference.PerChunk].Correlation);
         Assert.Equal(6100, evidence.Frames.Length);
@@ -65,10 +64,10 @@ public sealed class SegmentEvidenceTests
     {
         PlacedFrame frame = new(TimeSpan.FromSeconds(1), new FrameLight(0, 0));
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentEvidence.Of(TimeSpan.Zero, [], [], [], [], [], []));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [frame, frame], [], [], []));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], new byte[3], [], []));
-        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [2], []));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentEvidence.Of(TimeSpan.Zero, [], [], [], [], [], [], []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [frame, frame], [], [], []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], new byte[3], [], []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [], [2], []));
     }
 
     private static LearningDataChunk Chunk(int index, int seconds, byte loudness, byte correlation)
@@ -78,7 +77,7 @@ public sealed class SegmentEvidenceTests
         return LearningDataChunk.Of(
             index,
             clock,
-            [],
+            [.. Enumerable.Repeat((uint)loudness, seconds * SoundReader.SampleRate / SoundFingerprint.Hop)],
             [.. Enumerable.Repeat(loudness, seconds * SoundReader.SampleRate / SoundLoudness.Hop)],
             [.. Enumerable.Repeat(new ChannelDifference(correlation, 100), seconds * SoundReader.SampleRate / ChannelDifference.Hop)],
             [.. Enumerable.Repeat(new FrameLight(128, 2), seconds * 10)],

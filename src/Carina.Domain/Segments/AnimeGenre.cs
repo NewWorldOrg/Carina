@@ -4,11 +4,11 @@ namespace Carina.Domain.Segments;
 
 public static class AnimeGenre
 {
-    public const int AnimeKind = 7;
+    private const int AnimeKind = 7;
 
-    public const int FilmKind = 6;
+    private const int FilmKind = 6;
 
-    public const int AnimeFilmSort = 2;
+    private const int AnimeFilmSort = 2;
 
     public static bool Leads(IReadOnlyList<ProgrammeGenre> genres)
     {

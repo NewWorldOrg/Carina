@@ -21,7 +21,7 @@ public sealed class ThemeTrialTests
         Assert.Equal(new ThemeFigures(0, 0, 0), Tried(unlike));
     }
 
-    [Fact(DisplayName = "BR-CD-029: only the places the rules cannot decide without the song are asked for")]
+    [Fact(DisplayName = "BR-CD-029: only the places the rules cannot decide without the other episodes are asked for")]
     public void PlacesDecidedByLengthAreNotAskedFor()
         => Assert.Equal(new ThemeFigures(3, 1, 1), Tried([.. Weeks("架空の物語", 3), .. Weeks("べつの航海", 3).Select(ByLength)]));
 
@@ -125,7 +125,7 @@ public sealed class ThemeTrialTests
         Assert.True(figures.AreEnough);
     }
 
-    [Fact(DisplayName = "BR-CD-029: a kind none of whose places could be tried has no figures: none that was decided by the song alone, or none in a series with another to learn from")]
+    [Fact(DisplayName = "BR-CD-029: a kind none of whose places could be tried has no figures: none that was decided by other episodes, or none in a series with another to learn from")]
     public void AKindWithNothingToTryHasNoFigures()
     {
         Assert.Null(Tried(Weeks("架空の物語", 5)));
@@ -158,7 +158,7 @@ public sealed class ThemeTrialTests
 
     private static ThemeFigures? Tried(IReadOnlyList<ThemeQuestion> questions) => ThemeTrial.Of(questions, SeriesLinks.None)?.Figures.Opening;
 
-    private static ThemeQuestion ByLength(ThemeQuestion question) => question with { IsDecidedBySongAlone = false };
+    private static ThemeQuestion ByLength(ThemeQuestion question) => question with { IsDecidedByOtherEpisodes = false };
 
     private static ThemeQuestion[] Asked(string series, int places, int answered, int right)
     {
@@ -186,7 +186,7 @@ public sealed class ThemeTrialTests
                 [At(60, 140, themeLevel), At(200, 280, -themeLevel)])
             {
                 Decided = Place(60, 140),
-                IsDecidedBySongAlone = true,
+                IsDecidedByOtherEpisodes = true,
             }),
         ];
 

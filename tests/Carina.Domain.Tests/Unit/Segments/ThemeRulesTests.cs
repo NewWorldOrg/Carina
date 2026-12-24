@@ -12,18 +12,69 @@ public sealed class ThemeRulesTests
 
     private const SegmentKind Ending = SegmentKind.Ending;
 
-    [Theory(DisplayName = "BR-CD-021, BR-CD-022: openings and endings are looked for in anime and in a programme of no known genre alone")]
+    [Theory(DisplayName = "BR-CD-021: ninety seconds between two silences are an opening in anime and in a programme of no known genre alone")]
     [InlineData(7, 0, true)]
     [InlineData(6, 2, true)]
     [InlineData(null, 0, true)]
     [InlineData(6, 0, false)]
-    [InlineData(5, 0, false)]
-    public void ThemesAreLookedForInAnime(int? genre, int sort, bool found)
-    {
-        ProgrammeGenre[] genres = genre is int kind ? [new ProgrammeGenre(kind, sort)] : [];
+    [InlineData(3, 0, false)]
+    public void NinetySecondsAreAnOpeningInAnime(int? genre, int sort, bool found)
+        => Assert.Equal(found ? [(Opening, 60d, 150d)] : [], Decided(Readings.Seen(60, 150), Context(genres: genre is int kind ? [new ProgrammeGenre(kind, sort)] : [])));
 
-        Assert.Equal(found ? [(Opening, 60d, 150d)] : [], Decided(Readings.Seen(60, 150), Context(genres: genres)));
-        Assert.Equal(found ? [(Opening, 60d, 140d)] : [], Decided(Readings, Context([Song(60, 140)], genres: genres)));
+    [Theory(DisplayName = "BR-CD-022: the film another episode shows too is an opening or an ending in a programme of any genre")]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void TheSameFilmIsAThemeInAnyGenre(int genre)
+        => AssertDecided([(Opening, 60, 100), (Ending, 1600, 1650)], Decided(Readings, Context(genres: [new ProgrammeGenre(genre, 0)]).ShownElsewhere((60, 100), (1600, 1650))));
+
+    [Fact(DisplayName = "BR-CD-022: a song played over other pictures than in every other episode, as over the last scene of a drama, is no theme")]
+    public void ASongOverOtherPicturesIsNoTheme()
+    {
+        SegmentContext context = Context([Song(60, 140), Song(1600, 1680, Ending)]);
+
+        Assert.Equal([(Opening, 60d, 140d)], Decided(Readings, context.ShownElsewhere((60, 140))));
+        Assert.Empty(Decided(Readings, context.ShownElsewhere()));
+        Assert.Empty(Decided(Readings, context));
+    }
+
+    [Fact(DisplayName = "BR-CD-022, BR-CD-023: a song known to play over other pictures keeps ninety seconds elsewhere from being taken")]
+    public void ASongOverOtherPicturesLeavesNoOtherPlace()
+        => Assert.Empty(Decided(Readings.Seen(60, 150), Context([Song(220, 300)]).ShownElsewhere()));
+
+    [Fact(DisplayName = "BR-CD-022, BR-CD-021: ninety seconds between two silences are an opening of an anime whatever pictures the other episodes show there")]
+    public void NinetySecondsNeedNoOtherEpisode()
+        => Assert.Equal([(Opening, 60d, 150d)], Decided(Readings.Seen(60, 150), Context([Song(62, 144)]).ShownElsewhere()));
+
+    [Theory(DisplayName = "BR-CD-023: the film is told by its song's edges, which lie in silences, within five seconds of its own, by its own when the song reaches further, as over the last scene of a drama, and by the song's end when the film goes on after it, as over the sponsors")]
+    [InlineData(60, 140, 60, 140)]
+    [InlineData(64.5, 135.5, 60, 140)]
+    [InlineData(66, 140, 66, 140)]
+    [InlineData(60, 134, 60, 134)]
+    [InlineData(20, 144, 20, 140)]
+    [InlineData(60, 160, 60, 140)]
+    public void TheSongTellsTheEdgesOfItsFilm(double from, double to, double starts, double ends)
+        => AssertDecided([(Opening, starts, ends)], Decided(Readings, Context([Song(60, 140)]).ShownElsewhere((from, to))));
+
+    [Fact(DisplayName = "BR-CD-023: ninety seconds between two silences are taken for the film they hold most of, before the film itself and before any other ninety seconds")]
+    public void NinetySecondsAroundTheFilmAreTaken()
+    {
+        Assert.Equal([(Opening, 200d, 290d)], Decided(Readings.Seen(60, 150, 200, 290), Context().ShownElsewhere((210, 280))));
+        AssertDecided([(Opening, 300, 340)], Decided(Readings.Seen(60, 150), Context().ShownElsewhere((300, 340))));
+    }
+
+    [Fact(DisplayName = "BR-CD-023: a film shorter than a song, as a prologue told alike in every episode, does not take the place of the only ninety seconds between two digital silences")]
+    public void APrologueLeavesTheNinetySecondsTheirPlace()
+    {
+        SyntheticReadings silent = Readings.Silent(60, 150);
+
+        Assert.Equal([(Opening, 60d, 150d)], Decided(silent, Context().ShownElsewhere((20, 45))));
+        Assert.Equal([(Opening, 60d, 150d)], Decided(silent, Context().ShownElsewhere((300, 358))));
+        AssertDecided([(Opening, 300, 360)], Decided(silent, Context().ShownElsewhere((300, 360))));
+        AssertDecided([(Opening, 300, 340)], Decided(silent, Context([Song(290, 350)]).ShownElsewhere((300, 340))));
+        AssertDecided([(Opening, 300, 340)], Decided(Readings.Silent(60, 150, 200, 290), Context().ShownElsewhere((300, 340))));
     }
 
     [Theory(DisplayName = "BR-CD-021: of two places for an opening more than a second apart at either edge neither is taken, and of two within a second the one measured by the picture is")]
@@ -135,23 +186,24 @@ public sealed class ThemeRulesTests
     }
 
     [Theory(DisplayName = "BR-CD-023: a place of 90 seconds is taken for the song's only when it holds more than half of the song")]
-    [InlineData(219.9, 60, 150)]
-    [InlineData(220, 80, 220)]
-    public void ThePlaceHoldsMostOfTheSong(double songEnds, double starts, double ends)
-        => Assert.Equal([(Opening, starts, ends)], Decided(Readings.Seen(60, 150), Song(80, songEnds)));
+    [InlineData(219.9, true)]
+    [InlineData(220, false)]
+    public void ThePlaceHoldsMostOfTheSong(double songEnds, bool taken)
+        => Assert.Equal(taken ? [(Opening, 60d, 150d)] : [], Decided(Readings.Seen(60, 150), Song(80, songEnds)));
 
     [Fact(DisplayName = "BR-CD-023: with no place of 90 seconds at the song, or several, the song's own place is taken")]
     public void TheSongAloneIsATheme()
     {
-        Assert.Equal([(Opening, 60d, 140d)], Decided(Readings, Song(60, 140)));
-        Assert.Equal([(Opening, 220d, 300d)], Decided(Readings.Seen(60, 150), Song(220, 300)));
-        Assert.Equal([(Opening, 230d, 300d)], Decided(Readings.Seen(210, 215, 300, 305), Song(230, 300)));
-        Assert.Equal([(Ending, 1600d, 1680d)], Decided(Readings, Song(1600, 1680, Ending)));
+        Assert.Equal([(Opening, 60d, 140d)], Decided(Readings, Context([Song(60, 140)]).ShownElsewhere((57, 143))));
+        Assert.Equal([(Opening, 220d, 300d)], Decided(Readings.Seen(60, 150), Context([Song(220, 300)]).ShownElsewhere((217, 303))));
+        Assert.Equal([(Opening, 230d, 300d)], Decided(Readings.Seen(210, 215, 300, 305), Context([Song(230, 300)]).ShownElsewhere((227, 303))));
+        Assert.Equal([(Ending, 1600d, 1680d)], Decided(Readings, Context([Song(1600, 1680, Ending)]).ShownElsewhere((1597, 1683))));
     }
 
-    [Fact(DisplayName = "BR-CD-023: of two songs neither is taken, unless one place of 90 seconds holds one of them")]
+    [Fact(DisplayName = "BR-CD-023: of two songs neither is taken, unless one place of 90 seconds holds one of them, or another episode shows the film of one")]
     public void TwoSongsDecideNothing()
     {
+        Assert.Equal([(Opening, 200d, 270d)], Decided(Readings, Context([Song(40, 110), Song(200, 270)]).ShownElsewhere((197, 273))));
         Assert.Empty(Decided(Readings, Song(40, 110), Song(200, 270)));
         Assert.Empty(Decided(Readings.Seen(300, 390), Song(40, 110), Song(200, 270)));
         Assert.Equal([(Opening, 195d, 285d)], Decided(Readings.Seen(195, 285), Song(40, 110), Song(200, 270)));
@@ -228,6 +280,13 @@ public sealed class ThemeRulesTests
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(evidence, null!, candidates, adverts));
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(evidence, Context(), null!, adverts));
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(evidence, Context(), candidates, null!));
+    }
+
+    private static void AssertDecided((SegmentKind Kind, double Starts, double Ends)[] told, (SegmentKind Kind, double Starts, double Ends)[] decided)
+    {
+        Assert.Equal(told.Select(theme => theme.Kind), decided.Select(theme => theme.Kind));
+        Assert.All(told.Zip(decided), theme => Assert.Equal(theme.First.Starts, theme.Second.Starts, 0.5));
+        Assert.All(told.Zip(decided), theme => Assert.Equal(theme.First.Ends, theme.Second.Ends, 0.5));
     }
 
     private static (SegmentKind Kind, double Starts, double Ends)[] Decided(SyntheticReadings readings, params CatalogHeard[] heard)

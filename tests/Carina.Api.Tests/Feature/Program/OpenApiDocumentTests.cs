@@ -982,15 +982,14 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             schemas["EncodeRemake"]!["enum"]!.AsArray().Select(value => value?.GetValue<string>() ?? "absent").ToArray());
     }
 
-    [Fact(DisplayName = "BR-CD-029: the status of CM, OP and ED detection is described with the recordings a skip is offered in: the breaks beside every recording, the openings and endings beside the anime")]
+    [Fact(DisplayName = "BR-CD-029: the status of CM, OP and ED detection is described with the recordings a skip is offered in beside those there are")]
     public async Task TheSegmentStatusDescribesTheRecordingsASkipIsOfferedIn()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
         Assert.Equal(["skippable", "learning", "skipThreshold"], Properties(schemas, "SegmentStatusResponder"));
-        Assert.Equal(["recordings", "cm", "anime"], Properties(schemas, "SkippableResponder"));
-        Assert.Equal(["recordings", "opening", "ending"], Properties(schemas, "SkippableAnimeResponder"));
+        Assert.Equal(["recordings", "cm", "opening", "ending"], Properties(schemas, "SkippableResponder"));
         Assert.Equal(["recordings", "byLearning"], Properties(schemas, "SkippableThemeResponder"));
         Assert.Equal(["current"], Properties(schemas, "SkipThresholdResponder"));
     }

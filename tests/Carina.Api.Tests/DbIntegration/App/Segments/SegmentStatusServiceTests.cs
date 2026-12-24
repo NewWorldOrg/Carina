@@ -46,12 +46,12 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
 
         ThemeStanding untried = new(LearnedUse.Preparing, 0);
 
-        Assert.Equal((0, new SkippableThemes(0, 0), new SkippableThemes(0, 0)), (status.Skippable.Breaks, status.Skippable.Anime.Openings, status.Skippable.Anime.Endings));
+        Assert.Equal((0, new SkippableThemes(0, 0), new SkippableThemes(0, 0)), (status.Skippable.Breaks, status.Skippable.Openings, status.Skippable.Endings));
         Assert.Equal((untried, untried), (status.Opening, status.Ending));
         Assert.Equal(SegmentSettingsStanding.Unset, status.Settings);
     }
 
-    [Fact(DisplayName = "BR-CD-029: what the tables hold is read into the status: the anime a skip of the opening or the ending is offered in at the threshold set, whether each kind is in use or was before, how far the last round that tried it found it to have come, and the threshold set")]
+    [Fact(DisplayName = "BR-CD-029: what the tables hold is read into the status: the recordings a skip of the opening or the ending is offered in at the threshold set, whether each kind is in use or was before, how far the last round that tried it found it to have come, and the threshold set")]
     public async Task WhatTheTablesHoldIsReadIntoTheStatus()
     {
         LearningFigures figures = new(new ThemeFigures(4, 2, 0.9), new ThemeFigures(12, 3, 0.96));
@@ -73,7 +73,7 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
 
         SegmentStatus status = await ReadAsync();
 
-        Assert.Equal((new SkippableThemes(3, 0), new SkippableThemes(2, 1)), (status.Skippable.Anime.Openings, status.Skippable.Anime.Endings));
+        Assert.Equal((new SkippableThemes(3, 0), new SkippableThemes(2, 1)), (status.Skippable.Openings, status.Skippable.Endings));
         Assert.Equal(
             (new ThemeStanding(LearnedUse.Paused, 0.4), new ThemeStanding(LearnedUse.InUse, 1)),
             (status.Opening, status.Ending));

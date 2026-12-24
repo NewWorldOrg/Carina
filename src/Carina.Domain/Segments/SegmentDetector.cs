@@ -8,7 +8,8 @@ public static class SegmentDetector
         ArgumentNullException.ThrowIfNull(context);
 
         RuledRecording ruled = RuledRecording.Of(evidence, context);
-        IReadOnlyList<ThemePlace> themes = learned is null ? ruled.Themes : [.. ruled.Themes, .. LearnedThemes.Of(evidence, context, ruled, learned)];
+        IReadOnlyList<ThemePlace> answered = learned is null ? [] : LearnedThemes.Of(evidence, context, ruled, learned);
+        ThemePlace[] themes = [.. ruled.Themes.Select(theme => theme.WithoutVoices()).OfType<ThemePlace>(), .. answered];
 
         return SegmentDetection.Judged(
             SegmentRules.Spans(ruled.Adverts.Stretches, themes, evidence.Length),

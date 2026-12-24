@@ -28,19 +28,36 @@ public sealed class SegmentRulesTests
         ];
         TimeSpan[] around =
         [
-            ThemeSurroundings.OutsideTheGuide, ThemeSurroundings.InsideTheGuide, ThemeSurroundings.MostInAdverts, ThemeSurroundings.BesideAnAdvert,
+            ProgrammeSpan.OutsideTheGuide, ProgrammeSpan.ThemesWithin, ThemeSurroundings.MostInAdverts, ThemeSurroundings.BesideAnAdvert,
             ThemeSurroundings.BesideTheRecordingsEdge, ThemePlace.SameWithin,
         ];
+        TimeSpan[] byFilm =
+        [
+            ThemesByFilm.Shortest, ThemesByFilm.ShortestEnding, ThemesByFilm.Longest, ThemesByFilm.SongBeside, ProgrammeSpan.FilmsWithinAtMost, EpisodesAround.Within,
+            FilmLight.Window, FilmsInBoth.Step, FilmsInBoth.WindowsApart, FilmsInBoth.OneLaterWithin, FilmsInBoth.BesideAnAdvert, FilmSeconds.Step,
+            ThemesByFilm.ShortestQuiet, ThemesByFilm.LongestQuiet, ThemesByFilm.LongestTitle,
+        ];
+        TimeSpan[] stories = [StoryFilms.Longest, StoryFilms.Step];
+        TimeSpan[] voices = [EpisodeVoice.SoundBesidePictures, ThemePlace.BesideAVoice, ThemePlace.ShortestWithoutVoices];
         TimeSpan[] sponsors = [SponsorPictures.Each, SponsorPictures.EachWithin, SponsorPictures.EndsWithin];
 
-        Assert.Equal(3, SegmentRules.Version);
+        Assert.Equal(4, SegmentRules.Version);
         Assert.Equal([90, 0.15, 0.25, 0.5, 0.3, 5, 0.05, 0.5], byLength.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10], ThemesByLength.Sponsors.Select(length => length.TotalSeconds));
         Assert.Equal([12, 0.3, 59, 180, 1.5, 2.5, 0.15, 5, 0.5], bySong.Select(length => length.TotalSeconds));
         Assert.Equal([15, 360, 1, 1, 2, 1], around.Select(length => length.TotalSeconds));
+        Assert.Equal([20, 40, 180, 5, 1200, 92 * 24 * 3600, 5, 0.2, 2, 1, 0.3, 0.05, 0.3, 5, 16], byFilm.Select(length => length.TotalSeconds));
+        Assert.Equal((1d / 3, 0.25, 2, 2, 3), (ProgrammeSpan.FilmsWithinItsPart, ThemesByFilm.MostOfTheProgramme, ThemesByFilm.EpisodesShowingIt, EpisodesAround.EachWay, ThemesByFilm.MostPicturesBeforeTheTheme));
+        Assert.Equal((3, 10, 10, 12, 60), (FilmsInBoth.FewestWindows, FilmsInBoth.MostFilms, FilmsInBoth.FewestSecondsAlike, FilmsInBoth.LaterStepsEachWay, (int)(TimeSpan.FromSeconds(1) / FilmsInBoth.LaterStep)));
+        Assert.Equal((0.8f, 2f, 1f, 3f, 3), (FilmLight.MovesAlike, FilmLight.LeastMoved, FilmSeconds.LeastMoved, FilmSeconds.Near, FilmSeconds.SettledFor));
+        Assert.Equal((8, 5), (FilmSeconds.UnlikeThatEndIt, FilmSeconds.MostStillBeside));
+        Assert.Equal([300, 0.2], stories.Select(length => length.TotalSeconds));
+        Assert.Equal((0.8, 0.8), (StoryFilms.LeastCompared, StoryFilms.LeastAlike));
+        Assert.Equal([1, 0.5, 10], voices.Select(length => length.TotalSeconds));
+        Assert.Equal((0.25, 0.5, 2f, 2, 3), (EpisodeVoice.MostUnlike, EpisodeVoice.Unrelated, EpisodeVoice.LeastMoved, EpisodeVoice.FewestSeconds, EpisodeVoice.LongestPause));
         Assert.Equal([5, 0.25, 0.5], sponsors.Select(length => length.TotalSeconds));
-        Assert.Equal((20, 2, 0.25, 0.1), (SponsorPictures.HardChange, SponsorPictures.Moving, SponsorPictures.MostMoving, SponsorPictures.MostMovingInAll));
-        Assert.Equal((8, -70d, -90d), (ThemesByLength.LeastChange, ThemesByLength.QuietDbfs, ThemesBySong.QuietDbfs));
+        Assert.Equal((20, 2, 0.25, 0.1, 4), (SponsorPictures.HardChange, SponsorPictures.Moving, SponsorPictures.MostMoving, SponsorPictures.MostMovingInAll, SponsorPictures.MostInARow));
+        Assert.Equal((8, -70d, -90d, -50d), (ThemesByLength.LeastChange, ThemesByLength.QuietDbfs, ThemesBySong.QuietDbfs, ThemesByFilm.QuietDbfs));
         Assert.Equal((-55d, 0.10, 0.30), (BoundaryCandidates.SilenceDbfs, BoundaryCandidates.BlackLevel, BoundaryCandidates.SceneChange));
     }
 

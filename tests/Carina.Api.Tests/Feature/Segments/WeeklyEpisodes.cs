@@ -21,7 +21,7 @@ internal static class WeeklyEpisodes
             [Candidate(theme, 1), Candidate(Place(kind, 200, 280), -1)])
         {
             Decided = theme,
-            IsDecidedBySongAlone = true,
+            IsDecidedByOtherEpisodes = true,
         };
     }
 

@@ -9,11 +9,11 @@ public sealed class SegmentStatusResponderTests
 {
     private static readonly SegmentStatus Status = new(
         SegmentSettingsStanding.Unset with { SkipThreshold = 0.85 },
-        new SkippableRecordings(40, 38, new SkippableAnime(12, new SkippableThemes(7, 1), new SkippableThemes(11, 6))),
+        new SkippableRecordings(40, 38, new SkippableThemes(7, 1), new SkippableThemes(11, 6)),
         new ThemeStanding(LearnedUse.Preparing, 0.6),
         new ThemeStanding(LearnedUse.InUse, 1));
 
-    [Fact(DisplayName = "BR-CD-029: the recordings a skip is offered in are answered beside those there are, the openings and endings beside the anime alone, with how many of them a learned model answered")]
+    [Fact(DisplayName = "BR-CD-029: the recordings a skip is offered in are answered beside those there are, the openings and endings with how many of them a learned model answered")]
     public void EveryCountIsAnsweredUnderItsOwnName()
     {
         SegmentStatusResponder answered = SegmentStatusResponder.Of(Status);
@@ -22,10 +22,8 @@ public sealed class SegmentStatusResponderTests
             new SkippableResponder(
                 Recordings: 40,
                 Cm: 38,
-                Anime: new SkippableAnimeResponder(
-                    Recordings: 12,
-                    Opening: new SkippableThemeResponder(Recordings: 7, ByLearning: 1),
-                    Ending: new SkippableThemeResponder(Recordings: 11, ByLearning: 6))),
+                Opening: new SkippableThemeResponder(Recordings: 7, ByLearning: 1),
+                Ending: new SkippableThemeResponder(Recordings: 11, ByLearning: 6)),
             answered.Skippable);
         Assert.Equal(new SkipThresholdResponder(0.85), answered.SkipThreshold);
     }

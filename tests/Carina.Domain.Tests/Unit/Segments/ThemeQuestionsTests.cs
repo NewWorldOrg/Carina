@@ -27,26 +27,35 @@ public sealed class ThemeQuestionsTests
         Assert.Null(asked[1].Decided);
     }
 
-    [Fact(DisplayName = "BR-CD-029: a theme is decided by its song alone when the rules would not decide it without the catalogue's openings and endings")]
-    public void AThemeIsDecidedBySongAlone()
+    [Fact(DisplayName = "BR-CD-029: a theme is decided by other episodes when the rules would not decide it without their songs and their pictures")]
+    public void AThemeIsDecidedByOtherEpisodes()
     {
-        SegmentContext heard = Context([Song(61, 149), Song(1601, 1699, SegmentKind.Ending)]);
+        SegmentContext heard = Context([Song(61, 149), Song(1601, 1699, SegmentKind.Ending)]).ShownElsewhere((58, 152), (1598, 1702));
         IReadOnlyList<ThemeQuestion> asked = Asked(Readings.Seen(60, 150, 1600, 1700), heard);
 
-        Assert.Equal([(true, false), (true, true)], asked.Select(question => (question.Decided is not null, question.IsDecidedBySongAlone)));
-        Assert.All(Asked(Readings.Seen(60, 150), Context()), question => Assert.False(question.IsDecidedBySongAlone));
+        Assert.Equal([(true, false), (true, true)], asked.Select(question => (question.Decided is not null, question.IsDecidedByOtherEpisodes)));
+        Assert.All(Asked(Readings.Seen(60, 150), Context()), question => Assert.False(question.IsDecidedByOtherEpisodes));
     }
 
-    [Fact(DisplayName = "BR-CD-027, BR-CD-029: the candidates are those found without knowing the songs, so a theme then taken for an advert has none")]
-    public void TheCandidatesAreFoundWithoutTheSongs()
+    [Fact(DisplayName = "BR-CD-027, BR-CD-030: what the rules decided is asked for whole, this episode's own voice in it included")]
+    public void WhatTheRulesDecidedIsAskedForWhole()
+    {
+        ThemePlace decided = Asked(Readings.Seen(60, 130).Talking(62, 77, 20), Context().ShownElsewhere((60, 130)))[0].Decided!;
+
+        Assert.Equal((60, 130), (Math.Round(decided.Starts.TotalSeconds), Math.Round(decided.Ends.TotalSeconds)));
+        Assert.Single(decided.Voices);
+    }
+
+    [Fact(DisplayName = "BR-CD-027, BR-CD-029: the candidates are those found without knowing the other episodes, so a theme then taken for an advert has none")]
+    public void TheCandidatesAreFoundWithoutTheOtherEpisodes()
     {
         SyntheticReadings readings = Readings
             .Silent(30, 45, 60, 135)
             .Corners(SyntheticCorners.Drawn((int)ThemeScenes.Length, SyntheticCorners.TopRight, second => second is < 30 or >= 135, 1));
-        ThemeQuestion asked = Asked(readings, Context([Song(61, 134)]))[0];
+        ThemeQuestion asked = Asked(readings, Context([Song(61, 134)]).ShownElsewhere((58, 137)))[0];
 
         Assert.Equal([(SegmentKind.Opening, 60d, 135d)], Told([asked.Decided!]));
-        Assert.True(asked.IsDecidedBySongAlone);
+        Assert.True(asked.IsDecidedByOtherEpisodes);
         Assert.Empty(asked.Candidates);
     }
 

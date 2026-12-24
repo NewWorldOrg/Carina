@@ -32,12 +32,14 @@ public sealed record SegmentContext
 
     public IReadOnlyList<CatalogHeard> Catalog { get; }
 
+    public IReadOnlyList<OtherEpisode> Others { get; init; } = [];
+
     public bool MayBeAnime => AnimeGenre.IsPossible(Genres);
 
     public bool IsAnime => AnimeGenre.Leads(Genres);
 
-    public SegmentContext Hearing(IReadOnlyList<CatalogHeard> catalog)
-        => new(ProgrammeStarts, ProgrammeEnds, Genres, catalog);
+    public SegmentContext WithoutOtherEpisodes()
+        => new(ProgrammeStarts, ProgrammeEnds, Genres, [.. Catalog.Where(heard => heard.Kind is not (SegmentKind.Opening or SegmentKind.Ending))]);
 
     public static SegmentContext Of(ProgrammeCopy programme, IReadOnlyList<CatalogHeard> catalog)
     {

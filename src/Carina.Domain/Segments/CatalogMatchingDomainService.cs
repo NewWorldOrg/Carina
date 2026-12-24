@@ -64,6 +64,15 @@ public sealed class CatalogMatchingDomainService(ICatalogWorklist worklist, ICat
         ];
     }
 
+    public async Task<IReadOnlyList<RecordingId>> LookingAtAsync(LearningExtraction arrived, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(arrived);
+
+        IReadOnlyList<LearningExtraction> recorded = await worklist.AroundAsync(arrived.RecordingId, arrived.Programme.RecordingStartedAt, EpisodesAround.Within, cancellationToken);
+
+        return EpisodesAround.LookingAt(arrived.Programme.MemberAs(arrived.RecordingId), [.. recorded.Select(other => other.Programme.MemberAs(other.RecordingId))]);
+    }
+
     private async Task<CatalogKnowledge> KnowingAsync(
         IReadOnlyList<CatalogEntry> entries,
         IReadOnlyList<CatalogOccurrence> occurrences,

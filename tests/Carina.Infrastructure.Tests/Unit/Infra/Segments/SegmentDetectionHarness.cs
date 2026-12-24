@@ -20,6 +20,8 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
 
     public List<RecordingId> Read { get; } = [];
 
+    public List<RecordingId> ComparedWith { get; } = [];
+
     public Task<LearningExtraction?> NextAsync(int versionInUse, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken)
     {
         Asked++;
@@ -49,7 +51,7 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
             throw new InvalidDataException("The learning data of this recording cannot be read.");
         }
 
-        Read.Add(recording);
+        (kinds.Contains(LearningDataKind.Loudness) ? Read : ComparedWith).Add(recording);
 
         return Task.FromResult<IReadOnlyList<LearningDataPart>>(
         [
@@ -79,6 +81,8 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     private readonly ServiceProvider provider;
 
+    private readonly List<string> films = [];
+
     public SegmentDetectionHarness()
     {
         Worklist = new HeldDetectionWorklist(Records, Data, Detections);
@@ -88,6 +92,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             .AddSingleton<IBusynessReader>(Busyness)
             .AddScoped<IOccupancyReader, OccupancyReader>()
             .AddSingleton<IDetectionWorklist>(Worklist)
+            .AddSingleton<ICatalogWorklist>(new HeldCatalogWorklist(Records, Data))
             .AddSingleton<ICatalogRepository>(Catalog)
             .AddSingleton<ISegmentModelVersionRepository>(Versions)
             .AddSingleton<IRecordingDetectionRepository>(Detections)
@@ -144,7 +149,8 @@ internal sealed class SegmentDetectionHarness : IDisposable
         double[]? cuts = null,
         bool matched = true,
         LearningDataGap? gap = null,
-        bool anime = false)
+        bool anime = false,
+        double[]? theme = null)
     {
         RecordingId id = RecordingId.New();
         DateTime started = Now.AddDays(-daysAgo).AddMinutes(-20);
@@ -169,7 +175,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             [],
             Loudness(cuts ?? []),
             [],
-            Frames(cuts ?? []),
+            Frames(cuts ?? [], theme ?? cuts ?? [], Film(series), Film(id.Wire)),
             []);
 
         foreach (LearningDataKind kind in new[] { LearningDataKind.Loudness, LearningDataKind.FrameLights })
@@ -259,9 +265,19 @@ internal sealed class SegmentDetectionHarness : IDisposable
         return loudness;
     }
 
-    private static FrameLight[] Frames(double[] cuts)
+    private int Film(string name)
     {
-        FrameLight[] frames = [.. Enumerable.Repeat(new FrameLight(128, 2), Seconds * FramesASecond)];
+        if (!films.Contains(name))
+        {
+            films.Add(name);
+        }
+
+        return films.IndexOf(name);
+    }
+
+    private static FrameLight[] Frames(double[] cuts, double[] theme, int ofTheTheme, int ofItsOwn)
+    {
+        FrameLight[] frames = [.. Enumerable.Range(0, Seconds * FramesASecond).Select(frame => new FrameLight(BrightnessAt((double)frame / FramesASecond), 2))];
 
         foreach (double cut in cuts)
         {
@@ -271,6 +287,11 @@ internal sealed class SegmentDetectionHarness : IDisposable
         }
 
         return frames;
+
+        byte BrightnessAt(double second)
+            => theme is [double from, double to] && second >= from && second < to
+                ? SyntheticFilm.BrightnessAt(second - from, ofTheTheme)
+                : SyntheticFilm.BrightnessAt(second, ofItsOwn);
     }
 
     private sealed class FixedClock(DateTime at) : TimeProvider

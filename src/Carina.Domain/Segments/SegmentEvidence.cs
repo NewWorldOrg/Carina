@@ -10,6 +10,8 @@ public sealed class SegmentEvidence
 
     private readonly byte[] loudness;
 
+    private readonly uint[] fingerprints;
+
     private readonly ChannelDifference[] channels;
 
     private readonly PlacedFrame[] frames;
@@ -18,10 +20,11 @@ public sealed class SegmentEvidence
 
     private readonly byte[] captions;
 
-    private SegmentEvidence(TimeSpan length, byte[] loudness, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[] captions, LearningDataGap[] gaps)
+    private SegmentEvidence(TimeSpan length, byte[] loudness, uint[] fingerprints, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[] captions, LearningDataGap[] gaps)
     {
         Length = length;
         this.loudness = loudness;
+        this.fingerprints = fingerprints;
         this.channels = channels;
         this.frames = frames;
         this.outlines = outlines;
@@ -32,6 +35,8 @@ public sealed class SegmentEvidence
     public TimeSpan Length { get; }
 
     public ReadOnlySpan<byte> Loudness => loudness;
+
+    public ReadOnlySpan<uint> Fingerprints => fingerprints;
 
     public ReadOnlySpan<ChannelDifference> Channels => channels;
 
@@ -57,6 +62,7 @@ public sealed class SegmentEvidence
     public static SegmentEvidence Of(
         TimeSpan length,
         ReadOnlySpan<byte> loudness,
+        ReadOnlySpan<uint> fingerprints,
         ReadOnlySpan<ChannelDifference> channels,
         IReadOnlyList<PlacedFrame> frames,
         ReadOnlySpan<byte> outlines,
@@ -86,7 +92,7 @@ public sealed class SegmentEvidence
             throw new ArgumentException("A second either shows captions or does not.", nameof(captions));
         }
 
-        return new SegmentEvidence(length, loudness.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), [.. captions], [.. gaps]);
+        return new SegmentEvidence(length, loudness.ToArray(), fingerprints.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), [.. captions], [.. gaps]);
     }
 
     public static SegmentEvidence Of(IEnumerable<LearningDataPart> parts, TimeSpan length, IReadOnlyList<LearningDataGap> gaps)
@@ -104,10 +110,24 @@ public sealed class SegmentEvidence
         byte[] outlines = IsWithoutAGap(held, LearningDataKind.CornerOutlines)
             ? Filled(held, LearningDataKind.CornerOutlines, CornerOutline.PerChunk * CornerOutline.Bytes, (byte)0, part => part.CornerOutlines.ToArray())
             : [];
-        PlacedFrame[] frames = [.. held.Where(part => part.Kind is LearningDataKind.FrameLights).SelectMany(Placed)];
+        PlacedFrame[] frames = FramesOf(held);
         byte[] captions = Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray());
 
-        return Of(length, loudness, channels, frames, outlines, captions, gaps);
+        return Of(length, loudness, FingerprintsOf(held), channels, frames, outlines, captions, gaps);
+    }
+
+    public static PlacedFrame[] FramesOf(IEnumerable<LearningDataPart> parts)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+
+        return [.. parts.Where(part => part.Kind is LearningDataKind.FrameLights).OrderBy(part => part.Index).SelectMany(Placed)];
+    }
+
+    public static uint[] FingerprintsOf(IEnumerable<LearningDataPart> parts)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+
+        return Filled([.. parts], LearningDataKind.SoundFingerprints, SoundFingerprint.PerChunk, 0u, part => part.Fingerprints.ToArray());
     }
 
     private static bool IsWithoutAGap(LearningDataPart[] parts, LearningDataKind kind)

@@ -28,16 +28,11 @@ public sealed class RecordingDetectionRepository(CarinaDbContext context) : IRec
             $"""
             SELECT count(*)::integer AS recordings,
                    count(*) FILTER (WHERE has_break)::integer AS breaks,
-                   count(*) FILTER (WHERE is_anime)::integer AS anime,
-                   count(*) FILTER (WHERE is_anime AND has_opening)::integer AS openings,
-                   count(*) FILTER (WHERE is_anime AND has_learned_opening)::integer AS learned_openings,
-                   count(*) FILTER (WHERE is_anime AND has_ending)::integer AS endings,
-                   count(*) FILTER (WHERE is_anime AND has_learned_ending)::integer AS learned_endings
+                   count(*) FILTER (WHERE has_opening)::integer AS openings,
+                   count(*) FILTER (WHERE has_learned_opening)::integer AS learned_openings,
+                   count(*) FILTER (WHERE has_ending)::integer AS endings,
+                   count(*) FILTER (WHERE has_learned_ending)::integer AS learned_endings
             FROM recording
-            CROSS JOIN LATERAL (
-                SELECT recording.snapshot_genres @> jsonb_build_array(jsonb_build_object('kind', {AnimeGenre.AnimeKind}))
-                    OR recording.snapshot_genres @> jsonb_build_array(jsonb_build_object('kind', {AnimeGenre.FilmKind}, 'sort', {AnimeGenre.AnimeFilmSort})) AS is_anime
-            ) AS genre
             LEFT JOIN segment_detection AS detection ON detection.recording_id = recording.id AND detection.state <> {discarded}
             CROSS JOIN LATERAL (
                 SELECT bool_or(kind = {advert}) AS has_break,
@@ -57,10 +52,8 @@ public sealed class RecordingDetectionRepository(CarinaDbContext context) : IRec
         return new SkippableRecordings(
             counted.Recordings,
             counted.Breaks,
-            new SkippableAnime(
-                counted.Anime,
-                new SkippableThemes(counted.Openings, counted.LearnedOpenings),
-                new SkippableThemes(counted.Endings, counted.LearnedEndings)));
+            new SkippableThemes(counted.Openings, counted.LearnedOpenings),
+            new SkippableThemes(counted.Endings, counted.LearnedEndings));
     }
 
     public async Task KeepAsync(RecordingDetection detection, CancellationToken cancellationToken)
@@ -99,5 +92,5 @@ public sealed class RecordingDetectionRepository(CarinaDbContext context) : IRec
             cancellationToken);
     }
 
-    private sealed record Counted(int Recordings, int Breaks, int Anime, int Openings, int LearnedOpenings, int Endings, int LearnedEndings);
+    private sealed record Counted(int Recordings, int Breaks, int Openings, int LearnedOpenings, int Endings, int LearnedEndings);
 }

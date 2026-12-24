@@ -176,18 +176,46 @@ public sealed class SegmentDetectorTests
         Assert.Equal(30 / Length, ByTheRules(evidence, Context()).CmShare, 9);
     }
 
-    [Fact(DisplayName = "BR-CD-022, BR-CD-023: a later episode shows the opening by its song, and nothing in a programme that is no anime")]
-    public void ALaterEpisodeShowsItsSong()
+    [Theory(DisplayName = "BR-CD-022, BR-CD-023: a later episode of an anime or a drama shows the opening by its song and its pictures, which another episode has too")]
+    [InlineData(7)]
+    [InlineData(3)]
+    public void ALaterEpisodeShowsItsSong(int genre)
     {
-        SegmentEvidence evidence = Seams(new SyntheticReadings(Length), 60, 130).Evidence();
+        SyntheticReadings readings = Seams(new SyntheticReadings(Length), 60, 130);
         CatalogHeard song = new(TimeSpan.FromSeconds(60.5), TimeSpan.FromSeconds(129.5), SegmentKind.Opening, 0.8);
-        SegmentContext anime = Context([song]);
-        SegmentContext variety = new(null, null, [new ProgrammeGenre(5, 0)], [song]);
+        SegmentContext alone = new(null, null, [new ProgrammeGenre(genre, 0)], [song]);
+        SegmentContext beside = new(null, null, [new ProgrammeGenre(genre, 0)], [song]) { Others = [ThemeScenes.AnotherEpisode((60, 130))] };
 
         Assert.Equal(
             [(0d, 60d, SegmentKind.Programme), (60d, 130d, SegmentKind.Opening), (130d, Length, SegmentKind.Programme)],
-            ByTheRules(evidence, anime).Segments.Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds, segment.Kind)));
-        Assert.Equal(SegmentDetectionState.NothingFound, ByTheRules(evidence, variety).State);
+            ByTheRules(readings.Evidence(), beside).Segments.Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds, segment.Kind)));
+        Assert.Equal(SegmentDetectionState.NothingFound, ByTheRules(readings.Evidence(), alone).State);
+    }
+
+    [Fact(DisplayName = "BR-CD-030: what somebody says over the opening in this episode alone stays the programme, and the opening is shown beside the voice")]
+    public void TheVoiceInTheOpeningStaysTheProgramme()
+    {
+        AssertShown([(0d, 77.5, SegmentKind.Programme), (77.5, 110d, SegmentKind.Opening), (110d, Length, SegmentKind.Programme)], 62, 77);
+        AssertShown([(0d, 60d, SegmentKind.Programme), (60d, 94.5, SegmentKind.Opening), (94.5, Length, SegmentKind.Programme)], 95, 108);
+        AssertShown([(0d, Length, SegmentKind.Programme)], 60, 110);
+
+        static void AssertShown((double, double, SegmentKind)[] told, double from, double to)
+        {
+            SyntheticReadings readings = Seams(ThemeScenes.Readings, 60, 110).Talking(from, to, 20);
+            SegmentContext beside = new(null, null, [], []) { Others = [ThemeScenes.AnotherEpisode((60, 110))] };
+
+            Assert.Equal(told, ByTheRules(readings.Evidence(), beside).Segments.Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds, segment.Kind)));
+        }
+    }
+
+    [Fact(DisplayName = "BR-CD-021, BR-CD-030: an opening told by its length of 90 seconds is shown whole, whatever sounds in it")]
+    public void AnOpeningToldByItsLengthIsShownWhole()
+    {
+        SegmentContext beside = Context() with { Others = [ThemeScenes.AnotherEpisode((60, 150))] };
+
+        Assert.Equal(
+            [(0d, 60d, SegmentKind.Programme, null), (60d, 150d, SegmentKind.Opening, 1d), (150d, Length, SegmentKind.Programme, null)],
+            Shown(Seams(ThemeScenes.Readings, 60, 150).Talking(62, 77, 20).Evidence(), beside));
     }
 
     [Fact(DisplayName = "BR-CD-029: with a model in use an anime shows the opening the rules did not find, at the chance the model gives it, and without one it shows none")]

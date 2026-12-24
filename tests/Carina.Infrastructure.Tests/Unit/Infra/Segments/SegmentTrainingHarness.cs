@@ -128,7 +128,7 @@ internal sealed class SegmentTrainingHarness : IDisposable
             .BuildServiceProvider();
     }
 
-    public static IReadOnlyList<ThemeQuestion> TeachingEnough { get; } = [.. Taught(openings: 3, endings: 2), Taught(openings: 1, endings: 0)[0] with { Decided = null, IsDecidedBySongAlone = false }];
+    public static IReadOnlyList<ThemeQuestion> TeachingEnough { get; } = [.. Taught(openings: 3, endings: 2), Taught(openings: 1, endings: 0)[0] with { Decided = null, IsDecidedByOtherEpisodes = false }];
 
     public static IReadOnlyList<ThemeQuestion> TeachingTooLittle { get; } = Taught(openings: 2, endings: 1);
 
@@ -173,7 +173,7 @@ internal sealed class SegmentTrainingHarness : IDisposable
             [At(kind, 60, level: 1), At(kind, 200, level: -1)])
         {
             Decided = Place(kind, starts),
-            IsDecidedBySongAlone = true,
+            IsDecidedByOtherEpisodes = true,
         };
 
     private static ThemeCandidate At(SegmentKind kind, double starts, double level)

@@ -39,7 +39,7 @@ public sealed record ThemeTrial(ThemeModel Model, LearningFigures Figures)
         return decided.Select(question => new Tried(
             series,
             question.Kind,
-            question.IsDecidedBySongAlone,
+            question.IsDecidedByOtherEpisodes,
             LearnedThemes.Shown(model, question.Candidates) is { } shown ? shown.Place.IsShownAs(question.Decided!) : null,
             LearnedThemes.Shown(model, ThemeExamples.Elsewhere(question.Candidates, question.Decided!)) is not null));
     }
@@ -47,25 +47,25 @@ public sealed record ThemeTrial(ThemeModel Model, LearningFigures Figures)
     private static ThemeFigures? Counted(Tried[] places, SegmentKind kind)
     {
         IGrouping<int, Tried>[] all = [.. places.Where(place => place.Kind == kind).GroupBy(place => place.Series)];
-        IGrouping<int, Tried>[] bySong = [.. places.Where(place => place.Kind == kind && place.IsDecidedBySongAlone).GroupBy(place => place.Series)];
+        IGrouping<int, Tried>[] byOthers = [.. places.Where(place => place.Kind == kind && place.IsDecidedByOtherEpisodes).GroupBy(place => place.Series)];
 
-        if (bySong.Length is 0)
+        if (byOthers.Length is 0)
         {
             return null;
         }
 
-        double right = bySong.Sum(series => Weighed(series, place => place.Right is true));
+        double right = byOthers.Sum(series => Weighed(series, place => place.Right is true));
         double misled = all.Sum(series => Weighed(series, place => place.IsMisled)) / all.Sum(series => Weighed(series, _ => true));
-        double given = bySong.Sum(series => Weighed(series, place => place.Right is not null)) + (misled * bySong.Sum(series => Weighed(series, _ => true)));
+        double given = byOthers.Sum(series => Weighed(series, place => place.Right is not null)) + (misled * byOthers.Sum(series => Weighed(series, _ => true)));
 
         return new ThemeFigures(
-            bySong.Sum(series => Math.Min(series.Count(place => place.Right is true), MostOfASeries)),
-            bySong.Count(series => series.Any(place => place.Right is true)),
+            byOthers.Sum(series => Math.Min(series.Count(place => place.Right is true), MostOfASeries)),
+            byOthers.Count(series => series.Any(place => place.Right is true)),
             right is 0 ? 0 : Math.Round(right / given, ShareDigits));
     }
 
     private static double Weighed(IGrouping<int, Tried> series, Func<Tried, bool> counted)
         => Math.Min(series.Count(), MostOfASeries) * series.Count(counted) / (double)series.Count();
 
-    private sealed record Tried(int Series, SegmentKind Kind, bool IsDecidedBySongAlone, bool? Right, bool IsMisled);
+    private sealed record Tried(int Series, SegmentKind Kind, bool IsDecidedByOtherEpisodes, bool? Right, bool IsMisled);
 }

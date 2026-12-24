@@ -22,22 +22,22 @@ public sealed class GetSegmentStatusActionTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(["skippable", "learning", "skipThreshold"], Names(data));
         Assert.Equal(
-            """{"recordings":0,"cm":0,"anime":{"recordings":0,"opening":{"recordings":0,"byLearning":0},"ending":{"recordings":0,"byLearning":0}}}""",
+            """{"recordings":0,"cm":0,"opening":{"recordings":0,"byLearning":0},"ending":{"recordings":0,"byLearning":0}}""",
             data.GetProperty("skippable").GetRawText());
     }
 
-    [Fact(DisplayName = "BR-CD-029: the recordings a skip is offered in at the threshold set are answered beside those there are: the breaks beside every recording, the openings and endings beside the anime, with how many a learned model answered")]
+    [Fact(DisplayName = "BR-CD-029: the recordings a skip is offered in at the threshold set are answered beside those there are, the openings and endings with how many a learned model answered")]
     public async Task TheRecordingsASkipIsOfferedInAreAnswered()
     {
         await using SegmentStatusFeature feature = new();
         await feature.Settings.SaveAsync(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.6, SegmentStatusFeature.Now), CancellationToken.None);
-        feature.Detections.Skippable = new SkippableRecordings(40, 38, new SkippableAnime(12, new SkippableThemes(7, 0), new SkippableThemes(11, 6)));
+        feature.Detections.Skippable = new SkippableRecordings(40, 38, new SkippableThemes(7, 0), new SkippableThemes(11, 6));
 
         (HttpStatusCode status, JsonElement data) = await feature.DataAsync();
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(
-            """{"recordings":40,"cm":38,"anime":{"recordings":12,"opening":{"recordings":7,"byLearning":0},"ending":{"recordings":11,"byLearning":6}}}""",
+            """{"recordings":40,"cm":38,"opening":{"recordings":7,"byLearning":0},"ending":{"recordings":11,"byLearning":6}}""",
             data.GetProperty("skippable").GetRawText());
         Assert.Equal([0.6], feature.Detections.CountedAt);
     }

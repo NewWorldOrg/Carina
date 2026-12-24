@@ -44,17 +44,23 @@ public sealed class SegmentContextTests
         Assert.Null(new SegmentContext(TimeSpan.FromSeconds(60), null, [], []).ProgrammeEnds);
     }
 
-    [Fact(DisplayName = "a context told what the catalog hears keeps everything else, and tells what it hears in the order of its starts")]
-    public void AContextHearsWhatItIsTold()
+    [Fact(DisplayName = "BR-CD-029: a context without other episodes knows neither their openings and endings nor their pictures, and keeps everything else")]
+    public void AContextMayKnowNoOtherEpisode()
     {
-        SegmentContext context = new(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31), [new ProgrammeGenre(7, 0)], []);
-        CatalogHeard later = new(TimeSpan.FromSeconds(700), TimeSpan.FromSeconds(715), SegmentKind.Break, 0.9);
-        CatalogHeard earlier = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(25), SegmentKind.Break, 0.9);
+        CatalogHeard advert = new(TimeSpan.FromSeconds(700), TimeSpan.FromSeconds(715), SegmentKind.Break, 0.9);
+        CatalogHeard untold = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(25), null, null);
+        CatalogHeard opening = new(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(140), SegmentKind.Opening, 0.8);
+        CatalogHeard ending = new(TimeSpan.FromSeconds(1600), TimeSpan.FromSeconds(1680), SegmentKind.Ending, 0.8);
+        SegmentContext context = new(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31), [new ProgrammeGenre(7, 0)], [advert, untold, opening, ending])
+        {
+            Others = [new OtherEpisode(ReadOnlyMemory<PlacedFrame>.Empty, ReadOnlyMemory<uint>.Empty, [], new ProgrammeSpan(TimeSpan.Zero, TimeSpan.FromMinutes(30)))],
+        };
 
-        SegmentContext hearing = context.Hearing([later, earlier]);
+        SegmentContext alone = context.WithoutOtherEpisodes();
 
-        Assert.Equal([earlier, later], hearing.Catalog);
-        Assert.Equal((context.ProgrammeStarts, context.ProgrammeEnds), (hearing.ProgrammeStarts, hearing.ProgrammeEnds));
-        Assert.Equal(context.Genres, hearing.Genres);
+        Assert.Equal([untold, advert], alone.Catalog);
+        Assert.Empty(alone.Others);
+        Assert.Equal((context.ProgrammeStarts, context.ProgrammeEnds), (alone.ProgrammeStarts, alone.ProgrammeEnds));
+        Assert.Equal(context.Genres, alone.Genres);
     }
 }

@@ -513,11 +513,11 @@ public sealed class CatalogMatchingJobTests
     {
         using CatalogMatchingHarness harness = new();
         uint[] source = Sound(1);
-        RecordingId before = await harness.ReadAsync(Sharing(Sound(3), source, 1_000, 9_000, Advert), 14, "架空のクイズ");
+        RecordingId before = await harness.ReadAsync(Sharing(Sound(3), source, 1_000, 9_000, Advert), 13, "架空のクイズ");
         LearningExtraction earlier = harness.Records.Row(before)!;
         earlier.Matched(Now.AddHours(-1));
         harness.Records.Hold(earlier);
-        RecordingId heard = await harness.ReadAsync(Sharing(Sound(2), source, 5_000, 9_000, Advert), 7, "架空の物語");
+        RecordingId heard = await harness.ReadAsync(Sharing(Sound(2), source, 5_000, 9_000, Advert), 8, "架空の物語");
 
         await harness.Job().LookAsync(CancellationToken.None);
         DateTime? beforeMatched = harness.Records.Row(before)!.MatchedAt;
@@ -548,11 +548,31 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal(Now, harness.Records.Row(first)!.MatchedAt);
     }
 
-    [Fact(DisplayName = "BR-CD-004: a match that finds an opening kept before in a recording matched before has that recording taken as matched again, and none that was known to hold it")]
+    [Fact(DisplayName = "BR-CD-004: a match stopped before the episodes compared with the recording are taken as matched again leaves the recording waiting, and has them detected again once it is matched")]
+    public async Task AMatchStoppedOnTheWayHasTheFirstEpisodeDetectedAgainLater()
+    {
+        using CatalogMatchingHarness harness = new();
+        RecordingId first = await harness.ReadAsync(Sound(3), 7, "架空の物語");
+        MatchedBefore(harness, first);
+        RecordingId second = await harness.ReadAsync(Sound(2), 0, "架空の物語");
+        DateTime later = Now.AddHours(1);
+        harness.Records.FailsSaving = recording => recording.Equals(first);
+
+        await harness.Job().LookAsync(CancellationToken.None);
+        bool waits = harness.Records.Row(second)!.AwaitsMatching;
+        harness.Records.FailsSaving = null;
+        await harness.Job(at: later).LookAsync(CancellationToken.None);
+
+        Assert.True(waits);
+        Assert.False(harness.Records.Row(second)!.AwaitsMatching);
+        Assert.Equal(later, harness.Records.Row(first)!.MatchedAt);
+    }
+
+    [Fact(DisplayName = "BR-CD-004: a match that finds an opening kept before in a recording matched before has that recording taken as matched again, and with it the episodes compared with the one matched, and none further away that was known to hold it")]
     public async Task AnOpeningFoundLaterInARecordingHasItDetectedAgain()
     {
         using CatalogMatchingHarness harness = new();
-        CatalogEntry kept = await OutdatedAsync(harness, CatalogKinds.Version, asTheOpening: true, matched: Before);
+        CatalogEntry kept = await OutdatedAsync(harness, CatalogKinds.Version, asTheOpening: true, matched: Before, weeks: 5);
         RecordingId[] knownToHoldIt = [.. harness.Catalog.Occurrences.Select(occurrence => occurrence.RecordingId)];
         RecordingId before = await harness.ReadAsync(Sharing(Sound(3), Sound(1), Opening, 0, Song), 3, "架空の物語");
         MatchedBefore(harness, before);
@@ -563,7 +583,7 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal((CatalogKind.Opening, 0.8), (kept.Kind, kept.Confidence));
         Assert.Contains(harness.Catalog.Occurrences, occurrence => occurrence.EntryId.Equals(kept.Id) && occurrence.RecordingId.Equals(before));
         Assert.Equal(Now, harness.Records.Row(before)!.MatchedAt);
-        Assert.All(knownToHoldIt, recording => Assert.Equal(Before, harness.Records.Row(recording)!.MatchedAt));
+        Assert.Equal([Before, Before, Before, Before, Now], knownToHoldIt.Select(recording => harness.Records.Row(recording)!.MatchedAt));
     }
 
     [Fact(DisplayName = "an entry put back after a change of links is estimated again in spare time, once")]
@@ -852,12 +872,13 @@ public sealed class CatalogMatchingJobTests
         CatalogMatchingHarness harness,
         int kindsVersion = CatalogKinds.FirstVersion,
         bool asTheOpening = false,
-        DateTime? matched = null)
+        DateTime? matched = null,
+        int weeks = 2)
     {
         CatalogEntryId id = CatalogEntryId.New();
         List<CatalogOccurrence> heard = [];
 
-        foreach (int week in new[] { 2, 1 })
+        foreach (int week in Enumerable.Range(1, weeks).Reverse())
         {
             RecordingId recording = await harness.ReadAsync(Sound(10 + week), 7 * week, "架空の物語");
             LearningExtraction record = harness.Records.Row(recording)!;

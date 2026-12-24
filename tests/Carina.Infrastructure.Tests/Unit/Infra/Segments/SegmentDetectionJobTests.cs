@@ -204,16 +204,16 @@ public sealed class SegmentDetectionJobTests
         Assert.Equal(SegmentDetectionState.Marked, harness.Detections.Of(newer)!.State);
     }
 
-    [Fact(DisplayName = "BR-CD-004, BR-CD-022: a first episode with nothing known of its song has no opening, and once a later episode has the song taken for the opening it is detected again in spare time and the song marked as the opening")]
-    public async Task AFirstEpisodeIsDetectedAgainOnceItsSongIsKnown()
+    [Fact(DisplayName = "BR-CD-004, BR-CD-022: a first episode has no opening while no other is recorded, and once a later one that shows the same film is matched it is detected again in spare time and the film marked as the opening")]
+    public async Task AFirstEpisodeIsDetectedAgainOnceAnotherIsMatched()
     {
         using SegmentDetectionHarness harness = new();
-        RecordingId recording = await harness.ReadAsync(7, "架空の物語");
+        RecordingId recording = await harness.ReadAsync(7, "架空の物語", theme: [20, 90]);
         SegmentDetectionJob job = harness.Job();
         await job.LookAsync(CancellationToken.None);
         SegmentDetectionState before = harness.Detections.Of(recording)!.State;
+        await harness.ReadAsync(0, "架空の物語", theme: [20, 90], matched: false);
 
-        harness.KnowTheOpening(20, 100, recording);
         LearningExtraction record = harness.Records.Row(recording)!;
         Assert.True(record.CatalogChanged(Now.AddMinutes(1)));
         harness.Records.Hold(record);
@@ -223,8 +223,10 @@ public sealed class SegmentDetectionJobTests
         Assert.Equal((SegmentDetectionState.NothingFound, SegmentDetectionState.Marked), (before, opened.State));
         Assert.Same(opened, again.Detected);
         Assert.Equal(
-            [(0d, 20d, SegmentKind.Programme, null), (20d, 100d, SegmentKind.Opening, 1d), (100d, 300d, SegmentKind.Programme, null)],
-            opened.Segments.Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds, segment.Kind, segment.Probability)));
+            [(SegmentKind.Programme, null), (SegmentKind.Opening, 1d), (SegmentKind.Programme, null)],
+            opened.Segments.Select(segment => (segment.Kind, segment.Probability)));
+        Assert.Equal(20, opened.Segments[1].Starts.TotalSeconds, 0.6);
+        Assert.Equal(90, opened.Segments[1].Ends.TotalSeconds, 0.6);
         Assert.Equal(0, opened.CmShare);
     }
 

@@ -87,39 +87,37 @@ public sealed class RecordingDetectionRepositoryTests(MigratedRepositoryDatabase
         Assert.Null(await Detections(scope).FindAsync(RecordingId.New(), Cancel));
     }
 
-    [Theory(DisplayName = "BR-CD-029: at each threshold the recordings counted for the breaks, and of the anime for the opening and the ending, are those the player offers to skip one in, those a learned model answered told apart")]
-    [InlineData(0.5, 5, 3, 1, 3, 1)]
-    [InlineData(0.6, 5, 3, 1, 3, 1)]
-    [InlineData(0.61, 5, 2, 0, 3, 1)]
-    [InlineData(0.87, 5, 2, 0, 3, 1)]
-    [InlineData(0.9, 5, 2, 0, 2, 0)]
+    [Theory(DisplayName = "BR-CD-029: at each threshold the recordings counted for the breaks, the opening and the ending are those the player offers to skip one in, whatever their genre, those a learned model answered told apart")]
+    [InlineData(0.5, 5, 5, 1, 4, 1)]
+    [InlineData(0.6, 5, 5, 1, 4, 1)]
+    [InlineData(0.61, 5, 4, 0, 4, 1)]
+    [InlineData(0.87, 5, 4, 0, 4, 1)]
+    [InlineData(0.9, 5, 4, 0, 3, 0)]
     public async Task TheRecordingsAreCountedAsThePlayerOffersToSkip(double threshold, int breaks, int openings, int learnedOpenings, int endings, int learnedEndings)
     {
-        (bool IsAnime, RecordingDetection Detection)[] kept =
+        RecordingDetection[] kept =
         [
-            (true, await DetectedAsync(Anime, Opening(1), Break(1), Ending(1), Programme)),
-            (true, await DetectedAsync(Anime, Opening(0.6), Break(1), Ending(0.87), Programme)),
-            (true, await DetectedAsync([new ProgrammeGenre(5, 0), .. Anime], Opening(1), Programme, Ending(1), Programme)),
-            (true, await DetectedAsync([new ProgrammeGenre(6, 2)], Programme, Break(1), Programme, Ending(1))),
-            (true, await DetectedAsync(Anime, Programme)),
-            (false, await DetectedAsync([new ProgrammeGenre(6, 0), new ProgrammeGenre(3, 2)], Opening(1), Break(1), Programme, Ending(1), Programme)),
-            (false, await DetectedAsync([], Opening(1), Break(null), Programme)),
+            await DetectedAsync(Anime, Opening(1), Break(1), Ending(1), Programme),
+            await DetectedAsync(Anime, Opening(0.6), Break(1), Ending(0.87), Programme),
+            await DetectedAsync([new ProgrammeGenre(5, 0), .. Anime], Opening(1), Programme, Ending(1), Programme),
+            await DetectedAsync([new ProgrammeGenre(6, 2)], Programme, Break(1), Programme, Ending(1)),
+            await DetectedAsync(Anime, Programme),
+            await DetectedAsync([new ProgrammeGenre(3, 0)], Opening(1), Break(1), Programme, Ending(1), Programme),
+            await DetectedAsync([], Opening(1), Break(null), Programme),
         ];
 
         SkippableRecordings counted = await CountSkippableAsync(threshold);
 
         Assert.Equal(
-            new SkippableRecordings(7, breaks, new SkippableAnime(5, new SkippableThemes(openings, learnedOpenings), new SkippableThemes(endings, learnedEndings))),
+            new SkippableRecordings(7, breaks, new SkippableThemes(openings, learnedOpenings), new SkippableThemes(endings, learnedEndings)),
             counted);
         Assert.Equal(
-            (Offering(kept, SegmentKind.Break), OfAnime(SegmentKind.Opening), OfAnime(SegmentKind.Ending)),
-            (counted.Breaks, counted.Anime.Openings.Recordings, counted.Anime.Endings.Recordings));
+            (Offering(SegmentKind.Break), Offering(SegmentKind.Opening), Offering(SegmentKind.Ending)),
+            (counted.Breaks, counted.Openings.Recordings, counted.Endings.Recordings));
 
-        int OfAnime(SegmentKind kind) => Offering(kept.Where(one => one.IsAnime), kind);
-
-        int Offering(IEnumerable<(bool IsAnime, RecordingDetection Detection)> among, SegmentKind kind)
-            => among.Count(one => PlaybackChapter
-                .Of(SegmentStanding.Of(one.Detection).Played, PlaybackFileClock.AsItIs, threshold)
+        int Offering(SegmentKind kind)
+            => kept.Count(detection => PlaybackChapter
+                .Of(SegmentStanding.Of(detection).Played, PlaybackFileClock.AsItIs, threshold)
                 .Any(chapter => chapter.Skippable && chapter.Stretch.Kind == kind));
     }
 
@@ -135,7 +133,7 @@ public sealed class RecordingDetectionRepositoryTests(MigratedRepositoryDatabase
         await ThrowAwayAsync(thrownAway);
 
         Assert.Equal(
-            new SkippableRecordings(4, 0, new SkippableAnime(4, new SkippableThemes(1, 0), new SkippableThemes(1, 1))),
+            new SkippableRecordings(4, 0, new SkippableThemes(1, 0), new SkippableThemes(1, 1)),
             await CountSkippableAsync(0.5));
     }
 

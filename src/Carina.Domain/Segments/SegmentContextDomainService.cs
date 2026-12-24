@@ -1,6 +1,8 @@
+using Carina.Domain.Recordings;
+
 namespace Carina.Domain.Segments;
 
-public sealed class SegmentContextDomainService(ICatalogRepository catalog)
+public sealed class SegmentContextDomainService(ICatalogRepository catalog, ICatalogWorklist programmes, IDetectionWorklist readings)
 {
     public async Task<SegmentContext> OfAsync(LearningExtraction record, CancellationToken cancellationToken)
     {
@@ -11,9 +13,28 @@ public sealed class SegmentContextDomainService(ICatalogRepository catalog)
             ? []
             : await catalog.EntriesAsync([.. occurrences.Select(occurrence => occurrence.EntryId).Distinct()], cancellationToken);
         Dictionary<CatalogEntryId, CatalogEntry> entries = found.ToDictionary(entry => entry.Id);
+        CatalogHeard[] known = [.. occurrences.Where(occurrence => entries.ContainsKey(occurrence.EntryId)).Select(occurrence => CatalogHeard.Of(occurrence, entries[occurrence.EntryId]))];
 
-        return SegmentContext.Of(
-            record.Programme,
-            [.. occurrences.Where(occurrence => entries.ContainsKey(occurrence.EntryId)).Select(occurrence => CatalogHeard.Of(occurrence, entries[occurrence.EntryId]))]);
+        return SegmentContext.Of(record.Programme, known) with { Others = await OthersAsync(record, cancellationToken) };
+    }
+
+    private async Task<IReadOnlyList<OtherEpisode>> OthersAsync(LearningExtraction record, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<LearningExtraction> recorded = await programmes.AroundAsync(record.RecordingId, record.Programme.RecordingStartedAt, EpisodesAround.Within, cancellationToken);
+        Dictionary<RecordingId, LearningExtraction> records = recorded.ToDictionary(other => other.RecordingId);
+        List<OtherEpisode> others = [];
+
+        foreach (RecordingId other in EpisodesAround.Of(record.Programme.MemberAs(record.RecordingId), [.. recorded.Select(near => near.Programme.MemberAs(near.RecordingId))]))
+        {
+            IReadOnlyList<LearningDataPart> parts = await readings.PartsAsync(other, [LearningDataKind.FrameLights, LearningDataKind.SoundFingerprints], cancellationToken);
+            PlacedFrame[] frames = SegmentEvidence.FramesOf(parts);
+
+            if (frames.Length > 0)
+            {
+                others.Add(new OtherEpisode(frames, SegmentEvidence.FingerprintsOf(parts), records[other].Gaps, ProgrammeSpan.Of(records[other].Programme, frames[^1].At)));
+            }
+        }
+
+        return others;
     }
 }

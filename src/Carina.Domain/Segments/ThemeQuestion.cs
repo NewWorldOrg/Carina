@@ -4,7 +4,7 @@ public sealed record ThemeQuestion(SeriesMember Recording, SegmentKind Kind, IRe
 {
     public ThemePlace? Decided { get; init; }
 
-    public bool IsDecidedBySongAlone { get; init; }
+    public bool IsDecidedByOtherEpisodes { get; init; }
 
     public IReadOnlyList<ThemeExample> Viewed { get; init; } = [];
 }

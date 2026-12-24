@@ -13,6 +13,8 @@ internal static class ThemeScenes
 
     public const int FramesASecond = 20;
 
+    public const int AnotherFilm = 1;
+
     private const double Changed = 0.9;
 
     public static ProgrammeGenre Anime { get; } = new(7, 0);
@@ -61,6 +63,21 @@ internal static class ThemeScenes
             ends is { } to ? TimeSpan.FromSeconds(to) : null,
             genres ?? [Anime],
             catalog ?? []);
+
+    public static SegmentContext ShownElsewhere(this SegmentContext context, params (double From, double To)[] films) => context with { Others = [AnotherEpisode(films)] };
+
+    public static OtherEpisode AnotherEpisode(params (double From, double To)[] films)
+        => Recorded(films.Aggregate(Readings.Showing(0, Length, AnotherFilm), (readings, film) => readings.ShowingAsHere(film.From, film.To)));
+
+    public static OtherEpisode Recorded(SyntheticReadings readings, double starts = ProgrammeStarts, double ends = ProgrammeEnds)
+    {
+        SegmentEvidence evidence = readings.Evidence();
+
+        return new OtherEpisode(evidence.Frames.ToArray(), evidence.Fingerprints.ToArray(), evidence.Gaps, new ProgrammeSpan(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends)));
+    }
+
+    public static SyntheticReadings ShowingAsHere(this SyntheticReadings readings, double from, double to, double later = 0)
+        => readings.Showing(Math.Max(0, from) + later, Math.Min(Length, to) + later, 0, Math.Max(0, from));
 
     public static IReadOnlyList<ThemePlace> Around(SyntheticReadings readings, SegmentContext context, Func<SegmentEvidence, ThemeSurroundings, IReadOnlyList<ThemePlace>> find)
     {

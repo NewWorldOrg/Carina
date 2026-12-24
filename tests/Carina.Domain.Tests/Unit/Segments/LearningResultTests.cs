@@ -44,7 +44,7 @@ public sealed class LearningResultTests
     [Fact(DisplayName = "BR-CD-029: a model that answers what is open as the one in use does changes nothing, and one that answers it otherwise, or for other kinds, takes its place")]
     public void AModelThatAnswersAlikeChangesNothing()
     {
-        ThemeQuestion[] open = [.. Enough, Few[0] with { Decided = null, IsDecidedBySongAlone = false }];
+        ThemeQuestion[] open = [.. Enough, Few[0] with { Decided = null, IsDecidedByOtherEpisodes = false }];
         AdoptedModel learned = LearningResult.Of(open, SeriesLinks.None, null).Model!;
 
         Assert.Equal(

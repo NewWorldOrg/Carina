@@ -13,23 +13,13 @@ public sealed record SkippableThemeResponder(int Recordings, int ByLearning)
     }
 }
 
-public sealed record SkippableAnimeResponder(int Recordings, SkippableThemeResponder Opening, SkippableThemeResponder Ending)
-{
-    public static SkippableAnimeResponder Of(SkippableAnime anime)
-    {
-        ArgumentNullException.ThrowIfNull(anime);
-
-        return new SkippableAnimeResponder(anime.Recordings, SkippableThemeResponder.Of(anime.Openings), SkippableThemeResponder.Of(anime.Endings));
-    }
-}
-
-public sealed record SkippableResponder(int Recordings, int Cm, SkippableAnimeResponder Anime)
+public sealed record SkippableResponder(int Recordings, int Cm, SkippableThemeResponder Opening, SkippableThemeResponder Ending)
 {
     public static SkippableResponder Of(SkippableRecordings skippable)
     {
         ArgumentNullException.ThrowIfNull(skippable);
 
-        return new SkippableResponder(skippable.Recordings, skippable.Breaks, SkippableAnimeResponder.Of(skippable.Anime));
+        return new SkippableResponder(skippable.Recordings, skippable.Breaks, SkippableThemeResponder.Of(skippable.Openings), SkippableThemeResponder.Of(skippable.Endings));
     }
 }
 

@@ -57,6 +57,22 @@ public sealed class SeriesLinks
                && atThisHour.All(episode => (episode.StartedAt - member.StartedAt).Duration() >= EpisodesApart);
     }
 
+    public static bool AreNamedAsOne(SeriesMember one, SeriesMember other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+
+        return SeriesNames.Same(one.SeriesName, other.SeriesName) || Neighbours(one, other);
+    }
+
+    public static bool AreInOneWeeklySlot(SeriesMember one, SeriesMember other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+
+        return AtOneHour(one, other) && WeeksApart(one.StartedAt, other.StartedAt);
+    }
+
     public static SeriesLinks SharingSound(IEnumerable<IReadOnlyCollection<RecordingId>> groups)
     {
         ArgumentNullException.ThrowIfNull(groups);

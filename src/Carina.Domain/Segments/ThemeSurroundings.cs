@@ -19,13 +19,9 @@ public sealed class ThemeSurroundings
         adverts = rules.Adverts;
         genreIsKnown = context.Genres.Count > 0;
         length = evidence.Length;
-        ProgrammeStarts = context.ProgrammeStarts ?? TimeSpan.Zero;
-        ProgrammeEnds = context.ProgrammeEnds ?? evidence.Length;
+        Programme = new ProgrammeSpan(context.ProgrammeStarts ?? TimeSpan.Zero, context.ProgrammeEnds ?? evidence.Length);
+        ProgrammeFrom = rules.ProgrammeFrom;
     }
-
-    public static TimeSpan OutsideTheGuide => CatalogKinds.EdgeWithin;
-
-    public static TimeSpan InsideTheGuide => CatalogKinds.ThemeEdgeWithin;
 
     public static TimeSpan BesideTheRecordingsEdge => BoundaryCandidates.MergedWithin;
 
@@ -33,9 +29,9 @@ public sealed class ThemeSurroundings
 
     public IReadOnlyList<AdvertStretch> Stretches { get; }
 
-    public TimeSpan ProgrammeStarts { get; }
+    public ProgrammeSpan Programme { get; }
 
-    public TimeSpan ProgrammeEnds { get; }
+    public TimeSpan? ProgrammeFrom { get; }
 
     public static ThemeSurroundings Of(SegmentEvidence evidence, SegmentContext context, IReadOnlyList<BoundaryCandidate> candidates, AdvertRules adverts)
     {
@@ -47,8 +43,7 @@ public sealed class ThemeSurroundings
         return new ThemeSurroundings(evidence, context, [.. candidates.Where(AdvertsByLength.MayEndAnAdvert).Select(candidate => candidate.Cut!)], adverts);
     }
 
-    public SegmentKind? ThemeAt(TimeSpan starts, TimeSpan ends)
-        => starts + ends < ProgrammeStarts + ProgrammeEnds ? OpeningAt(starts) : EndingAt(ends);
+    public SegmentKind? ThemeAt(TimeSpan starts, TimeSpan ends) => Programme.ThemeAt(starts, ends, ProgrammeSpan.ThemesWithin);
 
     public IEnumerable<TimeSpan> CutsWithin(TimeSpan starts, TimeSpan ends) => Cuts.Select(cut => cut.At).Where(at => at > starts && at < ends);
 
@@ -116,12 +111,6 @@ public sealed class ThemeSurroundings
     private bool AreInOneSilence(TimeSpan one, TimeSpan other) => Cuts.Any(cut => ThemesByLength.IsIn(one, cut) && ThemesByLength.IsIn(other, cut));
 
     private bool IsAtADigitalSilence(TimeSpan edge) => Cuts.Any(cut => ThemesByLength.IsIn(edge, cut));
-
-    private SegmentKind? OpeningAt(TimeSpan starts)
-        => starts >= ProgrammeStarts - OutsideTheGuide && starts <= ProgrammeStarts + InsideTheGuide ? SegmentKind.Opening : null;
-
-    private SegmentKind? EndingAt(TimeSpan ends)
-        => ends >= ProgrammeEnds - InsideTheGuide && ends <= ProgrammeEnds + OutsideTheGuide ? SegmentKind.Ending : null;
 
     private TimeSpan InAdverts(TimeSpan starts, TimeSpan ends)
         => Stretches

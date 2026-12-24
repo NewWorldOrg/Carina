@@ -46,7 +46,7 @@ public sealed class ProgrammeSound
         double?[] levels = Heard(evidence);
         bool[] measured = new bool[levels.Length];
 
-        Mark(measured, around.ProgrammeStarts, around.ProgrammeEnds, true);
+        Mark(measured, around.Programme.Starts, around.Programme.Ends, true);
 
         foreach (AdvertStretch advert in around.Stretches)
         {

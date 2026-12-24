@@ -84,7 +84,7 @@ public sealed class SeriesNamesTests
     [InlineData("庭 #3「架空の副題」", "庭")]
     [InlineData("庭 #3 『架空の副題』", "庭")]
     [InlineData("庭 #3「架空の　長い　副題」", "庭")]
-    [InlineData("庭 #3「架空の副題", "庭 「架空の副題")]
+    [InlineData("庭 #3「架空の副題", "庭")]
     public void TheSubtitleAfterAnEpisodeGoes(string name, string series)
     {
         Assert.Equal(series, SeriesNames.Of(name));
@@ -119,6 +119,64 @@ public sealed class SeriesNamesTests
     [InlineData("架空の物語「架空の題」", "架空の物語")]
     [InlineData("架空の庭アニメ▽架空の話題", "架空の庭アニメ")]
     public void ASubtitleThatEndsTheNameGoes(string name, string series)
+    {
+        Assert.Equal(series, SeriesNames.Of(name));
+        Assert.Null(SeriesNames.EpisodeOf(name));
+    }
+
+    [Theory(DisplayName = "BR-CD-011: what follows the number of an episode is that episode's own title and goes, in brackets or not, and what stands before the number is the series")]
+    [InlineData("架空の物語 第12話 春の花か、夏の風か?", "架空の物語", 12)]
+    [InlineData("架空の物語 第11話【春の花、咲く】", "架空の物語", 11)]
+    [InlineData("架空の物語 #1 架空太郎 架空花子", "架空の物語", 1)]
+    [InlineData("架空の物語#04架空の見どころ!", "架空の物語", 4)]
+    [InlineData("架空の物語 １４０話 春の花（前編）", "架空の物語", 140)]
+    [InlineData("架空の刑事(12)「架空の副題」（後編）", "架空の刑事", 12)]
+    [InlineData("架空の物語 第１話〜第５話「架空の副題」他、架空の名作", "架空の物語", 1)]
+    [InlineData("架空の物語 ★第3話/第4話", "架空の物語", 3)]
+    [InlineData("架空の旅 第４回 春の花", "架空の旅", 4)]
+    [InlineData("架空の歌 第2153回 【客】架空太郎", "架空の歌", 2153)]
+    public void WhatFollowsTheNumberOfAnEpisodeGoes(string name, string series, int episode)
+    {
+        Assert.Equal(series, SeriesNames.Of(name));
+        Assert.Equal(episode, SeriesNames.EpisodeOf(name));
+    }
+
+    [Theory(DisplayName = "BR-CD-011: a name in brackets right before the number is the title, not a subtitle, so two serials told apart only by it are two series")]
+    [InlineData("海外ドラマ「架空の約束」 第123話", "海外ドラマ「架空の約束」")]
+    [InlineData("海外ドラマ「架空の約束」 ★第５話「架空の副題」〔字幕〕", "海外ドラマ「架空の約束」")]
+    [InlineData("海外ドラマ『架空の約束』　第５話", "海外ドラマ『架空の約束』")]
+    [InlineData("大きなドラマ「架空の約束」(5)「架空の副題」", "大きなドラマ「架空の約束」")]
+    public void ATitleInBracketsBeforeTheNumberStays(string name, string series)
+    {
+        Assert.Equal(series, SeriesNames.Of(name));
+        Assert.False(SeriesNames.Link(SeriesNames.Of(name), SeriesNames.Of(name.Replace("架空の約束", "べつの旅", StringComparison.Ordinal))));
+    }
+
+    [Theory(DisplayName = "BR-CD-011: a topic after ▽ and the signs right before the number are no part of the series")]
+    [InlineData("架空の捕物帳 ★第６話「架空の副題」", "架空の捕物帳")]
+    [InlineData("架空の捕物帳▽第６話 架空の副題", "架空の捕物帳")]
+    [InlineData("架空の捕物帳 ◆#6", "架空の捕物帳")]
+    [InlineData("架空の旅日記▽架空の町(2)", "架空の旅日記")]
+    [InlineData("庭▽第６話 架空の副題", "庭")]
+    [InlineData("▽架空の特集 #6", "▽架空の特集")]
+    public void ATopicAndSignsBeforeTheNumberGo(string name, string series) => Assert.Equal(series, SeriesNames.Of(name));
+
+    [Theory(DisplayName = "BR-CD-011: a number in brackets before the number of the week is the episode")]
+    [InlineData("【架空の朝】架空の花(64)第13週「架空の副題」", 64)]
+    [InlineData("【架空の朝】架空の花（６５）第１３週「架空の副題」", 65)]
+    [InlineData("【架空の朝】架空の花 (66) 第14週", 66)]
+    public void ANumberBeforeTheWeekIsTheEpisode(string name, int episode)
+    {
+        Assert.Equal("【架空の朝】架空の花", SeriesNames.Of(name));
+        Assert.Equal(episode, SeriesNames.EpisodeOf(name));
+    }
+
+    [Theory(DisplayName = "BR-CD-011: how many times an event was held, and how many episodes run in a row, are no number of an episode and stay in the name")]
+    [InlineData("架空杯第106回架空の選手権 準決勝", "架空杯第106回架空の選手権 準決勝")]
+    [InlineData("架空の杯 第71回架空記念", "架空の杯 第71回架空記念")]
+    [InlineData("架空の夜 3話連続放送", "架空の夜 3話連続放送")]
+    [InlineData("架空の夜 5話一挙放送", "架空の夜 5話一挙放送")]
+    public void TheNumberOfAnEventOrOfEpisodesInARowStays(string name, string series)
     {
         Assert.Equal(series, SeriesNames.Of(name));
         Assert.Null(SeriesNames.EpisodeOf(name));

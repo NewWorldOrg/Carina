@@ -28,7 +28,7 @@ public sealed class SegmentDetectingTests
         Assert.Equal(TimeSpan.Zero, inputs.Context.ProgrammeStarts);
     }
 
-    [Fact(DisplayName = "a detection reads the differences between the channels, the outlines in the corners and the captions of a recording too, where they are kept")]
+    [Fact(DisplayName = "a detection reads the fingerprints of the sound, the differences between the channels, the outlines in the corners and the captions of a recording too, where they are kept")]
     public async Task ADetectionReadsTheRestOfTheReadings()
     {
         using SegmentDetectionHarness harness = new();
@@ -36,9 +36,10 @@ public sealed class SegmentDetectingTests
         ChannelDifference[] channels = [new(80, 30), new(20, 40)];
         byte[] outlines = [.. Enumerable.Range(0, CornerOutline.Bytes).Select(at => (byte)(at % 2))];
         byte[] captions = [CaptionPresence.Hidden, CaptionPresence.Shown];
-        LearningDataChunk chunk = LearningDataChunk.Of(0, FrameClock.Of(FramesASecond, 1, TimeSpan.Zero), [], [], channels, [], outlines);
+        LearningDataChunk chunk = LearningDataChunk.Of(0, FrameClock.Of(FramesASecond, 1, TimeSpan.Zero), Fifteen, [], channels, [], outlines);
         LearningDataPart[] parts =
         [
+            LearningDataPart.Of(chunk, LearningDataKind.SoundFingerprints),
             LearningDataPart.Of(chunk, LearningDataKind.ChannelDifferences),
             LearningDataPart.Of(chunk, LearningDataKind.CornerOutlines),
             LearningDataPart.OfCaptions(0, captions),
@@ -51,6 +52,7 @@ public sealed class SegmentDetectingTests
 
         SegmentEvidence evidence = (await GatherAsync(harness, recording)).Evidence;
 
+        Assert.Equal(Fifteen, evidence.Fingerprints.ToArray());
         Assert.Equal(channels, evidence.Channels.ToArray());
         Assert.Equal(outlines, evidence.Outlines.ToArray());
         Assert.Equal(captions, evidence.Captions.ToArray());

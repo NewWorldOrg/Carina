@@ -13,6 +13,7 @@ public sealed class SegmentDetecting(
     public static readonly IReadOnlyList<LearningDataKind> Readings =
     [
         LearningDataKind.Loudness,
+        LearningDataKind.SoundFingerprints,
         LearningDataKind.ChannelDifferences,
         LearningDataKind.FrameLights,
         LearningDataKind.CornerOutlines,

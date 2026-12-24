@@ -69,6 +69,35 @@ public sealed class ThemePlaceTests
     public void APlaceHoldsMostOfASong(double starts, double ends, bool most)
         => Assert.Equal(most, (Place(60, 140) with { SlotEnds = TimeSpan.FromSeconds(150) }).HoldsMostOf(Place(starts, ends)));
 
+    [Fact(DisplayName = "BR-CD-030: of a theme with this episode's own voice in it, the longest part is left that keeps half a second away from the voice, and of two as long the first")]
+    public void TheLongestPartWithoutTheVoiceIsLeft()
+    {
+        AssertLeft(60, 150);
+        AssertLeft(77.5, 150, (62, 77));
+        AssertLeft(60, 129.5, (130, 148));
+        AssertLeft(90.5, 129.5, (62, 90), (130, 140));
+        AssertLeft(60, 99.5, (100, 110));
+        AssertLeft(77.5, 150, (60, 77));
+        AssertLeft(60, 129.5, (130, 150));
+    }
+
+    [Fact(DisplayName = "BR-CD-030: less than ten seconds without the voice are not left")]
+    public void LessThanTenSecondsAreNotLeft()
+    {
+        AssertLeft(140, 150, (60, 139.5));
+        Assert.Null((Place(60, 150) with { Voices = [Voice(60, 139.6)] }).WithoutVoices());
+        Assert.Null((Place(60, 150) with { Voices = [Voice(60, 150)] }).WithoutVoices());
+    }
+
+    [Fact(DisplayName = "BR-CD-030: a theme that was found with a voice in it is still the whole place, its sponsors' screen included")]
+    public void AThemeWithAVoiceIsStillTheWholePlace()
+    {
+        ThemePlace theme = Place(60, 140) with { SlotEnds = TimeSpan.FromSeconds(150), Voices = [Voice(62, 77)] };
+
+        Assert.True(theme.IsTheSamePlaceAs(Place(60, 150)));
+        Assert.True(theme.IsShownAs(Place(60, 140)));
+    }
+
     [Fact(DisplayName = "a place is compared with another place alone")]
     public void APlaceIsComparedWithAnother()
     {
@@ -77,6 +106,15 @@ public sealed class ThemePlaceTests
         Assert.Throws<ArgumentNullException>(() => Place(60, 150).IsShownAs(null!));
         Assert.Throws<ArgumentNullException>(() => Place(60, 150).HoldsMostOf(null!));
     }
+
+    private static void AssertLeft(double starts, double ends, params (double From, double To)[] voices)
+    {
+        ThemePlace? left = (Place(60, 150) with { Voices = [.. voices.Select(voice => Voice(voice.From, voice.To))] }).WithoutVoices();
+
+        Assert.Equal((starts, ends), (left?.Starts.TotalSeconds, left?.Ends.TotalSeconds));
+    }
+
+    private static SoundSpan Voice(double from, double to) => new(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to));
 
     private static ThemePlace Place(double starts, double ends) => new(SegmentKind.Opening, TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends));
 }

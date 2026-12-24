@@ -124,11 +124,40 @@ public sealed class CatalogMatchingDomainServiceTests
         Assert.Equal(again ? [before[1]] : [], await Service.HeardAnewAsync(new CatalogChange([], [joined], found, [], [], []), Cancel));
     }
 
+    [Fact(DisplayName = "BR-CD-004, BR-CD-022: once a recording is matched, the episodes whose pictures are compared with it are detected again")]
+    public async Task TheEpisodesComparedWithANewOneAreDetectedAgain()
+    {
+        LearningExtraction[] season = [.. Enumerable.Range(0, 5).Select(week => Record(Weekly(week)))];
+        worklist.Around.AddRange(season[..4]);
+
+        Assert.Equal([season[2].RecordingId, season[3].RecordingId], await Service.LookingAtAsync(season[4], Cancel));
+        Assert.Equal((season[4].RecordingId, EpisodesAround.Within), worklist.AskedAround);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Service.LookingAtAsync(null!, Cancel));
+    }
+
     private static HashSet<RecordingId> Set(params RecordingId[] recordings) => [.. recordings];
 
-    private static LearningExtraction Record()
+    private static ProgrammeCopy Weekly(int week)
     {
-        LearningExtraction record = LearningExtraction.Waiting(RecordingId.New(), LearningExtractionTests.Programme(), Now);
+        ProgrammeCopy first = LearningExtractionTests.Programme();
+
+        return new ProgrammeCopy(
+            first.NetworkId,
+            first.ServiceId,
+            first.ProgrammeStartsAt.AddDays(7 * week),
+            first.ProgrammeEndsAt?.AddDays(7 * week),
+            first.RecordingStartedAt.AddDays(7 * week),
+            $"架空の物語 第{week + 1}話",
+            first.Genres,
+            first.Marks,
+            first.Episode,
+            first.Audio,
+            first.SeriesName);
+    }
+
+    private static LearningExtraction Record(ProgrammeCopy? programme = null)
+    {
+        LearningExtraction record = LearningExtraction.Waiting(RecordingId.New(), programme ?? LearningExtractionTests.Programme(), Now);
 
         record.Read(ExtractionVersion.Current, Now);
         record.Reached(TimeSpan.FromMinutes(30), Now);

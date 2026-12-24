@@ -26,7 +26,7 @@ public sealed class SegmentTrainerTests : IDisposable
 
     public void Dispose() => harness.Dispose();
 
-    [Fact(DisplayName = "BR-CD-004: a round reads the recordings chosen to learn from, the latest ones of each series, each once and no other")]
+    [Fact(DisplayName = "BR-CD-004: a round reads the recordings chosen to learn from, the latest ones of each series, each once and no other, and only the pictures of the episodes compared with them")]
     public async Task OnlyTheChosenRecordingsAreRead()
     {
         RecordingId another = await harness.ReadAsync(30, "べつの航海", anime: true);
@@ -40,6 +40,7 @@ public sealed class SegmentTrainerTests : IDisposable
         await Trainer().TrainAsync(null, GoOn, Cancel);
 
         Assert.Equal([another, .. daily.Skip(2)], harness.Worklist.Read);
+        Assert.Equal(daily.ToHashSet(), harness.Worklist.ComparedWith.ToHashSet());
     }
 
     [Theory(DisplayName = "BR-CD-006, BR-CD-027: the place a viewer skipped or sought past in a recording is learned from in that recording and in no other the round reads")]
