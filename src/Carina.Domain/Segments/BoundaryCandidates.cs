@@ -2,8 +2,6 @@ namespace Carina.Domain.Segments;
 
 public static class BoundaryCandidates
 {
-    public const int HeldSeconds = 5;
-
     public static readonly TimeSpan ShortestQuiet = TimeSpan.FromSeconds(0.15);
 
     public static readonly TimeSpan CorroboratedWithin = TimeSpan.FromSeconds(0.5);
@@ -14,9 +12,9 @@ public static class BoundaryCandidates
 
     private const double FullScale = byte.MaxValue;
 
-    private const BoundaryCue Anchors = BoundaryCue.SilentCut | BoundaryCue.CatalogEdge | BoundaryCue.RecordingEdge;
+    private const BoundaryCue Anchors = BoundaryCue.AdvertCut | BoundaryCue.SilentCut | BoundaryCue.CatalogEdge | BoundaryCue.RecordingEdge;
 
-    public static IReadOnlyList<BoundaryCandidate> Find(SegmentEvidence evidence, SegmentContext context, bool[]? sightings, SegmentThresholds thresholds)
+    public static IReadOnlyList<BoundaryCandidate> Find(SegmentEvidence evidence, SegmentContext context, SegmentThresholds thresholds)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -24,7 +22,6 @@ public static class BoundaryCandidates
             evidence,
             thresholds,
             [
-                .. LogoChanges(sightings ?? []),
                 .. context.Catalog.Where(heard => heard.Kind is not null).SelectMany(heard => new[] { new Raw(heard.Starts, BoundaryCue.CatalogEdge), new Raw(heard.Ends, BoundaryCue.CatalogEdge) }),
                 .. new[] { context.ProgrammeStarts, context.ProgrammeEnds }.OfType<TimeSpan>().Select(at => new Raw(at, BoundaryCue.GuideEdge)),
             ]);
@@ -42,6 +39,7 @@ public static class BoundaryCandidates
         List<Raw> raw =
         [
             .. Silences(evidence.Loudness, thresholds, blacks, scenes),
+            .. AdvertCuts(evidence, thresholds),
             .. blacks.Select(black => new Raw(black.Middle, BoundaryCue.Black)),
             .. known,
             new Raw(TimeSpan.Zero, BoundaryCue.RecordingEdge),
@@ -91,6 +89,27 @@ public static class BoundaryCandidates
         return found;
     }
 
+    private static List<Raw> AdvertCuts(SegmentEvidence evidence, SegmentThresholds thresholds)
+    {
+        ReadOnlySpan<byte> loudness = evidence.Loudness;
+        bool[] silent = new bool[loudness.Length];
+
+        for (int at = 0; at < loudness.Length; at++)
+        {
+            silent[at] = loudness[at] is AdvertsByLength.CutLoudness;
+        }
+
+        double depth = thresholds.SilenceDbfs - SegmentThresholds.QuietestDbfs;
+
+        return
+        [
+            .. Runs(silent)
+                .Select(run => new Stretch(SegmentEvidence.LoudnessStep * run.From, SegmentEvidence.LoudnessStep * run.To))
+                .Where(stretch => stretch.Length >= AdvertsByLength.CutFor)
+                .Select(stretch => new Raw(stretch.Middle, BoundaryCue.AdvertCut, depth, stretch.Length, evidence.Gaps.Any(gap => gap.From < stretch.To && gap.Until > stretch.From))),
+        ];
+    }
+
     private static List<Stretch> Blacks(ReadOnlySpan<PlacedFrame> frames, SegmentThresholds thresholds)
     {
         bool[] dark = new bool[frames.Length];
@@ -125,14 +144,7 @@ public static class BoundaryCandidates
         return found;
     }
 
-    private static IEnumerable<Raw> LogoChanges(bool[] seen)
-        => Enumerable.Range(HeldSeconds, Math.Max(0, seen.Length - (2 * HeldSeconds) + 1))
-            .Where(at => seen[at] != seen[at - 1] && Held(seen, at - HeldSeconds, at) && Held(seen, at, at + HeldSeconds))
-            .Select(at => new Raw(TimeSpan.FromSeconds(at), BoundaryCue.LogoChange));
-
-    private static bool Held(bool[] states, int from, int to) => states.AsSpan(from, to - from).IndexOfAnyExcept(states[from]) < 0;
-
-    private static IEnumerable<(int From, int To)> Runs(bool[] holds)
+    internal static IEnumerable<(int From, int To)> Runs(bool[] holds)
     {
         int start = -1;
 
@@ -158,7 +170,7 @@ public static class BoundaryCandidates
 
         foreach (Raw candidate in raw.OrderBy(candidate => candidate.At).ThenByDescending(candidate => candidate.Strength).ThenBy(candidate => candidate.Cue))
         {
-            if (merged.Count > 0 && candidate.At - Strongest(merged[^1]).At <= MergedWithin)
+            if (merged.Count > 0 && candidate.At - Strongest(merged[^1]).At <= MergedWithin && !(candidate.IsAnAdvertCut && merged[^1].Exists(taken => taken.IsAnAdvertCut)))
             {
                 merged[^1].Add(candidate);
                 continue;
@@ -177,6 +189,7 @@ public static class BoundaryCandidates
         Raw strongest = Strongest(merged);
         TimeSpan[] anchored = [.. merged.Where(candidate => (candidate.Cue & Anchors) is not BoundaryCue.None).Select(candidate => candidate.At)];
         Raw longest = merged.MaxBy(candidate => candidate.Lasting);
+        AdvertCut? cut = merged.Where(candidate => candidate.IsAnAdvertCut).Select(candidate => new AdvertCut(candidate.At, candidate.Lasting) { StandsForLostSound = candidate.StandsForLostSound }).FirstOrDefault();
 
         return new BoundaryCandidate(
             strongest.At,
@@ -184,7 +197,10 @@ public static class BoundaryCandidates
             anchored.Length is 0 ? strongest.At : anchored.Max(),
             merged.Aggregate(BoundaryCue.None, (cues, candidate) => cues | candidate.Cue),
             longest.Depth,
-            longest.Lasting);
+            longest.Lasting)
+        {
+            Cut = cut,
+        };
     }
 
     private readonly record struct Stretch(TimeSpan From, TimeSpan To)
@@ -194,8 +210,10 @@ public static class BoundaryCandidates
         public TimeSpan Middle => From + ((To - From) / 2);
     }
 
-    private readonly record struct Raw(TimeSpan At, BoundaryCue Cue, double Depth = 0, TimeSpan Lasting = default)
+    private readonly record struct Raw(TimeSpan At, BoundaryCue Cue, double Depth = 0, TimeSpan Lasting = default, bool StandsForLostSound = false)
     {
         public int Strength => BoundaryCandidate.StrengthOf(Cue);
+
+        public bool IsAnAdvertCut => Cue.HasFlag(BoundaryCue.AdvertCut);
     }
 }

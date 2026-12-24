@@ -79,14 +79,13 @@ public sealed class SegmentFeaturesTests
     [Fact(DisplayName = "the logo share counts the seconds inside a piece away from its edges, and is not known with fewer than three of them or no logo to tell by")]
     public void TheLogoShareIsReadInsideThePiece()
     {
-        bool[] seen = [.. Enumerable.Range(0, (int)Length).Select(second => second is >= 300 and < 330)];
         BoundaryCandidate[] candidates = [Edge(0), Cut(300), Cut(360), Cut(1000), Cut(1006), Edge(Length)];
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), Context(), seen, SegmentThresholds.Initial);
-        IReadOnlyList<SegmentPiece> blind = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), Context(), null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of(candidates, Branded(second => second is not (>= 330 and < 360)), Context(), SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> blind = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), Context(), SegmentThresholds.Initial);
 
         Assert.Equal(27d / 55d, pieces[1].Features[SegmentFeature.LogoShare]!.Value, 9);
-        Assert.Equal(0, pieces[2].Features[SegmentFeature.LogoShare]);
+        Assert.Equal(1, pieces[2].Features[SegmentFeature.LogoShare]);
         Assert.Null(pieces[3].Features[SegmentFeature.LogoShare]);
         Assert.Null(blind[1].Features[SegmentFeature.LogoShare]);
     }
@@ -99,8 +98,8 @@ public sealed class SegmentFeaturesTests
         SegmentContext heard = Context(starts: TimeSpan.FromSeconds(30), ends: TimeSpan.FromSeconds(1770), catalog: [Heard(300, 345, SegmentKind.Break, 0.9), Heard(500, 590, SegmentKind.Opening, 0.8), Heard(700, 720, SegmentKind.Programme, 0.7)]);
         SegmentContext deaf = Context(starts: TimeSpan.FromSeconds(30), ends: TimeSpan.FromSeconds(1770));
 
-        IReadOnlyList<SegmentPiece> hearing = SegmentFeatures.Of(candidates, evidence, heard, null, SegmentThresholds.Initial);
-        IReadOnlyList<SegmentPiece> hearingNothing = SegmentFeatures.Of(candidates, evidence, deaf, null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> hearing = SegmentFeatures.Of(candidates, evidence, heard, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> hearingNothing = SegmentFeatures.Of(candidates, evidence, deaf, SegmentThresholds.Initial);
 
         Assert.DoesNotContain(SegmentFeature.Names, name => name.StartsWith("catalog", StringComparison.Ordinal));
         Assert.All(
@@ -144,7 +143,7 @@ public sealed class SegmentFeaturesTests
         CatalogHeard heard = CatalogHeard.Of(Occurrence(entry, alone), entry);
         SegmentContext context = Context(catalog: [heard]);
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(100), Cut(115), Edge(Length)], new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(100), Cut(115), Edge(Length)], new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
 
         Assert.Equal(counts, heard.Kind);
         Assert.Equal(counts, pieces[1].Fixed?.Kind);
@@ -169,7 +168,6 @@ public sealed class SegmentFeaturesTests
             [Edge(0), .. new double[] { 300, 360, 400, 460, 500, 590, 700, 760, 800, 860, 900, 960, 1000, 1090 }.Select(at => Cut(at)), Edge(Length)],
             new SyntheticReadings(Length).Evidence(),
             context,
-            null,
             SegmentThresholds.Initial);
 
         Assert.Equal(
@@ -186,7 +184,7 @@ public sealed class SegmentFeaturesTests
         CatalogEntry opening = Entry(CatalogKind.Opening);
         SegmentContext context = Context(catalog: [CatalogHeard.Of(Occurrence(opening, SegmentKind.Break), opening)]);
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(100), Cut(115), Edge(Length)], new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(100), Cut(115), Edge(Length)], new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
 
         Assert.Equal([null, new CatalogFix(SegmentKind.Break, 0.9), null], pieces.Select(piece => piece.Fixed));
     }
@@ -197,8 +195,8 @@ public sealed class SegmentFeaturesTests
         BoundaryCandidate[] candidates = [Edge(0), Cut(300), Cut(390), Edge(Length)];
         SyntheticReadings readings = new(Length);
 
-        SegmentPiece surerOpening = SegmentFeatures.Of(candidates, readings.Evidence(), Context(catalog: [Heard(300, 390, SegmentKind.Opening, 0.8), Heard(300, 360, SegmentKind.Break, 0.5)]), null, SegmentThresholds.Initial)[1];
-        SegmentPiece tie = SegmentFeatures.Of(candidates, readings.Evidence(), Context(catalog: [Heard(300, 390, SegmentKind.Opening, 0.9), Heard(300, 360, SegmentKind.Break, 0.9)]), null, SegmentThresholds.Initial)[1];
+        SegmentPiece surerOpening = SegmentFeatures.Of(candidates, readings.Evidence(), Context(catalog: [Heard(300, 390, SegmentKind.Opening, 0.8), Heard(300, 360, SegmentKind.Break, 0.5)]), SegmentThresholds.Initial)[1];
+        SegmentPiece tie = SegmentFeatures.Of(candidates, readings.Evidence(), Context(catalog: [Heard(300, 390, SegmentKind.Opening, 0.9), Heard(300, 360, SegmentKind.Break, 0.9)]), SegmentThresholds.Initial)[1];
 
         Assert.Equal(new CatalogFix(SegmentKind.Opening, 0.8), surerOpening.Fixed);
         Assert.Equal(new CatalogFix(SegmentKind.Break, 0.9), tie.Fixed);
@@ -213,9 +211,8 @@ public sealed class SegmentFeaturesTests
             [Edge(0), Cut(30), Cut(900), Cut(1770), Edge(Length)],
             new SyntheticReadings(Length).Evidence(),
             context,
-            null,
             SegmentThresholds.Initial);
-        IReadOnlyList<SegmentPiece> unguided = SegmentFeatures.Of([Edge(0), Cut(900), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context(), null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> unguided = SegmentFeatures.Of([Edge(0), Cut(900), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context(), SegmentThresholds.Initial);
 
         Assert.Equal(-30d / 1680, pieces[1].Features[SegmentFeature.FromStart]!.Value, 9);
         Assert.Equal(840d / 1680, pieces[1].Features[SegmentFeature.FromEnd]!.Value, 9);
@@ -241,7 +238,6 @@ public sealed class SegmentFeaturesTests
             [Edge(0), Cut(300), Cut(360), Edge(Length)],
             new SyntheticReadings(Length).Evidence(),
             Context(starts: TimeSpan.Zero, past: past),
-            null,
             SegmentThresholds.Initial);
 
         Assert.Equal(2d / 4, pieces[1].Features[SegmentFeature.PastCmShare]!.Value, 9);
@@ -262,7 +258,7 @@ public sealed class SegmentFeaturesTests
         BoundaryCandidate[] candidates = [Edge(0), Cut(60), Cut(150), Cut(1650), Cut(1740), Edge(Length)];
         SegmentContext context = Context(starts: TimeSpan.Zero, ends: TimeSpan.FromSeconds(Length), past: past);
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
 
         Assert.Equal(2d / 5, pieces[1].Features[SegmentFeature.PastOpeningShare]!.Value, 9);
         Assert.Equal(2d / 5, pieces[3].Features[SegmentFeature.PastEndingShare]!.Value, 9);
@@ -296,8 +292,8 @@ public sealed class SegmentFeaturesTests
         SegmentContext context = Context(starts: CatalogSeries.Lead, ends: TimeSpan.FromSeconds(Length), past: [episode]);
 
         SegmentContext forgetting = catalog.Forgetting(context, new HashSet<CatalogEntryId> { opening });
-        IReadOnlyList<SegmentPiece> remembered = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial);
-        IReadOnlyList<SegmentPiece> forgotten = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), forgetting, null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> remembered = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> forgotten = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), forgetting, SegmentThresholds.Initial);
 
         Assert.Equal(1, remembered[1].Features[SegmentFeature.PastOpeningShare]!.Value, 9);
         Assert.Equal(0, forgotten[1].Features[SegmentFeature.PastOpeningShare]!.Value, 9);
@@ -329,8 +325,8 @@ public sealed class SegmentFeaturesTests
         SegmentContext context = Context(starts: CatalogSeries.Lead, ends: TimeSpan.FromSeconds(Length), past: [episode]);
 
         SegmentContext forgetting = catalog.Forgetting(context, new HashSet<CatalogEntryId> { opening, advert });
-        IReadOnlyList<SegmentPiece> remembered = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial);
-        IReadOnlyList<SegmentPiece> forgotten = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), forgetting, null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> remembered = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> forgotten = SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), forgetting, SegmentThresholds.Initial);
 
         Assert.Equal((1d, 1d), (remembered[1].Features[SegmentFeature.PastOpeningShare]!.Value, remembered[3].Features[SegmentFeature.PastCmShare]!.Value));
         Assert.Equal((0d, 0d), (forgotten[1].Features[SegmentFeature.PastOpeningShare]!.Value, forgotten[3].Features[SegmentFeature.PastCmShare]!.Value));
@@ -366,7 +362,7 @@ public sealed class SegmentFeaturesTests
     {
         SegmentEvidence evidence = new SyntheticReadings(Length).Captioned(second => second is >= 300 and < 315).Channels(330, 360, 100).Evidence();
 
-        SegmentFeatureValues features = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], evidence, Context(), null, SegmentThresholds.Initial)[1].Features;
+        SegmentFeatureValues features = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], evidence, Context(), SegmentThresholds.Initial)[1].Features;
         SegmentFeatureValues uncaptioned = Pieces([Edge(0), Cut(300), Cut(360), Edge(Length)])[1].Features;
 
         Assert.Equal(0.25, features[SegmentFeature.CaptionShare]!.Value, 9);
@@ -379,7 +375,7 @@ public sealed class SegmentFeaturesTests
     {
         SegmentEvidence evidence = new SyntheticReadings(Length).Cut(305, 0.9).Cut(310, 0.9).Cut(320, 0.2).Channels(360, Length, 100).Evidence();
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], evidence, Context(), null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], evidence, Context(), SegmentThresholds.Initial);
 
         Assert.Equal(2d / 6, pieces[1].Features[SegmentFeature.SceneChangesPer10s]!.Value, 9);
         Assert.Equal(0, pieces[0].Features[SegmentFeature.SceneChangesPer10s]);
@@ -397,7 +393,6 @@ public sealed class SegmentFeaturesTests
             [Edge(0), Edge(Length)],
             new SyntheticReadings(Length).Evidence(),
             Context(genres: [new ProgrammeGenre(7, 0), new ProgrammeGenre(3, 1)]),
-            null,
             SegmentThresholds.Initial)[0].Features;
         SegmentFeatureValues none = Pieces([Edge(0), Edge(Length)])[0].Features;
 
@@ -410,11 +405,11 @@ public sealed class SegmentFeaturesTests
     [Fact(DisplayName = "the interaction is a multiple of 15 seconds without the logo")]
     public void TheInteractionIsAProduct()
     {
-        bool[] seen = [.. Enumerable.Range(0, (int)Length).Select(second => second is >= 300 and < 312)];
+        SegmentEvidence branded = Branded(second => second is not (>= 312 and < 362));
 
-        SegmentFeatureValues features = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context(), seen, SegmentThresholds.Initial)[1].Features;
-        SegmentFeatureValues off = SegmentFeatures.Of([Edge(0), Cut(300), Cut(362), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context(), seen, SegmentThresholds.Initial)[1].Features;
-        SegmentFeatureValues blind = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context(), null, SegmentThresholds.Initial)[1].Features;
+        SegmentFeatureValues features = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], branded, Context(), SegmentThresholds.Initial)[1].Features;
+        SegmentFeatureValues off = SegmentFeatures.Of([Edge(0), Cut(300), Cut(362), Edge(Length)], branded, Context(), SegmentThresholds.Initial)[1].Features;
+        SegmentFeatureValues blind = SegmentFeatures.Of([Edge(0), Cut(300), Cut(360), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context(), SegmentThresholds.Initial)[1].Features;
 
         Assert.Equal(1 - (9d / 55), features[SegmentFeature.MultipleOf15sWithoutLogo]!.Value, 9);
         Assert.Equal(0, off[SegmentFeature.MultipleOf15sWithoutLogo]);
@@ -434,7 +429,7 @@ public sealed class SegmentFeaturesTests
     {
         SegmentContext context = Context(starts: TimeSpan.FromSeconds(60), ends: TimeSpan.FromSeconds(1740));
 
-        SegmentFeatureValues features = SegmentFeatures.Of([Edge(0), Cut(starts), Cut(starts + 90), Edge(Length)], new SyntheticReadings(Length).Evidence(), context, null, SegmentThresholds.Initial)[1].Features;
+        SegmentFeatureValues features = SegmentFeatures.Of([Edge(0), Cut(starts), Cut(starts + 90), Edge(Length)], new SyntheticReadings(Length).Evidence(), context, SegmentThresholds.Initial)[1].Features;
 
         Assert.Equal((opening, ending), (features[SegmentFeature.OpeningWindow], features[SegmentFeature.EndingWindow]));
     }
@@ -467,7 +462,7 @@ public sealed class SegmentFeaturesTests
             readings.QuietAround(cut);
         }
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(300), Cut(390), Cut(600), Cut(690), Edge(Length)], readings.Evidence(), Context(), null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(300), Cut(390), Cut(600), Cut(690), Edge(Length)], readings.Evidence(), Context(), SegmentThresholds.Initial);
 
         Assert.Equal(0, pieces[1].Features[SegmentFeature.LoudnessRange]!.Value, 6);
         Assert.Equal(20, pieces[3].Features[SegmentFeature.LoudnessRange]!.Value, 6);
@@ -478,64 +473,65 @@ public sealed class SegmentFeaturesTests
     {
         SegmentEvidence evidence = new SyntheticReadings(Length).QuietAround(300, 6).QuietAround(320).Evidence();
 
-        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(300, lasting: 6), Cut(320), Edge(Length)], evidence, Context(), null, SegmentThresholds.Initial);
+        IReadOnlyList<SegmentPiece> pieces = SegmentFeatures.Of([Edge(0), Cut(300, lasting: 6), Cut(320), Edge(Length)], evidence, Context(), SegmentThresholds.Initial);
 
         Assert.Equal(0, pieces[1].Features[SegmentFeature.LoudnessRange]!.Value, 6);
     }
 
-    [Fact(DisplayName = "BR-CD-007: a piece is an advert beside another when it runs from one cut between adverts to the next, a silence of half a second or more as quiet as -90 dBFS, as long as an advert, and so does the stretch to the cut before it or after it; a lone advert, or one between cuts at a silence that is shallow, is not")]
+    [Fact(DisplayName = "BR-CD-007: a piece is an advert beside another when it runs from one cut between adverts to the next, a stretch of digital silence, as long as an advert, and so does the stretch to the cut before it or after it; a lone advert, or one between silences that are deep and not digital, is not")]
     public void AnAdvertBesideAnotherIsOneOfAPod()
     {
         IReadOnlyList<SegmentPiece> pieces = Pieces(
         [
             Edge(0),
-            Cut(600, depth: 70, lasting: 1),
-            Cut(615, depth: 70, lasting: 1),
-            Cut(630, depth: 70, lasting: 1),
-            Cut(900, depth: 70, lasting: 1),
-            Cut(915, depth: 70, lasting: 1),
-            Cut(1200, depth: 10, lasting: 1),
-            Cut(1215, depth: 10, lasting: 1),
-            Cut(1230, depth: 10, lasting: 1),
+            Digital(600),
+            Digital(615),
+            Digital(630),
+            Digital(900),
+            Digital(915),
+            Cut(1200, depth: 70, lasting: 1),
+            Cut(1215, depth: 70, lasting: 1),
+            Cut(1230, depth: 70, lasting: 1),
             Edge(Length),
         ]);
 
         Assert.Equal([0d, 1, 1, 0, 0, 0, 0, 0, 0], pieces.Select(piece => piece.Features[SegmentFeature.AdvertBeside]!.Value));
     }
 
-    [Fact(DisplayName = "BR-CD-007: neighbouring segments are read as one advert where the cuts of a pod hold them, across the logo coming and going and a shallow silence at a change of scene, and as one opening between two silences where an opening lies, across the logo coming and going; neither inside a lone advert, across a seam, from where only the logo comes or goes, nor over a segment the catalog fixes")]
+    [Fact(DisplayName = "BR-CD-007: neighbouring segments are read as one advert where the cuts of a pod hold them, across a black picture and a shallow silence at a change of scene, and as one opening between two silences where an opening lies, across black pictures; neither inside a lone advert, across a seam, nor over a segment the catalog fixes")]
     public void NeighbouringSegmentsAreReadAsOne()
     {
         BoundaryCandidate[] candidates =
         [
             Edge(0),
-            Cut(60, depth: 70, lasting: 1),
-            Plain(75),
-            Plain(120),
-            Cut(150, depth: 70, lasting: 1),
-            Cut(600, depth: 70, lasting: 1),
-            Cut(615, depth: 70, lasting: 1),
+            Digital(60),
+            Plain(84),
+            Plain(87),
+            Digital(113),
+            Digital(600),
+            Digital(615),
             Plain(620),
             Cut(624, depth: 10, lasting: 0.4),
-            Cut(630, depth: 70, lasting: 1),
-            Cut(645, depth: 70, lasting: 1),
-            Cut(900, depth: 70, lasting: 1),
+            Digital(630),
+            Digital(645),
+            Digital(900),
             Plain(905),
-            Cut(915, depth: 70, lasting: 1),
+            Digital(915),
             Edge(Length),
         ];
         SegmentEvidence evidence = new SyntheticReadings(Length).Evidence();
 
-        (IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<JoinedPiece> joined) = SegmentFeatures.Read(candidates, evidence, Context(), null, SegmentThresholds.Initial);
-        IReadOnlyList<JoinedPiece> fixedOver = SegmentFeatures.Read(candidates, evidence, Context(catalog: [Heard(620, 624, SegmentKind.Break, 0.9)]), null, SegmentThresholds.Initial).Joined;
+        (IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<JoinedPiece> joined) = SegmentFeatures.Read(candidates, evidence, Context(), SegmentThresholds.Initial, AdvertRules.Of(candidates, evidence, Context()));
+        SegmentContext hearing = Context(catalog: [Heard(620, 624, SegmentKind.Break, 0.9)]);
+        IReadOnlyList<JoinedPiece> fixedOver = SegmentFeatures.Read(candidates, evidence, hearing, SegmentThresholds.Initial, AdvertRules.Of(candidates, evidence, hearing)).Joined;
 
         Assert.Equal(
-            [(60d, 150d, SegmentKind.Opening), (615d, 630d, SegmentKind.Break)],
+            [(60d, 113d, SegmentKind.Opening), (615d, 630d, SegmentKind.Break)],
             joined.Select(piece => (piece.Piece.Starts.TotalSeconds, piece.Piece.Ends.TotalSeconds, piece.Kinds.Single())));
         Assert.Equal([(1, 3), (6, 8)], joined.Select(piece => (piece.First, piece.Last)));
         Assert.Equal(1, joined[1].Piece.Features[SegmentFeature.AdvertBeside]);
         Assert.Equal([false, true, false, false, true, true, true, false, false, true, true, true, false, true], pieces.Select(piece => piece.AfterASeam));
-        Assert.Equal([(60d, 150d, SegmentKind.Opening)], fixedOver.Select(piece => (piece.Piece.Starts.TotalSeconds, piece.Piece.Ends.TotalSeconds, piece.Kinds.Single())));
+        Assert.Equal([(60d, 113d, SegmentKind.Opening)], fixedOver.Select(piece => (piece.Piece.Starts.TotalSeconds, piece.Piece.Ends.TotalSeconds, piece.Kinds.Single())));
     }
 
     [Fact(DisplayName = "BR-CD-007: an advert the catalog fixes, cut into segments by pauses of its own, is also read as one from catalog edge to catalog edge, fixed as they are and as long as its slot; a stretch fixed to the programme, or cut by another catalog edge, is not")]
@@ -544,7 +540,7 @@ public sealed class SegmentFeaturesTests
         BoundaryCandidate[] candidates =
         [
             Edge(0),
-            Cut(600, depth: 70, lasting: 1),
+            Digital(600),
             CatalogEdge(615, earliest: 614.6, latest: 615.4),
             Cut(620.8),
             Cut(624.4),
@@ -565,7 +561,7 @@ public sealed class SegmentFeaturesTests
             Heard(667.9, 674.6, SegmentKind.Break, 0.9),
         ];
 
-        (IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<JoinedPiece> joined) = SegmentFeatures.Read(candidates, evidence, Context(catalog: heard), null, SegmentThresholds.Initial);
+        (IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<JoinedPiece> joined) = SegmentFeatures.Read(candidates, evidence, Context(catalog: heard), SegmentThresholds.Initial, AdvertRules.Of(candidates, evidence, Context(catalog: heard)));
 
         JoinedPiece whole = Assert.Single(joined);
         Assert.Equal((2, 4), (whole.First, whole.Last));
@@ -585,21 +581,23 @@ public sealed class SegmentFeaturesTests
             [Edge(0), Cut(300), Cut(305), Cut(900), Cut(904), Edge(Length)],
             evidence,
             Context(),
-            null,
             SegmentThresholds.Initial);
-        SegmentFeatureValues around = SegmentFeatures.Of([Edge(0), Cut(895), Cut(909), Edge(Length)], evidence, Context(), null, SegmentThresholds.Initial)[1].Features;
+        SegmentFeatureValues around = SegmentFeatures.Of([Edge(0), Cut(895), Cut(909), Edge(Length)], evidence, Context(), SegmentThresholds.Initial)[1].Features;
 
         Assert.Equal(0, pieces[1].Features[SegmentFeature.LoudnessRange]!.Value, 6);
         Assert.Equal(20, pieces[3].Features[SegmentFeature.LoudnessRange]!.Value, 6);
         Assert.Equal(20, around[SegmentFeature.LoudnessRange]!.Value, 6);
-        Assert.Null(SegmentFeatures.Of([Edge(0), Edge(0.3)], new SyntheticReadings(0.3).Evidence(), Context(), null, SegmentThresholds.Initial)[0].Features[SegmentFeature.LoudnessRange]);
+        Assert.Null(SegmentFeatures.Of([Edge(0), Edge(0.3)], new SyntheticReadings(0.3).Evidence(), Context(), SegmentThresholds.Initial)[0].Features[SegmentFeature.LoudnessRange]);
     }
+
+    private static SegmentEvidence Branded(Func<int, bool> shows)
+        => new SyntheticReadings(Length).Corners(SyntheticCorners.Drawn((int)Length, SyntheticCorners.TopRight, shows, 1)).Evidence();
 
     private static CatalogHeard Heard(double starts, double ends, SegmentKind? kind, double? confidence = null)
         => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends), kind, 2, 2, 1, confidence);
 
     private static IReadOnlyList<SegmentPiece> Pieces(BoundaryCandidate[] candidates)
-        => SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), Context(), null, SegmentThresholds.Initial);
+        => SegmentFeatures.Of(candidates, new SyntheticReadings(Length).Evidence(), Context(), SegmentThresholds.Initial);
 
     private static BoundaryCandidate Edge(double at)
         => new(TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at), BoundaryCue.RecordingEdge, 0, TimeSpan.Zero);
@@ -613,6 +611,13 @@ public sealed class SegmentFeaturesTests
             depth,
             TimeSpan.FromSeconds(lasting));
 
+    private static BoundaryCandidate Digital(double at, double lasting = 1)
+        => Cut(at, depth: 70, lasting: lasting) with
+        {
+            Cues = BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut,
+            Cut = new AdvertCut(TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(lasting)),
+        };
+
     private static BoundaryCandidate CatalogEdge(double at, double earliest, double latest)
         => new(
             TimeSpan.FromSeconds(at),
@@ -623,7 +628,7 @@ public sealed class SegmentFeaturesTests
             TimeSpan.FromSeconds(0.8));
 
     private static BoundaryCandidate Plain(double at)
-        => new(TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at), BoundaryCue.LogoChange, 0, TimeSpan.Zero);
+        => new(TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at), BoundaryCue.Black, 0, TimeSpan.Zero);
 
     private static SegmentContext Context(
         TimeSpan? starts = null,
@@ -631,7 +636,7 @@ public sealed class SegmentFeaturesTests
         IReadOnlyList<CatalogHeard>? catalog = null,
         IReadOnlyList<PastEpisode>? past = null,
         IReadOnlyList<ProgrammeGenre>? genres = null)
-        => new(new NetworkId(1), new ServiceId(1), "架空の物語", starts, ends, genres ?? [], catalog ?? [], CornerLogo.None, past ?? []);
+        => new(new NetworkId(1), new ServiceId(1), "架空の物語", starts, ends, genres ?? [], catalog ?? [], past ?? []);
 
     private static PastEpisode Episode(double programmeStarts, params (double Starts, double Ends)[] breaks)
         => new(RecordingId.New(), TimeSpan.FromSeconds(programmeStarts), null, [.. breaks.Select(gap => new SegmentSpan(TimeSpan.FromSeconds(gap.Starts), TimeSpan.FromSeconds(gap.Ends), SegmentKind.Break, null))]);

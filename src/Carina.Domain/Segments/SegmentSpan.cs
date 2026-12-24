@@ -34,4 +34,16 @@ public sealed record SegmentSpan
     public double? Probability { get; }
 
     public TimeSpan Length => Ends - Starts;
+
+    public static IReadOnlyList<SegmentSpan> From(IReadOnlyList<SegmentSpan> spans, TimeSpan at)
+    {
+        ArgumentNullException.ThrowIfNull(spans);
+
+        return
+        [
+            .. spans
+                .Where(span => span.Ends > at)
+                .Select(span => span.Starts >= at ? span : new SegmentSpan(at, span.Ends, span.Kind, span.Probability)),
+        ];
+    }
 }

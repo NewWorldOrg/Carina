@@ -1,6 +1,6 @@
 namespace Carina.Domain.Segments;
 
-public sealed record SeekSpan(TimeSpan Starts, TimeSpan Ends, double Weight, SegmentKind? Detected, bool InAdvertSteps);
+public sealed record SeekSpan(TimeSpan Starts, TimeSpan Ends, double Weight, bool OverAdverts);
 
 public sealed class ViewerSeeks
 {
@@ -34,12 +34,10 @@ public sealed class ViewerSeeks
 
     public static ViewerSeeks Read(
         IReadOnlyList<ViewerSeek> seeks,
-        IReadOnlyList<BoundaryCandidate> candidates,
-        SegmentDetection? inUse,
-        TimeSpan tolerance)
+        RecordingPieces read)
     {
         ArgumentNullException.ThrowIfNull(seeks);
-        ArgumentNullException.ThrowIfNull(candidates);
+        ArgumentNullException.ThrowIfNull(read);
 
         if (seeks.Count is 0)
         {
@@ -72,7 +70,7 @@ public sealed class ViewerSeeks
             cameBackTo.Add(back.To);
         }
 
-        Reading reading = new([.. candidates.OrderBy(candidate => candidate.At)], inUse, tolerance);
+        Reading reading = new(read);
         SeekSpan[] spans =
         [
             .. ordered
@@ -98,7 +96,7 @@ public sealed class ViewerSeeks
             return heard is SegmentKind.Programme ? null : heard;
         }
 
-        return span.Detected ?? (span.InAdvertSteps ? SegmentKind.Break : null);
+        return span.OverAdverts ? SegmentKind.Break : null;
     }
 
     private static SegmentKind? MostOver(TimeSpan starts, TimeSpan ends, IEnumerable<(TimeSpan Starts, TimeSpan Ends, SegmentKind Kind)> stretches)
@@ -131,8 +129,10 @@ public sealed class ViewerSeeks
         return covered;
     }
 
-    private sealed class Reading(BoundaryCandidate[] candidates, SegmentDetection? inUse, TimeSpan tolerance)
+    private sealed class Reading(RecordingPieces read)
     {
+        private readonly BoundaryCandidate[] candidates = [.. read.Candidates];
+
         public SeekSpan? Span(ViewerSeek seek)
         {
             TimeSpan reach = Reach(seek.Means);
@@ -154,7 +154,7 @@ public sealed class ViewerSeeks
                 _ => BothEndsLeftWeight,
             };
 
-            return new SeekSpan(starts, ends, weight, Detected(starts, ends), head is not null && tail is not null && InAdvertSteps(head, tail));
+            return new SeekSpan(starts, ends, weight, head is not null && tail is not null && OverAdverts(head, tail));
         }
 
         private BoundaryCandidate? Drawn(TimeSpan at, TimeSpan reach, bool inwardIsLater)
@@ -178,34 +178,14 @@ public sealed class ViewerSeeks
             return candidates.Any(other => inwardIsLater ? AnAdvert(other, candidate) : AnAdvert(candidate, other)) ? 1 : 2;
         }
 
-        private bool InAdvertSteps(BoundaryCandidate head, BoundaryCandidate tail)
+        private bool OverAdverts(BoundaryCandidate head, BoundaryCandidate tail)
         {
-            BoundaryCandidate[] between = [.. candidates.Where(candidate => candidate.At >= head.At && candidate.At <= tail.At)];
-            bool[] reached = new bool[between.Length];
+            int first = Array.IndexOf(candidates, head);
+            int end = Array.IndexOf(candidates, tail);
 
-            for (int at = 0; at < between.Length; at++)
-            {
-                reached[at] = at is 0 || Enumerable.Range(0, at).Any(from => reached[from] && AnAdvert(between[from], between[at]));
-            }
-
-            return between.Length > 1 && reached[^1];
+            return end > first && read.Pieces.Skip(first).Take(end - first).All(piece => piece.IsAnAdvert);
         }
 
-        private bool AnAdvert(BoundaryCandidate head, BoundaryCandidate tail)
-        {
-            if (tail.At <= head.At)
-            {
-                return false;
-            }
-
-            TimeSpan shortest = tail.Earliest - head.Latest > TimeSpan.Zero ? tail.Earliest - head.Latest : TimeSpan.Zero;
-
-            return SegmentGrid.IsAsLongAsAnAdvert(shortest, tail.Latest - head.Earliest, tolerance);
-        }
-
-        private SegmentKind? Detected(TimeSpan starts, TimeSpan ends)
-            => inUse is null || inUse.State is SegmentDetectionState.Discarded
-                ? null
-                : MostOver(starts, ends, inUse.Segments.Where(segment => segment.Kind is not SegmentKind.Programme).Select(segment => (segment.Starts, segment.Ends, segment.Kind)));
+        private bool AnAdvert(BoundaryCandidate head, BoundaryCandidate tail) => AdvertsByLength.IsAsLongAsAnAdvert(head, tail);
     }
 }

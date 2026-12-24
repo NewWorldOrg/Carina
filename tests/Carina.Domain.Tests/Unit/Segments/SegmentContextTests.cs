@@ -26,7 +26,7 @@ public sealed class SegmentContextTests
             AudioMode.Stereo,
             null);
 
-        SegmentContext context = SegmentContext.Of(programme, [], CornerLogo.None, []);
+        SegmentContext context = SegmentContext.Of(programme, [], []);
 
         Assert.Equal("32736:1024", context.Station);
         Assert.Equal("架空の物語", context.Series);
@@ -46,8 +46,7 @@ public sealed class SegmentContextTests
             TimeSpan.FromSeconds(60),
             [],
             [],
-            CornerLogo.None,
             []));
-        Assert.Null(new SegmentContext(new NetworkId(1), new ServiceId(1), null, TimeSpan.FromSeconds(60), null, [], [], CornerLogo.None, []).ProgrammeEnds);
+        Assert.Null(new SegmentContext(new NetworkId(1), new ServiceId(1), null, TimeSpan.FromSeconds(60), null, [], [], []).ProgrammeEnds);
     }
 }

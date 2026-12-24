@@ -134,6 +134,27 @@ public sealed class SegmentDetectionJobTests
         Assert.NotNull(harness.Detections.Of(older, SegmentModelVersion.FirstNumber));
     }
 
+    [Fact(DisplayName = "BR-CD-020: once the rules that decide the breaks are later ones, every recording still kept is detected again in spare time by the version in use, the detection taking the place of the one kept")]
+    public async Task LaterRulesDetectEveryRecordingAgain()
+    {
+        using SegmentDetectionHarness harness = new();
+        RecordingId older = await harness.ReadAsync(2, "架空のクイズ");
+        RecordingId newer = await harness.ReadAsync(1, "架空の物語", cuts: ABreak);
+        SegmentDetectionJob job = harness.Job();
+        await ByEarlierRules(harness, older);
+        await ByEarlierRules(harness, newer);
+
+        SegmentDetectionLook first = await job.LookAsync(CancellationToken.None);
+        SegmentDetectionLook second = await job.LookAsync(CancellationToken.None);
+        SegmentDetectionLook third = await job.LookAsync(CancellationToken.None);
+
+        Assert.Equal([newer, older], new[] { first, second }.Select(look => look.Detected?.RecordingId));
+        Assert.Null(third.Detected);
+        Assert.Equal(2, harness.Detections.All().Count);
+        Assert.All(harness.Detections.All(), detection => Assert.Equal(AdvertRules.Version, detection.RulesVersion));
+        Assert.Equal(SegmentDetectionState.Marked, harness.Detections.Of(newer, SegmentModelVersion.FirstNumber)!.State);
+    }
+
     [Fact(DisplayName = "BR-CD-007: once the first version of four kinds is in use, a recording detected before is detected again in spare time, the opening the catalog hears in it marked as the opening")]
     public async Task TheFirstVersionOfFourKindsDetectsTheOpeningAgain()
     {
@@ -252,7 +273,7 @@ public sealed class SegmentDetectionJobTests
         Assert.Equal(newer, harness.Worklist.Read[0]);
     }
 
-    [Fact(DisplayName = "the counting of a detection runs on the lowest priority scheduler: the logo, the readings and the detection itself")]
+    [Fact(DisplayName = "the counting of a detection runs on the lowest priority scheduler: the readings and the detection itself")]
     public async Task TheCountingRunsOnTheLowestPriorityScheduler()
     {
         using SegmentDetectionHarness harness = new();
@@ -261,8 +282,23 @@ public sealed class SegmentDetectionJobTests
 
         await harness.Job().DetectMatchedAsync(recording, CancellationToken.None);
 
-        Assert.Equal(before + 3, harness.Lowest.Ran);
+        Assert.Equal(before + 2, harness.Lowest.Ran);
     }
+
+    private static async Task ByEarlierRules(SegmentDetectionHarness harness, RecordingId recording)
+        => await harness.Detections.KeepAsync(
+            RecordingDetection.Rehydrate(
+                recording,
+                SegmentModelVersion.FirstNumber,
+                SegmentDetectionState.NothingFound,
+                [new SegmentSpan(TimeSpan.Zero, TimeSpan.FromSeconds(Seconds), SegmentKind.Programme, 0.9)],
+                0,
+                [],
+                LearningData.ExtractionVersion,
+                Now,
+                Now,
+                AdvertRules.Version - 1),
+            CancellationToken.None);
 
     private static void Opened(SegmentDetectionHarness harness, RecordingId recording, double from, double to)
     {

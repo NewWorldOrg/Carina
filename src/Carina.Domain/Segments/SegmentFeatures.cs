@@ -5,6 +5,10 @@ public sealed record SegmentPiece(TimeSpan Starts, TimeSpan Ends, TimeSpan Fitte
     public TimeSpan Length => Ends - Starts;
 
     public bool AfterASeam { get; init; }
+
+    public AdvertRule Advert { get; init; }
+
+    public bool IsAnAdvert => Advert is not AdvertRule.None;
 }
 
 public static class SegmentFeatures
@@ -19,8 +23,6 @@ public static class SegmentFeatures
 
     public static readonly TimeSpan ChannelWindow = TimeSpan.FromSeconds(1);
 
-    public const int LongestAdvertSteps = 4;
-
     public static readonly TimeSpan WholeThemeShortest = TimeSpan.FromSeconds(55);
 
     public static readonly TimeSpan WholeThemeLongest = TimeSpan.FromSeconds(125);
@@ -33,9 +35,9 @@ public static class SegmentFeatures
 
     public static readonly TimeSpan ShortestLoudnessRange = TimeSpan.FromSeconds(10);
 
-    public static readonly TimeSpan EditedFor = TimeSpan.FromSeconds(0.5);
-
     public static readonly TimeSpan SeamFor = TimeSpan.FromSeconds(0.8);
+
+    public static readonly TimeSpan EditedFor = TimeSpan.FromSeconds(0.5);
 
     private static readonly TimeSpan SceneSpan = TimeSpan.FromSeconds(10);
 
@@ -43,18 +45,17 @@ public static class SegmentFeatures
         IReadOnlyList<BoundaryCandidate> candidates,
         SegmentEvidence evidence,
         SegmentContext context,
-        bool[]? sightings,
         SegmentThresholds thresholds)
-        => Pieces(candidates, Reading.Of(candidates, evidence, context, sightings, thresholds));
+        => Read(candidates, evidence, context, thresholds, AdvertRules.Of(candidates, evidence, context)).Pieces;
 
     public static (IReadOnlyList<SegmentPiece> Pieces, IReadOnlyList<JoinedPiece> Joined) Read(
         IReadOnlyList<BoundaryCandidate> candidates,
         SegmentEvidence evidence,
         SegmentContext context,
-        bool[]? sightings,
-        SegmentThresholds thresholds)
+        SegmentThresholds thresholds,
+        AdvertRules adverts)
     {
-        Reading reading = Reading.Of(candidates, evidence, context, sightings, thresholds);
+        Reading reading = Reading.Of(candidates, evidence, context, thresholds, adverts);
         IReadOnlyList<SegmentPiece> pieces = Pieces(candidates, reading);
         List<JoinedPiece> joined = [];
 
@@ -76,7 +77,9 @@ public static class SegmentFeatures
 
                 if (reading.JoinedAs(head, tail, seam) is { Length: > 0 } kinds)
                 {
-                    joined.Add(new JoinedPiece(first, last, reading.Piece(head, tail) with { Fixed = null, AfterASeam = pieces[first].AfterASeam }, kinds));
+                    SegmentPiece whole = reading.Piece(head, tail) with { Fixed = null, AfterASeam = pieces[first].AfterASeam, Advert = reading.Adverts.RuleOver(first, last) };
+
+                    joined.Add(new JoinedPiece(first, last, whole, kinds));
                 }
             }
         }
@@ -97,7 +100,7 @@ public static class SegmentFeatures
                 continue;
             }
 
-            SegmentPiece whole = reading.Piece(candidates[head], candidates[tail]) with { AfterASeam = pieces[head].AfterASeam };
+            SegmentPiece whole = reading.Piece(candidates[head], candidates[tail]) with { AfterASeam = pieces[head].AfterASeam, Advert = reading.Adverts.RuleOver(head, tail - 1) };
 
             if (whole.Fixed is { Kind: SegmentKind.Break })
             {
@@ -107,12 +110,10 @@ public static class SegmentFeatures
     }
 
     private static SegmentPiece[] Pieces(IReadOnlyList<BoundaryCandidate> candidates, Reading reading)
-        => [.. candidates.Zip(candidates.Skip(1)).Select(pair => reading.Piece(pair.First, pair.Second) with { AfterASeam = reading.Seam(pair.First) })];
+        => [.. candidates.Zip(candidates.Skip(1)).Select((pair, at) => reading.Piece(pair.First, pair.Second) with { AfterASeam = reading.Seam(pair.First), Advert = reading.Adverts.RuleOf(at) })];
 
-    private sealed class Reading(SegmentEvidence evidence, SegmentContext context, bool[]? sightings, SegmentThresholds thresholds, IReadOnlyList<BoundaryCandidate> candidates)
+    private sealed class Reading(SegmentEvidence evidence, SegmentContext context, SegmentThresholds thresholds, AdvertRules adverts)
     {
-        private readonly BoundaryCandidate[] cuts = [.. candidates.Where(candidate => Edited(candidate, thresholds))];
-
         private readonly TimeSpan programmeStarts = context.ProgrammeStarts ?? TimeSpan.Zero;
 
         private readonly TimeSpan programmeEnds = context.ProgrammeEnds ?? evidence.Length;
@@ -127,36 +128,39 @@ public static class SegmentFeatures
 
         private readonly double[] power = Powers(evidence);
 
+        public AdvertRules Adverts { get; } = adverts;
+
         public static Reading Of(
             IReadOnlyList<BoundaryCandidate> candidates,
             SegmentEvidence evidence,
             SegmentContext context,
-            bool[]? sightings,
-            SegmentThresholds thresholds)
+            SegmentThresholds thresholds,
+            AdvertRules adverts)
         {
             ArgumentNullException.ThrowIfNull(candidates);
             ArgumentNullException.ThrowIfNull(evidence);
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(thresholds);
+            ArgumentNullException.ThrowIfNull(adverts);
 
             if (candidates.Count < 2)
             {
                 throw new ArgumentException("Segments lie between at least two candidates, the recording's ends.", nameof(candidates));
             }
 
-            return new Reading(evidence, context, sightings, thresholds, candidates);
+            return new Reading(evidence, context, thresholds, adverts);
         }
 
         public SegmentKind[] JoinedAs(BoundaryCandidate head, BoundaryCandidate tail, bool seamInside)
         {
             TimeSpan length = tail.At - head.At;
 
-            if (AdvertBeside(head, tail) is 1)
+            if (Adverts.ByLength.Beside(head, tail) is 1)
             {
                 return [SegmentKind.Break];
             }
 
-            if (seamInside || length < CatalogKinds.ThemeShortest || length > CatalogKinds.ThemeLongest || !Audible(head) || !Audible(tail))
+            if (seamInside || length < CatalogKinds.ThemeShortest || length > CatalogKinds.ThemeLongest)
             {
                 return [];
             }
@@ -168,36 +172,10 @@ public static class SegmentFeatures
             ];
         }
 
-        private double AdvertBeside(BoundaryCandidate head, BoundaryCandidate tail)
-        {
-            int from = Array.IndexOf(cuts, head);
-            int to = Array.IndexOf(cuts, tail);
-
-            if (from < 0 || to != from + 1 || !AnAdvert(head, tail))
-            {
-                return 0;
-            }
-
-            return (from > 0 && AnAdvert(cuts[from - 1], head)) || (to + 1 < cuts.Length && AnAdvert(tail, cuts[to + 1])) ? 1 : 0;
-        }
-
-        private bool AnAdvert(BoundaryCandidate head, BoundaryCandidate tail)
-        {
-            TimeSpan from = tail.Earliest - head.Latest > TimeSpan.Zero ? tail.Earliest - head.Latest : TimeSpan.Zero;
-            TimeSpan longest = tail.Latest - head.Earliest;
-
-            return SegmentGrid.IsAsLongAsAnAdvert(from, longest, TimeSpan.FromSeconds(thresholds.GridToleranceSec));
-        }
-
         public bool Seam(BoundaryCandidate candidate)
-        {
-            int at = Array.IndexOf(cuts, candidate);
+            => Edited(candidate) && (candidate.SilenceLength >= SeamFor || Adverts.ByLength.EdgesAnAdvert(candidate));
 
-            return at >= 0
-                && (candidate.SilenceLength >= SeamFor || (at > 0 && AnAdvert(cuts[at - 1], candidate)) || (at + 1 < cuts.Length && AnAdvert(candidate, cuts[at + 1])));
-        }
-
-        private static bool Edited(BoundaryCandidate candidate, SegmentThresholds thresholds)
+        private bool Edited(BoundaryCandidate candidate)
             => candidate.IsSilentCut && candidate.SilenceLength >= EditedFor && candidate.SilenceDepth >= thresholds.SilenceDbfs - BoundaryCandidates.EditedDbfs;
 
         public SegmentPiece Piece(BoundaryCandidate head, BoundaryCandidate tail)
@@ -236,8 +214,8 @@ public static class SegmentFeatures
                 [SegmentFeature.EndingWindow] = Between(piece.To, programmeEnds - CatalogKinds.ThemeEdgeWithin, programmeEnds + CatalogKinds.EdgeWithin),
                 [SegmentFeature.IsThemeLength] = Between(piece.Length, WholeThemeShortest, WholeThemeLongest),
                 [SegmentFeature.LoudnessRange] = LoudnessRange(piece, head, tail),
-                [SegmentFeature.IsShortMultipleOf15s] = multiple * (Math.Round(fitted / SegmentGrid.Step, MidpointRounding.AwayFromZero) <= LongestAdvertSteps ? 1 : 0),
-                [SegmentFeature.AdvertBeside] = AdvertBeside(head, tail),
+                [SegmentFeature.IsShortMultipleOf15s] = multiple * (Math.Round(fitted / SegmentGrid.Step, MidpointRounding.AwayFromZero) <= AdvertsByLength.LongestSteps ? 1 : 0),
+                [SegmentFeature.AdvertBeside] = Adverts.ByLength.Beside(head, tail),
             };
 
             for (int kind = 0; kind < SegmentFeature.GenreKinds; kind++)
@@ -245,7 +223,7 @@ public static class SegmentFeatures
                 features[SegmentFeature.Genre(kind)] = genre is null ? null : (genre == kind ? 1 : 0);
             }
 
-            return new SegmentPiece(piece.From, piece.To, fitted, SegmentFeatureValues.Of(features), FixedBy(context.Catalog, piece));
+            return new SegmentPiece(piece.From, piece.To, fitted, SegmentFeatureValues.Of(features), CatalogFix.Over(context.Catalog, piece.From, piece.To));
         }
 
         private TimeSpan ProgrammeLength => programmeEnds > programmeStarts ? programmeEnds - programmeStarts : evidence.Length;
@@ -296,15 +274,15 @@ public static class SegmentFeatures
 
         private double? LogoShare(Stretch piece)
         {
-            if (sightings is null)
+            if (Adverts.Logo?.Shown is not { } shown)
             {
                 return null;
             }
 
-            bool[] inside = sightings[Within(
+            bool[] inside = shown[Within(
                 Math.Floor((piece.From + LogoAwayFromTheEdges).TotalSeconds) + 1,
                 Math.Ceiling((piece.To - LogoAwayFromTheEdges).TotalSeconds),
-                sightings.Length)];
+                shown.Length)];
 
             return inside.Length < FewestLogoSeconds ? null : inside.Count(seen => seen) / (double)inside.Length;
         }
@@ -406,43 +384,11 @@ public static class SegmentFeatures
             return from..(int)Math.Clamp(end, from, count);
         }
 
-        private static bool Audible(BoundaryCandidate candidate) => (candidate.Cues & ~BoundaryCue.LogoChange) is not BoundaryCue.None;
-
         private static TimeSpan Longer(TimeSpan one, TimeSpan other) => one > other ? one : other;
 
         private static TimeSpan Clipped(TimeSpan from, TimeSpan to) => to > from ? to - from : TimeSpan.Zero;
 
         private static double Between(TimeSpan at, TimeSpan earliest, TimeSpan latest) => at >= earliest && at <= latest ? 1 : 0;
-    }
-
-    private static CatalogFix? FixedBy(IReadOnlyList<CatalogHeard> catalog, Stretch piece)
-        => catalog
-            .Where(heard => heard is { Kind: SegmentKind, Confidence: > 0 } && heard.Starts < piece.To && heard.Ends > piece.From)
-            .GroupBy(heard => heard.Kind!.Value)
-            .Where(kind => Union([.. kind], piece) * 2 > piece.Length)
-            .Select(kind => new CatalogFix(kind.Key, kind.Max(heard => heard.Confidence!.Value)))
-            .OrderByDescending(fix => fix.Chance)
-            .ThenBy(fix => fix.Kind)
-            .FirstOrDefault();
-
-    private static TimeSpan Union(CatalogHeard[] heard, Stretch piece)
-    {
-        TimeSpan total = TimeSpan.Zero;
-        TimeSpan reached = piece.From;
-
-        foreach (CatalogHeard stretch in heard.OrderBy(stretch => stretch.Starts))
-        {
-            TimeSpan from = stretch.Starts > reached ? stretch.Starts : reached;
-            TimeSpan to = stretch.Ends < piece.To ? stretch.Ends : piece.To;
-
-            if (to > from)
-            {
-                total += to - from;
-                reached = to;
-            }
-        }
-
-        return total;
     }
 
     private readonly record struct Stretch(TimeSpan From, TimeSpan To)

@@ -17,6 +17,7 @@ public sealed class DetectionWorklist(CarinaDbContext context) : IDetectionWorkl
                              && record.MatchedAt >= record.UpdatedAt
                              && !context.Set<RecordingDetection>().Any(detection => detection.RecordingId == record.RecordingId
                                                                                    && detection.ModelVersion == modelVersion
+                                                                                   && detection.RulesVersion >= AdvertRules.Version
                                                                                    && detection.DetectedAt >= record.MatchedAt));
     }
 

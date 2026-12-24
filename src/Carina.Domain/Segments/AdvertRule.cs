@@ -1,0 +1,20 @@
+namespace Carina.Domain.Segments;
+
+public enum AdvertRule
+{
+    None = 0,
+
+    Run = 1,
+
+    Alone = 2,
+
+    WithoutTheLogo = 3,
+
+    ShortBeside = 4,
+
+    HeardElsewhere = 5,
+
+    CutByTheEdge = 6,
+
+    BeforeTheProgramme = 7,
+}

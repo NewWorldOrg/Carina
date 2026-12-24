@@ -13,17 +13,19 @@ public sealed class SegmentDetectingTests
 {
     private static readonly uint[] Fifteen = [.. Enumerable.Range(1, 938).Select(frame => (uint)frame * 2_654_435_761u)];
 
-    [Fact(DisplayName = "a detection reads the recording's readings as far as its data was read")]
+    [Fact(DisplayName = "a detection reads the recording's readings as far as its data was read, with the gaps the reading found")]
     public async Task ADetectionReadsTheRecordingsReadings()
     {
         using SegmentDetectionHarness harness = new();
-        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: [100]);
+        LearningDataGap gap = new(TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(101));
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: [100], gap: gap);
 
         DetectionInputs inputs = await GatherAsync(harness, recording);
 
         Assert.Equal(TimeSpan.FromSeconds(Seconds), inputs.Evidence.Length);
         Assert.Equal(Seconds * FramesASecond, inputs.Evidence.Frames.Length);
         Assert.Contains(SoundLoudness.Silent, inputs.Evidence.Loudness.ToArray());
+        Assert.Equal([gap], inputs.Evidence.Gaps);
         Assert.Equal(Now, inputs.CatalogUntil);
         Assert.Equal(TimeSpan.Zero, inputs.Context.ProgrammeStarts);
     }
@@ -51,47 +53,6 @@ public sealed class SegmentDetectingTests
         Assert.Equal(
             [(100d, SegmentKind.Break), (200d, SegmentKind.Programme)],
             inputs.Context.Catalog.Select(stretch => (stretch.Starts.TotalSeconds, stretch.Kind!.Value)));
-    }
-
-    [Fact(DisplayName = "BR-CD-012: the station's logo is learned from its earlier recordings, never from later ones, other stations' or the recording itself")]
-    public async Task TheLogoIsLearnedFromTheStationsEarlierRecordings()
-    {
-        using SegmentDetectionHarness harness = new();
-        RecordingId judged = await harness.ReadAsync(3, "架空の物語", logo: true);
-        await harness.ReadAsync(1, "架空のクイズ", logo: true);
-        await harness.ReadAsync(0, "架空の天気", logo: true);
-        await harness.ReadAsync(5, "架空の物語", station: 2, logo: true);
-        await harness.ReadAsync(6, "架空の物語", station: 2, logo: true);
-
-        DetectionInputs alone = await GatherAsync(harness, judged);
-
-        await harness.ReadAsync(4, "架空の天気", logo: true);
-        await harness.ReadAsync(5, "架空のクイズ", logo: true);
-        DetectionInputs learned = await GatherAsync(harness, judged);
-
-        Assert.Empty(alone.Context.Logo.Shapes);
-        Assert.Equal(8, Assert.Single(learned.Context.Logo.Shapes).Count);
-    }
-
-    [Fact(DisplayName = "BR-CD-012: a shape seen as much in what the catalog heard as a break in the earlier recordings as elsewhere is not learned as the logo")]
-    public async Task AShapeSeenInTheEarlierRecordingsBreaksIsNotLearned()
-    {
-        using SegmentDetectionHarness harness = new();
-        RecordingId judged = await harness.ReadAsync(3, "架空の物語", logo: true);
-        RecordingId weather = await harness.ReadAsync(4, "架空の天気", logo: true);
-        RecordingId quiz = await harness.ReadAsync(5, "架空のクイズ", logo: true);
-        CatalogEntryId id = CatalogEntryId.New();
-        CatalogOccurrence[] heard =
-        [
-            CatalogOccurrence.Found(id, weather, new SoundSpan(TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(130)), harness.Records.Row(weather)!.Programme, 0.05, Now),
-            CatalogOccurrence.Found(id, quiz, new SoundSpan(TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(130)), harness.Records.Row(quiz)!.Programme, 0.05, Now),
-        ];
-        harness.Catalog.Entries.Add(Fixture(id, heard, CatalogKind.Cm));
-        harness.Catalog.Occurrences.AddRange(heard);
-
-        DetectionInputs inputs = await GatherAsync(harness, judged);
-
-        Assert.Empty(inputs.Context.Logo.Shapes);
     }
 
     [Fact(DisplayName = "the earlier episodes are what the version in use detected of the series' earlier recordings, leaving out what it threw away, other series and later episodes")]

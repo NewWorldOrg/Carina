@@ -27,6 +27,12 @@ public sealed class RecordingDetection
 
     public DateTime DetectedAt { get; private set; }
 
+    public int RulesVersion { get; private set; }
+
+    public TimeSpan? ProgrammeFrom { get; private set; }
+
+    public IReadOnlyList<SegmentSpan> InTheProgramme => ProgrammeFrom is { } from ? SegmentSpan.From(Segments, from) : Segments;
+
     public static RecordingDetection Of(
         RecordingId recordingId,
         int modelVersion,
@@ -46,7 +52,9 @@ public sealed class RecordingDetection
             detection.Snaps,
             extractionVersionNumber,
             catalogUntil,
-            at);
+            at,
+            AdvertRules.Version,
+            detection.ProgrammeFrom);
     }
 
     public static RecordingDetection Rehydrate(
@@ -58,13 +66,16 @@ public sealed class RecordingDetection
         IReadOnlyList<TimeSpan> snaps,
         int extractionVersionNumber,
         DateTime catalogUntil,
-        DateTime detectedAt)
+        DateTime detectedAt,
+        int rulesVersion = AdvertRules.Version,
+        TimeSpan? programmeFrom = null)
     {
         ArgumentNullException.ThrowIfNull(recordingId);
         ArgumentNullException.ThrowIfNull(segments);
         ArgumentNullException.ThrowIfNull(snaps);
         ArgumentOutOfRangeException.ThrowIfLessThan(modelVersion, SegmentModelVersion.FirstNumber);
         ArgumentOutOfRangeException.ThrowIfLessThan(extractionVersionNumber, 1);
+        ArgumentOutOfRangeException.ThrowIfNegative(rulesVersion);
 
         if (!Enum.IsDefined(state))
         {
@@ -83,6 +94,11 @@ public sealed class RecordingDetection
             fault = "A detection that marked breaks holds at least two stretches.";
         }
 
+        if (fault is null && (programmeFrom <= TimeSpan.Zero || programmeFrom >= segments[^1].Ends))
+        {
+            fault = "A programme starts inside its recording.";
+        }
+
         return fault is null
             ? new RecordingDetection
             {
@@ -95,6 +111,8 @@ public sealed class RecordingDetection
                 ExtractionVersionNumber = extractionVersionNumber,
                 CatalogUntil = UtcTimes.Required(catalogUntil, nameof(catalogUntil)),
                 DetectedAt = UtcTimes.Required(detectedAt, nameof(detectedAt)),
+                RulesVersion = rulesVersion,
+                ProgrammeFrom = programmeFrom,
             }
             : throw new ArgumentException(fault);
     }
@@ -111,7 +129,7 @@ public sealed class RecordingDetection
         return record.State is LearningExtractionState.Done or LearningExtractionState.Partial
                && record.ReadThrough > TimeSpan.Zero
                && !record.AwaitsMatching
-               && (kept is null || kept.DetectedAt < record.MatchedAt);
+               && (kept is null || kept.DetectedAt < record.MatchedAt || kept.RulesVersion < AdvertRules.Version);
     }
 
     private static string? Untiled(IReadOnlyList<SegmentSpan> segments)

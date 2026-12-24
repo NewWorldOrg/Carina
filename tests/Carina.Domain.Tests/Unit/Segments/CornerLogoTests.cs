@@ -1,5 +1,3 @@
-using Carina.Domain.Channels;
-using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 
 using static Carina.Domain.Tests.Unit.Segments.SyntheticCorners;
@@ -9,223 +7,122 @@ namespace Carina.Domain.Tests.Unit.Segments;
 [Trait("Category", "Unit")]
 public sealed class CornerLogoTests
 {
-    private const int Seconds = 600;
+    private const int Length = 600;
 
-    private static readonly DateTime Evening = new(2026, 10, 5, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly AdvertStretch Pod = Stretch(300, 360);
 
-    private static readonly SeriesMember Judged = Member(1, Evening);
+    private static readonly AdvertStretch Whole = Stretch(0, Length);
 
-    [Fact(DisplayName = "a logo is learned from two earlier recordings of the station and seen in the seconds it is on screen")]
-    public void ALogoIsLearnedFromEarlierRecordingsOfTheStation()
+    [Fact(DisplayName = "BR-CD-012: what is drawn at one place in a corner through the programme and gone in its adverts is the recording's logo, seen in the seconds it is drawn in and in no other")]
+    public void WhatIsGoneInTheAdvertsIsTheLogo()
     {
-        CornerLogo logo = CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), TopRight, 1), Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2)]);
-        bool[] seen = logo.Sightings(Drawn(Seconds, TopRight, second => second >= 300, 9));
+        byte[] outlines = Drawn(Length, TopRight, second => second is not (>= 300 and < 420), 1);
 
-        Assert.Single(logo.Shapes);
-        Assert.Equal(Seconds, seen.Length);
-        Assert.All(seen[..300], Assert.False);
-        Assert.All(seen[300..], Assert.True);
+        CornerLogo logo = CornerLogo.Learn(outlines, [Pod], Whole)!;
+
+        Assert.Equal(TopRight.Order(), logo.Blocks.Order());
+        Assert.Equal(Enumerable.Range(0, Length).Select(second => second is not (>= 300 and < 420)), logo.Read(outlines).Shown);
     }
 
-    [Fact(DisplayName = "a recording never learns its logo from itself, even when handed over among the others")]
-    public void ARecordingNeverLearnsFromItself()
+    [Fact(DisplayName = "BR-CD-012: what stays in a corner through more than a minute of adverts too is no logo")]
+    public void WhatStaysThroughTheAdvertsIsNoLogo()
     {
-        RecordedCorners itself = new(Judged, Drawn(Seconds, TopLeft, _ => true, 3));
-        RecordedCorners earlier = Recorded(Member(1, Evening.AddDays(-7)), TopRight, 1);
+        byte[] outlines = Drawn(Length, TopRight, _ => true, 2);
 
-        CornerLogo alone = CornerLogo.Learn(Judged, [itself, earlier]);
-        CornerLogo taught = CornerLogo.Learn(Judged, [itself, itself, earlier, Recorded(Member(1, Evening.AddDays(-14)), TopRight, 2)]);
-
-        Assert.Empty(alone.Shapes);
-        Assert.Single(taught.Shapes);
-        Assert.All(taught.Sightings(Drawn(Seconds, TopLeft, _ => true, 4)), Assert.False);
-        Assert.All(taught.Sightings(Drawn(Seconds, TopRight, _ => true, 4)), Assert.True);
+        Assert.Null(CornerLogo.Learn(outlines, [Stretch(300, 360.6)], Whole));
+        Assert.Null(CornerLogo.Learn(outlines, [Stretch(100, 130), Stretch(300, 331)], Whole));
     }
 
-    [Fact(DisplayName = "recordings made later and recordings of other stations teach nothing")]
-    public void LaterRecordingsAndOtherStationsTeachNothing()
+    [Fact(DisplayName = "BR-CD-012: a stretch of a minute or less that shows in the corner what the rest of the programme shows is no advert to learn from, so what stays through it is the logo, whether it is the only one found by its length or lies among adverts")]
+    public void AStretchThatShowsWhatTheProgrammeShowsIsNoAdvertToLearnFrom()
     {
-        CornerLogo logo = CornerLogo.Learn(
-            Judged,
-            [
-                Recorded(Member(1, Evening.AddDays(1)), TopRight, 1),
-                Recorded(Member(1, Evening.AddDays(2)), TopRight, 2),
-                Recorded(Member(2, Evening.AddDays(-1)), TopRight, 3),
-                Recorded(Member(2, Evening.AddDays(-2)), TopRight, 4),
-            ]);
+        byte[] throughout = Drawn(Length, TopRight, _ => true, 2);
+        byte[] among = Drawn(Length, TopRight, second => second is not (>= 300 and < 420), 13);
 
-        Assert.Empty(logo.Shapes);
-        Assert.All(logo.Sightings(Drawn(Seconds, TopRight, _ => true, 5)), Assert.False);
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(throughout, [Pod], Whole)!.Blocks.Order());
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(throughout, [Stretch(300, 360.5)], Whole)!.Blocks.Order());
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(among, [Stretch(100, 160), Stretch(300, 420)], Whole)!.Blocks.Order());
+        Assert.False(CornerLogo.Learn(among, [Stretch(100, 160), Stretch(300, 420)], Whole)!.Read(among).Shown[350]);
     }
 
-    [Fact(DisplayName = "a station may carry several shapes, each learned from the recordings that showed it")]
-    public void AStationMayCarrySeveralShapes()
-    {
-        CornerLogo logo = CornerLogo.Learn(
-            Judged,
-            [
-                Recorded(Member(1, Evening.AddDays(-60)), TopRight, 1),
-                Recorded(Member(1, Evening.AddDays(-53)), TopRight, 2),
-                Recorded(Member(1, Evening.AddDays(-7)), TopLeft, 3),
-                Recorded(Member(1, Evening.AddDays(-1)), TopLeft, 4),
-            ]);
+    [Fact(DisplayName = "BR-CD-012: what is drawn in part of an advert only leaves that advert one, and no logo is learned from a recording whose corner shows it as much there as in the programme")]
+    public void WhatIsDrawnInPartOfAnAdvertLeavesItOne()
+        => Assert.Null(CornerLogo.Learn(Drawn(Length, TopRight, second => second is not (>= 330 and < 360), 14), [Pod], Whole));
 
-        Assert.Equal(2, logo.Shapes.Count);
-        Assert.All(logo.Sightings(Drawn(Seconds, TopRight, _ => true, 5)), Assert.True);
-        Assert.All(logo.Sightings(Drawn(Seconds, TopLeft, _ => true, 6)), Assert.True);
-        Assert.All(logo.Sightings(Drawn(Seconds, [], _ => false, 7)), Assert.False);
+    [Theory(DisplayName = "BR-CD-012: a logo is drawn in at least six tenths of the programme's seconds")]
+    [InlineData(3, 4, true)]
+    [InlineData(1, 2, false)]
+    public void TheLogoIsDrawnThroughMostOfTheProgramme(int drawn, int of, bool learned)
+    {
+        byte[] outlines = Drawn(Length, TopRight, second => second is not (>= 300 and < 360) && second % of < drawn, 3);
+
+        Assert.Equal(learned, CornerLogo.Learn(outlines, [Pod], Whole) is not null);
     }
 
-    [Fact(DisplayName = "a steady outline covering too much of the corners, too little of them, or from too short a recording is no logo")]
-    public void ASteadyOutlineOfTheWrongSizeIsNoLogo()
+    [Theory(DisplayName = "BR-CD-012: a logo takes at least eight blocks")]
+    [InlineData(4, 2, true)]
+    [InlineData(7, 1, false)]
+    public void TheLogoTakesEightBlocks(int columns, int rows, bool learned)
     {
-        int[] wide = Rectangle(2, 0, 0, 30, 8);
-        int[] tiny = Rectangle(3, 10, 10, 1, 2);
+        byte[] outlines = Drawn(Length, Rectangle(1, 10, 5, columns, rows), second => second is not (>= 300 and < 360), 4);
 
-        Assert.Empty(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-2)), wide, 1), Recorded(Member(1, Evening.AddDays(-1)), wide, 2)]).Shapes);
-        Assert.Empty(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-2)), tiny, 1), Recorded(Member(1, Evening.AddDays(-1)), tiny, 2)]).Shapes);
-        Assert.Empty(CornerLogo.Learn(
-            Judged,
-            [
-                new RecordedCorners(Member(1, Evening.AddDays(-2)), Drawn(CornerLogo.FewestSeconds - 1, TopRight, _ => true, 1)),
-                new RecordedCorners(Member(1, Evening.AddDays(-1)), Drawn(CornerLogo.FewestSeconds - 1, TopRight, _ => true, 2)),
-            ]).Shapes);
+        Assert.Equal(learned, CornerLogo.Learn(outlines, [Pod], Whole) is not null);
     }
 
-    [Fact(DisplayName = "the same recordings handed over in another order teach the same shapes")]
-    public void TheOrderHandedOverChangesNothing()
-    {
-        RecordedCorners[] recordings =
-        [
-            Recorded(Member(1, Evening.AddDays(-60)), TopRight, 1),
-            Recorded(Member(1, Evening.AddDays(-53)), TopRight, 2),
-            Recorded(Member(1, Evening.AddDays(-7)), TopLeft, 3),
-            Recorded(Member(1, Evening.AddDays(-1)), TopLeft, 4),
-        ];
-        byte[] judged = Drawn(Seconds, TopLeft, second => second % 7 is 0, 8);
+    [Fact(DisplayName = "BR-CD-012: what lies along the screen's own edge is no logo")]
+    public void WhatLiesAlongTheScreensEdgeIsNoLogo()
+        => Assert.Null(CornerLogo.Learn(Drawn(Length, [.. Rectangle(1, 0, 0, 29, 1), .. Rectangle(1, 29, 0, 1, 17)], second => second is not (>= 300 and < 360), 5), [Pod], Whole));
 
-        Assert.Equal(CornerLogo.Learn(Judged, recordings).Sightings(judged), CornerLogo.Learn(Judged, recordings.Reverse()).Sightings(judged));
+    [Fact(DisplayName = "BR-CD-012: with fewer than 20 seconds of adverts to look in, what stays in a corner is taken for the logo")]
+    public void TooFewAdvertSecondsTellNothing()
+    {
+        byte[] outlines = Drawn(Length, TopRight, _ => true, 6);
+
+        Assert.NotNull(CornerLogo.Learn(outlines, [], Whole));
+        Assert.NotNull(CornerLogo.Learn(outlines, [Stretch(300, 321)], Whole));
+        Assert.Null(CornerLogo.Learn(Drawn(Length, TopRight, second => second is not (>= 300 and < 310), 6), [Stretch(300, 322)], Whole));
     }
 
-    [Fact(DisplayName = "a logo on screen in nearly every second or in nearly none tells programme from break nowhere, and no logo tells nothing")]
-    public void ALogoEverywhereOrNowhereTellsNothing()
+    [Theory(DisplayName = "BR-CD-012: a second shows the logo when most of its blocks are drawn, however few are missing over a bright picture, and not when a picture draws some of them")]
+    [InlineData(12, true)]
+    [InlineData(10, true)]
+    [InlineData(5, false)]
+    [InlineData(0, false)]
+    public void ASecondShowsTheLogoWhenMostOfItIsDrawn(int drawn, bool shown)
     {
-        CornerLogo logo = CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), TopRight, 1), Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2)]);
+        CornerLogo logo = CornerLogo.Learn(Drawn(Length, TopRight, second => second is not (>= 300 and < 360), 7), [Pod], Whole)!;
 
-        Assert.Null(logo.Telling(Drawn(Seconds, TopRight, second => second >= 29, 3)));
-        Assert.Null(logo.Telling(Drawn(Seconds, TopRight, second => second < 30, 3)));
-        Assert.Null(CornerLogo.None.Telling(Drawn(Seconds, TopRight, second => second < 300, 3)));
-        Assert.Null(logo.Telling([]));
-        Assert.Equal(logo.Sightings(Drawn(Seconds, TopRight, second => second >= 31, 3)), logo.Telling(Drawn(Seconds, TopRight, second => second >= 31, 3)));
+        Assert.Equal(12, TopRight.Length);
+        Assert.Equal([shown], logo.Read(Drawn(1, [.. TopRight.Take(drawn)], _ => true, 8)).Shown);
     }
 
-    [Fact(DisplayName = "a logo inside a still picture covering much of the corners is learned from that recording and one clean recording")]
-    public void ALogoInsideAStillPictureIsLearnedWithOneCleanRecording()
+    [Fact(DisplayName = "BR-CD-012: a picture that fills the corner with outlines does not show the logo in the middle of it")]
+    public void ACornerFullOfOutlinesDoesNotShowTheLogo()
     {
-        int[] still = [.. Rectangle(0, 1, 1, 28, 15), .. Rectangle(1, 1, 1, 28, 15)];
-        RecordedCorners pictured = new(Member(1, Evening.AddDays(-7)), Drawn(Seconds, [.. still, .. TopRight], second => second % 300 >= 60, 1));
+        CornerLogo logo = CornerLogo.Learn(Drawn(Length, Rectangle(1, 12, 7, 4, 3), second => second is not (>= 300 and < 360), 9), [Pod], Whole)!;
 
-        CornerLogo logo = CornerLogo.Learn(Judged, [pictured, Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2)]);
-
-        Assert.Equal(TopRight.Order(), Assert.Single(logo.Shapes));
-        Assert.Empty(CornerLogo.Learn(Judged, [pictured]).Shapes);
+        Assert.Equal([false], logo.Read(Drawn(1, Rectangle(1, 0, 0, 30, 17), _ => true, 10)).Shown);
     }
 
-    [Fact(DisplayName = "still pictures draw no logo among themselves, however much of the corners they share")]
-    public void StillPicturesDrawNoLogoAmongThemselves()
+    [Fact(DisplayName = "BR-CD-012: a recording with no second outside its adverts, or no corner read, has no logo, and corners cut short are refused")]
+    public void WithoutAProgrammeThereIsNoLogo()
     {
-        RecordedCorners one = new(Member(1, Evening.AddDays(-14)), Drawn(Seconds, [.. Rectangle(0, 1, 1, 28, 15), .. Rectangle(1, 1, 1, 28, 8)], _ => true, 1));
-        RecordedCorners other = new(Member(1, Evening.AddDays(-7)), Drawn(Seconds, [.. Rectangle(1, 1, 4, 28, 12), .. Rectangle(3, 1, 1, 28, 15)], _ => true, 2));
-        RecordedCorners again = new(Member(1, Evening.AddDays(-1)), Drawn(Seconds, [.. Rectangle(1, 1, 4, 28, 12), .. Rectangle(3, 1, 1, 28, 15)], _ => true, 3));
-
-        Assert.Empty(CornerLogo.Learn(Judged, [one, other]).Shapes);
-        Assert.Empty(CornerLogo.Learn(Judged, [one, other, again]).Shapes);
+        Assert.Null(CornerLogo.Learn([], [], Whole));
+        Assert.Null(CornerLogo.Learn(Drawn(60, TopRight, _ => true, 11), [Stretch(0, 60)], Whole));
+        Assert.Null(CornerLogo.Learn(new byte[60 * CornerOutline.Bytes], [], Whole));
+        Assert.Throws<ArgumentException>(() => CornerLogo.Learn(new byte[CornerOutline.Bytes + 1], [], Whole));
     }
 
-    [Fact(DisplayName = "a picture busy all over a corner confirms no logo there by chance")]
-    public void APictureBusyAllOverACornerConfirmsNoLogoByChance()
+    [Fact(DisplayName = "BR-CD-012: only the seconds of the programme itself are looked at, so what the programmes before and after it draw neither hides its logo nor passes for it")]
+    public void TheLogoIsLookedForInTheProgrammeAlone()
     {
-        int[] checkered = [.. Enumerable.Range(0, CornerOutline.BlocksInACorner)
-            .Where(at => ((at / CornerOutline.Columns) + (at % CornerOutline.Columns)) % 2 is 0)
-            .Select(at => CornerOutline.BlocksInACorner + at)];
-        RecordedCorners busy = new(Member(1, Evening.AddDays(-7)), Drawn(Seconds, checkered, _ => true, 1));
+        byte[] outlines = Drawn(Length, TopRight, second => second is >= 200 and < 400, 12);
 
-        Assert.Empty(CornerLogo.Learn(Judged, [busy, Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2)]).Shapes);
+        Assert.Null(CornerLogo.Learn(outlines, [], Whole));
+        Assert.Equal(TopRight.Order(), CornerLogo.Learn(outlines, [], Stretch(200, 400))!.Blocks.Order());
+        Assert.Null(CornerLogo.Learn(outlines, [], Stretch(400, 600)));
+        Assert.Null(CornerLogo.Learn(outlines, [], Stretch(-60, 0)));
     }
 
-    [Fact(DisplayName = "a thin logo on in fewer than half the seconds is learned when two recordings agree on it")]
-    public void AThinLogoIsLearnedWhenTwoRecordingsAgreeOnIt()
-    {
-        CornerLogo logo = CornerLogo.Learn(Judged, [Thin(Member(1, Evening.AddDays(-7)), 1), Thin(Member(1, Evening.AddDays(-1)), 2)]);
-
-        Assert.Equal(TopRight.Order(), Assert.Single(logo.Shapes));
-        Assert.Empty(CornerLogo.Learn(Judged, [Thin(Member(1, Evening.AddDays(-1)), 2)]).Shapes);
-    }
-
-    [Fact(DisplayName = "two recordings of one broadcast count as one recording")]
-    public void TwoRecordingsOfOneBroadcastCountAsOne()
-    {
-        DateTime broadcast = Evening.AddDays(-7);
-        RecordedCorners first = Recorded(Member(1, broadcast, broadcast), TopRight, 1);
-        RecordedCorners second = Recorded(Member(1, broadcast.AddSeconds(5), broadcast), TopRight, 2);
-
-        Assert.Empty(CornerLogo.Learn(Judged, [first, second]).Shapes);
-        Assert.Single(CornerLogo.Learn(Judged, [first, second, Recorded(Member(1, Evening.AddDays(-1), Evening.AddDays(-1)), TopRight, 3)]).Shapes);
-    }
-
-    [Fact(DisplayName = "the edge and the borders of a letterboxed or pillarboxed picture are no logo, nor part of one")]
-    public void TheEdgeAndTheBordersOfThePictureAreNoLogo()
-    {
-        int[] edge =
-        [
-            .. Rectangle(0, 0, 0, 1, CornerOutline.Rows), .. Rectangle(1, CornerOutline.Columns - 1, 0, 1, CornerOutline.Rows),
-            .. Rectangle(2, 0, 0, 1, CornerOutline.Rows), .. Rectangle(3, CornerOutline.Columns - 1, 0, 1, CornerOutline.Rows),
-        ];
-        int[] border = [.. Enumerable.Range(0, CornerOutline.Corners).SelectMany(corner => Rectangle(corner, 0, 8, CornerOutline.Columns, 1))];
-
-        Assert.Empty(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), edge, 1), Recorded(Member(1, Evening.AddDays(-1)), edge, 2)]).Shapes);
-        Assert.Empty(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), border, 1), Recorded(Member(1, Evening.AddDays(-1)), border, 2)]).Shapes);
-        Assert.Equal(
-            TopRight.Order(),
-            Assert.Single(CornerLogo.Learn(
-                Judged,
-                [
-                    Recorded(Member(1, Evening.AddDays(-7)), [.. edge, .. border, .. TopRight], 1),
-                    Recorded(Member(1, Evening.AddDays(-1)), [.. edge, .. border, .. TopRight], 2),
-                ]).Shapes));
-    }
-
-    [Fact(DisplayName = "a shape seen as much in what the catalog heard as a break as in the rest of the recordings it was learned from is no logo")]
-    public void AShapeSeenAsMuchInBreaksAsElsewhereIsNoLogo()
-    {
-        CatalogHeard[] shown = [Heard(100, 160, SegmentKind.Break), Heard(400, 460, SegmentKind.Break)];
-        CatalogHeard[] dark = [Heard(0, 60, SegmentKind.Break), Heard(300, 360, SegmentKind.Break)];
-
-        Assert.Empty(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), TopRight, 1, shown), Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2, shown)]).Shapes);
-        Assert.Single(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), TopRight, 1, dark), Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2, dark)]).Shapes);
-    }
-
-    [Fact(DisplayName = "a station's shape is kept when the catalog heard nothing as a break in the recordings it was learned from")]
-    public void AShapeIsKeptWhenNothingWasHeardAsABreak()
-    {
-        CatalogHeard[] themes = [Heard(100, 160, SegmentKind.Opening), Heard(400, 460, null)];
-
-        Assert.Single(CornerLogo.Learn(Judged, [Recorded(Member(1, Evening.AddDays(-7)), TopRight, 1, themes), Recorded(Member(1, Evening.AddDays(-1)), TopRight, 2, themes)]).Shapes);
-    }
-
-    [Fact(DisplayName = "outlines that are not whole seconds of corners are refused")]
-    public void BrokenOutlinesAreRefused()
-        => Assert.Throws<ArgumentException>(() => CornerLogo.None.Sightings(new byte[CornerOutline.Bytes + 1]));
-
-    private static RecordedCorners Recorded(SeriesMember member, int[] logo, int seed, IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(member, Drawn(Seconds, logo, second => second % 300 >= 60, seed), catalog);
-
-    private static CatalogHeard Heard(int from, int to, SegmentKind? kind)
-        => new(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to), kind, 4, 2, 2);
-
-    private static RecordedCorners Thin(SeriesMember member, int seed)
-        => new(member, Drawn(Seconds, TopRight, second => second % 20 < 9, seed));
-
-    private static SeriesMember Member(int station, DateTime startedAt, DateTime? programmeStartsAt = null)
-        => new(RecordingId.New(), new NetworkId(station), new ServiceId(station), "架空の物語", startedAt, programmeStartsAt);
+    private static AdvertStretch Stretch(double starts, double ends) => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends));
 }

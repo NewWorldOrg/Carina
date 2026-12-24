@@ -281,7 +281,7 @@ public sealed class SegmentLabelsTests
     private static SegmentLabel Uncovered(double weight) => new(SegmentKind.Programme, weight, SegmentLabelSource.Uncovered);
 
     private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null)
-        => new(new NetworkId(1), new ServiceId(1), "架空の物語", null, null, [], catalog ?? [], CornerLogo.None, []);
+        => new(new NetworkId(1), new ServiceId(1), "架空の物語", null, null, [], catalog ?? [], []);
 
     private static TimeSpan Seconds(double seconds) => TimeSpan.FromSeconds(seconds);
 }

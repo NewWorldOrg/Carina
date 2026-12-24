@@ -22,6 +22,8 @@ public static class CornerOutline
 
     public const int PerChunk = LearningData.ChunkSeconds;
 
+    public static IReadOnlyList<int> BlocksOffTheScreensEdge { get; } = [.. Enumerable.Range(0, Bits).Where(block => !IsOnTheScreensEdge(block))];
+
     public static void Draw(ReadOnlySpan<byte> frame, Span<byte> outline)
     {
         WatermarkFrame.Sized(frame);
@@ -48,9 +50,23 @@ public static class CornerOutline
         ArgumentOutOfRangeException.ThrowIfNegative(row);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(row, Rows);
 
-        int block = (corner * BlocksInACorner) + (row * Columns) + column;
+        return IsOn(outline, (corner * BlocksInACorner) + (row * Columns) + column);
+    }
 
-        return (outline[block >> 3] & (1 << (block & 7))) is not 0;
+    public static bool IsOn(ReadOnlySpan<byte> outline, int block) => (outline[block >> 3] & (1 << (block & 7))) is not 0;
+
+    public static bool AreWithin(int one, int other, int blocks)
+        => one / BlocksInACorner == other / BlocksInACorner
+           && Math.Abs((one % Columns) - (other % Columns)) <= blocks
+           && Math.Abs((one / Columns) - (other / Columns)) <= blocks;
+
+    private static bool IsOnTheScreensEdge(int block)
+    {
+        int corner = block / BlocksInACorner;
+        int column = block % Columns;
+        int row = block % BlocksInACorner / Columns;
+
+        return column == (corner % 2 is 0 ? 0 : Columns - 1) || row == (corner / 2 is 0 ? 0 : Rows - 1);
     }
 
     private static bool Edged(ReadOnlySpan<byte> frame, int block)

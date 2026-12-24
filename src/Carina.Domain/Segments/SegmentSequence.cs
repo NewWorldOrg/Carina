@@ -24,6 +24,10 @@ public static class SegmentSequence
 
     private const double HalfTheProgramme = 0.5;
 
+    private static readonly SegmentKind[] AnAdvert = [SegmentKind.Break];
+
+    private static readonly SegmentKind[] NotAnAdvert = [SegmentKind.Programme, SegmentKind.Opening, SegmentKind.Ending];
+
     public static SegmentKind[] Decide(IReadOnlyList<SegmentPiece> pieces, IReadOnlyList<double> scores, SegmentThresholds thresholds)
         => Decide(pieces, Breaks(scores), thresholds);
 
@@ -65,7 +69,7 @@ public static class SegmentSequence
             throw new ArgumentException("A joined piece joins segments there are.", nameof(joined));
         }
 
-        return Stretched(Chosen(pieces, chances, joined, joinedChances, thresholds), length, thresholds);
+        return Stretched(Chosen(pieces, chances, joined, joinedChances, thresholds), length);
     }
 
     public static IReadOnlyList<SegmentSpan> Spans(
@@ -92,10 +96,10 @@ public static class SegmentSequence
             throw new ArgumentException("Every piece is given a kind.", nameof(kinds));
         }
 
-        return Stretched([.. pieces.Select((piece, at) => new Step(at, at, new Piece(piece, chances[at]), kinds[at]))], length, thresholds);
+        return Stretched([.. pieces.Select((piece, at) => new Step(at, at, new Piece(piece, chances[at], piece.IsAnAdvert), kinds[at]))], length);
     }
 
-    private static List<SegmentSpan> Stretched(IReadOnlyList<Step> steps, TimeSpan length, SegmentThresholds thresholds)
+    private static List<SegmentSpan> Stretched(IReadOnlyList<Step> steps, TimeSpan length)
     {
         List<Stretch> stretches = [];
 
@@ -114,8 +118,6 @@ public static class SegmentSequence
             stretches.Add(piece);
         }
 
-        PulledOntoTheGrid(stretches, length, TimeSpan.FromSeconds(thresholds.GridToleranceSec));
-
         return [.. stretches.Select(stretch => new SegmentSpan(stretch.Starts, stretch.Ends, stretch.Kind, Math.Clamp(stretch.Weighted / stretch.Weight, 0, 1)))];
     }
 
@@ -126,14 +128,21 @@ public static class SegmentSequence
         IReadOnlyList<SegmentChances> joinedChances,
         SegmentThresholds thresholds)
     {
-        List<Edge>[] leaving = [.. Enumerable.Range(0, pieces.Count).Select(at => new List<Edge> { new(at, at, new Piece(pieces[at], chances[at]), null) })];
+        List<Edge>[] leaving =
+        [
+            .. Enumerable.Range(0, pieces.Count).Select(at => new List<Edge> { new(at, at, new Piece(pieces[at], chances[at], pieces[at].IsAnAdvert), Allowed(pieces, at, at)) }),
+        ];
 
         for (int at = 0; at < joined.Count; at++)
         {
             JoinedPiece piece = joined[at];
-            int counts = piece.Kinds.Contains(SegmentKind.Break) ? 1 : piece.Last - piece.First + 1;
+            SegmentKind[] kinds = [.. piece.Kinds.Intersect(Allowed(pieces, piece.First, piece.Last))];
+            int counts = kinds.Contains(SegmentKind.Break) ? 1 : piece.Last - piece.First + 1;
 
-            leaving[piece.First].Add(new Edge(piece.First, piece.Last, new Piece(piece.Piece, joinedChances[at], counts), piece.Kinds));
+            if (kinds.Length > 0)
+            {
+                leaving[piece.First].Add(new Edge(piece.First, piece.Last, new Piece(piece.Piece, joinedChances[at], kinds.Contains(SegmentKind.Break), counts), kinds));
+            }
         }
 
         Column[] columns = [Column.Starting(), .. Enumerable.Range(0, pieces.Count).Select(_ => new Column())];
@@ -147,6 +156,18 @@ public static class SegmentSequence
         }
 
         return Traced(columns, leaving, Ending(columns[^1]));
+    }
+
+    private static SegmentKind[] Allowed(IReadOnlyList<SegmentPiece> pieces, int first, int last)
+    {
+        int adverts = Enumerable.Range(first, last - first + 1).Count(at => pieces[at].IsAnAdvert);
+
+        if (adverts is 0)
+        {
+            return NotAnAdvert;
+        }
+
+        return adverts == last - first + 1 ? AnAdvert : [];
     }
 
     private static void Stepped(Column[] columns, int node, int edge, Edge step, SegmentThresholds thresholds)
@@ -296,22 +317,6 @@ public static class SegmentSequence
             ? at
             : TimeSpan.FromTicks((long)Math.Round(at.Ticks / (double)Resolution.Ticks, MidpointRounding.AwayFromZero) * Resolution.Ticks);
 
-    private static void PulledOntoTheGrid(List<Stretch> stretches, TimeSpan length, TimeSpan tolerance)
-    {
-        for (int at = 0; at + 1 < stretches.Count; at++)
-        {
-            Stretch gap = stretches[at];
-            TimeSpan off = SegmentGrid.Off(gap.Ends - gap.Starts);
-            TimeSpan pulled = gap.Starts + (SegmentGrid.Step * Math.Round((gap.Ends - gap.Starts) / SegmentGrid.Step, MidpointRounding.AwayFromZero));
-
-            if (gap.Kind is SegmentKind.Break && off <= tolerance && pulled > gap.Starts && pulled < stretches[at + 1].Ends && pulled <= length)
-            {
-                stretches[at] = gap with { Ends = pulled };
-                stretches[at + 1] = stretches[at + 1] with { Starts = pulled };
-            }
-        }
-    }
-
     private readonly record struct Reach(int Overruled, double Score)
     {
         public static Reach None { get; } = new(int.MaxValue, double.NegativeInfinity);
@@ -323,9 +328,9 @@ public static class SegmentSequence
         public bool Beats(Reach other) => Overruled != other.Overruled ? Overruled < other.Overruled : Score > other.Score;
     }
 
-    private readonly record struct Piece(SegmentPiece Segment, SegmentChances Chances, int Counts = 1)
+    private readonly record struct Piece(SegmentPiece Segment, SegmentChances Chances, bool Advert, int Counts = 1)
     {
-        public CatalogFix? Fixed => Segment.Fixed is { } fix && Chances.Weighs(fix.Kind) ? fix : null;
+        public CatalogFix? Fixed => !Advert && Segment.Fixed is { Kind: not SegmentKind.Break } fix && Chances.Weighs(fix.Kind) ? fix : null;
 
         public bool Lies(SegmentKind kind)
             => Fixed?.Kind == kind || kind switch
@@ -337,6 +342,11 @@ public static class SegmentSequence
 
         public Reach Taken(SegmentKind kind)
         {
+            if (Advert)
+            {
+                return new Reach(0, 0);
+            }
+
             if (Fixed is not { } fix)
             {
                 return new Reach(0, Counts * Chances.LogOf(kind));
@@ -345,14 +355,22 @@ public static class SegmentSequence
             return fix.Kind == kind ? new Reach(0, Math.Log(fix.Chance)) : new Reach(1, Chances.LogOf(kind));
         }
 
-        public double Chance(SegmentKind kind) => Fixed is { } fix && fix.Kind == kind ? fix.Chance : Chances.Of(kind);
+        public double Chance(SegmentKind kind)
+        {
+            if (Advert && kind is SegmentKind.Break)
+            {
+                return 1;
+            }
+
+            return Fixed is { } fix && fix.Kind == kind ? fix.Chance : Chances.Of(kind);
+        }
     }
 
     private readonly record struct Came(int Node, int State, int Edge);
 
-    private readonly record struct Edge(int First, int Last, Piece Piece, IReadOnlyList<SegmentKind>? Kinds)
+    private readonly record struct Edge(int First, int Last, Piece Piece, IReadOnlyList<SegmentKind> Kinds)
     {
-        public bool Takes(SegmentKind kind) => Kinds is null || Kinds.Contains(kind);
+        public bool Takes(SegmentKind kind) => Kinds.Contains(kind);
     }
 
     private readonly record struct Step(int First, int Last, Piece Piece, SegmentKind Kind);

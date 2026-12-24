@@ -81,7 +81,6 @@ internal static class ThemeWorld
             CatalogSeries.Lead + Runs,
             [],
             [],
-            CornerLogo.None,
             []);
 
         return new LearningRecording(id, episode.RecordingStartedAt, Readings(lasts, movingEnding).Evidence(), context, []);

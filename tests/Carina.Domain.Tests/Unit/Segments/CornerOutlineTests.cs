@@ -99,6 +99,47 @@ public sealed class CornerOutlineTests
         Assert.Equal(wholeOutlines, piecedOutlines);
     }
 
+    [Theory(DisplayName = "the blocks at the screen's own edge are the outer column and the outer row of each corner, and every other block is off the edge")]
+    [InlineData(0, 0, 5, false)]
+    [InlineData(0, 5, 0, false)]
+    [InlineData(0, 29, 16, true)]
+    [InlineData(1, 29, 5, false)]
+    [InlineData(1, 5, 0, false)]
+    [InlineData(1, 0, 16, true)]
+    [InlineData(2, 0, 5, false)]
+    [InlineData(2, 5, 16, false)]
+    [InlineData(2, 29, 0, true)]
+    [InlineData(3, 29, 5, false)]
+    [InlineData(3, 5, 16, false)]
+    [InlineData(3, 0, 0, true)]
+    public void TheScreensEdgeIsTheOuterColumnAndRow(int corner, int column, int row, bool off)
+    {
+        Assert.Equal(off, CornerOutline.BlocksOffTheScreensEdge.Contains(Block(corner, column, row)));
+        Assert.Equal(4 * 29 * 16, CornerOutline.BlocksOffTheScreensEdge.Count);
+    }
+
+    [Fact(DisplayName = "a block lies within two of another when no more than two columns and two rows of one corner are between them")]
+    public void BlocksLieWithinTheirCorner()
+    {
+        Assert.True(CornerOutline.AreWithin(Block(1, 10, 5), Block(1, 12, 7), 2));
+        Assert.True(CornerOutline.AreWithin(Block(1, 10, 5), Block(1, 8, 3), 2));
+        Assert.False(CornerOutline.AreWithin(Block(1, 10, 5), Block(1, 13, 5), 2));
+        Assert.False(CornerOutline.AreWithin(Block(1, 10, 5), Block(1, 10, 8), 2));
+        Assert.False(CornerOutline.AreWithin(Block(1, 29, 5), Block(1, 0, 6), 2));
+        Assert.False(CornerOutline.AreWithin(Block(0, 10, 16), Block(1, 10, 0), 2));
+    }
+
+    [Fact(DisplayName = "a block read by its number is the block read by its corner, column and row")]
+    public void ABlockIsReadByItsNumber()
+    {
+        byte[] outline = Drawn(WatermarkPictures.Marked(WatermarkPictures.Plain()));
+
+        Assert.All(OnBlocks(outline, TopRight), block => Assert.True(CornerOutline.IsOn(outline, Block(TopRight, block.Column, block.Row))));
+        Assert.Equal(OnBlocks(outline, TopRight).Count, Enumerable.Range(0, CornerOutline.Bits).Count(block => CornerOutline.IsOn(outline, block)));
+    }
+
+    private static int Block(int corner, int column, int row) => (corner * CornerOutline.BlocksInACorner) + (row * CornerOutline.Columns) + column;
+
     private static byte[] Drawn(byte[] picture)
     {
         byte[] outline = new byte[CornerOutline.Bytes];

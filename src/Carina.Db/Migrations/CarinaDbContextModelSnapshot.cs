@@ -18,7 +18,7 @@ namespace Carina.Db.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -4698,6 +4698,16 @@ namespace Carina.Db.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("extraction_version");
 
+                    b.Property<TimeSpan?>("ProgrammeFrom")
+                        .HasColumnType("interval")
+                        .HasColumnName("programme_from");
+
+                    b.Property<int>("RulesVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rules_version");
+
                     b.Property<string>("Segments")
                         .IsRequired()
                         .HasColumnType("jsonb")
@@ -4728,6 +4738,10 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_segment_detection_cm_share", "cm_share BETWEEN 0 AND 1");
 
                             t.HasCheckConstraint("ck_segment_detection_extraction_version", "extraction_version >= 1");
+
+                            t.HasCheckConstraint("ck_segment_detection_programme_from", "programme_from > interval '0'");
+
+                            t.HasCheckConstraint("ck_segment_detection_rules_version", "rules_version >= 0");
 
                             t.HasCheckConstraint("ck_segment_detection_segments", "jsonb_typeof(segments) = 'array'\nAND jsonb_array_length(segments) >= 1\nAND (state <> 'Marked' OR jsonb_array_length(segments) >= 2)\nAND jsonb_typeof(snaps) = 'array'");
 

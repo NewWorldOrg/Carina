@@ -10,7 +10,5 @@ public sealed record SegmentDetectionSettings
 
     public TimeSpan AfterADetection { get; init; } = TimeSpan.FromSeconds(5);
 
-    public int LogoFrom { get; init; } = 10;
-
     public int EpisodesAmong { get; init; } = 200;
 }

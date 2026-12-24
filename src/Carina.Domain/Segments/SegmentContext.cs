@@ -13,14 +13,12 @@ public sealed record SegmentContext
         TimeSpan? programmeEnds,
         IReadOnlyList<ProgrammeGenre> genres,
         IReadOnlyList<CatalogHeard> catalog,
-        CornerLogo logo,
         IReadOnlyList<PastEpisode> past)
     {
         ArgumentNullException.ThrowIfNull(networkId);
         ArgumentNullException.ThrowIfNull(serviceId);
         ArgumentNullException.ThrowIfNull(genres);
         ArgumentNullException.ThrowIfNull(catalog);
-        ArgumentNullException.ThrowIfNull(logo);
         ArgumentNullException.ThrowIfNull(past);
 
         if (programmeEnds <= programmeStarts)
@@ -35,7 +33,6 @@ public sealed record SegmentContext
         ProgrammeEnds = programmeEnds;
         Genres = [.. genres];
         Catalog = [.. catalog.OrderBy(heard => heard.Starts).ThenBy(heard => heard.Ends)];
-        Logo = logo;
         Past = [.. past];
     }
 
@@ -53,19 +50,17 @@ public sealed record SegmentContext
 
     public IReadOnlyList<CatalogHeard> Catalog { get; }
 
-    public CornerLogo Logo { get; }
-
     public IReadOnlyList<PastEpisode> Past { get; }
 
     public string Station => SegmentModel.StationKey(NetworkId, ServiceId);
 
     public SegmentContext Hearing(IReadOnlyList<CatalogHeard> catalog)
-        => new(NetworkId, ServiceId, Series, ProgrammeStarts, ProgrammeEnds, Genres, catalog, Logo, Past);
+        => new(NetworkId, ServiceId, Series, ProgrammeStarts, ProgrammeEnds, Genres, catalog, Past);
 
     public SegmentContext Remembering(IReadOnlyList<PastEpisode> past)
-        => new(NetworkId, ServiceId, Series, ProgrammeStarts, ProgrammeEnds, Genres, Catalog, Logo, past);
+        => new(NetworkId, ServiceId, Series, ProgrammeStarts, ProgrammeEnds, Genres, Catalog, past);
 
-    public static SegmentContext Of(ProgrammeCopy programme, IReadOnlyList<CatalogHeard> catalog, CornerLogo logo, IReadOnlyList<PastEpisode> past)
+    public static SegmentContext Of(ProgrammeCopy programme, IReadOnlyList<CatalogHeard> catalog, IReadOnlyList<PastEpisode> past)
     {
         ArgumentNullException.ThrowIfNull(programme);
 
@@ -77,7 +72,6 @@ public sealed record SegmentContext
             programme.ProgrammeEndsAt - programme.RecordingStartedAt,
             programme.Genres,
             catalog,
-            logo,
             past);
     }
 }

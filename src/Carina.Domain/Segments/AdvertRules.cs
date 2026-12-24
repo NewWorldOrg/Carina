@@ -1,0 +1,244 @@
+using Carina.Domain.Programmes;
+
+namespace Carina.Domain.Segments;
+
+public sealed class AdvertRules
+{
+    public const int Version = 1;
+
+    public const int LongestWithoutTheLogoSteps = 8;
+
+    public const int LongestWithoutTheLogoInAnimeSteps = 5;
+
+    public const int LongestCutByTheEdgeSteps = 2;
+
+    public static readonly TimeSpan StationAnnouncement = TimeSpan.FromSeconds(5);
+
+    public static readonly TimeSpan Announcement = TimeSpan.FromSeconds(10);
+
+    public static readonly TimeSpan ShortTolerance = TimeSpan.FromSeconds(0.06);
+
+    public static readonly TimeSpan ShortestLead = TimeSpan.FromSeconds(1);
+
+    public static readonly TimeSpan EarliestAfterTheGuide = TimeSpan.FromSeconds(-1.5);
+
+    public static readonly TimeSpan UsuallyAfterTheGuide = TimeSpan.FromSeconds(1.7);
+
+    public static readonly TimeSpan LatestAfterTheGuide = TimeSpan.FromSeconds(2.8);
+
+    public static readonly TimeSpan ProgrammeAfterTheGuidesEnd = TimeSpan.FromSeconds(3);
+
+    public static readonly TimeSpan MostOfAThemeInAdverts = TimeSpan.FromSeconds(1);
+
+    private readonly IReadOnlyList<BoundaryCandidate> candidates;
+
+    private readonly IReadOnlyList<CatalogHeard> catalog;
+
+    private readonly AdvertRule[] rules;
+
+    private readonly int starts;
+
+    private readonly TimeSpan longestWithoutTheLogo;
+
+    private AdvertRules(IReadOnlyList<BoundaryCandidate> candidates, SegmentEvidence evidence, SegmentContext context)
+    {
+        this.candidates = candidates;
+        catalog = context.Catalog;
+        longestWithoutTheLogo = (SegmentGrid.Step * (MayBeAnime(context.Genres) ? LongestWithoutTheLogoInAnimeSteps : LongestWithoutTheLogoSteps)) + AdvertsByLength.Tolerance;
+
+        starts = StartOfTheProgramme(context.ProgrammeStarts);
+
+        TimeSpan ends = context.ProgrammeEnds is { } guide ? guide + ProgrammeAfterTheGuidesEnd : evidence.Length;
+        AdvertsByLength byLength = AdvertsByLength.Of(candidates);
+        AdvertStretch[] adverts = [.. Runs(piece => byLength.RuleOf(piece) is not AdvertRule.None || byLength.IsAPreview(piece)).Select(run => new AdvertStretch(At(run.First), At(run.End)))];
+
+        Logo = CornerLogo.Learn(evidence.Outlines, adverts, new AdvertStretch(At(starts), ends))?.Read(evidence.Outlines);
+        ByLength = Logo is null ? byLength : AdvertsByLength.Of(candidates, Logo.StaysAsUsual);
+        ProgrammeFrom = starts > 0 ? candidates[starts].At : null;
+        rules = [.. Enumerable.Range(0, Math.Max(0, candidates.Count - 1)).Select(ByLength.RuleOf)];
+
+        Decide(0, starts, AdvertRule.BeforeTheProgramme);
+        HeardElsewhere();
+        BesideThePods();
+        CutByTheEdge();
+    }
+
+    public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestCutByTheEdgeSteps) + AdvertsByLength.Tolerance;
+
+    public AdvertsByLength ByLength { get; }
+
+    public LogoSeconds? Logo { get; }
+
+    public TimeSpan? ProgrammeFrom { get; }
+
+    public static AdvertRules Of(IReadOnlyList<BoundaryCandidate> candidates, SegmentEvidence evidence, SegmentContext context)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(context);
+
+        return new AdvertRules(candidates, evidence, context);
+    }
+
+    public AdvertRule RuleOf(int piece) => rules[piece];
+
+    public AdvertRule RuleOver(int first, int last)
+        => rules.AsSpan(first..(last + 1)).Contains(AdvertRule.None) ? AdvertRule.None : rules[first];
+
+    private static bool MayBeAnime(IReadOnlyList<ProgrammeGenre> genres) => genres.Count is 0 || genres.Any(genre => genre is { Kind: 7 } or { Kind: 6, Sort: 2 });
+
+    private int StartOfTheProgramme(TimeSpan? guide)
+        => guide is { } start && start >= ShortestLead
+            ? Enumerable.Range(0, Math.Max(0, candidates.Count - 1))
+                .Where(at => AdvertsByLength.MayEndAnAdvert(candidates[at]) && At(at) - start >= EarliestAfterTheGuide && At(at) - start <= LatestAfterTheGuide)
+                .OrderBy(at => (At(at) - start - UsuallyAfterTheGuide).Duration())
+                .FirstOrDefault()
+            : 0;
+
+    private void HeardElsewhere()
+    {
+        CatalogHeard[] adverts =
+        [
+            .. catalog
+                .Where(heard => heard is { Kind: SegmentKind.Break, Confidence: >= CatalogTruth.SureOfBreaks })
+                .OrderBy(heard => heard.Starts)
+                .ThenByDescending(heard => heard.Ends),
+        ];
+        int[] sounds = [.. Pieces().Select(piece => IsUndecided(piece) && IsOver(adverts, piece) ? Enumerable.Range(0, adverts.Length).MaxBy(sound => Shared(adverts[sound], piece)) : -1)];
+
+        foreach ((int first, int end) in Enumerable.Range(0, adverts.Length).SelectMany(sound => Runs(piece => sounds[piece] == sound)).Where(run => !DoesTheLogoStay(run.First, run.End)))
+        {
+            Decide(first, end, AdvertRule.HeardElsewhere);
+        }
+    }
+
+    private void BesideThePods()
+    {
+        while (IsAnyTakenBeside(TakeAShortOne) || IsAnyTakenBeside(TakeOneWithoutTheLogo))
+        {
+        }
+    }
+
+    private bool IsAnyTakenBeside(Func<int, int, bool> take)
+        => Runs(IsInAPod).Any(pod => take(pod.End, 1) || (!IsAPreview(pod.First) && take(pod.First, -1)));
+
+    private bool TakeAShortOne(int from, int step)
+    {
+        int to = CutsBeyond(from, step).FirstOrDefault(from);
+
+        if (!IsAnAnnouncement(from, to))
+        {
+            return false;
+        }
+
+        Decide(from, to, AdvertRule.ShortBeside);
+
+        return true;
+    }
+
+    private bool IsAnAnnouncement(int one, int other)
+        => (Apart(one, other) - StationAnnouncement).Duration() <= ShortTolerance
+            || ((Apart(one, other) - Announcement).Duration() <= ShortTolerance && !DoesTheLogoStay(one, other));
+
+    private bool TakeOneWithoutTheLogo(int from, int step)
+    {
+        int to = CutsBeyond(from, step)
+            .TakeWhile(cut => Apart(from, cut) <= longestWithoutTheLogo)
+            .FirstOrDefault(cut => SegmentGrid.IsAMultiple(Apart(from, cut), Apart(from, cut), AdvertsByLength.Tolerance) && IsTheLogoGone(from, cut), from);
+
+        if (to == from || HasATheme(from, to))
+        {
+            return false;
+        }
+
+        Decide(from, to, AdvertRule.WithoutTheLogo);
+
+        return true;
+    }
+
+    private IEnumerable<int> CutsBeyond(int from, int step)
+    {
+        for (int at = from + step; at >= 0 && at < candidates.Count && IsUndecided(Math.Min(at, at - step)); at += step)
+        {
+            if (AdvertsByLength.MayEndAnAdvert(candidates[at]))
+            {
+                yield return at;
+            }
+        }
+    }
+
+    private void CutByTheEdge()
+    {
+        int first = Array.FindIndex(Pieces(), piece => !IsUndecided(piece));
+        int last = Array.FindLastIndex(Pieces(), piece => !IsUndecided(piece));
+
+        if (first < 0)
+        {
+            return;
+        }
+
+        if (IsInAPod(first) && !IsAPreview(first) && At(first) - candidates[0].At <= LongestCutByTheEdge)
+        {
+            DecideAtTheEdge(0, first);
+        }
+
+        if (IsInAPod(last) && candidates[^1].At - At(last + 1) <= LongestCutByTheEdge)
+        {
+            DecideAtTheEdge(last + 1, rules.Length);
+        }
+    }
+
+    private void DecideAtTheEdge(int first, int end)
+    {
+        if (!HasATheme(first, end) && !DoesTheLogoStay(first, end))
+        {
+            Decide(first, end, AdvertRule.CutByTheEdge);
+        }
+    }
+
+    private bool IsTheLogoGone(int one, int other) => Logo?.IsGone(At(Math.Min(one, other)), At(Math.Max(one, other))) is true;
+
+    private bool DoesTheLogoStay(int one, int other) => Logo?.StaysAsUsual(At(Math.Min(one, other)), At(Math.Max(one, other))) is true;
+
+    private bool HasATheme(int one, int other)
+    {
+        CatalogHeard[] themes = [.. catalog.Where(heard => heard is { Kind: SegmentKind.Opening or SegmentKind.Ending } && InAdverts(heard) <= MostOfAThemeInAdverts)];
+
+        return Enumerable.Range(Math.Min(one, other), Math.Abs(one - other)).Any(piece => IsOver(themes, piece));
+    }
+
+    private TimeSpan InAdverts(CatalogHeard heard)
+        => Pieces()
+            .Where(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme) && At(piece) < heard.Ends && At(piece + 1) > heard.Starts)
+            .Aggregate(TimeSpan.Zero, (total, piece) => total + Shared(heard, piece));
+
+    private TimeSpan Shared(CatalogHeard heard, int piece) => Earlier(At(piece + 1), heard.Ends) - Later(At(piece), heard.Starts);
+
+    private bool IsOver(IReadOnlyList<CatalogHeard> heard, int piece) => CatalogFix.Over(heard, candidates[piece].At, candidates[piece + 1].At) is not null;
+
+    private void Decide(int one, int other, AdvertRule rule)
+    {
+        for (int piece = Math.Min(one, other); piece < Math.Max(one, other); piece++)
+        {
+            rules[piece] = IsUndecided(piece) ? rule : rules[piece];
+        }
+    }
+
+    private IReadOnlyList<(int First, int End)> Runs(Func<int, bool> takes) => [.. BoundaryCandidates.Runs([.. Enumerable.Range(0, Math.Max(0, candidates.Count - 1)).Select(takes)])];
+
+    private int[] Pieces() => [.. Enumerable.Range(0, rules.Length)];
+
+    private bool IsUndecided(int piece) => rules[piece] is AdvertRule.None && !IsAPreview(piece);
+
+    private bool IsAPreview(int piece) => piece >= starts && ByLength.IsAPreview(piece);
+
+    private bool IsInAPod(int piece) => piece >= starts && !IsUndecided(piece);
+
+    private static TimeSpan Earlier(TimeSpan one, TimeSpan other) => one < other ? one : other;
+
+    private static TimeSpan Later(TimeSpan one, TimeSpan other) => one > other ? one : other;
+
+    private TimeSpan Apart(int one, int other) => (At(one) - At(other)).Duration();
+
+    private TimeSpan At(int candidate) => candidates[candidate].Cut?.At ?? candidates[candidate].At;
+}

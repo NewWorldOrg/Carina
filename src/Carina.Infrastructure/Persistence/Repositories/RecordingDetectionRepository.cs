@@ -46,11 +46,13 @@ public sealed class RecordingDetectionRepository(CarinaDbContext context) : IRec
         int extraction = detection.ExtractionVersionNumber;
         DateTime catalogUntil = detection.CatalogUntil;
         DateTime detectedAt = detection.DetectedAt;
+        int rules = detection.RulesVersion;
+        TimeSpan? programmeFrom = detection.ProgrammeFrom;
 
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"""
-            INSERT INTO segment_detection (recording_id, model_version, state, segments, cm_share, snaps, extraction_version, catalog_until, detected_at)
-            VALUES ({recording}, {version}, {state}, {segments}::jsonb, {cmShare}, {snaps}::jsonb, {extraction}, {catalogUntil}, {detectedAt})
+            INSERT INTO segment_detection (recording_id, model_version, state, segments, cm_share, snaps, extraction_version, catalog_until, detected_at, rules_version, programme_from)
+            VALUES ({recording}, {version}, {state}, {segments}::jsonb, {cmShare}, {snaps}::jsonb, {extraction}, {catalogUntil}, {detectedAt}, {rules}, {programmeFrom})
             ON CONFLICT (recording_id, model_version)
             DO UPDATE SET
                 state = EXCLUDED.state,
@@ -59,7 +61,9 @@ public sealed class RecordingDetectionRepository(CarinaDbContext context) : IRec
                 snaps = EXCLUDED.snaps,
                 extraction_version = EXCLUDED.extraction_version,
                 catalog_until = EXCLUDED.catalog_until,
-                detected_at = EXCLUDED.detected_at
+                detected_at = EXCLUDED.detected_at,
+                rules_version = EXCLUDED.rules_version,
+                programme_from = EXCLUDED.programme_from
             """,
             cancellationToken);
     }

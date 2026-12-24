@@ -4,7 +4,6 @@ namespace Carina.Domain.Segments;
 
 public sealed record SegmentSurroundings(
     IReadOnlyList<CatalogHeard> Heard,
-    IReadOnlyList<RecordedCorners> Corners,
     IReadOnlyList<PastEpisode> Past);
 
 public sealed class SegmentContextDomainService(
@@ -16,7 +15,6 @@ public sealed class SegmentContextDomainService(
         LearningExtraction record,
         int modelVersion,
         int episodesAmong,
-        int logoFrom,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -25,10 +23,9 @@ public sealed class SegmentContextDomainService(
         SeriesMember judged = record.Programme.MemberAs(id);
         IReadOnlyList<CatalogHeard> heard = [.. (await HeardInAsync([id], cancellationToken))[id]];
         IReadOnlyList<LearningExtraction> earlier = await worklist.EarlierOnTheStationAsync(judged, episodesAmong, cancellationToken);
-        IReadOnlyList<RecordedCorners> corners = await CornersAsync(earlier.Take(logoFrom), cancellationToken);
         IReadOnlyList<PastEpisode> past = await PastAsync(judged, earlier, modelVersion, cancellationToken);
 
-        return new SegmentSurroundings(heard, corners, past);
+        return new SegmentSurroundings(heard, past);
     }
 
     private static TimeSpan Starts(ProgrammeCopy programme) => programme.ProgrammeStartsAt - programme.RecordingStartedAt;
@@ -46,29 +43,6 @@ public sealed class SegmentContextDomainService(
         return occurrences
             .Where(occurrence => entries.ContainsKey(occurrence.EntryId))
             .ToLookup(occurrence => occurrence.RecordingId, occurrence => CatalogHeard.Of(occurrence, entries[occurrence.EntryId]));
-    }
-
-    private async Task<IReadOnlyList<RecordedCorners>> CornersAsync(IEnumerable<LearningExtraction> records, CancellationToken cancellationToken)
-    {
-        LearningExtraction[] read = [.. records.Where(record => record.ReadThrough > TimeSpan.Zero)];
-        ILookup<RecordingId, CatalogHeard> heard = await HeardInAsync([.. read.Select(record => record.RecordingId)], cancellationToken);
-        List<RecordedCorners> corners = [];
-
-        foreach (LearningExtraction record in read)
-        {
-            IReadOnlyList<LearningDataPart> parts = await worklist.PartsAsync(record.RecordingId, [LearningDataKind.CornerOutlines], cancellationToken);
-
-            if (parts.Count is 0)
-            {
-                continue;
-            }
-
-            byte[] outlines = SegmentEvidence.Of(parts, record.ReadThrough).Outlines.ToArray();
-
-            corners.Add(new RecordedCorners(record.Programme.MemberAs(record.RecordingId), outlines, [.. heard[record.RecordingId]]));
-        }
-
-        return corners;
     }
 
     private async Task<IReadOnlyList<PastEpisode>> PastAsync(
@@ -101,7 +75,7 @@ public sealed class SegmentContextDomainService(
         [
             .. members
                 .Where(detected.ContainsKey)
-                .Select(member => new PastEpisode(member, Starts(copies[member]), Ends(copies[member]), detected[member].Segments)),
+                .Select(member => new PastEpisode(member, Starts(copies[member]), Ends(copies[member]), detected[member].InTheProgramme)),
         ];
     }
 }

@@ -46,6 +46,39 @@ public sealed class SegmentDetectionTests
         Assert.Equal(0.5, detection.CmShare);
     }
 
+    [Fact(DisplayName = "BR-CD-016: what the recording holds before its programme starts counts for nothing in the share the breaks take, so it discards no detection")]
+    public void WhatIsBeforeTheProgrammeIsNotCounted()
+    {
+        SegmentSpan[] segments = [Span(0, 1000, SegmentKind.Break), Span(1000, 1400, SegmentKind.Programme), Span(1400, 1800, SegmentKind.Break)];
+        SegmentDetection whole = SegmentDetection.Judged(segments, HalfAnHour, []);
+        SegmentDetection half = SegmentDetection.Judged(segments, HalfAnHour, [], TimeSpan.FromSeconds(1000));
+        SegmentDetection more = SegmentDetection.Judged(segments, HalfAnHour, [], TimeSpan.FromSeconds(999.98));
+
+        Assert.Equal((SegmentDetectionState.Discarded, 1400d / 1800, null), (whole.State, whole.CmShare, whole.ProgrammeFrom));
+        Assert.Equal((SegmentDetectionState.Marked, 0.5, TimeSpan.FromSeconds(1000)), (half.State, half.CmShare, half.ProgrammeFrom));
+        Assert.Equal((SegmentDetectionState.Discarded, 400.02 / 800.02), (more.State, more.CmShare));
+        Assert.Equal(segments, half.Segments);
+    }
+
+    [Fact(DisplayName = "BR-CD-016: where the programme starts is kept to the hundredth of a second its stretches are kept to")]
+    public void WhereTheProgrammeStartsIsKeptToTheHundredth()
+    {
+        SegmentDetection detection = SegmentDetection.Judged(
+            [Span(0, 12.35, SegmentKind.Break), Span(12.35, 1800, SegmentKind.Programme)],
+            HalfAnHour,
+            [],
+            TimeSpan.FromSeconds(12.3467));
+
+        Assert.Equal((TimeSpan.FromSeconds(12.35), 0d), (detection.ProgrammeFrom, detection.CmShare));
+    }
+
+    [Fact(DisplayName = "a programme starts inside its recording")]
+    public void AProgrammeStartsInsideItsRecording()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentDetection.Judged(Tiled(1800), HalfAnHour, [], TimeSpan.Zero));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentDetection.Judged(Tiled(1800), HalfAnHour, [], HalfAnHour));
+    }
+
     [Fact(DisplayName = "more than 80 stretches an hour are discarded, and 80 an hour are kept")]
     public void MoreThanEightyStretchesAnHourAreDiscarded()
     {
