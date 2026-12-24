@@ -45,6 +45,15 @@ public sealed class SegmentEvidence
 
     public IReadOnlyList<LearningDataGap> Gaps { get; }
 
+    public IReadOnlyList<QuietStretch> Quiets(double dbfs, TimeSpan shortest, TimeSpan longest)
+        =>
+        [
+            .. BoundaryCandidates
+                .Runs([.. loudness.Select(level => -SoundLoudness.DecibelsBelowFullScale(level) <= dbfs)])
+                .Select(run => new QuietStretch(LoudnessStep * run.From, LoudnessStep * run.To))
+                .Where(quiet => quiet.Length >= shortest && quiet.Length <= longest && !Gaps.Any(gap => gap.From < quiet.To && gap.Until > quiet.From)),
+        ];
+
     public static SegmentEvidence Of(
         TimeSpan length,
         ReadOnlySpan<byte> loudness,

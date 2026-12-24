@@ -28,7 +28,7 @@ public sealed class RecordingDetectionTests
         Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(360)], kept.Snaps);
         Assert.Equal(2, kept.ExtractionVersionNumber);
         Assert.Equal((Noon.AddMinutes(-1), Noon), (kept.CatalogUntil, kept.DetectedAt));
-        Assert.Equal((AdvertRules.Version, null), (kept.RulesVersion, kept.ProgrammeFrom));
+        Assert.Equal((SegmentRules.Version, null), (kept.RulesVersion, kept.ProgrammeFrom));
     }
 
     [Fact(DisplayName = "BR-CD-016: a detection is kept with where the programme started in its recording")]
@@ -106,9 +106,9 @@ public sealed class RecordingDetectionTests
     {
         LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
 
-        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, AdvertRules.Version - 1)));
-        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, AdvertRules.Version)));
-        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, AdvertRules.Version + 1)));
+        Assert.True(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version - 1)));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version)));
+        Assert.False(RecordingDetection.IsAwaited(record, Detected(record.RecordingId, Noon, SegmentRules.Version + 1)));
     }
 
     [Fact(DisplayName = "a recording whose data reached no further than zero has nothing to detect")]
@@ -129,7 +129,7 @@ public sealed class RecordingDetectionTests
         IReadOnlyList<TimeSpan>? snaps = null,
         double cmShare = 0,
         DateTime? at = null,
-        int rulesVersion = AdvertRules.Version,
+        int rulesVersion = SegmentRules.Version,
         TimeSpan? programmeFrom = null)
         => RecordingDetection.Rehydrate(RecordingId.New(), 1, state, segments, cmShare, snaps ?? [], 2, Noon, at ?? Noon, rulesVersion, programmeFrom);
 

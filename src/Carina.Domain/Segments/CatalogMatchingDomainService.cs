@@ -57,8 +57,16 @@ public sealed class CatalogMatchingDomainService(ICatalogWorklist worklist, ICat
         ArgumentNullException.ThrowIfNull(change);
 
         IReadOnlyList<CatalogOccurrence> heard = change.Recast.Count is 0 ? [] : await catalog.OccurrencesOfAsync(change.Recast, cancellationToken);
+        HashSet<CatalogEntryId> known = [.. change.Reestimated.Where(entry => entry.Kind is not CatalogKind.Unknown).Select(entry => entry.Id)];
 
-        return [.. heard.Concat(change.Overridden).Select(occurrence => occurrence.RecordingId).Distinct()];
+        return
+        [
+            .. heard
+                .Concat(change.Overridden)
+                .Concat(change.Found.Where(occurrence => known.Contains(occurrence.EntryId)))
+                .Select(occurrence => occurrence.RecordingId)
+                .Distinct(),
+        ];
     }
 
     private async Task<CatalogKnowledge> KnowingAsync(

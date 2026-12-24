@@ -153,8 +153,8 @@ public sealed class SegmentLearningTests
 
         Assert.All(apart.Pieces, piece => Assert.True(advertsAlone.Chances(piece.Features, apart.Station, apart.Series).Of(SegmentKind.Break) > 0.5));
         Assert.Contains(apart.Pieces, piece => byElimination.Chances(piece.Features, apart.Station, apart.Series).Of(SegmentKind.Break) < 0.5);
-        Assert.Equal(Breaks(SegmentDetector.Detect(apart, byElimination)), Breaks(SegmentDetector.Detect(apart, advertsAlone)));
-        Assert.Equal([(120d, 150d)], Breaks(SegmentDetector.Detect(apart, advertsAlone)));
+        Assert.Equal(Breaks(SegmentDetector.DetectByModel(apart, byElimination)), Breaks(SegmentDetector.DetectByModel(apart, advertsAlone)));
+        Assert.Equal([(120d, 150d)], Breaks(SegmentDetector.DetectByModel(apart, advertsAlone)));
         Assert.InRange(likeliest.Starts.TotalSeconds, 120, 135);
     }
 
@@ -499,7 +499,7 @@ public sealed class SegmentLearningTests
             recording.Context.NetworkId,
             recording.Context.ServiceId,
             CatalogTruth.Of(catalog.HeardNow(recording.Id), recording.Evidence),
-            SegmentDetector.Detect(recording.Evidence, recording.Context.Hearing(hearing ? catalog.HeardBy(recording.Id, recording.StartedAt) : []), model));
+            ModelDetection.Of(recording.Evidence, recording.Context.Hearing(hearing ? catalog.HeardBy(recording.Id, recording.StartedAt) : []), model));
 
     private static SegmentMetrics? Metrics(SegmentComparison compared) => SegmentMetrics.Of([compared], SkipReturns.None);
 
@@ -519,7 +519,7 @@ public sealed class SegmentLearningTests
             recording.Context.NetworkId,
             recording.Context.ServiceId,
             CatalogTruth.Of(catalog.HeardNow(recording.Id), recording.Evidence),
-            SegmentDetector.Detect(recording.Evidence, context, model));
+            ModelDetection.Of(recording.Evidence, context, model));
 
     private static SegmentMetrics? Fold(
         LearningRecording judged,
@@ -530,7 +530,7 @@ public sealed class SegmentLearningTests
     {
         SegmentThresholds setting = OneSetting.Settings[0];
         SegmentModel model = FoldModel(others, catalog, labelledBy, uncovered);
-        SegmentDetection detection = SegmentDetector.Detect(SegmentDetector.Read(judged.Evidence, judged.Context.Hearing([]), setting), model);
+        SegmentDetection detection = SegmentDetector.DetectByModel(SegmentDetector.Read(judged.Evidence, judged.Context.Hearing([]), setting), model);
 
         return Metrics(new SegmentComparison(
             judged.Context.NetworkId,
@@ -557,7 +557,7 @@ public sealed class SegmentLearningTests
                     SegmentContext context = other.Context.Hearing([.. heard.Where(stretch => stretch.Entry is not CatalogEntryId entry || !without.Contains(entry))]);
                     SegmentContext unsure = other.Context.Hearing([.. heard.Select(stretch => new CatalogHeard(stretch.Starts, stretch.Ends, stretch.Kind, stretch.Occurrences, stretch.Series, stretch.Stations, entry: stretch.Entry))]);
                     SegmentContext seen = forgetting && readAgain ? catalog.Forgetting(context, without) : other.Context.Hearing(heard);
-                    SegmentDetection detected = SegmentDetector.Detect(SegmentDetector.Read(other.Evidence, seen, inUse.Thresholds), inUse.Model);
+                    SegmentDetection detected = SegmentDetector.DetectByModel(SegmentDetector.Read(other.Evidence, seen, inUse.Thresholds), inUse.Model);
 
                     return SegmentSamples.Of(SegmentDetector.Read(other.Evidence, unsure, setting), context, other.Actions, catalog.HeardNow(other.Id), inUse: detected);
                 }),
@@ -565,7 +565,7 @@ public sealed class SegmentLearningTests
             SegmentModel model = SegmentRegression.Fit(samples, setting, kept: inUse.Model, toward: inUse.Model).Model;
             SegmentContext apart = catalog.Forgetting(judged.Context.Hearing([.. catalog.HeardBy(judged.Id, judged.StartedAt).Where(stretch => stretch.Entry is not CatalogEntryId entry || !setAside.Contains(entry))]), setAside);
 
-            compared.Add(new SegmentComparison(judged.Context.NetworkId, judged.Context.ServiceId, CatalogTruth.Of(catalog.HeardNow(judged.Id), judged.Evidence), SegmentDetector.Detect(SegmentDetector.Read(judged.Evidence, apart, setting), model)));
+            compared.Add(new SegmentComparison(judged.Context.NetworkId, judged.Context.ServiceId, CatalogTruth.Of(catalog.HeardNow(judged.Id), judged.Evidence), SegmentDetector.DetectByModel(SegmentDetector.Read(judged.Evidence, apart, setting), model)));
         }
 
         return SegmentMetrics.Of(compared, SkipReturns.None);

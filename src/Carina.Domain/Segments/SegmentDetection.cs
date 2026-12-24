@@ -51,7 +51,7 @@ public sealed class SegmentDetection
         double programme = (length - from).Ticks;
         long breaks = SegmentSpan.From(segments, from).Where(segment => segment.Kind is SegmentKind.Break).Sum(segment => segment.Length.Ticks);
         bool discarded = breaks > programme * MostBreakShare
-            || (long)segments.Count * TimeSpan.TicksPerHour > MostStretchesAnHour * length.Ticks;
+            || CutByBreaks(segments) * TimeSpan.TicksPerHour > MostStretchesAnHour * length.Ticks;
         SegmentDetectionState state = segments.Any(segment => segment.Kind is not SegmentKind.Programme)
             ? SegmentDetectionState.Marked
             : SegmentDetectionState.NothingFound;
@@ -63,6 +63,9 @@ public sealed class SegmentDetection
             [.. snaps.Select(Rounded)],
             programmeFrom is null ? null : from);
     }
+
+    private static long CutByBreaks(IReadOnlyList<SegmentSpan> segments)
+        => 1 + segments.Zip(segments.Skip(1)).LongCount(pair => (pair.First.Kind is SegmentKind.Break) != (pair.Second.Kind is SegmentKind.Break));
 
     private static void Tiled(IReadOnlyList<SegmentSpan> segments, TimeSpan length)
     {

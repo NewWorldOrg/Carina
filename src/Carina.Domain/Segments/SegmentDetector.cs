@@ -11,11 +11,20 @@ public sealed record RecordingPieces(IReadOnlyList<SegmentPiece> Pieces, IReadOn
 
 public static class SegmentDetector
 {
-    public static SegmentDetection Detect(SegmentEvidence evidence, SegmentContext context, SegmentModel model)
+    public static SegmentDetection Detect(SegmentEvidence evidence, SegmentContext context)
     {
-        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(context);
 
-        return Detect(Read(evidence, context, model.Thresholds), model);
+        IReadOnlyList<BoundaryCandidate> candidates = BoundaryCandidates.Find(evidence, context, SegmentRules.Thresholds);
+        AdvertRules adverts = AdvertRules.Of(candidates, evidence, context);
+        IReadOnlyList<ThemePlace> themes = ThemeRules.Of(evidence, context, candidates, adverts);
+
+        return SegmentDetection.Judged(
+            SegmentRules.Spans(adverts.Stretches, themes, evidence.Length),
+            evidence.Length,
+            BoundaryCandidates.Snaps(candidates),
+            adverts.ProgrammeFrom);
     }
 
     public static RecordingPieces Read(SegmentEvidence evidence, SegmentContext context, SegmentThresholds thresholds)
@@ -36,7 +45,7 @@ public static class SegmentDetector
         };
     }
 
-    public static SegmentDetection Detect(RecordingPieces read, SegmentModel model)
+    public static SegmentDetection DetectByModel(RecordingPieces read, SegmentModel model)
     {
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(model);

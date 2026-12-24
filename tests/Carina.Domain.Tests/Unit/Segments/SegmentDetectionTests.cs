@@ -92,6 +92,22 @@ public sealed class SegmentDetectionTests
         Assert.Equal(41, fortyOne.Segments.Count);
     }
 
+    [Fact(DisplayName = "BR-CD-007: an opening and an ending count as the programme they lie in, so finding them in a recording of five minutes takes none of its adverts away")]
+    public void OpeningsAndEndingsCountAsTheProgramme()
+    {
+        TimeSpan fiveMinutes = TimeSpan.FromSeconds(300);
+        SegmentSpan[] segments =
+        [
+            Span(0, 6, SegmentKind.Break), Span(6, 20, SegmentKind.Programme), Span(20, 80, SegmentKind.Opening), Span(80, 130, SegmentKind.Programme),
+            Span(130, 160, SegmentKind.Break), Span(160, 210, SegmentKind.Ending), Span(210, 285, SegmentKind.Programme), Span(285, 300, SegmentKind.Break),
+        ];
+        SegmentDetection detection = SegmentDetection.Judged(segments, fiveMinutes, []);
+
+        Assert.Equal(SegmentDetectionState.Marked, detection.State);
+        Assert.Equal(segments, detection.Segments);
+        Assert.Equal(SegmentDetectionState.Discarded, SegmentDetection.Judged(Tiled([.. Enumerable.Repeat(37.5, 8)]), fiveMinutes, []).State);
+    }
+
     [Fact(DisplayName = "the snaps are kept to a hundredth of a second")]
     public void TheSnapsAreKeptToAHundredth()
         => Assert.Equal(

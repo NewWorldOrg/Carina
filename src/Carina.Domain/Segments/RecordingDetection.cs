@@ -53,7 +53,7 @@ public sealed class RecordingDetection
             extractionVersionNumber,
             catalogUntil,
             at,
-            AdvertRules.Version,
+            SegmentRules.Version,
             detection.ProgrammeFrom);
     }
 
@@ -67,7 +67,7 @@ public sealed class RecordingDetection
         int extractionVersionNumber,
         DateTime catalogUntil,
         DateTime detectedAt,
-        int rulesVersion = AdvertRules.Version,
+        int rulesVersion = SegmentRules.Version,
         TimeSpan? programmeFrom = null)
     {
         ArgumentNullException.ThrowIfNull(recordingId);
@@ -129,7 +129,7 @@ public sealed class RecordingDetection
         return record.State is LearningExtractionState.Done or LearningExtractionState.Partial
                && record.ReadThrough > TimeSpan.Zero
                && !record.AwaitsMatching
-               && (kept is null || kept.DetectedAt < record.MatchedAt || kept.RulesVersion < AdvertRules.Version);
+               && (kept is null || kept.DetectedAt < record.MatchedAt || kept.RulesVersion < SegmentRules.Version);
     }
 
     private static string? Untiled(IReadOnlyList<SegmentSpan> segments)

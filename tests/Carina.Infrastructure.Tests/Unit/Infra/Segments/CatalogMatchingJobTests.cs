@@ -532,6 +532,40 @@ public sealed class CatalogMatchingJobTests
         Assert.Equal((Now, Now), (harness.Records.Row(before)!.MatchedAt, harness.Records.Row(heard)!.MatchedAt));
     }
 
+    [Fact(DisplayName = "BR-CD-004, BR-CD-022: a match that hears the opening of the episode matched before has that episode taken as matched again")]
+    public async Task AMatchStartingAnOpeningHasTheFirstEpisodeDetectedAgain()
+    {
+        using CatalogMatchingHarness harness = new();
+        RecordingId first = await harness.ReadAsync(Sharing(Sound(3), Sound(1), Opening, 0, Song), 7, "架空の物語");
+        MatchedBefore(harness, first);
+        RecordingId second = await harness.ReadAsync(Sharing(Sound(2), Sound(1), Opening, 0, Song), 0, "架空の物語");
+
+        CatalogMatchingLook look = await harness.Job().LookAsync(CancellationToken.None);
+
+        CatalogEntry song = Assert.Single(harness.Catalog.Entries);
+        Assert.Equal(second, look.Matched?.Recording);
+        Assert.Equal((CatalogKind.Opening, 0.8), (song.Kind, song.Confidence));
+        Assert.Equal(Now, harness.Records.Row(first)!.MatchedAt);
+    }
+
+    [Fact(DisplayName = "BR-CD-004: a match that finds an opening kept before in a recording matched before has that recording taken as matched again, and none that was known to hold it")]
+    public async Task AnOpeningFoundLaterInARecordingHasItDetectedAgain()
+    {
+        using CatalogMatchingHarness harness = new();
+        CatalogEntry kept = await OutdatedAsync(harness, CatalogKinds.Version, asTheOpening: true, matched: Before);
+        RecordingId[] knownToHoldIt = [.. harness.Catalog.Occurrences.Select(occurrence => occurrence.RecordingId)];
+        RecordingId before = await harness.ReadAsync(Sharing(Sound(3), Sound(1), Opening, 0, Song), 3, "架空の物語");
+        MatchedBefore(harness, before);
+        await harness.ReadAsync(Sharing(Sound(2), Sound(1), Opening, 0, Song), 0, "架空の物語");
+
+        await harness.Job().LookAsync(CancellationToken.None);
+
+        Assert.Equal((CatalogKind.Opening, 0.8), (kept.Kind, kept.Confidence));
+        Assert.Contains(harness.Catalog.Occurrences, occurrence => occurrence.EntryId.Equals(kept.Id) && occurrence.RecordingId.Equals(before));
+        Assert.Equal(Now, harness.Records.Row(before)!.MatchedAt);
+        Assert.All(knownToHoldIt, recording => Assert.Equal(Before, harness.Records.Row(recording)!.MatchedAt));
+    }
+
     [Fact(DisplayName = "an entry put back after a change of links is estimated again in spare time, once")]
     public async Task AnEntryPutBackIsEstimatedAgainOnce()
     {
@@ -752,6 +786,20 @@ public sealed class CatalogMatchingJobTests
     private static readonly TimeSpan Into = TimeSpan.FromSeconds(35);
 
     private static readonly TimeSpan Heard = TimeSpan.FromSeconds(89);
+
+    private const int Opening = 2_187;
+
+    private const int Song = 5_562;
+
+    private static readonly DateTime Before = Now.AddMinutes(-10);
+
+    private static void MatchedBefore(CatalogMatchingHarness harness, RecordingId recording)
+    {
+        LearningExtraction record = harness.Records.Row(recording)!;
+
+        record.Matched(Before);
+        harness.Records.Hold(record);
+    }
 
     private static CatalogEntry Kept(
         CatalogMatchingHarness harness,

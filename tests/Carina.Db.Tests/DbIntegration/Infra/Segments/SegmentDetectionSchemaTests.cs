@@ -110,8 +110,8 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         Assert.Equal(90d / 1787.65, keptMarked.CmShare, 12);
         Assert.Equal(marked.Snaps, keptMarked.Snaps);
         Assert.Equal((2, Noon.AddMinutes(-1), Noon), (keptMarked.ExtractionVersionNumber, keptMarked.CatalogUntil, keptMarked.DetectedAt));
-        Assert.Equal((AdvertRules.Version, TimeSpan.FromSeconds(12.35)), (keptMarked.RulesVersion, keptMarked.ProgrammeFrom));
-        Assert.Equal((AdvertRules.Version, null), (keptNothing.RulesVersion, keptNothing.ProgrammeFrom));
+        Assert.Equal((SegmentRules.Version, TimeSpan.FromSeconds(12.35)), (keptMarked.RulesVersion, keptMarked.ProgrammeFrom));
+        Assert.Equal((SegmentRules.Version, null), (keptNothing.RulesVersion, keptNothing.ProgrammeFrom));
         Assert.Equal(
             "t t",
             await ScalarAsync(

@@ -44,8 +44,7 @@ public sealed class SegmentDetecting(
         ExtractionVersion extracted = record.Version
             ?? throw new ArgumentException("A recording is detected from data taken out with a version of the extraction.", nameof(record));
         DetectionInputs inputs = await GatherAsync(record, version.Number, at, cancellationToken);
-        SegmentModel model = version.Model;
-        SegmentDetection detection = await lowest.Run(() => SegmentDetector.Detect(inputs.Evidence, inputs.Context, model), cancellationToken);
+        SegmentDetection detection = await lowest.Run(() => SegmentDetector.Detect(inputs.Evidence, inputs.Context), cancellationToken);
 
         return RecordingDetection.Of(record.RecordingId, version.Number, detection, extracted.Number, inputs.CatalogUntil, at);
     }
