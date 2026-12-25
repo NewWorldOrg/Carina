@@ -28,12 +28,16 @@ public sealed class AdvertsByLength
 
     private readonly bool[] adverts;
 
+    private readonly Func<TimeSpan, TimeSpan, bool> isTheLogoDrawn;
+
     private readonly AdvertRule[] rules;
 
     private readonly bool[] previews;
 
-    private AdvertsByLength(IReadOnlyList<BoundaryCandidate> candidates, IReadOnlyList<PlacedFrame> pictureChanges, Func<TimeSpan, TimeSpan, bool> isTheProgramme)
+    private AdvertsByLength(IReadOnlyList<BoundaryCandidate> candidates, IReadOnlyList<PlacedFrame> pictureChanges, Func<TimeSpan, TimeSpan, bool> isTheProgramme, Func<TimeSpan, TimeSpan, bool> isTheLogoDrawn)
     {
+        this.isTheLogoDrawn = isTheLogoDrawn;
+
         int[] at = [.. Enumerable.Range(0, candidates.Count).Where(index => candidates[index].Cut is not null)];
 
         cuts = [.. at.Select(index => candidates[index])];
@@ -56,13 +60,14 @@ public sealed class AdvertsByLength
 
     public static TimeSpan SliverWithin => BoundaryCandidates.MergedWithin;
 
-    public static AdvertsByLength Of(IReadOnlyList<BoundaryCandidate> candidates, IReadOnlyList<PlacedFrame> pictureChanges, Func<TimeSpan, TimeSpan, bool> isTheProgramme)
+    public static AdvertsByLength Of(IReadOnlyList<BoundaryCandidate> candidates, IReadOnlyList<PlacedFrame> pictureChanges, Func<TimeSpan, TimeSpan, bool> isTheProgramme, Func<TimeSpan, TimeSpan, bool> isTheLogoDrawn)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(pictureChanges);
         ArgumentNullException.ThrowIfNull(isTheProgramme);
+        ArgumentNullException.ThrowIfNull(isTheLogoDrawn);
 
-        return new AdvertsByLength(candidates, pictureChanges, isTheProgramme);
+        return new AdvertsByLength(candidates, pictureChanges, isTheProgramme, isTheLogoDrawn);
     }
 
     public static bool MayEndAnAdvert(BoundaryCandidate candidate)
@@ -142,7 +147,8 @@ public sealed class AdvertsByLength
             && bySound[between]
             && (SegmentGrid.Off(tail.At - head.At) <= AloneOffTheGrid
                 || SegmentGrid.Off(tail.Ends - head.Ends) <= AloneOffTheGrid
-                || (IsAsSilentAsAnAdvertsEdge(head) && IsAsSilentAsAnAdvertsEdge(tail)));
+                || (IsAsSilentAsAnAdvertsEdge(head) && IsAsSilentAsAnAdvertsEdge(tail)))
+            && !isTheLogoDrawn(head.At, tail.At);
     }
 
     private static TimeSpan? StrongestIn(BoundaryCandidate cut, IReadOnlyList<PlacedFrame> pictureChanges)

@@ -40,6 +40,13 @@ public sealed class LogoSeconds
         return AreAsUsual(read, all);
     }
 
+    public bool IsDrawnThrough(TimeSpan from, TimeSpan to)
+    {
+        (LogoSecond[] read, int all) = Inside(from, to);
+
+        return IsDrawn(read, all);
+    }
+
     public bool StaysAsUsualForLong(TimeSpan from, TimeSpan to)
     {
         (LogoSecond[] read, _) = Inside(from, to);
@@ -48,9 +55,9 @@ public sealed class LogoSeconds
     }
 
     private static bool AreAsUsual(LogoSecond[] read, int all)
-        => read.Length > 0
-            && read.Sum(second => second.Drawn) / all >= DrawnAsUsual
-            && read.Average(second => second.AroundOverUsual) <= MostAroundOverUsual;
+        => IsDrawn(read, all) && read.Average(second => second.AroundOverUsual) <= MostAroundOverUsual;
+
+    private static bool IsDrawn(LogoSecond[] read, int all) => read.Length > 0 && read.Sum(second => second.Drawn) / all >= DrawnAsUsual;
 
     private (LogoSecond[] Read, int All) Inside(TimeSpan from, TimeSpan to)
     {

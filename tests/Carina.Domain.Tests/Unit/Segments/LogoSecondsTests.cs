@@ -44,6 +44,18 @@ public sealed class LogoSecondsTests
         Assert.True(learned.Read(Drawn(Length, [.. TheCorner.Take(18), .. TopRight], _ => true, 5)).StaysAsUsual(Seconds(300), Seconds(400)));
     }
 
+    [Fact(DisplayName = "BR-CD-014: the logo is drawn through a stretch when at least 85% of it is on average, whatever else fills the corner around it")]
+    public void TheLogoIsDrawnThroughAStretchWhateverIsAroundIt()
+    {
+        CornerLogo learned = Learned();
+
+        Assert.True(learned.Read(Drawn(Length, TheCorner, _ => true, 4)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.True(learned.Read(Drawn(Length, TopRight, second => second is >= 301 and < 387, 3)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(Length, TopRight, second => second is >= 301 and < 383, 3)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(320, TopRight, _ => true, 7)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(Length, TopRight, _ => true, 7)).IsDrawnThrough(Seconds(300), Seconds(301)));
+    }
+
     [Theory(DisplayName = "BR-CD-031: the logo stays for long in a stretch when it stays as usual through ten seconds in a row, read 0.6 of a second away from the cuts")]
     [InlineData(350, 360, true)]
     [InlineData(350, 359, true)]

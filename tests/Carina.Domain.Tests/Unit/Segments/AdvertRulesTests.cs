@@ -118,6 +118,17 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, Run, Run, None, Alone, None, None], Rules(beside, second => second is not ((>= 300 and < 420) or (>= 900 and < 915))));
     }
 
+    [Fact(DisplayName = "BR-CD-014: a stretch as long as an advert that stands alone is the programme when the logo's blocks are drawn through it, whatever else fills the corner, while of two in a row both are adverts")]
+    public void AStretchThatStandsAloneWithTheLogoDrawnIsTheProgramme()
+    {
+        BoundaryCandidate[] alone = [Edge(0), Cut(300), Cut(360), Cut(420), Cut(900), Cut(930), Edge(Length)];
+        BoundaryCandidate[] inARow = [Edge(0), Cut(300), Cut(360), Cut(420), Cut(900), Cut(915), Cut(930), Edge(Length)];
+
+        Assert.Equal([None, Run, Run, None, None, None], Rules(alone, pictures: Busy(900, 930, _ => true)));
+        Assert.Equal([None, Run, Run, None, Alone, None], Rules(alone, pictures: Busy(900, 930, second => second >= 906)));
+        Assert.Equal([None, Run, Run, None, Run, Run, None], Rules(inARow, pictures: Busy(900, 930, _ => true)));
+    }
+
     [Fact(DisplayName = "BR-CD-014: the next episode's preview is no advert, and the adverts after it are found from it as from an advert, while nothing before it is")]
     public void ThePreviewIsNoAdvert()
     {
@@ -1231,6 +1242,14 @@ public sealed class AdvertRulesTests
             .Aggregate(readings.Still(from + 0.5, to - 0.4).Cut(from + 3, 1).Cut(from + 7.8, 1), (still, frame) => still.Cut(from + 1 + (frame / 10.0), 1.5 / 255));
 
     private static Func<SyntheticReadings, SyntheticReadings> Sponsors(double from, double to) => readings => readings.Still(from, to).Cut(from + 5, SponsorPictures.HardChange / 255.0);
+
+    private static Func<SyntheticReadings, SyntheticReadings> Busy(int from, int to, Func<int, bool> logo)
+    {
+        byte[] drawn = Drawn((int)Length, TopRight, second => second < from || second >= to ? second is not (>= 300 and < 420) : logo(second), 1);
+        byte[] around = Drawn((int)Length, [.. Rectangle(1, 12, 0, 18, 9).Except(TopRight)], second => second >= from && second < to, 2);
+
+        return readings => readings.Corners([.. drawn.Zip(around, (one, other) => (byte)(one | other))]);
+    }
 
     private static AdvertRule[] Rules(BoundaryCandidate[] candidates, Func<int, bool>? shows = null, SegmentContext? context = null, Func<SyntheticReadings, SyntheticReadings>? pictures = null)
     {

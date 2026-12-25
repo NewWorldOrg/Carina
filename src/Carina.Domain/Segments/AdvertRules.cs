@@ -67,14 +67,14 @@ public sealed class AdvertRules
         starts = StartOfTheProgramme(context.ProgrammeStarts, pictureChanges);
 
         TimeSpan ends = context.ProgrammeEnds is { } guide ? guide + ProgrammeAfterTheGuidesEnd : evidence.Length;
-        AdvertsByLength byLength = AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme);
+        AdvertsByLength byLength = AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme, IsTheLogoDrawn);
         IReadOnlyList<(int First, int End)> runs = Runs(piece => byLength.RuleOf(piece) is not AdvertRule.None || byLength.IsAPreview(piece));
         AdvertStretch[] adverts = [.. runs.Select(run => new AdvertStretch(At(run.First), At(run.End)))];
 
         CornerLogo? logo = CornerLogo.Learn(evidence.Outlines, adverts, [.. runs.SelectMany(BetweenItsSilences)], [.. MayBeAdverts()], new AdvertStretch(At(starts), ends));
 
         Logo = logo?.Read(evidence.Outlines);
-        ByLength = Logo is null ? byLength : AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme);
+        ByLength = Logo is null ? byLength : AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme, IsTheLogoDrawn);
         ProgrammeFrom = starts > 0 ? candidates[starts].At : null;
         rules = [.. Enumerable.Range(0, Math.Max(0, candidates.Count - 1)).Select(ByLength.RuleOf)];
 
@@ -361,6 +361,8 @@ public sealed class AdvertRules
             || BetweenItsSilences((Math.Min(one, other), Math.Max(one, other))).Any(part => SponsorPictures.Fill(evidence, part.Starts, part.Ends) || AreTenStillSeconds(part));
 
     private bool IsTheProgramme(TimeSpan from, TimeSpan to) => Logo?.StaysAsUsual(from, to) is true || SponsorPictures.Fill(evidence, from, to);
+
+    private bool IsTheLogoDrawn(TimeSpan from, TimeSpan to) => Logo?.IsDrawnThrough(from, to) is true;
 
     private bool AreTenStillSeconds(AdvertStretch part)
         => (part.Ends - part.Starts - Announcement).Duration() <= AdvertsByLength.Tolerance && SponsorPictures.StandStill(evidence, part.Starts, part.Ends);
