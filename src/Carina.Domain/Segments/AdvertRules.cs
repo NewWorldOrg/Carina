@@ -49,10 +49,11 @@ public sealed class AdvertRules
         catalog = context.Catalog;
         longestWithoutTheLogo = (SegmentGrid.Step * (context.MayBeAnime ? LongestWithoutTheLogoInAnimeSteps : LongestWithoutTheLogoSteps)) + AdvertsByLength.Tolerance;
 
-        starts = StartOfTheProgramme(context.ProgrammeStarts);
+        IReadOnlyList<PlacedFrame> pictureChanges = evidence.Changes(ThemesByLength.LeastChange);
+
+        starts = StartOfTheProgramme(context.ProgrammeStarts, pictureChanges);
 
         TimeSpan ends = context.ProgrammeEnds is { } guide ? guide + ProgrammeAfterTheGuidesEnd : evidence.Length;
-        IReadOnlyList<PlacedFrame> pictureChanges = evidence.Changes(ThemesByLength.LeastChange);
         AdvertsByLength byLength = AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme);
         IReadOnlyList<(int First, int End)> runs = Runs(piece => byLength.RuleOf(piece) is not AdvertRule.None || byLength.IsAPreview(piece));
         AdvertStretch[] adverts = [.. runs.Select(run => new AdvertStretch(At(run.First), At(run.End)))];
@@ -93,13 +94,33 @@ public sealed class AdvertRules
 
     public AdvertRule RuleOf(int piece) => rules[piece];
 
-    private int StartOfTheProgramme(TimeSpan? guide)
-        => guide is { } start && start >= ShortestLead
-            ? Enumerable.Range(0, Math.Max(0, candidates.Count - 1))
-                .Where(at => AdvertsByLength.MayEndAnAdvert(candidates[at]) && At(at) - start >= EarliestAfterTheGuide && At(at) - start <= LatestAfterTheGuide)
-                .OrderBy(at => (At(at) - start - UsuallyAfterTheGuide).Duration())
-                .FirstOrDefault()
-            : 0;
+    private int StartOfTheProgramme(TimeSpan? guide, IReadOnlyList<PlacedFrame> pictureChanges)
+    {
+        if (guide is not { } start || start < ShortestLead)
+        {
+            return 0;
+        }
+
+        int[] inside = [.. Enumerable.Range(1, Math.Max(0, candidates.Count - 2))];
+
+        IEnumerable<(int Candidate, TimeSpan At)> silences = inside
+            .Where(at => AdvertsByLength.MayEndAnAdvert(candidates[at]))
+            .Select(at => (at, At(at)));
+        IEnumerable<(int Candidate, TimeSpan At)> pauses = evidence.Quiets(QuietPlace.Dbfs, AdvertsByLength.CutFor, AdvertsByLength.LongestCut)
+            .Where(quiet => IsByTheGuide(quiet.Middle, start) && pictureChanges.Any(change => ThemesByLength.IsIn(change.At, quiet)))
+            .SelectMany(quiet => inside.Where(at => At(at) >= quiet.From && At(at) <= quiet.To).Select(at => (at, quiet.Middle)));
+
+        return NearestToTheUsualStart(silences, start) ?? NearestToTheUsualStart(pauses, start) ?? 0;
+    }
+
+    private static int? NearestToTheUsualStart(IEnumerable<(int Candidate, TimeSpan At)> places, TimeSpan guide)
+        => places
+            .Where(place => IsByTheGuide(place.At, guide))
+            .OrderBy(place => (place.At - guide - UsuallyAfterTheGuide).Duration())
+            .Select(place => (int?)place.Candidate)
+            .FirstOrDefault();
+
+    private static bool IsByTheGuide(TimeSpan at, TimeSpan guide) => at - guide >= EarliestAfterTheGuide && at - guide <= LatestAfterTheGuide;
 
     private IEnumerable<AdvertStretch> BetweenItsSilences((int First, int End) run)
     {

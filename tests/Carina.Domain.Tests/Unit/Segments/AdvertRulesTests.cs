@@ -50,7 +50,7 @@ public sealed class AdvertRulesTests
             LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
         ];
 
-        Assert.Equal(4, SegmentRules.Version);
+        Assert.Equal(5, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3], besides.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1], logo);
@@ -234,6 +234,52 @@ public sealed class AdvertRulesTests
         Assert.Equal(
             [BeforeTheProgramme, BeforeTheProgramme, None, None],
             Rules([Edge(0), Cut(59.2), Cut(61.4), Cut(62.7), Edge(Length)], context: Context(starts: 60)));
+    }
+
+    [Theory(DisplayName = "BR-CD-016: with no silence by the guide's start, the programme starts at a pause, where the sound falls to -70 dBFS for 0.4 to 5 seconds and the picture changes")]
+    [InlineData(SyntheticReadings.Hushed, 0.4, 8, true)]
+    [InlineData(SyntheticReadings.Hushed, 0.36, 8, false)]
+    [InlineData(SyntheticReadings.Hushed, 5, 8, true)]
+    [InlineData(SyntheticReadings.Hushed, 5.1, 8, false)]
+    [InlineData((byte)(SyntheticReadings.Hushed - 1), 1, 8, false)]
+    [InlineData(SyntheticReadings.Hushed, 1, 7, false)]
+    public void WithoutASilenceTheProgrammeStartsAtAPause(byte level, double lasting, int change, bool starts)
+    {
+        Assert.Equal(
+            [starts ? BeforeTheProgramme : None, None],
+            Rules([Edge(0), Shallow(61.7), Edge(Length)], context: Context(starts: 60), pictures: readings => readings.QuietAround(61.7, lasting, level).Cut(61.7, change / 255.0)));
+    }
+
+    [Theory(DisplayName = "BR-CD-016: a pause starts the programme from 1.5 seconds before the guide's start to 2.8 seconds after it, as a silence does")]
+    [InlineData(58.4, false)]
+    [InlineData(58.5, true)]
+    [InlineData(62.8, true)]
+    [InlineData(62.9, false)]
+    public void APauseStartsTheProgrammeWhereASilenceWould(double at, bool starts)
+    {
+        AdvertRule before = starts ? BeforeTheProgramme : None;
+
+        Assert.Equal([before, None], Rules([Edge(0), Shallow(at), Edge(Length)], context: Context(starts: 60), pictures: Pauses(at)));
+    }
+
+    [Fact(DisplayName = "BR-CD-016: of several pauses around the guide's start the programme starts at the one nearest to 1.7 seconds after it, and at a silence rather than at any of them")]
+    public void ASilenceComesBeforeAPause()
+    {
+        Assert.Equal(
+            [BeforeTheProgramme, BeforeTheProgramme, None, None],
+            Rules([Edge(0), Shallow(59.2), Shallow(61.4), Shallow(62.7), Edge(Length)], context: Context(starts: 60), pictures: Pauses(59.2, 61.4, 62.7)));
+        Assert.Equal(
+            [BeforeTheProgramme, None, None],
+            Rules([Edge(0), Cut(58.9), Shallow(61.7), Edge(Length)], context: Context(starts: 60), pictures: Pauses(61.7)));
+    }
+
+    [Fact(DisplayName = "BR-CD-016: a pause starts no programme where the sound was lost, nor away from where the recording may part")]
+    public void APauseWithoutSoundOrWithoutABoundaryStartsNothing()
+    {
+        Assert.Equal(
+            [None, None],
+            Rules([Edge(0), Shallow(61.7), Edge(Length)], context: Context(starts: 60), pictures: readings => Pauses(61.7)(readings).Unseen(61.6, 61.8)));
+        Assert.Equal([None, None], Rules([Edge(0), Shallow(60.9), Edge(Length)], context: Context(starts: 60), pictures: Pauses(61.7)));
     }
 
     [Fact(DisplayName = "BR-CD-016: with no start by the guide, a start less than a second into the recording, or no silence there, nothing is before the programme")]
@@ -714,6 +760,9 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, None], Rules([Edge(0), Plain(600), Edge(Length)]));
         Assert.Equal([None], Rules([Edge(0), Edge(Length)]));
     }
+
+    private static Func<SyntheticReadings, SyntheticReadings> Pauses(params double[] middles)
+        => readings => middles.Aggregate(readings, (paused, at) => paused.QuietAround(at, 0.5, SyntheticReadings.Hushed).Cut(at, ThemesByLength.LeastChange / 255.0));
 
     private static Func<SyntheticReadings, SyntheticReadings> Sponsors(double from, double to) => readings => readings.Still(from, to).Cut(from + 5, SponsorPictures.HardChange / 255.0);
 

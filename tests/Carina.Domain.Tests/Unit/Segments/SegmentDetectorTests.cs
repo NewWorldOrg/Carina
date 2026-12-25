@@ -261,6 +261,20 @@ public sealed class SegmentDetectorTests
         Assert.Null(unguided.ProgrammeFrom);
     }
 
+    [Fact(DisplayName = "BR-CD-016: a programme that starts at a pause and not at a silence is told where it starts, and what lies before it is a break")]
+    public void WhatIsBeforeAPauseTheProgrammeStartsAtIsABreak()
+    {
+        SyntheticReadings Paused(double lasting) => Cuts(new SyntheticReadings(Length), 600, 615, 630).QuietAround(61.7, lasting, SyntheticReadings.Hushed).Cut(61.7, 0.1);
+
+        SegmentDetection started = ByTheRules(Paused(0.4).Evidence(), Context(starts: TimeSpan.FromSeconds(60)));
+        SegmentDetection flowing = ByTheRules(Paused(0.36).Evidence(), Context(starts: TimeSpan.FromSeconds(60)));
+
+        Assert.Equal([(0d, 61.7), (600d, 630d)], Breaks(started));
+        Assert.Equal(TimeSpan.FromSeconds(61.7), started.ProgrammeFrom);
+        Assert.Equal([(600d, 630d)], Breaks(flowing));
+        Assert.Null(flowing.ProgrammeFrom);
+    }
+
     [Fact(DisplayName = "breaks taking exactly half the recording are marked, not discarded")]
     public void ExactlyHalfIsMarked()
     {
