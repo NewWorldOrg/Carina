@@ -10,6 +10,8 @@ public sealed class LogoSeconds
 
     public const double MostAroundOverUsual = 0.2;
 
+    public const int LongAsUsual = 10;
+
     public static readonly TimeSpan AwayFromTheCuts = TimeSpan.FromSeconds(0.6);
 
     private readonly LogoSecond[] seconds;
@@ -35,10 +37,20 @@ public sealed class LogoSeconds
     {
         (LogoSecond[] read, int all) = Inside(from, to);
 
-        return read.Length > 0
+        return AreAsUsual(read, all);
+    }
+
+    public bool StaysAsUsualForLong(TimeSpan from, TimeSpan to)
+    {
+        (LogoSecond[] read, _) = Inside(from, to);
+
+        return Enumerable.Range(0, Math.Max(0, read.Length - LongAsUsual + 1)).Any(first => AreAsUsual(read[first..(first + LongAsUsual)], LongAsUsual));
+    }
+
+    private static bool AreAsUsual(LogoSecond[] read, int all)
+        => read.Length > 0
             && read.Sum(second => second.Drawn) / all >= DrawnAsUsual
             && read.Average(second => second.AroundOverUsual) <= MostAroundOverUsual;
-    }
 
     private (LogoSecond[] Read, int All) Inside(TimeSpan from, TimeSpan to)
     {

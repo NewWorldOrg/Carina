@@ -278,7 +278,7 @@ public sealed class SegmentDetectorTests
     [Fact(DisplayName = "BR-CD-031: a break that is one long advert, longer than any the lengths alone tell, is a break from silence to silence, though it writes at the logo's place for a part of its time")]
     public void ABreakOfOneLongAdvertIsABreak()
     {
-        bool Shows(int second) => second is not ((>= 300 and < 345) or (>= 900 and < 1020)) || second is >= 990 and < 1015;
+        bool Shows(int second) => second is not ((>= 300 and < 345) or (>= 900 and < 1020)) || (second is >= 980 and < 1016 && second % 3 > 0);
 
         SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 300, 315, 330, 345, 900, 1020).Corners(Drawn((int)Length, TopRight, Shows, 5)).Evidence();
 

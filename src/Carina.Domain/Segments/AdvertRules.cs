@@ -24,6 +24,10 @@ public sealed class AdvertRules
 
     public static readonly TimeSpan ShortTolerance = TimeSpan.FromSeconds(0.06);
 
+    public static readonly TimeSpan ShortByPictureWithin = TimeSpan.FromSeconds(0.2);
+
+    public static readonly TimeSpan SilenceOfItsOwn = TimeSpan.FromSeconds(0.2);
+
     public static readonly TimeSpan ShortestLead = TimeSpan.FromSeconds(1);
 
     public static readonly TimeSpan EarliestAfterTheGuide = TimeSpan.FromSeconds(-1.5);
@@ -42,6 +46,8 @@ public sealed class AdvertRules
 
     private readonly IReadOnlyList<CatalogHeard> catalog;
 
+    private readonly TimeSpan[] hardChanges;
+
     private readonly AdvertRule[] rules;
 
     private readonly int starts;
@@ -53,6 +59,7 @@ public sealed class AdvertRules
         this.candidates = candidates;
         this.evidence = evidence;
         catalog = context.Catalog;
+        hardChanges = [.. evidence.Changes(SponsorPictures.HardChange).Select(change => change.At)];
         longestWithoutTheLogo = context.MayBeAnime ? (SegmentGrid.Step * LongestWithoutTheLogoInAnimeSteps) + AdvertsByLength.Tolerance : LongestAdvert;
 
         IReadOnlyList<PlacedFrame> pictureChanges = evidence.Changes(ThemesByLength.LeastChange);
@@ -81,6 +88,7 @@ public sealed class AdvertRules
             BesideThePods();
         }
 
+        BesideThePodsByThePicture();
         CutByTheEdge();
         Stretches = StretchesOf(piece => rules[piece] is not AdvertRule.None);
         Adverts = StretchesOf(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme));
@@ -185,14 +193,25 @@ public sealed class AdvertRules
         }
     }
 
+    private void BesideThePodsByThePicture()
+    {
+        foreach ((int first, int end) in Runs(IsInAPod))
+        {
+            _ = TakeAShortOneByThePicture(end, 1);
+            _ = !IsAPreview(first) && TakeAShortOneByThePicture(first, -1);
+        }
+    }
+
     private bool IsAnyTakenBeside(Func<int, int, bool> take)
         => Runs(IsInAPod).Any(pod => take(pod.End, 1) || (!IsAPreview(pod.First) && take(pod.First, -1)));
 
-    private bool TakeAShortOne(int from, int step)
-    {
-        int to = CutsBeyond(from, step).FirstOrDefault(from);
+    private bool TakeAShortOne(int from, int step) => TakeTheNext(from, step, IsAnAnnouncement);
 
-        if (!IsAnAnnouncement(from, to))
+    private bool TakeAShortOneByThePicture(int from, int step) => TakeTheNext(from, step, IsAStationAnnouncementByThePicture);
+
+    private bool TakeTheNext(int from, int step, Func<int, int, bool> isShort)
+    {
+        if (CutsBeyond(from, step).Take(1).ToArray() is not [int to] || !isShort(from, to))
         {
             return false;
         }
@@ -205,6 +224,16 @@ public sealed class AdvertRules
     private bool IsAnAnnouncement(int one, int other)
         => (Apart(one, other) - StationAnnouncement).Duration() <= ShortTolerance
             || ((Apart(one, other) - Announcement).Duration() <= ShortTolerance && !IsTheProgramme(one, other));
+
+    private bool IsAStationAnnouncementByThePicture(int one, int other)
+        => candidates[Math.Min(one, other)].Cut is { } head
+            && candidates[Math.Max(one, other)].Cut is { } tail
+            && HardChanges(head.Starts - ShortByPictureWithin, head.Ends - SilenceOfItsOwn)
+                .SelectMany(_ => HardChanges(tail.Starts + SilenceOfItsOwn, tail.Ends + ShortByPictureWithin), (starts, ends) => ends - starts)
+                .Any(length => (length - StationAnnouncement).Duration() <= ShortByPictureWithin)
+            && IsTheLogoGone(one, other, LeastGoneFromABreak);
+
+    private IEnumerable<TimeSpan> HardChanges(TimeSpan from, TimeSpan to) => hardChanges.Where(change => change >= from && change <= to);
 
     private bool TakeOneInTwoParts(int from, int step)
     {
@@ -264,7 +293,7 @@ public sealed class AdvertRules
 
     private bool IsWithoutTheLogo(int from, int to)
         => Enumerable.Range(from, to - from).All(IsInAPod)
-            || (IsTheLogoGone(from, to, LeastGoneFromAPartOfABreak) && !HasATheme(from, to) && !IsTheProgramme(from, to));
+            || (IsTheLogoGone(from, to, LeastGoneFromAPartOfABreak) && !DoesTheLogoStayForLong(from, to) && !HasATheme(from, to) && !IsTheProgramme(from, to));
 
     private void TakeABreak(int from, int to)
     {
@@ -325,11 +354,16 @@ public sealed class AdvertRules
 
     private bool DoesTheLogoStay(int one, int other) => Logo?.StaysAsUsual(At(Math.Min(one, other)), At(Math.Max(one, other))) is true;
 
+    private bool DoesTheLogoStayForLong(int from, int to) => Logo?.StaysAsUsualForLong(At(from), At(to)) is true;
+
     private bool IsTheProgramme(int one, int other)
         => IsTheProgramme(At(Math.Min(one, other)), At(Math.Max(one, other)))
-            || BetweenItsSilences((Math.Min(one, other), Math.Max(one, other))).Any(part => SponsorPictures.Fill(evidence, part.Starts, part.Ends));
+            || BetweenItsSilences((Math.Min(one, other), Math.Max(one, other))).Any(part => SponsorPictures.Fill(evidence, part.Starts, part.Ends) || AreTenStillSeconds(part));
 
     private bool IsTheProgramme(TimeSpan from, TimeSpan to) => Logo?.StaysAsUsual(from, to) is true || SponsorPictures.Fill(evidence, from, to);
+
+    private bool AreTenStillSeconds(AdvertStretch part)
+        => (part.Ends - part.Starts - Announcement).Duration() <= AdvertsByLength.Tolerance && SponsorPictures.StandStill(evidence, part.Starts, part.Ends);
 
     private bool HasATheme(int one, int other)
     {
