@@ -596,8 +596,27 @@ public sealed class Recording
             return;
         }
 
+        WroteOnUntil(opened, StoppedWritingAt(lastWritten, asked));
+    }
+
+    public void WroteUntilItsEnd(DateTime sessionOpenedAt, DateTime? endHeld)
+    {
+        RefuseUnlessInFlight();
+        DateTime opened = UtcTimes.Required(sessionOpenedAt, nameof(sessionOpenedAt));
+
+        if (AbortedAt is not { } asked
+            || UtcTimes.Optional(endHeld, nameof(endHeld)) is not { } held
+            || FirstAskedToStopByHandAt() is not null)
+        {
+            return;
+        }
+
+        WroteOnUntil(opened, held < asked ? held : asked);
+    }
+
+    private void WroteOnUntil(DateTime opened, DateTime until)
+    {
         DateTime from = opened > CountedUntil ? opened : CountedUntil;
-        DateTime until = StoppedWritingAt(lastWritten, asked);
 
         if (until > from)
         {

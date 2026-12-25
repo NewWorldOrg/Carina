@@ -640,6 +640,11 @@ public sealed class RecordingStreamSupervisor(
                     loaded.ReachedItsEnd(session.EndsAt?.UtcDateTime, now);
                 }
 
+                if (session.StopReason is SessionStopReason.EndTimeReached or SessionStopReason.Requested)
+                {
+                    loaded.WroteUntilItsEnd(session.StartedAt.UtcDateTime, session.EndsAt?.UtcDateTime);
+                }
+
                 loaded.WroteUntilStoppedByHand(session.StartedAt.UtcDateTime, lastWritten);
                 last?.LastInto(loaded, now);
                 loaded.Conclude(weighed, bitrate, bands, now);

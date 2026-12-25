@@ -123,7 +123,8 @@ public sealed class RecordingStreamSupervisorTests(RepositoryDatabase database) 
         await Claim(reservation.Id);
 
         Recording recording = Begin(6203, reservation.Id);
-        recording.Wrote(TimeSpan.FromMinutes(30));
+        recording.Wrote(TimeSpan.FromSeconds(1791));
+        recording.Measure(DropCounters.Unmeasured, DropTimeline.Unlocated, null, 0, Airs.AddSeconds(1791), Airs);
         await Add(recording);
 
         var driver = new WatchedDriver();
@@ -147,6 +148,7 @@ public sealed class RecordingStreamSupervisorTests(RepositoryDatabase database) 
         Assert.Equal(1, watch.Settled);
         Assert.Equal(RecordingOutcome.Complete, read.Outcome);
         Assert.Equal(Airs.AddMinutes(30), abortedAt);
+        Assert.Equal(TimeSpan.FromMinutes(30), read.Written);
         Assert.Equal(DateTimeKind.Utc, abortedAt.Kind);
         Assert.Empty(read.OutcomeDetail);
         Assert.Equal(Ended, read.StoppedAtActual);
