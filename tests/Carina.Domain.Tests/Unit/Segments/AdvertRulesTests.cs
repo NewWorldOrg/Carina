@@ -28,6 +28,8 @@ public sealed class AdvertRulesTests
 
     private const AdvertRule InTwoParts = AdvertRule.InTwoParts;
 
+    private const AdvertRule WholeBreak = AdvertRule.BreakWithoutTheLogo;
+
     [Fact(DisplayName = "BR-CD-020: the numbers the rules go by belong to their version: whoever changes one raises the version, which has every recording kept detected again")]
     public void TheNumbersBelongToTheVersion()
     {
@@ -42,18 +44,20 @@ public sealed class AdvertRulesTests
             AdvertRules.StationAnnouncement, AdvertRules.Announcement, AdvertRules.ShortTolerance, AdvertRules.LongestCutByTheEdge,
             AdvertRules.ShortestLead, AdvertRules.EarliestAfterTheGuide, AdvertRules.UsuallyAfterTheGuide, AdvertRules.LatestAfterTheGuide,
             AdvertRules.ProgrammeAfterTheGuidesEnd, AdvertRules.MostOfAThemeInAdverts, CornerLogo.MostTakenForTheProgramme, AdvertRules.ShortPart,
+            AdvertRules.LongestBreak, AdvertRules.LeastUndecidedInABreak,
         ];
         double[] logo =
         [
-            CornerLogo.LeastInTheProgramme, CornerLogo.MostInAdverts, CornerLogo.InAdvertsUnseen, CornerLogo.LeastLikeness, CornerLogo.MostInTheProgrammeAround,
+            CornerLogo.LeastInTheProgramme, CornerLogo.LeastOverAdverts, CornerLogo.InAdvertsUnseen, CornerLogo.LeastLikeness, CornerLogo.MostInTheProgrammeAround,
             CornerLogo.RarestInTheProgramme, CornerLogo.RarestInAdverts, CornerLogo.MostOften, CornerLogo.MostBelowTheSteadiest,
             LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
+            CornerLogo.LeastLeftOfTheProgramme, AdvertRules.LeastGoneFromABreak, AdvertRules.LeastGoneFromAPartOfABreak,
         ];
 
         Assert.Equal(5, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
-        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3], besides.Select(length => length.TotalSeconds));
-        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1], logo);
+        Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3, 300.5, 104.5], besides.Select(length => length.TotalSeconds));
+        Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1, 0.5, 0.7, 0.5], logo);
         Assert.Equal(
             [4, 8, 5, 20, 8, 2],
             [AdvertsByLength.LongestSteps, AdvertRules.LongestWithoutTheLogoSteps, AdvertRules.LongestWithoutTheLogoInAnimeSteps, CornerLogo.FewestAdvertSeconds, CornerLogo.FewestBlocks, CornerLogo.BlocksAround]);
@@ -72,7 +76,6 @@ public sealed class AdvertRulesTests
     [InlineData(100, false)]
     [InlineData(105, true)]
     [InlineData(120.5, true)]
-    [InlineData(135, false)]
     public void AStretchWithoutTheLogoBesideAdvertsIsWithThem(double seconds, bool advert)
     {
         BoundaryCandidate[] after = [Edge(0), Cut(600), Cut(615), Cut(630), Cut(630 + seconds), Edge(Length)];
@@ -82,6 +85,14 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, Run, Run, beside, None], Rules(after, second => second is < 600 or >= 800, Variety));
         Assert.Equal([None, beside, Run, Run, None], Rules(before, second => second is < 400 or >= 630, Variety));
     }
+
+    [Theory(DisplayName = "BR-CD-015: a stretch longer than two minutes beside adverts is with them only when it makes a break of the right length with them")]
+    [InlineData(135, WholeBreak)]
+    [InlineData(134.6, None)]
+    public void ALongerStretchIsWithTheAdvertsAsOneBreak(double seconds, AdvertRule beside)
+        => Assert.Equal(
+            [None, Run, Run, beside, None],
+            Rules([Edge(0), Cut(600), Cut(614.9), Cut(629.8), Cut(629.8 + seconds), Edge(Length)], second => second is < 600 or >= 800, Variety));
 
     [Theory(DisplayName = "BR-CD-015: the logo is gone from a stretch when it is not seen in at least 85% of the seconds between its two silences")]
     [InlineData(0, true)]
@@ -137,10 +148,10 @@ public sealed class AdvertRulesTests
             [None, Run, Run, WithoutTheLogo, None],
             Rules([Edge(0), Cut(600), Cut(615), Cut(630, 3), Cut(705, 2), Edge(Length)], second => second is < 600 or >= 705, Variety));
 
-    [Fact(DisplayName = "BR-CD-015: a stretch without the logo is nothing away from adverts, and nothing where the recording has no logo to be gone")]
+    [Fact(DisplayName = "BR-CD-015: a stretch of less than a minute without the logo is nothing away from adverts, and any is nothing where the recording has no logo to be gone")]
     public void WithoutAdvertsBesideOrALogoNothingIsDecided()
     {
-        Assert.Equal([None, Run, Run, None, None, None], Rules([Edge(0), Cut(600), Cut(615), Cut(630), Cut(1000), Cut(1075), Edge(Length)], second => second is < 600 or (>= 630 and < 1000) or >= 1075, Variety));
+        Assert.Equal([None, Run, Run, None, None, None], Rules([Edge(0), Cut(600), Cut(615), Cut(630), Cut(1000), Cut(1045.3), Edge(Length)], second => second is < 600 or (>= 630 and < 1000) or >= 1046, Variety));
         Assert.Equal([None, Run, Run, None, None], Rules([Edge(0), Cut(600), Cut(615), Cut(630), Cut(705), Edge(Length)], context: Variety));
     }
 
@@ -159,6 +170,136 @@ public sealed class AdvertRulesTests
 
         Assert.Equal([None, Run, Run, advert ? WithoutTheLogo : None, None], Rules(candidates, second => second is < 600 or >= 800, context));
     }
+
+    [Theory(DisplayName = "BR-CD-031: away from other adverts too, what lies between two silences of the programme with the logo gone is a break when it is a multiple of 15 seconds of up to five minutes, within half a second on either side")]
+    [InlineData(100, false)]
+    [InlineData(105.5, true)]
+    [InlineData(119.4, false)]
+    [InlineData(119.5, true)]
+    [InlineData(120.5, true)]
+    [InlineData(120.6, false)]
+    [InlineData(195, true)]
+    [InlineData(300.5, true)]
+    [InlineData(300.6, false)]
+    [InlineData(315, false)]
+    public void ALongStretchWithoutTheLogoIsABreak(double seconds, bool advert)
+        => Assert.Equal([.. AfterAPod, advert ? WholeBreak : None, None], RulesAfterAPod([Cut(900), Cut(900 + seconds)], second => second is < 900 or >= 1220));
+
+    [Theory(DisplayName = "BR-CD-031: a break is measured from the ends of its silences as well as from their middles")]
+    [InlineData(1.6, 1, true)]
+    [InlineData(1.6, 1.3, false)]
+    public void ABreakIsMeasuredFromTheEndsOfItsSilencesToo(double first, double last, bool advert)
+        => Assert.Equal([.. AfterAPod, advert ? WholeBreak : None, None], RulesAfterAPod([Cut(900, first), Cut(1020.7, last)], second => second is < 900 or >= 1020));
+
+    [Fact(DisplayName = "BR-CD-031: the adverts decided by the other rules belong to the break they lie in, whose length is that of the whole")]
+    public void WhatIsDecidedInTheBreakBelongsToIt()
+    {
+        BoundaryCandidate[] candidates = [Cut(900), Cut(1008), Cut(1020), Cut(1035), Cut(1050), Cut(1080)];
+        bool Shows(int second) => second is < 900 or (>= 930 and < 955) or >= 1080;
+
+        Assert.Equal([.. AfterAPod, WholeBreak, WholeBreak, Run, Run, Run, None], RulesAfterAPod(candidates, Shows));
+        Assert.Equal([.. AfterAPod, None, None, Run, Run, Run, None], RulesAfterAPod([Cut(901), .. candidates.Skip(1)], Shows));
+    }
+
+    [Theory(DisplayName = "BR-CD-031: an opening or an ending of 90 seconds or less that hides the logo is no break")]
+    [InlineData(60.4, false)]
+    [InlineData(75, false)]
+    [InlineData(90, false)]
+    [InlineData(90.5, false)]
+    [InlineData(105, true)]
+    public void WhatIsAsLongAsAnOpeningIsNoBreak(double seconds, bool advert)
+        => Assert.Equal([.. AfterAPod, advert ? WholeBreak : None, None], RulesAfterAPod([Cut(900), Cut(900 + seconds)], second => second < 900 || second >= 900 + seconds));
+
+    [Theory(DisplayName = "BR-CD-031: no rule but this one has decided more of the break than an opening or an ending lasts, so neither of them is taken with the adverts beside it, nor is a preview or a title")]
+    [InlineData(104.5, true)]
+    [InlineData(104.4, false)]
+    public void MoreOfTheBreakThanAnOpeningLastsIsUndecided(double seconds, bool advert)
+    {
+        BoundaryCandidate[] candidates = [Cut(900), Cut(915.15), Cut(930.3), Cut(961), Cut(930.3 + seconds)];
+        AdvertRule beside = advert ? WholeBreak : None;
+
+        Assert.Equal([.. AfterAPod, Run, Run, beside, beside, None], RulesAfterAPod(candidates, second => second is < 900 or (>= 940 and < 948) or (>= 970 and < 982) or >= 1034));
+    }
+
+    [Theory(DisplayName = "BR-CD-031: the logo is gone from at least 70% of the seconds of the break, as an advert may draw something at its place")]
+    [InlineData(35, true)]
+    [InlineData(36, false)]
+    public void TheLogoIsGoneFromMostOfTheBreak(int seen, bool advert)
+        => Assert.Equal([.. AfterAPod, advert ? WholeBreak : None, None], RulesAfterAPod([Cut(900), Cut(1020)], second => second < 900 || second >= 1020 - seen));
+
+    [Theory(DisplayName = "BR-CD-031: a part of the break between two silences is one from which the logo is gone at least half of the time")]
+    [InlineData(9, true)]
+    [InlineData(10, false)]
+    public void TheLogoIsGoneFromHalfOfEveryPartOfTheBreak(int seen, bool advert)
+    {
+        AdvertRule taken = advert ? WholeBreak : None;
+
+        Assert.Equal([.. AfterAPod, taken, taken, None], RulesAfterAPod([Cut(900), Cut(1000), Cut(1020)], second => second < 900 || second >= 1020 - seen));
+    }
+
+    [Theory(DisplayName = "BR-CD-031: two silences up to two seconds apart part no break, whatever the corner shows between them")]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(2.1, false)]
+    public void ASliverPartsNoBreak(double apart, bool advert)
+    {
+        AdvertRule taken = advert ? WholeBreak : None;
+
+        Assert.Equal([.. AfterAPod, taken, taken, taken, None], RulesAfterAPod([Cut(900), Cut(970), Cut(970 + apart), Cut(1020)], second => second is < 900 or 971 or >= 1020));
+    }
+
+    [Fact(DisplayName = "BR-CD-031: two silences close to each other where the programme meets the break are parted by the programme, so the break starts at the later and ends at the earlier")]
+    public void ASliverBesideTheProgrammeIsNoPartOfTheBreak()
+        => Assert.Equal([.. AfterAPod, None, WholeBreak, None, None], RulesAfterAPod([Cut(899), Cut(900), Cut(1020), Cut(1021)], second => second is < 900 or >= 1020));
+
+    [Fact(DisplayName = "BR-CD-031: the logo is there before the break and after it, so nothing at the start or the end of the programme is taken")]
+    public void TheLogoIsThereBeforeTheBreakAndAfterIt()
+    {
+        Assert.Equal([None, .. AfterAPod], Rules([Edge(0), Cut(120), .. Pod, Edge(Length)], Around(second => second >= 120), Variety));
+        Assert.Equal(
+            [BeforeTheProgramme, None, .. AfterAPod],
+            Rules([Edge(0), Cut(21.7), Cut(141.7), .. Pod, Edge(Length)], Around(second => second >= 142), Context(starts: 20, genres: [new ProgrammeGenre(5, 0)])));
+        Assert.Equal(
+            [BeforeTheProgramme, None, None, .. AfterAPod],
+            Rules([Edge(0), Cut(21.7), Cut(31.7), Cut(151.7), .. Pod, Edge(Length)], Around(second => second is < 21 or >= 152), Context(starts: 20, genres: [new ProgrammeGenre(5, 0)])));
+        Assert.Equal([.. AfterAPod, None], RulesAfterAPod([Cut(1680)], second => second < 1680));
+        Assert.Equal([.. AfterAPod, None, None], RulesAfterAPod([Cut(1560), Cut(1680)], second => second < 1560));
+    }
+
+    [Theory(DisplayName = "BR-CD-031: in anime, and in a programme of no known genre, an opening may be all that hides the logo, so nothing is taken")]
+    [InlineData(7, 0, false)]
+    [InlineData(6, 2, false)]
+    [InlineData(null, 0, false)]
+    [InlineData(6, 0, true)]
+    [InlineData(3, 0, true)]
+    public void InAnimeNoBreakIsTaken(int? genre, int sort, bool advert)
+        => Assert.Equal(
+            [.. AfterAPod, advert ? WholeBreak : None, None],
+            Rules([Edge(0), .. Pod, Cut(900), Cut(1020), Edge(Length)], Around(second => second is < 900 or >= 1020), Context(genres: genre is int kind ? [new ProgrammeGenre(kind, sort)] : [])));
+
+    [Fact(DisplayName = "BR-CD-031: nothing is taken where the logo was not compared with adverts, a programme without adverts hiding its logo for reasons of its own")]
+    public void WithoutAdvertsToCompareWithNoBreakIsTaken()
+        => Assert.Equal([None, None, None], Rules([Edge(0), Cut(900), Cut(1020), Edge(Length)], second => second is < 900 or >= 1020, Variety));
+
+    [Fact(DisplayName = "BR-CD-031: a sponsors' screen and a known opening are the programme, and the break beside them is taken without them")]
+    public void WhatIsTheProgrammePartsTheBreak()
+    {
+        BoundaryCandidate[] candidates = [Cut(890), Cut(900), Cut(1020), Cut(1110)];
+        bool Shows(int second) => second is < 890 or >= 1110;
+
+        Assert.Equal(
+            [.. AfterAPod, None, WholeBreak, None, None],
+            RulesAfterAPod(candidates, Shows, [Sound(1020, 1110, SegmentKind.Opening, 0.8)], Sponsors(890, 900)));
+        Assert.Equal([.. AfterAPod, None, None, None, None], RulesAfterAPod(candidates, Shows));
+    }
+
+    [Fact(DisplayName = "BR-CD-031: the next episode's preview after the break is no advert")]
+    public void ThePreviewAfterTheBreakIsNoAdvert()
+        => Assert.Equal([.. AfterAPod, WholeBreak, None, None], RulesAfterAPod([Cut(900), Cut(1020, 3), Cut(1035, 2)], second => second is < 900 or >= 1035));
+
+    [Fact(DisplayName = "BR-CD-031: what lies beside the break is taken as beside any adverts")]
+    public void WhatLiesBesideTheBreakIsWithIt()
+        => Assert.Equal([.. AfterAPod, WholeBreak, ShortBeside, None], RulesAfterAPod([Cut(900), Cut(1020), Cut(1025)], second => second is < 900 or >= 1020));
 
     [Theory(DisplayName = "BR-CD-015: a stretch whose sound is a known opening or ending is not taken for adverts, and one known as an advert or a fixed part of the programme changes nothing")]
     [InlineData(SegmentKind.Opening, false)]
@@ -280,6 +421,7 @@ public sealed class AdvertRulesTests
             [None, None],
             Rules([Edge(0), Shallow(61.7), Edge(Length)], context: Context(starts: 60), pictures: readings => Pauses(61.7)(readings).Unseen(61.6, 61.8)));
         Assert.Equal([None, None], Rules([Edge(0), Shallow(60.9), Edge(Length)], context: Context(starts: 60), pictures: Pauses(61.7)));
+        Assert.Equal([None, None], Rules([Edge(0), Shallow(62.5), Edge(Length)], context: Context(starts: 60), pictures: Pauses(61.7)));
     }
 
     [Fact(DisplayName = "BR-CD-016: with no start by the guide, a start less than a second into the recording, or no silence there, nothing is before the programme")]
@@ -381,25 +523,25 @@ public sealed class AdvertRulesTests
     [InlineData(true)]
     public void ARunIsPartedAtItsSilencesOnly(bool low)
     {
-        BoundaryCandidate[] candidates = [Edge(0), Cut(600), low ? Shallow(610) : Plain(610), Cut(630), Cut(645), Cut(660), Cut(735), Edge(Length)];
+        BoundaryCandidate[] candidates = [Edge(0), Cut(600), low ? Shallow(606) : Plain(606), Cut(630), Cut(645), Cut(660), Cut(735), Edge(Length)];
 
         Assert.Equal([None, Run, Run, Run, Run, WithoutTheLogo, None], Rules(candidates, second => second is not (>= 600 and < 735)));
-        Assert.Equal([None, Run, Run, Run, Run, None, None], Rules(candidates, second => second is not ((>= 600 and < 610) or (>= 630 and < 735))));
+        Assert.Equal([None, Run, Run, Run, Run, None, None], Rules(candidates, second => second is not ((>= 600 and < 606) or (>= 630 and < 634) or (>= 645 and < 649) or (>= 660 and < 735))));
     }
 
     [Theory(DisplayName = "BR-CD-012: the next episode's preview counts as an advert while the logo is learned, so what is drawn through most of it is no logo")]
-    [InlineData(589, true)]
-    [InlineData(597, false)]
+    [InlineData(600, true)]
+    [InlineData(612, false)]
     public void ThePreviewCountsAsAnAdvertWhileTheLogoIsLearned(int shownUntil, bool learned)
         => Assert.Equal(
             [None, None, Run, learned ? WithoutTheLogo : None, None],
-            Rules([Edge(0), Cut(585, 3), Cut(600, 2), Cut(615), Cut(690), Edge(Length)], second => second < shownUntil || second >= 690, Variety));
+            Rules([Edge(0), Cut(585, 3), Cut(600, 2), Cut(615), Cut(690), Edge(Length)], second => second < 597 || (second >= 600 && second < shownUntil) || second >= 690, Variety));
 
     [Fact(DisplayName = "BR-CD-012: still pictures every 5 seconds count as no advert while the logo is learned, so it is learned though it is drawn through most of them")]
     public void StillPicturesCountAsNoAdvertWhileTheLogoIsLearned()
     {
         BoundaryCandidate[] candidates = [Edge(0), Cut(525), Cut(600), Cut(615), Cut(630), Edge(Length)];
-        bool Shows(int second) => second is < 525 or (>= 615 and < 627) or >= 630;
+        bool Shows(int second) => second is < 525 or (>= 604 and < 627) or >= 630;
 
         Assert.Equal([None, WithoutTheLogo, Alone, None, None], Rules(candidates, Shows, Variety, Sponsors(615, 630)));
         Assert.Equal([None, None, Run, Run, None], Rules(candidates, Shows, Variety));
@@ -760,6 +902,15 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, None], Rules([Edge(0), Plain(600), Edge(Length)]));
         Assert.Equal([None], Rules([Edge(0), Edge(Length)]));
     }
+
+    private static readonly BoundaryCandidate[] Pod = [Cut(300), Cut(315), Cut(330), Cut(345)];
+
+    private static readonly AdvertRule[] AfterAPod = [None, Run, Run, Run, None];
+
+    private static AdvertRule[] RulesAfterAPod(BoundaryCandidate[] after, Func<int, bool> shows, IReadOnlyList<CatalogHeard>? catalog = null, Func<SyntheticReadings, SyntheticReadings>? pictures = null)
+        => Rules([Edge(0), .. Pod, .. after, Edge(Length)], Around(shows), Context(genres: [new ProgrammeGenre(5, 0)], catalog: catalog), pictures);
+
+    private static Func<int, bool> Around(Func<int, bool> shows) => second => shows(second) && second is not (>= 300 and < 345);
 
     private static Func<SyntheticReadings, SyntheticReadings> Pauses(params double[] middles)
         => readings => middles.Aggregate(readings, (paused, at) => paused.QuietAround(at, 0.5, SyntheticReadings.Hushed).Cut(at, ThemesByLength.LeastChange / 255.0));

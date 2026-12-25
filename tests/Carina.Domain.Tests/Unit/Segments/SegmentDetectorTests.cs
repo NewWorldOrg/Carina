@@ -275,6 +275,17 @@ public sealed class SegmentDetectorTests
         Assert.Null(flowing.ProgrammeFrom);
     }
 
+    [Fact(DisplayName = "BR-CD-031: a break that is one long advert, longer than any the lengths alone tell, is a break from silence to silence, though it writes at the logo's place for a part of its time")]
+    public void ABreakOfOneLongAdvertIsABreak()
+    {
+        bool Shows(int second) => second is not ((>= 300 and < 345) or (>= 900 and < 1020)) || second is >= 990 and < 1015;
+
+        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 300, 315, 330, 345, 900, 1020).Corners(Drawn((int)Length, TopRight, Shows, 5)).Evidence();
+
+        Assert.Equal([(300d, 345d), (900d, 1020d)], Breaks(ByTheRules(evidence, Context(genres: [new ProgrammeGenre(3, 0)]))));
+        Assert.Equal([(300d, 345d)], Breaks(ByTheRules(evidence, Context())));
+    }
+
     [Fact(DisplayName = "breaks taking exactly half the recording are marked, not discarded")]
     public void ExactlyHalfIsMarked()
     {
@@ -447,8 +458,8 @@ public sealed class SegmentDetectorTests
     private static string Summary(SegmentDetection detection)
         => $"{detection.State} {detection.CmShare:F12} {string.Join(" ", detection.Segments.Select(segment => $"{segment.Starts}-{segment.Ends}:{segment.Kind}:{segment.Probability:F9}"))}";
 
-    private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null, TimeSpan? starts = null)
-        => new(starts, null, [], catalog ?? []);
+    private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null, TimeSpan? starts = null, IReadOnlyList<ProgrammeGenre>? genres = null)
+        => new(starts, null, genres ?? [], catalog ?? []);
 
     private static readonly TimeSpan HalfAnHour = TimeSpan.FromMinutes(30);
 

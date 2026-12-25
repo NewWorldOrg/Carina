@@ -8,6 +8,12 @@ public sealed class AdvertRules
 
     public const int LongestCutByTheEdgeSteps = 2;
 
+    public const int LongestBreakSteps = 20;
+
+    public const double LeastGoneFromABreak = 0.7;
+
+    public const double LeastGoneFromAPartOfABreak = 0.5;
+
     public const double SureOfAdverts = 0.9;
 
     public static readonly TimeSpan StationAnnouncement = TimeSpan.FromSeconds(5);
@@ -47,7 +53,7 @@ public sealed class AdvertRules
         this.candidates = candidates;
         this.evidence = evidence;
         catalog = context.Catalog;
-        longestWithoutTheLogo = (SegmentGrid.Step * (context.MayBeAnime ? LongestWithoutTheLogoInAnimeSteps : LongestWithoutTheLogoSteps)) + AdvertsByLength.Tolerance;
+        longestWithoutTheLogo = context.MayBeAnime ? (SegmentGrid.Step * LongestWithoutTheLogoInAnimeSteps) + AdvertsByLength.Tolerance : LongestAdvert;
 
         IReadOnlyList<PlacedFrame> pictureChanges = evidence.Changes(ThemesByLength.LeastChange);
 
@@ -58,7 +64,9 @@ public sealed class AdvertRules
         IReadOnlyList<(int First, int End)> runs = Runs(piece => byLength.RuleOf(piece) is not AdvertRule.None || byLength.IsAPreview(piece));
         AdvertStretch[] adverts = [.. runs.Select(run => new AdvertStretch(At(run.First), At(run.End)))];
 
-        Logo = CornerLogo.Learn(evidence.Outlines, adverts, [.. runs.SelectMany(BetweenItsSilences)], new AdvertStretch(At(starts), ends))?.Read(evidence.Outlines);
+        CornerLogo? logo = CornerLogo.Learn(evidence.Outlines, adverts, [.. runs.SelectMany(BetweenItsSilences)], [.. MayBeAdverts()], new AdvertStretch(At(starts), ends));
+
+        Logo = logo?.Read(evidence.Outlines);
         ByLength = Logo is null ? byLength : AdvertsByLength.Of(candidates, pictureChanges, IsTheProgramme);
         ProgrammeFrom = starts > 0 ? candidates[starts].At : null;
         rules = [.. Enumerable.Range(0, Math.Max(0, candidates.Count - 1)).Select(ByLength.RuleOf)];
@@ -66,12 +74,25 @@ public sealed class AdvertRules
         Decide(0, starts, AdvertRule.BeforeTheProgramme);
         HeardElsewhere();
         BesideThePods();
+
+        if (logo is { TellsAdverts: true } && !context.MayBeAnime)
+        {
+            BreaksWithoutTheLogo();
+            BesideThePods();
+        }
+
         CutByTheEdge();
         Stretches = StretchesOf(piece => rules[piece] is not AdvertRule.None);
         Adverts = StretchesOf(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme));
     }
 
+    public static TimeSpan LongestAdvert => (SegmentGrid.Step * LongestWithoutTheLogoSteps) + AdvertsByLength.Tolerance;
+
     public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestCutByTheEdgeSteps) + AdvertsByLength.Tolerance;
+
+    public static TimeSpan LongestBreak => (SegmentGrid.Step * LongestBreakSteps) + AdvertsByLength.Tolerance;
+
+    public static TimeSpan LeastUndecidedInABreak => ThemesByLength.Length + SegmentGrid.Step - AdvertsByLength.Tolerance;
 
     public AdvertsByLength ByLength { get; }
 
@@ -121,6 +142,17 @@ public sealed class AdvertRules
             .FirstOrDefault();
 
     private static bool IsByTheGuide(TimeSpan at, TimeSpan guide) => at - guide >= EarliestAfterTheGuide && at - guide <= LatestAfterTheGuide;
+
+    private IEnumerable<AdvertStretch> MayBeAdverts()
+    {
+        TimeSpan[] silences = [.. candidates.Where(AdvertsByLength.MayEndAnAdvert).Select(candidate => candidate.Cut!.At)];
+
+        return silences.SelectMany((from, first) => silences
+            .Skip(first + 1)
+            .TakeWhile(to => to - from <= LongestAdvert)
+            .Where(to => SegmentGrid.IsAMultiple(to - from, to - from, AdvertsByLength.Tolerance))
+            .Select(to => new AdvertStretch(from, to)));
+    }
 
     private IEnumerable<AdvertStretch> BetweenItsSilences((int First, int End) run)
     {
@@ -215,6 +247,40 @@ public sealed class AdvertRules
         return true;
     }
 
+    private void BreaksWithoutTheLogo()
+    {
+        int[] silences = [.. Enumerable.Range(starts + 1, candidates.Count - starts - 2).Where(at => AdvertsByLength.MayEndAnAdvert(candidates[at]))];
+        int[] edges = [starts, .. silences, candidates.Count - 1];
+        bool[] gone = [.. edges.Zip(edges.Skip(1), IsWithoutTheLogo)];
+        bool[] without = [.. gone.Select((part, at) => part || (AreBothBeside(gone, at) && Apart(edges[at], edges[at + 1]) <= AdvertsByLength.SliverWithin))];
+
+        foreach ((int first, int end) in BoundaryCandidates.Runs(without).Where(run => run.From > 0 && run.To < without.Length))
+        {
+            TakeABreak(edges[first], edges[end]);
+        }
+    }
+
+    private static bool AreBothBeside(bool[] parts, int at) => at > 0 && at < parts.Length - 1 && parts[at - 1] && parts[at + 1];
+
+    private bool IsWithoutTheLogo(int from, int to)
+        => Enumerable.Range(from, to - from).All(IsInAPod)
+            || (IsTheLogoGone(from, to, LeastGoneFromAPartOfABreak) && !HasATheme(from, to) && !IsTheProgramme(from, to));
+
+    private void TakeABreak(int from, int to)
+    {
+        if (IsAsLongAsABreak(candidates[from].Cut!, candidates[to].Cut!) && Undecided(from, to) >= LeastUndecidedInABreak && IsTheLogoGone(from, to, LeastGoneFromABreak))
+        {
+            Decide(from, to, AdvertRule.BreakWithoutTheLogo);
+        }
+    }
+
+    private static bool IsAsLongAsABreak(AdvertCut head, AdvertCut tail) => IsAsLongAsABreak(tail.At - head.At) || IsAsLongAsABreak(tail.Ends - head.Ends);
+
+    private static bool IsAsLongAsABreak(TimeSpan length) => length <= LongestBreak && SegmentGrid.Off(length) <= AdvertsByLength.Tolerance;
+
+    private TimeSpan Undecided(int from, int to)
+        => Enumerable.Range(from, to - from).Where(IsUndecided).Aggregate(TimeSpan.Zero, (total, piece) => total + Apart(piece, piece + 1));
+
     private IEnumerable<int> CutsBeyond(int from, int step)
     {
         for (int at = from + step; at >= 0 && at < candidates.Count && IsUndecided(Math.Min(at, at - step)); at += step)
@@ -255,7 +321,7 @@ public sealed class AdvertRules
         }
     }
 
-    private bool IsTheLogoGone(int one, int other) => Logo?.IsGone(At(Math.Min(one, other)), At(Math.Max(one, other))) is true;
+    private bool IsTheLogoGone(int one, int other, double share = LogoSeconds.GoneShare) => Logo?.IsGone(At(Math.Min(one, other)), At(Math.Max(one, other)), share) is true;
 
     private bool DoesTheLogoStay(int one, int other) => Logo?.StaysAsUsual(At(Math.Min(one, other)), At(Math.Max(one, other))) is true;
 

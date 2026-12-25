@@ -19,4 +19,6 @@ public enum AdvertRule
     BeforeTheProgramme = 7,
 
     InTwoParts = 8,
+
+    BreakWithoutTheLogo = 9,
 }

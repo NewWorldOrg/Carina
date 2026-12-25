@@ -24,11 +24,11 @@ public sealed class LogoSeconds
 
     public bool[] Shown { get; }
 
-    public bool IsGone(TimeSpan from, TimeSpan to)
+    public bool IsGone(TimeSpan from, TimeSpan to, double share = GoneShare)
     {
         (LogoSecond[] read, int all) = Inside(from, to);
 
-        return read.Length > 0 && read.Count(second => !second.Shown) / (double)all >= GoneShare;
+        return read.Length > 0 && read.Count(second => !second.Shown) / (double)all >= share;
     }
 
     public bool StaysAsUsual(TimeSpan from, TimeSpan to)

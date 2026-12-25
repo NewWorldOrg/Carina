@@ -6,7 +6,9 @@ public sealed class CornerLogo
 {
     public const double LeastInTheProgramme = 0.6;
 
-    public const double MostInAdverts = 0.3;
+    public const double LeastOverAdverts = 0.3;
+
+    public const double LeastLeftOfTheProgramme = 0.5;
 
     public const double InAdvertsUnseen = 0.1;
 
@@ -52,16 +54,28 @@ public sealed class CornerLogo
 
     public IReadOnlyList<int> Blocks { get; }
 
-    public static CornerLogo? Learn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme) => Learn(outlines, adverts, adverts, programme);
+    public bool TellsAdverts { get; private set; }
 
-    public static CornerLogo? Learn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, IReadOnlyList<AdvertStretch> pieces, AdvertStretch programme)
+    public static CornerLogo? Learn(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme) => Learn(outlines, adverts, adverts, [], programme);
+
+    public static CornerLogo? Learn(
+        ReadOnlySpan<byte> outlines,
+        IReadOnlyList<AdvertStretch> adverts,
+        IReadOnlyList<AdvertStretch> pieces,
+        IReadOnlyList<AdvertStretch> maybe,
+        AdvertStretch programme)
     {
         ArgumentNullException.ThrowIfNull(adverts);
         ArgumentNullException.ThrowIfNull(pieces);
+        ArgumentNullException.ThrowIfNull(maybe);
 
-        return LearnedFrom(outlines, adverts, adverts, programme)
-            ?? LearnedWithoutTheProgrammesOwn(outlines, adverts, adverts, programme)
-            ?? LearnedWithoutTheProgrammesOwn(outlines, adverts, pieces, programme);
+        bool[] besideAdverts = InTheProgramme(Seconds(outlines), programme, adverts);
+        bool[] besideEither = InTheProgramme(Seconds(outlines), programme, [.. adverts, .. maybe]);
+        bool[] inTheProgramme = Counted(besideEither) >= Counted(besideAdverts) * LeastLeftOfTheProgramme ? besideEither : besideAdverts;
+
+        return LearnedFrom(outlines, inTheProgramme, adverts)
+            ?? LearnedWithoutTheProgrammesOwn(outlines, inTheProgramme, adverts)
+            ?? LearnedWithoutTheProgrammesOwn(outlines, inTheProgramme, pieces);
     }
 
     public LogoSeconds Read(ReadOnlySpan<byte> outlines)
@@ -78,40 +92,55 @@ public sealed class CornerLogo
         return new LogoSeconds(seconds);
     }
 
-    private static CornerLogo? LearnedWithoutTheProgrammesOwn(
-        ReadOnlySpan<byte> outlines,
-        IReadOnlyList<AdvertStretch> adverts,
-        IReadOnlyList<AdvertStretch> pieces,
-        AdvertStretch programme)
+    private static CornerLogo? LearnedWithoutTheProgrammesOwn(ReadOnlySpan<byte> outlines, bool[] inTheProgramme, IReadOnlyList<AdvertStretch> pieces)
     {
-        LogoSeconds? steady = LearnedFrom(outlines, adverts, [], programme)?.Read(outlines);
+        LogoSeconds? steady = LearnedFrom(outlines, inTheProgramme, [])?.Read(outlines);
         AdvertStretch[] own = [.. pieces.Where(piece => steady?.StaysAsUsual(piece.Starts, piece.Ends) is true)];
         TimeSpan total = own.Aggregate(TimeSpan.Zero, (sum, piece) => sum + (piece.Ends - piece.Starts));
 
-        return total > TimeSpan.Zero && total <= MostTakenForTheProgramme ? LearnedFrom(outlines, adverts, [.. pieces.Except(own)], programme) : null;
+        return total > TimeSpan.Zero && total <= MostTakenForTheProgramme ? LearnedFrom(outlines, inTheProgramme, [.. pieces.Except(own)]) : null;
     }
 
-    private static CornerLogo? LearnedFrom(ReadOnlySpan<byte> outlines, IReadOnlyList<AdvertStretch> besides, IReadOnlyList<AdvertStretch> adverts, AdvertStretch programme)
+    private static CornerLogo? LearnedFrom(ReadOnlySpan<byte> outlines, bool[] inTheProgramme, IReadOnlyList<AdvertStretch> adverts)
     {
-        TimeSpan[] seconds = [.. Enumerable.Range(0, Seconds(outlines)).Select(second => ASecond * second)];
-        bool[] inAdverts = [.. seconds.Select(second => adverts.Any(advert => second >= advert.Starts + AwayFromTheEdges && second + ASecond <= advert.Ends - AwayFromTheEdges))];
-        bool[] inTheProgramme =
-        [
-            .. seconds.Select(second => second >= programme.Starts && second + ASecond <= programme.Ends
-                && besides.All(beside => second + ASecond <= beside.Starts - AwayFromTheEdges || second >= beside.Ends + AwayFromTheEdges)),
-        ];
-
         if (!inTheProgramme.Contains(true))
         {
             return null;
         }
 
+        bool[] inAdverts = InAdverts(Seconds(outlines), adverts);
+        bool compared = Counted(inAdverts) >= FewestAdvertSeconds;
         double[] shown = Shares(outlines, inTheProgramme);
-        double[] advertised = inAdverts.Count(counted => counted) < FewestAdvertSeconds ? [.. shown.Select(_ => InAdvertsUnseen)] : Shares(outlines, inAdverts);
-        int[] blocks = [.. CornerOutline.BlocksOffTheScreensEdge.Where(block => shown[block] >= LeastInTheProgramme && advertised[block] < MostInAdverts)];
+        double[] advertised = compared ? Shares(outlines, inAdverts) : [.. shown.Select(_ => InAdvertsUnseen)];
+        int[] blocks = [.. CornerOutline.BlocksOffTheScreensEdge.Where(block => shown[block] >= LeastInTheProgramme && shown[block] - advertised[block] >= LeastOverAdverts)];
 
-        return blocks.Length < FewestBlocks ? null : new CornerLogo(Steadiest(blocks, shown), shown, advertised);
+        if (blocks.Length < FewestBlocks)
+        {
+            return null;
+        }
+
+        CornerLogo logo = new(Steadiest(blocks, shown), shown, advertised);
+        logo.TellsAdverts = compared && logo.ReadShare(outlines, inTheProgramme) >= LeastInTheProgramme;
+
+        return logo;
     }
+
+    private double ReadShare(ReadOnlySpan<byte> outlines, bool[] counted)
+        => Read(outlines).Shown.Zip(counted).Count(second => second is (true, true)) / (double)Counted(counted);
+
+    private static bool[] InTheProgramme(int seconds, AdvertStretch programme, IReadOnlyList<AdvertStretch> besides)
+        =>
+        [
+            .. EverySecond(seconds).Select(second => second >= programme.Starts && second + ASecond <= programme.Ends
+                && besides.All(beside => second + ASecond <= beside.Starts - AwayFromTheEdges || second >= beside.Ends + AwayFromTheEdges)),
+        ];
+
+    private static bool[] InAdverts(int seconds, IReadOnlyList<AdvertStretch> adverts)
+        => [.. EverySecond(seconds).Select(second => adverts.Any(advert => second >= advert.Starts + AwayFromTheEdges && second + ASecond <= advert.Ends - AwayFromTheEdges))];
+
+    private static IEnumerable<TimeSpan> EverySecond(int seconds) => Enumerable.Range(0, seconds).Select(second => ASecond * second);
+
+    private static int Counted(bool[] seconds) => seconds.Count(counted => counted);
 
     private static int[] Steadiest(int[] blocks, double[] shown)
     {
