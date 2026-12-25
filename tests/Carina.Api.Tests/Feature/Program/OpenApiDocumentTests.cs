@@ -194,7 +194,6 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "patchDataBroadcastSettings",
                 "patchLogSettings",
                 "patchSegmentSettings",
-                "patchSegmentVersion",
                 "patchTuner",
                 "playVideo",
                 "previewRules",
@@ -983,86 +982,48 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             schemas["EncodeRemake"]!["enum"]!.AsArray().Select(value => value?.GetValue<string>() ?? "absent").ToArray());
     }
 
-    [Fact(DisplayName = "the status of CM, OP and ED detection is described with the learning data kept, the catalog's count of each kind and the version of the model in use")]
-    public async Task TheSegmentStatusIsDescribedWithTheCatalog()
+    [Fact(DisplayName = "BR-CD-029: the status of CM, OP and ED detection is described with the recordings a skip is offered in beside those there are")]
+    public async Task TheSegmentStatusDescribesTheRecordingsASkipIsOfferedIn()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
-        Assert.Equal(
-            ["learningData", "catalog", "version", "evidence", "metrics", "stations", "versions", "skipThreshold", "lastRound", "nextRoundNotBefore"],
-            schemas["SegmentStatusResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
-        Assert.Equal(
-            ["number", "state", "byHand", "trainedAt", "adoptedAt"],
-            schemas["SegmentVersionResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
-        Assert.Equal(
-            ["recordings", "seconds", "bytes", "waiting"],
-            schemas["LearningDataResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
-        Assert.Equal(
-            ["cm", "opening", "ending", "programmeFixture", "stationFixture", "unknown"],
-            schemas["CatalogResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
-    }
-
-    [Fact(DisplayName = "BR-CD-008: the status of CM, OP and ED detection describes the evidence, the figures overall and by station, every version and the threshold the settings hold, and recommends none")]
-    public async Task TheSegmentStatusDescribesTheEvaluation()
-    {
-        JsonNode document = await ServedOpenApi.FetchAsync(factory);
-        JsonNode schemas = document["components"]!["schemas"]!;
-
-        Assert.Equal(
-            ["recordings", "boundaries", "enough", "recordingsNeeded", "boundariesNeeded"],
-            Properties(schemas, "SegmentEvidenceResponder"));
-        Assert.Equal(
-            ["boundaryRecallWithin2s", "boundaryRecallWithin1s", "kinds", "returnedAfterSkipShare", "skips"],
-            Properties(schemas, "SegmentMetricsResponder"));
-        Assert.Equal(["kind", "recall"], Properties(schemas, "SegmentKindMetricsResponder"));
-        Assert.EndsWith("/SegmentKind", schemas["SegmentKindMetricsResponder"]!["properties"]!["kind"]!["$ref"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.Equal(["programme", "break", "opening", "ending"], schemas["SegmentKind"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
-        Assert.Equal(["networkId", "serviceId", "recordings", "metrics"], Properties(schemas, "SegmentStationResponder"));
-        Assert.Equal(["boundaryRecallWithin2s"], Properties(schemas, "SegmentMetricsSummaryResponder"));
-        Assert.Equal(
-            ["number", "state", "byHand", "trainedAt", "adoptedAt", "retiredAt", "rolledBack", "metrics"],
-            Properties(schemas, "SegmentVersionHistoryResponder"));
-        Assert.Equal(["at", "returnedAfterSkipShare", "previousShare", "skips"], Properties(schemas, "SegmentRolledBackResponder"));
+        Assert.Equal(["skippable", "learning", "skipThreshold"], Properties(schemas, "SegmentStatusResponder"));
+        Assert.Equal(["recordings", "cm", "opening", "ending"], Properties(schemas, "SkippableResponder"));
+        Assert.Equal(["recordings", "byLearning"], Properties(schemas, "SkippableThemeResponder"));
         Assert.Equal(["current"], Properties(schemas, "SkipThresholdResponder"));
     }
 
-    [Fact(DisplayName = "BR-CD-004, BR-CD-008: the status of CM, OP and ED detection describes the latest round of learning by what became of it and how its candidate was judged, and when the next may begin")]
-    public async Task TheSegmentStatusDescribesTheLatestRound()
+    [Fact(DisplayName = "BR-CD-029: the status of CM, OP and ED detection describes, for the opening and the ending, whether what was learned is in use and how far it has come")]
+    public async Task TheSegmentStatusDescribesWhatWasLearned()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
-        JsonNode status = schemas["SegmentStatusResponder"]!["properties"]!;
+        JsonNode learning = schemas["ThemeLearningResponder"]!["properties"]!;
+        JsonNode theme = schemas["LearnedThemeResponder"]!["properties"]!;
 
-        Assert.Equal(
-            ["day", "takenAt", "outcome", "candidate", "verdict", "inUse", "evidence", "metrics"],
-            Properties(schemas, "SegmentLearningRoundResponder"));
-        Assert.Equal(["boundaryRecallWithin2s", "breakRecall"], Properties(schemas, "SegmentRoundMetricsResponder"));
-        Assert.Equal(
-            ["nothingToLearnFrom", "kept", "adopted", "stopped", "inUseChangedMeanwhile", "nothingNew", "heldAfterRollback", "failed"],
-            schemas["SegmentTrainingOutcome"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
-        Assert.Contains("tooLittleEvidence", schemas["AdoptionVerdict"]!["enum"]!.AsArray().Select(value => value?.GetValue<string>()));
-        Assert.Equal("date", schemas["SegmentLearningRoundResponder"]!["properties"]!["day"]!["format"]!.GetValue<string>());
-        Assert.Equal("date-time", status["nextRoundNotBefore"]!["format"]!.GetValue<string>());
-        Assert.Contains("SegmentLearningRoundResponder", status["lastRound"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(["opening", "ending"], Properties(schemas, "ThemeLearningResponder"));
+        Assert.EndsWith("/LearnedThemeResponder", learning["opening"]!["$ref"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.EndsWith("/LearnedThemeResponder", learning["ending"]!["$ref"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(["use", "progress"], Properties(schemas, "LearnedThemeResponder"));
+        Assert.EndsWith("/LearnedUse", theme["use"]!["$ref"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(["preparing", "inUse", "paused"], schemas["LearnedUse"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
     }
 
-    [Fact(DisplayName = "BR-CS-003: choosing the version in use is described by the number or the choice left to learning it takes, and answers the version in use, or why not")]
-    public async Task ChoosingTheVersionInUseIsDescribed()
+    [Fact(DisplayName = "BR-CS-003: only the settings and the status are described under the segments, and neither a version to choose nor what a version was judged by is described any more")]
+    public async Task OnlyTheSettingsAndTheStatusAreDescribedUnderTheSegments()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
-        JsonObject path = document["paths"]!["/api/segments/version"]!.AsObject();
-        JsonNode schemas = document["components"]!["schemas"]!;
+        string[] paths = [.. document["paths"]!.AsObject().Select(entry => entry.Key).Where(path => path.StartsWith("/api/segments", StringComparison.Ordinal))];
+        string[] schemas = [.. document["components"]!["schemas"]!.AsObject().Select(entry => entry.Key)];
 
-        Assert.Equal(["patch"], path.Select(entry => entry.Key).Where(key => key is not "parameters").ToArray());
-        Assert.Equal(
-            ["200", "400", "401", "404", "500"],
-            path["patch"]!["responses"]!.AsObject().Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(["number", "byHand"], Properties(schemas, "PatchSegmentVersionRequest"));
-        Assert.EndsWith(
-            "BaseResponderOfSegmentVersionResponder",
-            path["patch"]!["responses"]!["200"]!["content"]!["application/json"]!["schema"]!["$ref"]!.GetValue<string>(),
-            StringComparison.Ordinal);
+        Assert.Equal(["/api/segments/settings", "/api/segments/status"], paths.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(
+            schemas,
+            name => name.Contains("SegmentVersion", StringComparison.Ordinal)
+                    || name.Contains("SegmentEvidence", StringComparison.Ordinal)
+                    || name.Contains("SegmentMetrics", StringComparison.Ordinal)
+                    || name.Contains("AdoptionVerdict", StringComparison.Ordinal));
     }
 
     private static string[] Properties(JsonNode schemas, string name)
@@ -1082,6 +1043,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             ["startsAtSec", "endsAtSec", "kind", "probability"],
             schemas["RecordingSegmentResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.EndsWith("/SegmentKind", schemas["RecordingSegmentResponder"]!["properties"]!["kind"]!["$ref"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(["programme", "break", "opening", "ending"], schemas["SegmentKind"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
         Assert.Equal(["none", "detected"], schemas["SegmentSource"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
         Assert.Equal(
             ["none", "marked", "nothingFound", "discarded"],

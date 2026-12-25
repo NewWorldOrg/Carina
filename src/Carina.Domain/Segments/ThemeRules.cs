@@ -9,19 +9,34 @@ public static class ThemeRules
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(adverts);
 
-        if (!context.MayBeAnime)
-        {
-            return [];
-        }
-
         ThemeSurroundings around = ThemeSurroundings.Of(evidence, context, candidates, adverts);
-        IReadOnlyList<ThemePlace> slots = ThemesByLength.Find(evidence, around);
+        IReadOnlyList<ThemePlace> slots = context.MayBeAnime ? ThemesByLength.Find(evidence, around) : [];
         IReadOnlyList<ThemePlace> songs = ThemesBySong.Find(evidence, context.Catalog, around);
+        IReadOnlyList<ThemePlace> films = ThemesByFilm.Find(evidence, context.Others, songs, around);
         IReadOnlyList<ThemePlace> between = BetweenDigitalSilences(slots, context.Catalog, around);
-        ThemePlace? opening = Decided(SegmentKind.Opening, slots, songs, between);
-        ThemePlace? ending = Decided(SegmentKind.Ending, slots, songs, between);
+        ThemePlace? opening = Decided(SegmentKind.Opening);
+        ThemePlace? ending = Decided(SegmentKind.Ending);
 
         return ending?.Starts < opening?.Ends ? [] : [.. new[] { opening, ending }.OfType<ThemePlace>().Select(around.UpToTheEdgesBeside)];
+
+        ThemePlace? Decided(SegmentKind kind)
+        {
+            ThemePlace[] lasting = [.. slots.Where(place => place.Kind == kind)];
+            ThemePlace[] heard = [.. songs.Where(place => place.Kind == kind)];
+            ThemePlace? film = films.FirstOrDefault(place => place.Kind == kind);
+            ThemePlace? silent = TheOnlyOne([.. between.Where(place => place.Kind == kind)]);
+
+            if (heard.Length is 0 && film is null)
+            {
+                return AsMeasured(TheOnlyOne(lasting) ?? silent);
+            }
+
+            return TheOnlyOne([.. lasting.Where(place => heard.Any(place.HoldsMostOf) || (film is not null && place.HoldsMostOf(film)))])
+                ?? (heard.Length is 0 && film?.Ends - film?.Starts < ThemesBySong.Shortest ? AsMeasured(silent) : null)
+                ?? film;
+
+            ThemePlace? AsMeasured(ThemePlace? place) => place is null ? null : lasting.First(place.IsTheSamePlaceAs);
+        }
     }
 
     private static IReadOnlyList<ThemePlace> BetweenDigitalSilences(IReadOnlyList<ThemePlace> slots, IReadOnlyList<CatalogHeard> catalog, ThemeSurroundings around)
@@ -29,21 +44,6 @@ public static class ThemeRules
         ILookup<SegmentKind, ThemePlace> parts = ThemesBySong.Parts(catalog).ToLookup(part => part.Kind);
 
         return [.. slots.Where(place => around.IsBetweenDigitalSilences(place) && (!parts.Contains(place.Kind) || parts[place.Kind].Any(place.HoldsMostOf)))];
-    }
-
-    private static ThemePlace? Decided(SegmentKind kind, IReadOnlyList<ThemePlace> slots, IReadOnlyList<ThemePlace> songs, IReadOnlyList<ThemePlace> between)
-    {
-        ThemePlace[] lasting = [.. slots.Where(place => place.Kind == kind)];
-        ThemePlace[] heard = [.. songs.Where(place => place.Kind == kind)];
-
-        if (heard.Length > 0)
-        {
-            return TheOnlyOne([.. lasting.Where(place => heard.Any(place.HoldsMostOf))]) ?? TheOnlyOne(heard);
-        }
-
-        ThemePlace? left = TheOnlyOne(lasting) ?? TheOnlyOne([.. between.Where(place => place.Kind == kind)]);
-
-        return left is null ? null : lasting.First(left.IsTheSamePlaceAs);
     }
 
     private static ThemePlace? TheOnlyOne(IReadOnlyList<ThemePlace> places)

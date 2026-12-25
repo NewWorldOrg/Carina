@@ -38,13 +38,30 @@ public sealed class CatalogKindsTests
 
     private readonly Episode again = new(Programme(1, null, LateEvening, Lead - TimeSpan.FromSeconds(4)), RecordingId.New());
 
+    private readonly Episode beside = new(Programme(1, "架空の物語", LateEvening, Lead - TimeSpan.FromSeconds(2), service: 2), RecordingId.New());
+
     private readonly Episode second = new(Programme(1, "架空の物語", LateEvening.AddDays(7), Lead), RecordingId.New());
 
     private readonly RecordingId[] recordingsOfTheWeeks = [RecordingId.New(), RecordingId.New(), RecordingId.New()];
 
     private Episode[] Weeks => [first, again, second];
 
-    [Theory(DisplayName = "a piece on the 15-second grid, from a second and a half short of a multiple to half a second over, heard in two series or on two stations is an advert, 0.9")]
+    [Fact(DisplayName = "BR-CD-005: the numbers the kinds are estimated by belong to their version: whoever changes one raises the version, which has every entry kept estimated again")]
+    public void TheNumbersBelongToTheVersion()
+    {
+        TimeSpan[] lengths =
+        [
+            CatalogKinds.Grid, CatalogKinds.ShortOfTheGrid, CatalogKinds.OverTheGrid, CatalogKinds.WholeWithin,
+            CatalogKinds.ThemeShortest, CatalogKinds.ThemeLongest, CatalogKinds.ThemeEdgeWithin, CatalogKinds.SamePlaceWithin,
+            CatalogKinds.ProgrammeFixtureShorterThan, CatalogKinds.EdgeWithin, CatalogKinds.StationFixtureShorterThan,
+            CatalogKinds.PiecesWithin, CatalogKinds.AdvertsWithin,
+        ];
+
+        Assert.Equal(6, CatalogKinds.Version);
+        Assert.Equal([15, 1.5, 0.5, 1, 30, 180, 360, 30, 30, 15, 15, 2, 2], lengths.Select(length => length.TotalSeconds));
+    }
+
+    [Theory(DisplayName = "a piece on the 15-second grid, from a second and a half short of a multiple to half a second over, heard in two series or in two episodes on two stations is an advert, 0.9")]
     [InlineData(13.5)]
     [InlineData(14.0)]
     [InlineData(15.0)]
@@ -61,7 +78,7 @@ public sealed class CatalogKindsTests
             Estimated(seconds, At(Entry, Drama.Episode(0), 600, seconds), At(Entry, Quiz.Episode(0), 900, seconds)).Estimate);
         Assert.Equal(
             new CatalogEstimate(CatalogKind.Cm, 0.9, CatalogDecision.Pattern),
-            Estimated(seconds, At(Entry, Drama.Episode(0), 600, seconds), At(Entry, Elsewhere.Episode(0), 600, seconds)).Estimate);
+            Estimated(seconds, At(Entry, Drama.Episode(0), 600, seconds), At(Entry, Elsewhere.Episode(1), 600, seconds)).Estimate);
     }
 
     [Theory(DisplayName = "a piece off the grid or beyond two minutes in two series is not taken for an advert")]
@@ -252,6 +269,33 @@ public sealed class CatalogKindsTests
         Assert.Equal(CatalogKind.Unknown, Estimated(89, At(Entry, Drama.Episode(0), 0, 89), At(Entry, Drama.Episode(1), 1700, 89)).Estimate.Kind);
     }
 
+    [Fact(DisplayName = "BR-CD-005: a piece heard twice in one recording is heard in one episode, so it is neither an opening nor a programme fixture")]
+    public void APieceHeardTwiceInOneRecordingIsHeardInOneEpisode()
+    {
+        RecordingId once = RecordingId.New();
+
+        Assert.Equal(CatalogEstimate.Unknown, Twice(89, 0, 120).Estimate);
+        Assert.Equal(CatalogEstimate.Unknown, Twice(12, 300, 320).Estimate);
+
+        CatalogPattern Twice(double seconds, double first, double second)
+            => Estimated(seconds, At(Entry, Drama.Episode(0), first, seconds, once), At(Entry, Drama.Episode(0), second, seconds, once));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: every place a piece is heard in one recording counts for its episode")]
+    public void EveryPlaceInARecordingCounts()
+    {
+        RecordingId twice = RecordingId.New();
+
+        CatalogPattern pattern = Estimated(
+            89,
+            At(Entry, Drama.Episode(0), 600, 89, twice),
+            At(Entry, Drama.Episode(0), 1700, 89, twice),
+            At(Entry, Drama.Episode(1), 1700, 89));
+
+        Assert.Equal(new CatalogEstimate(CatalogKind.Ending, 0.8, CatalogDecision.Pattern), pattern.Estimate);
+        Assert.Equal([SegmentKind.Programme, null, null], pattern.Overrides);
+    }
+
     [Fact(DisplayName = "the half more of the episodes hear it in decides between opening and ending, the opening on a tie")]
     public void TheHalfHeardMoreOftenDecides()
     {
@@ -440,6 +484,12 @@ public sealed class CatalogKindsTests
         Assert.False(CatalogKinds.LinksSeries(CatalogKind.Unknown, length, whole));
     }
 
+    [Theory(DisplayName = "BR-CD-011: a stretch that lacks no more than a second of the opening links series, and one that lacks more does not")]
+    [InlineData(88, true)]
+    [InlineData(87.99, false)]
+    public void AStretchLinksWhenItLacksNoMoreThanASecond(double seconds, bool links)
+        => Assert.Equal(links, CatalogKinds.LinksSeries(CatalogKind.Opening, TimeSpan.FromSeconds(89), At(Entry, Drama.Episode(0), 0, seconds).Occurrence));
+
     [Fact(DisplayName = "BR-CD-011: a series of a name that only begins with the series' own on another station is not joined by the sound, and a sound on the grid there is an advert")]
     public void APrefixNameOnAnotherStationIsNotJoined()
     {
@@ -535,6 +585,417 @@ public sealed class CatalogKindsTests
         Assert.Equal(1, Own(ending).SeriesCount);
     }
 
+    [Theory(DisplayName = "BR-CD-005: a sound heard only in one episode, recorded on two services of its station or broadcast again elsewhere, is heard in one series on one station, and counts neither as an advert of two nor as a theme or a fixture")]
+    [InlineData(30, 600, CatalogKind.Cm)]
+    [InlineData(90, 600, CatalogKind.Unknown)]
+    [InlineData(34, 1700, CatalogKind.Unknown)]
+    [InlineData(80, 0, CatalogKind.Unknown)]
+    [InlineData(12, 300, CatalogKind.Unknown)]
+    public void ASoundOfOneEpisodeHeardTwiceIsHeardOnce(double seconds, double fromProgrammeStart, CatalogKind kind)
+    {
+        CatalogPattern onTwoServices = Own(Heard(seconds, (first, fromProgrammeStart), (beside, fromProgrammeStart)));
+        CatalogPattern again = Estimated(
+            seconds,
+            At(Entry, Drama.Episode(4), fromProgrammeStart, seconds),
+            At(Entry, new CatalogSeries(2, "架空の物語", Evening.AddDays(3).AddHours(5)).Episode(4), fromProgrammeStart, seconds));
+
+        Assert.All([onTwoServices, again], heard => Assert.Equal((kind, 1, 1), (heard.Estimate.Kind, heard.SeriesCount, heard.StationCount)));
+    }
+
+    [Theory(DisplayName = "BR-CD-005: two recordings of one episode told only by a third one count once, whether the third holds the whole of the sound or a part of it")]
+    [InlineData(90, 0, 90, CatalogKind.Unknown)]
+    [InlineData(90, 0, 60, CatalogKind.Unknown)]
+    [InlineData(80, 1700, 40, CatalogKind.Unknown)]
+    [InlineData(12, 300, 8, CatalogKind.Unknown)]
+    [InlineData(30, 600, 20, CatalogKind.Cm)]
+    public void AnEpisodeToldByAPartOfTheSoundIsHeardOnce(double seconds, double fromProgrammeStart, double inTheThird, CatalogKind kind)
+        => Assert.All(InEveryOrder(3), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                seconds,
+                Stretch(Entry, Named(1, LateEvening, "架空の物語スペシャル"), ids[0], fromProgrammeStart, seconds),
+                Stretch(Entry, Fifth(1), ids[1], fromProgrammeStart, inTheThird),
+                Stretch(Entry, Named(2, LateEvening.AddDays(3).AddHours(5), "架空の物語　#5"), ids[2], fromProgrammeStart, seconds));
+
+            Assert.Equal((kind, 1, 1), (pattern.Estimate.Kind, pattern.SeriesCount, pattern.StationCount));
+        });
+
+    [Fact(DisplayName = "BR-CD-005: of an episode recorded on two stations the recording on the one that hears the sound in more episodes counts")]
+    public void TheRecordingOnTheStationThatHearsMoreCounts()
+    {
+        PlacedOccurrence[] fifth = [At(Entry, Elsewhere.Episode(4), 600, 30), At(Entry, Drama.Episode(4), 600, 30)];
+        PlacedOccurrence sixth = At(Entry, Drama.Episode(5), 700, 30);
+        PlacedOccurrence seventh = At(Entry, Elsewhere.Episode(6), 800, 30);
+
+        CatalogPattern onOneStation = Estimated(30, [.. fifth, sixth]);
+        CatalogPattern onTwoStations = Estimated(30, [.. fifth, sixth, seventh]);
+
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.5, CatalogDecision.Pattern), 1), (onOneStation.Estimate, onOneStation.StationCount));
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.9, CatalogDecision.Pattern), 2), (onTwoStations.Estimate, onTwoStations.StationCount));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a station hears a sound in as many episodes however often it is heard in one")]
+    public void AStationIsCountedByItsEpisodes()
+    {
+        RecordingId often = RecordingId.New();
+
+        CatalogPattern pattern = Estimated(
+            30,
+            At(Entry, Drama.Episode(4), 300, 30, often),
+            At(Entry, Drama.Episode(4), 700, 30, often),
+            At(Entry, Drama.Episode(4), 1100, 30, often),
+            At(Entry, Elsewhere.Episode(4), 300, 30),
+            At(Entry, Elsewhere.Episode(5), 500, 30));
+
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.5, CatalogDecision.Pattern), 1), (pattern.Estimate, pattern.StationCount));
+    }
+
+    [Theory(DisplayName = "BR-CD-005: of an episode recorded on two stations that hear the sound in as many episodes, the recording on the station of the lower network, and of the lower service on one network, counts, whichever recording has the lower id")]
+    [InlineData(1, 9, CatalogKind.Opening)]
+    [InlineData(3, 1, CatalogKind.Cm)]
+    [InlineData(2, 4, CatalogKind.Opening)]
+    [InlineData(2, 6, CatalogKind.Cm)]
+    public void OfTwoStationsThatHearAsManyTheLowerStationCounts(int network, int service, CatalogKind kind)
+        => Assert.All(InEveryOrder(2), ids => Assert.Equal(kind, Estimated(
+            90,
+            Stretch(Entry, Fifth(network, service), ids[0], 0, 90),
+            Stretch(Entry, Named(network, LateEvening.AddDays(7), "架空の物語　#6", service), first.Recording, 0, 90),
+            Stretch(Entry, Fifth(2, 5), ids[1], 600, 90),
+            Stretch(Entry, Named(2, LateEvening.AddDays(14), "架空の物語　#7", 5), second.Recording, 600, 90)).Estimate.Kind));
+
+    [Fact(DisplayName = "BR-CD-005: of two recordings of one broadcast on one station the one of the lower id counts")]
+    public void OfTwoRecordingsOnOneStationTheLowerIdCounts()
+    {
+        RecordingId[] ids = [.. Enumerable.Range(0, 2).Select(_ => RecordingId.New()).OrderBy(id => id.Value)];
+
+        Assert.Equal(CatalogKind.Ending, HeardAgainAtTheEnd(ids[0], ids[1]).Estimate.Kind);
+        Assert.Equal(CatalogKind.Unknown, HeardAgainAtTheEnd(ids[1], ids[0]).Estimate.Kind);
+
+        CatalogPattern HeardAgainAtTheEnd(RecordingId whole, RecordingId cutShort) => Estimated(
+            89,
+            Stretch(Entry, Fifth(1), cutShort, 0, 89),
+            Stretch(Entry, Fifth(1), whole, 0, 89),
+            Stretch(Entry, Fifth(1), whole, 1700, 89),
+            Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 1700, 89));
+    }
+
+    [Theory(DisplayName = "BR-CD-005: episodes each recorded on the same two stations all count on one of them, so their opening, ending and fixture stay what they are in whatever order the recordings are named")]
+    [InlineData(90, 0, CatalogKind.Opening)]
+    [InlineData(80, 0, CatalogKind.Opening)]
+    [InlineData(90, 1700, CatalogKind.Ending)]
+    [InlineData(29, 300, CatalogKind.ProgrammeFixture)]
+    [InlineData(10, 300, CatalogKind.ProgrammeFixture)]
+    public void EpisodesRecordedOnTheSameTwoStationsCountOnOne(double seconds, double fromProgrammeStart, CatalogKind kind)
+        => Assert.All(InEveryOrder(4), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                seconds,
+                At(Entry, Drama.Episode(0), fromProgrammeStart, seconds, ids[0]),
+                At(Entry, Drama.Episode(1), fromProgrammeStart, seconds, ids[1]),
+                At(Entry, Elsewhere.Episode(0), fromProgrammeStart, seconds, ids[2]),
+                At(Entry, Elsewhere.Episode(1), fromProgrammeStart, seconds, ids[3]));
+
+            Assert.Equal((kind, 1, 1), (pattern.Estimate.Kind, pattern.SeriesCount, pattern.StationCount));
+        });
+
+    [Fact(DisplayName = "BR-CD-005: an episode recorded often on one station does not make it count before the one that hears more episodes")]
+    public void AnEpisodeRecordedOftenIsOneEpisodeOfItsStation()
+        => Assert.All(InEveryOrder(5), ids => Assert.Equal(
+            new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern),
+            Estimated(
+                90,
+                At(Entry, Drama.Episode(0), 0, 90, ids[0]),
+                At(Entry, Drama.Episode(0), 0, 90, ids[1]),
+                At(Entry, Drama.Episode(0), 0, 90, ids[2]),
+                At(Entry, Elsewhere.Episode(0), 0, 90, ids[3]),
+                At(Entry, Elsewhere.Episode(1), 0, 90, ids[4])).Estimate));
+
+    [Fact(DisplayName = "BR-CD-005: a station is one service, so a sound of two episodes on two services of one network is heard on two stations")]
+    public void TwoServicesOfOneNetworkAreTwoStations()
+    {
+        PlacedOccurrence onOne = Stretch(Entry, Programme(4, "架空の物語", LateEvening, Lead, service: 1), first.Recording, 600, 30);
+        PlacedOccurrence onOther = Stretch(Entry, Programme(4, "べつの航海", LateEvening.AddDays(3), Lead, service: 2), second.Recording, 900, 30);
+        SeriesLinks links = SeriesLinks.SharingSound([[first.Recording, second.Recording]]);
+
+        CatalogPattern pattern = CatalogKinds.Estimate(TimeSpan.FromSeconds(30), [onOne, onOther], links);
+
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.9, CatalogDecision.Pattern), 1, 2), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: stretches holding only a part of the sound neither count for their episode nor make their station count")]
+    public void StretchesOfAPartDoNotCount()
+        => Assert.All(InEveryOrder(2), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                90,
+                At(Entry, Elsewhere.Episode(0), 0, 60, ids[0]),
+                At(Entry, Elsewhere.Episode(1), 0, 60),
+                At(Entry, Elsewhere.Episode(2), 0, 60),
+                At(Entry, Elsewhere.Episode(3), 0, 90),
+                At(Entry, Drama.Episode(0), 0, 90, ids[1]),
+                At(Entry, Drama.Episode(1), 0, 90),
+                At(Entry, Drama.Episode(3), 0, 90));
+
+            Assert.Equal((new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), 1, 1), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+        });
+
+    [Fact(DisplayName = "BR-CD-005: of an episode the recording that holds the whole of the sound counts, though the one that holds a part is on the lower station")]
+    public void TheRecordingThatHoldsTheWholeCounts()
+        => Assert.All(InEveryOrder(4), ids => Assert.Equal(
+            new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern),
+            Estimated(
+                80,
+                At(Entry, Drama.Episode(0), 600, 60, ids[0]),
+                At(Entry, Drama.Episode(1), 600, 60, ids[1]),
+                At(Entry, Elsewhere.Episode(0), 0, 80, ids[2]),
+                At(Entry, Elsewhere.Episode(1), 0, 80, ids[3])).Estimate));
+
+    [Theory(DisplayName = "BR-CD-005: a part of the opening in an episode of the station that does not count is the opening cut short, not an advert for it")]
+    [InlineData(60)]
+    [InlineData(74)]
+    [InlineData(70)]
+    public void APartOfTheOpeningOnTheOtherStationIsNoAdvert(double seconds)
+    {
+        CatalogPattern pattern = Estimated(
+            89,
+            [
+                .. Weekly(Drama, 3, 0, 89),
+                .. Weekly(Elsewhere, 2, 0, 89),
+                At(Entry, Elsewhere.Episode(6), 0, seconds),
+                At(Entry, Quiz.Episode(0), 600, 15),
+            ]);
+
+        Assert.Equal(new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), pattern.Estimate);
+        Assert.Equal([null, null, null, null, null, null, SegmentKind.Break], pattern.Overrides);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a part of the opening in an episode that no recording holds the whole of is the opening cut short on every service it is recorded on")]
+    public void APartOfTheOpeningIsNoAdvertOnTheOtherServiceEither()
+        => Assert.All(InEveryOrder(2), ids => Assert.Equal(
+            [null, null, null, null, SegmentKind.Break],
+            Estimated(
+                89,
+                Stretch(Entry, Fifth(1), first.Recording, 0, 89),
+                Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 0, 89),
+                Stretch(Entry, Named(1, LateEvening.AddDays(14), "架空の物語　#7"), ids[0], 0, 30),
+                Stretch(Entry, Named(1, LateEvening.AddDays(14), "架空の物語　#7", service: 2), ids[1], 0, 30),
+                At(Entry, Quiz.Episode(3), 600, 30)).Overrides));
+
+    [Fact(DisplayName = "BR-CD-005: a part of the opening in another episode on another station is no advert under the same series name, and is one under another")]
+    public void APartOfTheOpeningUnderTheSameNameOnAnotherStationIsNoAdvert()
+        => Assert.Equal(
+            [null, null, null, SegmentKind.Break],
+            Estimated(
+                89,
+                Stretch(Entry, Fifth(1), first.Recording, 0, 89),
+                Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 0, 89),
+                Stretch(Entry, Named(2, LateEvening.AddDays(16).AddHours(4), "架空の物語　#7"), again.Recording, 0, 44),
+                Stretch(Entry, Named(2, LateEvening.AddDays(17).AddHours(4), "べつの航海　#7"), beside.Recording, 0, 44)).Overrides);
+
+    [Fact(DisplayName = "BR-CD-011: an episode whose first broadcast holds only a part of the opening stays in its series when the broadcast that holds the whole is at another hour")]
+    public void AnEpisodeStaysInItsSeriesThroughABroadcastWithAPartOfTheSound()
+    {
+        CatalogPattern pattern = Estimated(
+            90,
+            Stretch(Entry, Fifth(1), first.Recording, 0, 60),
+            Stretch(Entry, Named(1, LateEvening.AddHours(5), "架空の物語　#5"), again.Recording, 0, 90),
+            Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 0, 90));
+
+        Assert.Equal((new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), 1, 1), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+        Assert.Equal([null, null, null], pattern.Overrides);
+    }
+
+    [Theory(DisplayName = "BR-CD-011: an episode broadcast again at another hour stays in its series whichever of its recordings counts, so the series' opening, ending and fixture stay what they are")]
+    [InlineData(90, 0, CatalogKind.Opening)]
+    [InlineData(80, 0, CatalogKind.Opening)]
+    [InlineData(90, 1700, CatalogKind.Ending)]
+    [InlineData(20, 300, CatalogKind.ProgrammeFixture)]
+    public void AnEpisodeBroadcastAgainStaysInItsSeries(double seconds, double fromProgrammeStart, CatalogKind kind)
+        => Assert.All(InEveryOrder(2), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                seconds,
+                Stretch(Entry, Fifth(1), ids[0], fromProgrammeStart, seconds),
+                Stretch(Entry, Named(1, LateEvening.AddHours(5), "架空の物語　#5"), ids[1], fromProgrammeStart, seconds),
+                Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), first.Recording, fromProgrammeStart, seconds));
+
+            Assert.Equal((kind, 1, 1), (pattern.Estimate.Kind, pattern.SeriesCount, pattern.StationCount));
+        });
+
+    [Fact(DisplayName = "BR-CD-011: an episode called otherwise in the slot of the series is joined by the sound when the recordings that count are of another station")]
+    public void AnEpisodeInTheSlotOfRecordingsThatDoNotCountIsJoined()
+        => Assert.All(InEveryOrder(2), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                90,
+                Stretch(Entry, Named(1, LateEvening.AddDays(-8).AddHours(-4), "架空の物語　#4"), beside.Recording, 0, 90),
+                Stretch(Entry, Fifth(2), ids[0], 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(-1).AddHours(-4), "架空の物語　#5"), ids[1], 0, 90),
+                Stretch(Entry, Named(2, LateEvening.AddDays(7), "架空の物語　#6"), first.Recording, 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(6).AddHours(-4), "架空の物語　#6"), again.Recording, 0, 90),
+                Stretch(Entry, Named(2, LateEvening.AddDays(14), "べつの特別番組"), second.Recording, 0, 90));
+
+            Assert.Equal((new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), 1, 2), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+        });
+
+    [Theory(DisplayName = "BR-CD-011: an episode called otherwise in the slot of the series is joined by the sound though it, or an episode of the series, is broadcast again at another hour, with the whole of the sound or a part of it")]
+    [InlineData("べつの特別番組　#7", 16, 90)]
+    [InlineData("べつの特別番組　#7", 16, 60)]
+    [InlineData("架空の物語　#6", 11, 90)]
+    [InlineData("架空の物語　#6", 11, 60)]
+    public void AnEpisodeInTheSlotIsJoinedThoughOneIsBroadcastAgain(string name, int days, double seconds)
+        => Assert.All(InEveryOrder(4), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                90,
+                Stretch(Entry, Fifth(1), ids[0], 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), ids[1], 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(14), "べつの特別番組　#7"), ids[2], 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(days).AddHours(5), name), ids[3], 0, seconds));
+
+            Assert.Equal((new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), 1, 1), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+            Assert.Equal([null, null, null, null], pattern.Overrides);
+        });
+
+    [Fact(DisplayName = "BR-CD-011: episodes called otherwise are not joined by the sound when one of them is out of the slot")]
+    public void EpisodesOfWhichOneIsOutOfTheSlotAreNotJoined()
+    {
+        CatalogPattern pattern = Estimated(
+            90,
+            Stretch(Entry, Fifth(1), first.Recording, 0, 90),
+            Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 0, 90),
+            Stretch(Entry, Named(1, LateEvening.AddDays(14), "べつの特別番組　#7"), again.Recording, 0, 90),
+            Stretch(Entry, Named(1, LateEvening.AddDays(17), "べつの特別番組　#8"), beside.Recording, 0, 90));
+
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.9, CatalogDecision.Pattern), 2, 1), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: an episode is called what any of its recordings is called, so the same series is found on other stations when the recordings that count have no name")]
+    public void AnEpisodeIsCalledWhatAnyOfItsRecordingsIsCalled()
+        => Assert.All(InEveryOrder(6), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                90,
+                [
+                    .. RecordedTwice(1, 0, "架空の物語", 90, ids[0], ids[1]),
+                    .. RecordedTwice(1, 7, "架空の物語", 90, ids[2], ids[3]),
+                    .. RecordedTwice(2, 10, "架空の物語", 90, ids[4], ids[5]),
+                    Stretch(Entry, Named(3, LateEvening.AddDays(12), "架空の物語"), first.Recording, 0, 44),
+                ]);
+
+            Assert.Equal((new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), 1, 2), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+            Assert.All(pattern.Overrides, kind => Assert.Null(kind));
+        });
+
+    [Fact(DisplayName = "BR-CD-005: a song that two series open with is taken by its place in both, and a part of it is no advert under the name of either")]
+    public void ASongOfTwoSeriesIsTakenByItsPlaceInBoth()
+        => Assert.All(InEveryOrder(4), ids =>
+        {
+            CatalogPattern pattern = Estimated(
+                80,
+                [
+                    Stretch(Entry, Fifth(1), first.Recording, 0, 80),
+                    Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 0, 80),
+                    .. RecordedTwice(2, 3, "べつの航海", 80, ids[0], ids[1]),
+                    .. RecordedTwice(2, 10, "べつの航海", 80, ids[2], ids[3]),
+                    Stretch(Entry, Named(2, LateEvening.AddDays(17), "べつの航海スペシャル"), again.Recording, 1700, 80),
+                    Stretch(Entry, Named(3, LateEvening.AddDays(18), "べつの航海"), beside.Recording, 0, 44),
+                ]);
+
+            Assert.Equal((new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), 2, 2), (pattern.Estimate, pattern.SeriesCount, pattern.StationCount));
+            Assert.Equal([null, null, null, null, null, null, SegmentKind.Ending, null], pattern.Overrides);
+        });
+
+    [Fact(DisplayName = "BR-CD-005: a series is at home by all that links it, so its last episode without a name ends with the opening, and a part of the opening under a longer name is no advert")]
+    public void ASeriesIsAtHomeByAllThatLinksIt()
+    {
+        SeriesLinks links = SeriesLinks.SharingSound([[first.Recording, second.Recording, again.Recording]]);
+
+        CatalogPattern nameless = CatalogKinds.Estimate(
+            TimeSpan.FromSeconds(90),
+            [
+                Stretch(Entry, Named(1, LateEvening, "[新]"), first.Recording, 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(9), "[字]"), second.Recording, 0, 90),
+                Stretch(Entry, Named(1, LateEvening.AddDays(18), "[終]"), again.Recording, 1700, 90),
+            ],
+            links);
+        CatalogPattern longer = Estimated(
+            90,
+            Stretch(Entry, Fifth(1), first.Recording, 0, 90),
+            Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), second.Recording, 0, 90),
+            Stretch(Entry, Named(1, LateEvening.AddDays(16), "架空の物語スペシャル"), again.Recording, 0, 44));
+
+        Assert.Equal((CatalogKind.Opening, 1), (nameless.Estimate.Kind, nameless.SeriesCount));
+        Assert.Equal([null, null, SegmentKind.Ending], nameless.Overrides);
+        Assert.Equal((CatalogKind.Opening, 1), (longer.Estimate.Kind, longer.SeriesCount));
+        Assert.Equal([null, null, null], longer.Overrides);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a recording joined to its episode only through another one, or only by its number, is taken by its place as well")]
+    public void ARecordingJoinedThroughAnotherIsTakenByItsPlace()
+        => Assert.All(InEveryOrder(3), ids =>
+        {
+            ProgrammeCopy named = Named(1, LateEvening, "架空の物語　#5");
+            ProgrammeCopy renamed = Named(1, LateEvening, "架空の物語　架空の見どころ　#5");
+            ProgrammeCopy elsewhere = Named(4, LateEvening.AddDays(2).AddHours(-6), "架空の物語　架空の見どころ　#5");
+
+            CatalogPattern pattern = Estimated(
+                89,
+                Stretch(Entry, named, ids[0], 0, 89),
+                Stretch(Entry, named, ids[0], 1700, 89),
+                Stretch(Entry, renamed, ids[1], 0, 89),
+                Stretch(Entry, renamed, ids[1], 1700, 89),
+                Stretch(Entry, elsewhere, ids[2], 0, 89),
+                Stretch(Entry, elsewhere, ids[2], 1700, 89),
+                Stretch(Entry, Named(1, LateEvening.AddDays(7), "架空の物語　#6"), first.Recording, 0, 89),
+                Stretch(Entry, Named(1, LateEvening.AddDays(14), "架空の物語　#7"), second.Recording, 0, 89));
+
+            Assert.Equal(CatalogKind.Opening, pattern.Estimate.Kind);
+            Assert.Equal([null, SegmentKind.Ending, null, SegmentKind.Ending, null, SegmentKind.Ending, null, null], pattern.Overrides);
+        });
+
+    [Fact(DisplayName = "BR-CD-005: an advert beside a stretch holding only a part of the piece does not make it a sponsor's advert")]
+    public void AnAdvertBesideAPartOfThePieceIsNotLookedAt()
+    {
+        Sound sponsor = Heard(14, (first, 840), (second, 840));
+        Sound cutShort = sponsor with { Placed = [.. sponsor.Placed, Stretch(sponsor.Entry, beside.Programme, beside.Recording, 840, 8)] };
+        Sound advert = Heard(14, (beside, 849)).And(Quiz.Episode(0), 600);
+
+        Assert.Equal(CatalogKind.ProgrammeFixture, Carried(cutShort, Around(cutShort, advert)).Estimate.Kind);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a stretch in the recording that does not count for its episode is taken for what its place says, as in the one that does")]
+    public void AStretchThatDoesNotCountIsTakenByItsPlace()
+    {
+        Sound opening = Heard(89, (first, 0), (beside, 0), (first, 1700), (beside, 1700), (second, 0));
+
+        CatalogPattern pattern = Own(opening);
+
+        Assert.Equal(new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), pattern.Estimate);
+        Assert.Equal([null, null, SegmentKind.Ending, SegmentKind.Ending, null], pattern.Overrides);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a series is named by its programmes' names as they are read now, so two works kept under words for an anime alone are two series")]
+    public void ASeriesIsNamedByItsProgrammesNames()
+    {
+        PlacedOccurrence[] works = [KeptAt(1, Work("架空の物語", 0), 600, 30), KeptAt(2, Work("べつの航海", 7), 600, 30)];
+
+        CatalogPattern pattern = Estimated(30, works);
+
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.9, CatalogDecision.Pattern), 2), (pattern.Estimate, pattern.SeriesCount));
+        Assert.Equal(["TVアニメ「架空の物語」", "TVアニメ「べつの航海」"], works.Select(placed => placed.Member.SeriesName));
+    }
+
+    [Fact(DisplayName = "BR-CD-005: another work on another station, kept under the same words for an anime, does not join the opening of a series")]
+    public void AnotherWorkKeptUnderTheSameWordsDoesNotJoin()
+    {
+        PlacedOccurrence[] opening = [KeptAt(1, Work("架空の物語", 0), 0, 90), KeptAt(2, Work("架空の物語", 7), 0, 90)];
+        PlacedOccurrence another = KeptAt(3, Work("べつの航海", 3, station: 4), 600, 90);
+
+        Assert.Equal(new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Pattern), Estimated(90, opening).Estimate);
+        Assert.Equal(new CatalogEstimate(CatalogKind.Cm, 0.9, CatalogDecision.Pattern), Estimated(90, [.. opening, another]).Estimate);
+    }
+
     [Fact(DisplayName = "BR-CD-005: the pieces an opening is matched in, heard right after its head at the same place in two episodes, are that opening, 0.8")]
     public void ThePiecesOfAnOpeningAreThatOpening()
     {
@@ -586,6 +1047,21 @@ public sealed class CatalogKindsTests
 
         Assert.Equal(new CatalogEstimate(CatalogKind.Cm, 0.5, CatalogDecision.Pattern), Carried(slot, around).Estimate);
         Assert.All(Carried(slot, around).Overrides, Assert.Null);
+    }
+
+    [Fact(DisplayName = "BR-CD-005: a piece heard next to the opening on two services of a station in one episode alone is not carried on, and one of two episodes is, in every recording of them")]
+    public void APieceNextToTheOpeningOnTwoServicesIsCarriedOnByTwoEpisodes()
+    {
+        Sound head = Heard(50, (first, 0), (beside, 0), (second, 0));
+        Sound once = Heard(30, (first, 50), (beside, 50), (second, 900));
+        Sound twice = Heard(30, (first, 50), (beside, 50), (second, 50));
+
+        CatalogPattern alone = Carried(once, Around(head, once));
+        CatalogPattern carried = Carried(twice, Around(head, twice));
+
+        Assert.Equal(new CatalogEstimate(CatalogKind.Cm, 0.5, CatalogDecision.Pattern), alone.Estimate);
+        Assert.Equal(new CatalogEstimate(CatalogKind.Opening, 0.8, CatalogDecision.Continuation), carried.Estimate);
+        Assert.All(carried.Overrides, Assert.Null);
     }
 
     [Fact(DisplayName = "BR-CD-005: a piece carried on is a piece of the run for the next one, and an entry carried on is never the head of a run")]
@@ -657,6 +1133,18 @@ public sealed class CatalogKindsTests
         Assert.Equal(CatalogKind.ProgrammeFixture, Carried(sponsor, Around(sponsor)).Estimate.Kind);
     }
 
+    [Fact(DisplayName = "BR-CD-005: an advert beside the piece in a recording that does not count for its episode makes it a sponsor's advert too")]
+    public void AnAdvertBesideThePieceInARecordingThatDoesNotCountIsLookedAt()
+    {
+        Sound sponsor = Heard(14, (first, 840), (beside, 840), (second, 840));
+        Sound advert = Heard(14, (beside, 855)).And(Quiz.Episode(0), 600);
+
+        CatalogPattern settled = Carried(sponsor, Around(sponsor, advert));
+
+        Assert.Equal(new CatalogEstimate(CatalogKind.ProgrammeFixture, 0.7, CatalogDecision.Pattern), Own(sponsor).Estimate);
+        Assert.Equal((new CatalogEstimate(CatalogKind.Cm, 0.5, CatalogDecision.Pattern), 1), (settled.Estimate, settled.StationCount));
+    }
+
     [Fact(DisplayName = "BR-CD-005: an advert heard beside the piece in another recording does not make it a sponsor's advert")]
     public void AnAdvertInAnotherRecordingIsNotBeside()
     {
@@ -714,16 +1202,56 @@ public sealed class CatalogKindsTests
         return PlacedOccurrence.Of(kept, programme);
     }
 
+    private static IEnumerable<RecordingId[]> InEveryOrder(int recordings)
+    {
+        RecordingId[] ids = [.. Enumerable.Range(0, recordings).Select(_ => RecordingId.New())];
+
+        return Orders([.. Enumerable.Range(0, recordings)]).Select(order => (RecordingId[])[.. order.Select(at => ids[at])]);
+
+        static IEnumerable<int[]> Orders(int[] left)
+            => left.Length is 0 ? [[]] : left.SelectMany(first => Orders([.. left.Where(other => other != first)]).Select(rest => (int[])[first, .. rest]));
+    }
+
+    private static ProgrammeCopy Fifth(int station, int? service = null) => Named(station, LateEvening, "架空の物語　#5", service);
+
+    private static PlacedOccurrence[] RecordedTwice(int station, int day, string name, double seconds, RecordingId named, RecordingId nameless)
+        =>
+        [
+            Stretch(Entry, Named(station, LateEvening.AddDays(day), name), named, 0, seconds),
+            Stretch(Entry, Named(station, LateEvening.AddDays(day), "[字]"), nameless, 0, seconds),
+        ];
+
+    private static ProgrammeCopy Named(int station, DateTime starts, string name, int? service = null)
+        => new(new NetworkId(station), new ServiceId(service ?? station), starts, starts + Runs, starts - Lead, name, [], [], null, AudioMode.Stereo, null);
+
     private static CatalogPattern Estimated(double seconds, params PlacedOccurrence[] occurrences)
         => CatalogKinds.Estimate(TimeSpan.FromSeconds(seconds), occurrences, SeriesLinks.None);
 
     private static PlacedOccurrence[] Weekly(CatalogSeries series, int weeks, double fromProgrammeStart, double seconds, int firstWeek = 0)
         => [.. Enumerable.Range(firstWeek, weeks).Select(week => At(Entry, series.Episode(week), fromProgrammeStart, seconds))];
 
-    private static ProgrammeCopy Programme(int station, string? series, DateTime starts, TimeSpan lead)
-        => new(
+    private static ProgrammeCopy Work(string title, int day, int station = 3)
+    {
+        DateTime starts = Evening.AddDays(day);
+
+        return new ProgrammeCopy(
             new NetworkId(station),
             new ServiceId(station),
+            starts,
+            starts + Runs,
+            starts - Lead,
+            $"TVアニメ「{title}」 #{day}",
+            [],
+            [],
+            day,
+            AudioMode.Stereo,
+            "TVアニメ");
+    }
+
+    private static ProgrammeCopy Programme(int station, string? series, DateTime starts, TimeSpan lead, int? service = null)
+        => new(
+            new NetworkId(station),
+            new ServiceId(service ?? station),
             starts,
             starts + Runs,
             starts - lead,

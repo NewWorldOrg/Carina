@@ -14,6 +14,10 @@ namespace Carina.Infrastructure.Tests.DbIntegration.Domain.Encodings;
 [Trait("Category", "DbIntegration")]
 public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : IAsyncLifetime, IDisposable
 {
+    private const int Later = SegmentModelVersion.FirstNumber + 1;
+
+    private const int InUse = SegmentModelVersion.FirstNumber + 2;
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     private static readonly DateTime Detected = EncodeHarness.Queued.AddHours(1);
@@ -31,10 +35,10 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
         await ClearAsync();
 
         await using AsyncServiceScope context = container.CreateAsyncScope();
-        await Context(context).Database.ExecuteSqlRawAsync(
-            """
-            INSERT INTO segment_model_version (number, state, by_hand, built_in, kinds, weights, station_offsets, series_offsets, thresholds, standardisation, trained_at, adopted_at)
-            VALUES (1, 'Active', false, true, 2, '{{}}', '{{}}', '{{}}', '{{}}', '{{}}', now(), now())
+        await Context(context).Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO segment_model_version (number, made_at)
+            VALUES ({SegmentModelVersion.FirstNumber}, now()), ({Later}, now()), ({InUse}, now())
             ON CONFLICT DO NOTHING
             """,
             Cancel);
@@ -48,27 +52,86 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
 
     public void Dispose() => harness.Dispose();
 
-    [Fact(DisplayName = "BR-CD-010: an artefact awaits a comparison when its recording was detected by the version in use after its chapters were decided, or its chapters came from nothing or from another version")]
+    [Fact(DisplayName = "BR-CD-010: an artefact awaits a comparison when the version kept with its chapters is not the one its recording was detected by, none kept included, or when its chapters were decided at another instant than its detection began, a later one from before the clock was set back included")]
     public async Task AnArtefactAwaitsAComparisonWhenItsChaptersMayNoLongerBeTheDetections()
     {
         EncodeJob byTheReader = await StandingAsync(Read(ChapterDetectorName.Ffmpeg, EncodeHarness.Started));
         EncodeJob unread = await StandingAsync(null);
-        EncodeJob byAnotherVersion = await StandingAsync(Segments(2, Detected.AddHours(1)));
-        EncodeJob since = await StandingAsync(Segments(1, Detected.AddHours(1)));
+        EncodeJob notDetectedThen = await StandingAsync(new ChapterReading(ChapterDetectorName.Segments, ChapterVerdict.NotAsked, 0, Detected.AddHours(1)));
+        EncodeJob byALaterVersion = await StandingAsync(Segments(Later, Detected.AddHours(1)));
+        EncodeJob byAnEarlierVersion = await StandingAsync(Segments(1, Detected.AddHours(1)), detectedBy: Later);
+        EncodeJob byItsDetection = await StandingAsync(Segments(1, Detected));
+        EncodeJob byItsLaterDetection = await StandingAsync(Segments(Later, Detected), detectedBy: Later);
         EncodeJob before = await StandingAsync(Segments(1, Detected.AddMinutes(-1)));
-        EncodeJob notDetected = await StandingAsync(Read(ChapterDetectorName.Ffmpeg, EncodeHarness.Started), detected: false);
+        EncodeJob beforeTheClockWasSetBack = await StandingAsync(Segments(1, Detected.AddMinutes(1)));
+        EncodeJob notDetected = await StandingAsync(Read(ChapterDetectorName.Ffmpeg, EncodeHarness.Started), detectedBy: null);
         EncodeJob noTimeline = await StandingAsync(Read(ChapterDetectorName.Ffmpeg, EncodeHarness.Started), timed: false);
 
         IReadOnlyList<ChapterRewriteSubject> awaiting = await AwaitingAsync([]);
 
         Assert.Equal(
-            new[] { byTheReader.Id, unread.Id, byAnotherVersion.Id, before.Id }.Select(id => id.Wire).Order(StringComparer.Ordinal),
+            new[] { byTheReader.Id, unread.Id, notDetectedThen.Id, byALaterVersion.Id, byAnEarlierVersion.Id, before.Id, beforeTheClockWasSetBack.Id }.Select(id => id.Wire).Order(StringComparer.Ordinal),
             awaiting.Select(subject => subject.Job.Id.Wire).Order(StringComparer.Ordinal));
-        Assert.DoesNotContain(awaiting, subject => new[] { since.Id, notDetected.Id, noTimeline.Id }.Contains(subject.Job.Id));
-        Assert.All(awaiting, subject => Assert.Equal((subject.Job.RecordingId, SegmentModelVersion.FirstNumber), (subject.Detection.RecordingId, subject.Detection.ModelVersion)));
+        Assert.DoesNotContain(awaiting, subject => new[] { byItsDetection.Id, byItsLaterDetection.Id, notDetected.Id, noTimeline.Id }.Contains(subject.Job.Id));
+        Assert.All(
+            awaiting,
+            subject => Assert.Equal(
+                (subject.Job.RecordingId, subject.Job.Id.Equals(byAnEarlierVersion.Id) ? Later : SegmentModelVersion.FirstNumber),
+                (subject.Detection.RecordingId, subject.Detection.ModelVersion)));
         Assert.All(awaiting, subject => Assert.Null(subject.LastRewrittenAt));
         Assert.Single(await AwaitingAsync([], atMost: 1));
         Assert.DoesNotContain(await AwaitingAsync([unread.Id]), subject => subject.Job.Id.Equals(unread.Id));
+    }
+
+    [Fact(DisplayName = "BR-CD-010: the version in use plays no part: an artefact compared with a detection by an earlier version is not compared again and again, and awaits once more when its recording is detected again")]
+    public async Task TheVersionInUsePlaysNoPart()
+    {
+        EncodeJob standing = await StandingAsync(Read(ChapterDetectorName.Ffmpeg, EncodeHarness.Started));
+
+        ChapterRewriteSubject first = Assert.Single(await AwaitingAsync([]));
+        await ComparedAsync(first);
+
+        Assert.Equal((standing.Id, SegmentModelVersion.FirstNumber), (first.Job.Id, first.Detection.ModelVersion));
+        Assert.Equal(InUse, await NumberInUseAsync());
+        Assert.Empty(await AwaitingAsync([]));
+
+        await DetectAsync(standing.RecordingId, InUse, Detected.AddHours(2));
+        ChapterRewriteSubject again = Assert.Single(await AwaitingAsync([]));
+        await ComparedAsync(again);
+
+        Assert.Equal((standing.Id, InUse), (again.Job.Id, again.Detection.ModelVersion));
+        Assert.Empty(await AwaitingAsync([]));
+    }
+
+    [Fact(DisplayName = "BR-CD-010: the artefacts whose recordings were detected last are compared first, and chapters decided at the instant of the detection they stand for are not compared")]
+    public async Task TheOnesDetectedLastAreComparedFirst()
+    {
+        EncodeJob first = await StandingAsync(null);
+        EncodeJob last = await StandingAsync(null);
+        EncodeJob between = await StandingAsync(null);
+        await StandingAsync(Segments(SegmentModelVersion.FirstNumber, Detected));
+        await DetectAsync(last.RecordingId, SegmentModelVersion.FirstNumber, Detected.AddMinutes(2));
+        await DetectAsync(between.RecordingId, SegmentModelVersion.FirstNumber, Detected.AddMinutes(1));
+
+        IReadOnlyList<ChapterRewriteSubject> awaiting = await AwaitingAsync([]);
+
+        Assert.Equal([last.Id, between.Id, first.Id], awaiting.Select(subject => subject.Job.Id));
+        Assert.Equal(last.Id, Assert.Single(await AwaitingAsync([], atMost: 1)).Job.Id);
+    }
+
+    [Fact(DisplayName = "BR-CD-010: an artefact whose recording was thrown away is not compared, though the detection of its recording is kept")]
+    public async Task AnArtefactWithoutItsRecordingIsNotCompared()
+    {
+        EncodeJob kept = await StandingAsync(null);
+        EncodeJob gone = await StandingAsync(null);
+
+        await using (AsyncServiceScope throwing = container.CreateAsyncScope())
+        {
+            Assert.Equal(1, await Context(throwing).Set<Recording>().Where(recording => recording.Id == gone.RecordingId).ExecuteDeleteAsync(Cancel));
+            Assert.Equal(1, await Context(throwing).Set<RecordingDetection>().CountAsync(detection => detection.RecordingId == gone.RecordingId, Cancel));
+        }
+
+        Assert.Equal(kept.Id, Assert.Single(await AwaitingAsync([])).Job.Id);
     }
 
     [Fact(DisplayName = "BR-CD-010: an artefact written again within the day is left out, and one written again before that says when")]
@@ -116,7 +179,22 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
     {
         await using AsyncServiceScope context = container.CreateAsyncScope();
 
-        return await ChapterRewrites(context).AwaitingAsync(SegmentModelVersion.FirstNumber, Now - ChapterRewrite.OncePer, passedOver, atMost, Cancel);
+        return await ChapterRewrites(context).AwaitingAsync(Now - ChapterRewrite.OncePer, passedOver, atMost, Cancel);
+    }
+
+    private async Task<int> NumberInUseAsync()
+    {
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        return (await Versions(reading).InUseAsync(Cancel)).Number;
+    }
+
+    private async Task ComparedAsync(ChapterRewriteSubject subject)
+    {
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        EncodeJob held = (await Jobs(writing).FindAsync(subject.Job.Id, Cancel))!;
+        held.Rechaptered(EncodeChapterChoice.Of(subject.Standing).Reading(subject.Detection.DetectedAt));
+        await Jobs(writing).SaveAsync(held, Cancel);
     }
 
     private async Task RewrittenAsync(EncodeJob job, DateTime at, EncodeScratchFate fate)
@@ -135,7 +213,7 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
         await Context(writing).SaveChangesAsync(Cancel);
     }
 
-    private async Task<EncodeJob> StandingAsync(ChapterReading? chapters, bool detected = true, bool timed = true)
+    private async Task<EncodeJob> StandingAsync(ChapterReading? chapters, int? detectedBy = SegmentModelVersion.FirstNumber, bool timed = true)
     {
         Recording recording = harness.Recorded();
         EncodeProfile profile = harness.Defined();
@@ -164,33 +242,41 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
             timed ? Timeline : null,
             chapters);
 
-        await using AsyncServiceScope writing = container.CreateAsyncScope();
-        await Recordings(writing).AddAsync(recording, Cancel);
-        await Profiles(writing).AddAsync(profile, Cancel);
-        await Destinations(writing).AddAsync(destination, Cancel);
-        await Jobs(writing).AddAsync(job, Cancel);
-
-        if (detected)
+        await using (AsyncServiceScope writing = container.CreateAsyncScope())
         {
-            await Detections(writing).KeepAsync(
-                RecordingDetection.Rehydrate(
-                    recording.Id,
-                    SegmentModelVersion.FirstNumber,
-                    SegmentDetectionState.Marked,
-                    [
-                        new SegmentSpan(TimeSpan.Zero, TimeSpan.FromSeconds(300), SegmentKind.Programme, 0.9),
-                        new SegmentSpan(TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(360), SegmentKind.Break, 0.9),
-                        new SegmentSpan(TimeSpan.FromSeconds(360), TimeSpan.FromMinutes(30), SegmentKind.Programme, 0.9),
-                    ],
-                    1 / 30d,
-                    [],
-                    2,
-                    Detected,
-                    Detected),
-                Cancel);
+            await Recordings(writing).AddAsync(recording, Cancel);
+            await Profiles(writing).AddAsync(profile, Cancel);
+            await Destinations(writing).AddAsync(destination, Cancel);
+            await Jobs(writing).AddAsync(job, Cancel);
+        }
+
+        if (detectedBy is { } version)
+        {
+            await DetectAsync(recording.Id, version, Detected);
         }
 
         return job;
+    }
+
+    private async Task DetectAsync(RecordingId recording, int version, DateTime at)
+    {
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        await Detections(writing).KeepAsync(
+            RecordingDetection.Rehydrate(
+                recording,
+                version,
+                SegmentDetectionState.Marked,
+                [
+                    new SegmentSpan(TimeSpan.Zero, TimeSpan.FromSeconds(300), SegmentKind.Programme, 0.9),
+                    new SegmentSpan(TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(360), SegmentKind.Break, 0.9),
+                    new SegmentSpan(TimeSpan.FromSeconds(360), TimeSpan.FromMinutes(30), SegmentKind.Programme, 0.9),
+                ],
+                1 / 30d,
+                [],
+                2,
+                at,
+                at),
+            Cancel);
     }
 
     private async Task ClearAsync()
@@ -200,6 +286,7 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
         await Context(clearing).Set<EncodeScratchFile>().ExecuteDeleteAsync(Cancel);
         await Context(clearing).Set<EncodeJob>().ExecuteDeleteAsync(Cancel);
         await Context(clearing).Set<RecordingDetection>().ExecuteDeleteAsync(Cancel);
+        await Context(clearing).Set<SegmentModelVersion>().Where(version => version.Number == Later || version.Number == InUse).ExecuteDeleteAsync(Cancel);
     }
 
     private static IChapterRewriteWorklist ChapterRewrites(AsyncServiceScope scope)
@@ -219,6 +306,9 @@ public sealed class ChapterRewriteWorklistTests(RepositoryDatabase database) : I
 
     private static IRecordingRepository Recordings(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<IRecordingRepository>();
+
+    private static ISegmentModelVersionRepository Versions(AsyncServiceScope scope)
+        => scope.ServiceProvider.GetRequiredService<ISegmentModelVersionRepository>();
 
     private static CarinaDbContext Context(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<CarinaDbContext>();

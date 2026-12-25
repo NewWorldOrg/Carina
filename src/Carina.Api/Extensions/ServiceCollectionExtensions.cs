@@ -70,7 +70,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<StorageService>();
         services.AddScoped<EncodeJobService>();
         services.AddScoped<EncodeAutoRunService>();
-        services.AddScoped<SegmentVersionService>();
         services.AddScoped<SegmentSettingsService>();
         services.AddScoped<DataBroadcastSettingsService>();
         services.AddScoped<SegmentStatusService>();

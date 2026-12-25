@@ -247,8 +247,8 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
             notifications.Select(surface => $"{surface} {surface.Effect}").ToArray());
     }
 
-    [Fact(DisplayName = "the segment surfaces are the settings read and changed, the status read and the version in use chosen, and none of them discards anything")]
-    public void TheSegmentSurfacesAreTheSettingsTheStatusAndTheVersion()
+    [Fact(DisplayName = "BR-CS-003: the segment surfaces are the settings read and changed and the status read, none of them chooses the version in use, and none discards anything")]
+    public void TheSegmentSurfacesAreTheSettingsAndTheStatus()
     {
         RoutedSurface[] segments =
         [
@@ -258,11 +258,23 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
         ];
 
         Assert.Equal(
-            ["GET /api/segments/settings", "GET /api/segments/status", "PATCH /api/segments/settings", "PATCH /api/segments/version"],
+            ["GET /api/segments/settings", "GET /api/segments/status", "PATCH /api/segments/settings"],
             segments.Select(surface => surface.ToString()).ToArray());
         Assert.Equal(
-            [EndpointEffect.Reading, EndpointEffect.Reading, EndpointEffect.Changing, EndpointEffect.Changing],
+            [EndpointEffect.Reading, EndpointEffect.Reading, EndpointEffect.Changing],
             segments.Select(surface => surface.Effect).ToArray());
+    }
+
+    [Fact(DisplayName = "BR-CS-003: a change that names the version in use is not answered any more: nothing is found where it was taken")]
+    public async Task AChangeThatNamesTheVersionInUseIsNotAnswered()
+    {
+        using HttpClient client = factory.CreateAuthenticatedClient();
+        using var change = new StringContent("""{"number":2}""", System.Text.Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await client.PatchAsync(new Uri("/api/segments/version", UriKind.Relative), change);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
     }
 
     [Fact(DisplayName = "BR-CA-001: the stretches of a recording are read under the recording and the skip events taken there, the one write a change and none destructive, and nothing there takes an answer")]

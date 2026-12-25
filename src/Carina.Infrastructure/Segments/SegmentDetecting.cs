@@ -3,33 +3,32 @@ using Carina.Domain.Segments;
 
 namespace Carina.Infrastructure.Segments;
 
-public sealed record DetectionInputs(SegmentEvidence Evidence, SegmentContext Context, DateTime CatalogUntil);
+public sealed record DetectionInputs(SegmentEvidence Evidence, SegmentContext Context);
 
 public sealed class SegmentDetecting(
     IDetectionWorklist worklist,
     SegmentContextDomainService context,
-    LowestPriorityScheduler lowest,
-    SegmentDetectionSettings settings)
+    LowestPriorityScheduler lowest)
 {
     public static readonly IReadOnlyList<LearningDataKind> Readings =
     [
         LearningDataKind.Loudness,
+        LearningDataKind.SoundFingerprints,
         LearningDataKind.ChannelDifferences,
         LearningDataKind.FrameLights,
         LearningDataKind.CornerOutlines,
         LearningDataKind.CaptionPresence,
     ];
 
-    public async Task<DetectionInputs> GatherAsync(LearningExtraction record, int modelVersion, DateTime at, CancellationToken cancellationToken)
+    public async Task<DetectionInputs> GatherAsync(LearningExtraction record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        RecordingId id = record.RecordingId;
-        IReadOnlyList<LearningDataPart> parts = await worklist.PartsAsync(id, Readings, cancellationToken);
-        SegmentSurroundings known = await context.GatherAsync(record, modelVersion, settings.EpisodesAmong, cancellationToken);
+        IReadOnlyList<LearningDataPart> parts = await worklist.PartsAsync(record.RecordingId, Readings, cancellationToken);
+        SegmentContext known = await context.OfAsync(record, cancellationToken);
         SegmentEvidence evidence = await lowest.Run(() => SegmentEvidence.Of(parts, record.ReadThrough, record.Gaps), cancellationToken);
 
-        return new DetectionInputs(evidence, SegmentContext.Of(record.Programme, known.Heard, known.Past), at);
+        return new DetectionInputs(evidence, known);
     }
 
     public async Task<RecordingDetection> DetectAsync(
@@ -43,9 +42,9 @@ public sealed class SegmentDetecting(
 
         ExtractionVersion extracted = record.Version
             ?? throw new ArgumentException("A recording is detected from data taken out with a version of the extraction.", nameof(record));
-        DetectionInputs inputs = await GatherAsync(record, version.Number, at, cancellationToken);
-        SegmentDetection detection = await lowest.Run(() => SegmentDetector.Detect(inputs.Evidence, inputs.Context), cancellationToken);
+        DetectionInputs inputs = await GatherAsync(record, cancellationToken);
+        SegmentDetection detection = await lowest.Run(() => SegmentDetector.Detect(inputs.Evidence, inputs.Context, version.Model), cancellationToken);
 
-        return RecordingDetection.Of(record.RecordingId, version.Number, detection, extracted.Number, inputs.CatalogUntil, at);
+        return RecordingDetection.Of(record.RecordingId, version.Number, detection, extracted.Number, at, at);
     }
 }

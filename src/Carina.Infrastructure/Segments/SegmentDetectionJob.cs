@@ -47,10 +47,10 @@ public sealed class SegmentDetectionJob(
             return new SegmentDetectionLook(null, null);
         }
 
-        SegmentModelVersion version = await services.GetRequiredService<ISegmentModelVersionRepository>().ActiveAsync(cancellationToken);
-        RecordingDetection? kept = await services.GetRequiredService<IRecordingDetectionRepository>().FindAsync(id, version.Number, cancellationToken);
+        SegmentModelVersion version = await services.GetRequiredService<ISegmentModelVersionRepository>().InUseAsync(cancellationToken);
+        RecordingDetection? kept = await services.GetRequiredService<IRecordingDetectionRepository>().FindAsync(id, cancellationToken);
 
-        return RecordingDetection.IsAwaited(record, kept)
+        return RecordingDetection.IsAwaited(record, kept, version.Number)
             ? await DetectAsync(services, record, version, null, cancellationToken)
             : new SegmentDetectionLook(null, null);
     }
@@ -67,7 +67,7 @@ public sealed class SegmentDetectionJob(
             return new SegmentDetectionLook(verdict, null);
         }
 
-        SegmentModelVersion version = await services.GetRequiredService<ISegmentModelVersionRepository>().ActiveAsync(cancellationToken);
+        SegmentModelVersion version = await services.GetRequiredService<ISegmentModelVersionRepository>().InUseAsync(cancellationToken);
 
         return await services.GetRequiredService<IDetectionWorklist>().NextAsync(version.Number, PassedOver, cancellationToken) is { } next
             ? await DetectAsync(services, next, version, verdict, cancellationToken)

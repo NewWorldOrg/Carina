@@ -79,6 +79,8 @@ public sealed record ProgrammeCopy
 
     public string? SeriesName { get; }
 
+    public bool IsAnime => AnimeGenre.Leads(Genres);
+
     public static ProgrammeCopy Of(Recording recording, DateTime? programmeEndsAt)
     {
         ArgumentNullException.ThrowIfNull(recording);
@@ -101,7 +103,15 @@ public sealed record ProgrammeCopy
     {
         ArgumentNullException.ThrowIfNull(recordingId);
 
-        return new SeriesMember(recordingId, NetworkId, ServiceId, SeriesNames.Of(SeriesName ?? Name), RecordingStartedAt, ProgrammeStartsAt);
+        return new SeriesMember(
+            recordingId,
+            NetworkId,
+            ServiceId,
+            SeriesNames.Of(Name),
+            RecordingStartedAt,
+            ProgrammeStartsAt,
+            SeriesNames.NumberedEpisodeOf(Name),
+            SeriesNames.ProgrammeNameOf(Name));
     }
 
     public bool Equals(ProgrammeCopy? other)

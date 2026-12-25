@@ -374,11 +374,6 @@ public sealed class EncodeJob
             throw new ArgumentException("The chapters of an artefact that stands are compared with the segments only.", nameof(reading));
         }
 
-        if (reading.DecidedAt < EndedAt)
-        {
-            throw new ArgumentOutOfRangeException(nameof(reading), reading.DecidedAt, "The chapters are compared again after the job ended.");
-        }
-
         Chapters = reading;
     }
 

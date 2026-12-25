@@ -151,20 +151,6 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         Assert.Equal(SegmentKind.Break, written3.Single(stretch => stretch.Id == stretches[0].Id).KindOverride);
     }
 
-    [Fact(DisplayName = "the catalog is counted by kind")]
-    public async Task TheCatalogIsCountedByKind()
-    {
-        CatalogCounts before = await CountsAsync();
-        (CatalogEntry advert, CatalogOccurrence[] heard) = Started(RecordingId.New(), RecordingId.New());
-
-        await KeepAsync(new CatalogChange([advert], [], heard, [], [], []));
-
-        CatalogCounts after = await CountsAsync();
-
-        Assert.Equal(before.Cm + 1, after.Cm);
-        Assert.Equal(before with { Cm = before.Cm + 1 }, after);
-    }
-
     [Fact(DisplayName = "BR-CD-011: the openings, endings and programme fixtures are read as the recordings their whole stretches are heard in, leaving out a stretch taken for an advert and every advert")]
     public async Task TheSoundsThatLinkSeriesAreReadAsTheirRecordings()
     {
@@ -265,7 +251,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         Assert.Equal((CatalogKinds.Version, CatalogKind.Cm, 0.9, Noon.AddDays(9)), (estimated.KindsVersion, estimated.Kind, estimated.Confidence, estimated.UpdatedAt));
     }
 
-    [Fact(DisplayName = "BR-CD-011: a change that relinks series puts every other entry heard in the relinking entry's recordings back, and leaves the relinking entry and the rest")]
+    [Fact(DisplayName = "BR-CD-005: a change that relinks series puts every entry heard in the relinking entry's recordings back, itself too, for it was estimated before it linked them, and leaves the rest")]
     public async Task AChangeThatRelinksSeriesPutsTheEntriesHeardWithItBack()
     {
         Guid first = Guid.NewGuid();
@@ -295,7 +281,7 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         await KeepAsync(new CatalogChange([], [], [], [], [new CatalogEntryId(linking)], []));
         int[] versions = [await KindsVersionAsync(linking), await KindsVersionAsync(alongside), await KindsVersionAsync(apart)];
 
-        Assert.Equal([CatalogKinds.Version, CatalogKinds.Unsettled, CatalogKinds.Version], versions);
+        Assert.Equal([CatalogKinds.Unsettled, CatalogKinds.Unsettled, CatalogKinds.Version], versions);
 
         await using CarinaDbContext context = Context();
         CatalogEntry putBack = (await new CatalogRepository(context).EntriesAsync([new CatalogEntryId(alongside)], CancellationToken.None)).Single();
@@ -597,18 +583,22 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
     private static SoundSpan Span(double starts, double ends) => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends));
 
     private static ProgrammeCopy Copy(string series, DateTime startedAt)
-        => new(
+    {
+        int episode = (startedAt - DateTime.UnixEpoch).Days;
+
+        return new ProgrammeCopy(
             new NetworkId(1),
             new ServiceId(1),
             startedAt.AddMinutes(1),
             startedAt.AddMinutes(31),
             startedAt,
-            $"{series} #1",
+            $"{series} #{episode}",
             [new ProgrammeGenre(7, 0)],
             [],
-            1,
+            episode,
             AudioMode.Stereo,
             series);
+    }
 
     private static PlacedOccurrence Placed(CatalogEntryId entry, RecordingId recording, ProgrammeCopy programme, double fromProgrammeStart, double seconds)
     {
@@ -730,13 +720,6 @@ public sealed class CatalogSchemaTests(MigratedScratchDatabase database)
         await using CarinaDbContext context = Context();
 
         await new CatalogRepository(context).KeepAsync(change, CancellationToken.None);
-    }
-
-    private async Task<CatalogCounts> CountsAsync()
-    {
-        await using CarinaDbContext context = Context();
-
-        return await new CatalogCountsReader(context).ReadAsync(CancellationToken.None);
     }
 
     private async Task<LearningExtraction?> NextAsync(DateTime? at = null)

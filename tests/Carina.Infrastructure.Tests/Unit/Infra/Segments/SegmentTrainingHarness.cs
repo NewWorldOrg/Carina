@@ -1,3 +1,5 @@
+using Carina.Domain.Base;
+using Carina.Domain.Channels;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
@@ -10,23 +12,17 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 
 internal sealed class HeldTrainer : ISegmentTrainer
 {
-    public SegmentEvaluation? Candidate { get; set; }
-
-    public SegmentEvaluation InUse { get; set; } = SegmentTrainingHarness.Evaluated(0.85, 0.9);
+    public IReadOnlyList<ThemeQuestion> Questions { get; set; } = [];
 
     public Exception? Failure { get; set; }
 
     public Func<Task>? WhileLearning { get; set; }
 
-    public List<(int Active, DateTime Now)> Asked { get; } = [];
+    public List<AdoptedModel?> Asked { get; } = [];
 
-    public async Task<Trained> TrainAsync(
-        SegmentModelVersion active,
-        DateTime now,
-        Func<CancellationToken, Task<bool>> mayGoOn,
-        CancellationToken cancellationToken)
+    public async Task<LearningResult> TrainAsync(AdoptedModel? inUse, Func<CancellationToken, Task<bool>> mayGoOn, CancellationToken cancellationToken)
     {
-        Asked.Add((active.Number, now));
+        Asked.Add(inUse);
 
         if (WhileLearning is { } meanwhile)
         {
@@ -38,14 +34,36 @@ internal sealed class HeldTrainer : ISegmentTrainer
             throw failure;
         }
 
-        if (!await mayGoOn(cancellationToken))
+        return await mayGoOn(cancellationToken) ? LearningResult.Of(Questions, SeriesLinks.None, inUse) : LearningResult.Stopped;
+    }
+}
+
+internal sealed class RefusingRounds(HeldSegmentLearningRounds held) : ISegmentLearningRoundRepository
+{
+    public Exception? Refusal { get; set; }
+
+    public Exception? Unreadable { get; set; }
+
+    public Func<Task>? BeforeTheTurn { get; set; }
+
+    public Task<bool> TakenAsync(DateOnly day, CancellationToken cancellationToken) => held.TakenAsync(day, cancellationToken);
+
+    public Task<bool> TakeAsync(SegmentLearningRound round, CancellationToken cancellationToken)
+        => Refusal is { } refusal ? throw refusal : held.TakeAsync(round, cancellationToken);
+
+    public Task<DateTime?> LastReadAsync(CancellationToken cancellationToken)
+        => Unreadable is { } failure ? throw failure : held.LastReadAsync(cancellationToken);
+
+    public Task<LearningFigures?> LatestFiguresAsync(CancellationToken cancellationToken) => held.LatestFiguresAsync(cancellationToken);
+
+    public async Task<IAsyncDisposable?> HoldAsync(CancellationToken cancellationToken)
+    {
+        if (BeforeTheTurn is { } meanwhile)
         {
-            return Trained.StoppedPartway;
+            await meanwhile();
         }
 
-        return Candidate is { } candidate
-            ? new Trained(new SegmentLearned(HandMadeModels.First, candidate, InUse, SegmentAdoption.Judge(active, InUse, candidate)), false)
-            : Trained.NothingToLearnFrom;
+        return await held.HoldAsync(cancellationToken);
     }
 }
 
@@ -87,26 +105,34 @@ internal sealed class SegmentTrainingHarness : IDisposable
 {
     public static readonly DateTime Start = new(2026, 11, 1, 18, 30, 0, DateTimeKind.Utc);
 
-    public static readonly EvaluationEvidence Enough = new(12, 148, Start.AddHours(-6));
+    private const int Weeks = 4;
+
+    private static readonly string[] Series = ["架空の物語", "べつの航海", "さらに別の庭"];
 
     private readonly ServiceProvider provider;
 
     public SegmentTrainingHarness()
     {
         Busyness = new HeldBusyness(() => new Busyness(Recording, false, null));
+        Store = new RefusingRounds(Rounds);
         provider = new ServiceCollection()
             .AddSingleton<IBusynessReader>(Busyness)
             .AddScoped<IOccupancyReader, OccupancyReader>()
             .AddSingleton<ISegmentModelVersionRepository>(Versions)
-            .AddSingleton<ISkipEventRepository>(Skips)
-            .AddSingleton<ISegmentLearningRoundRepository>(Rounds)
+            .AddSingleton<ISegmentLearningRoundRepository>(Store)
             .AddSingleton<ILearningMaterialChanges>(Changes)
             .AddSingleton<ISegmentTrainer>(Trainer)
             .AddSingleton<TimeProvider>(Clock)
-            .AddScoped<SegmentVersionDomainService>()
+            .AddScoped<IAtomicWrite, UnguardedWrites>()
             .AddScoped<SegmentLearningRoundDomainService>()
             .BuildServiceProvider();
     }
+
+    public static IReadOnlyList<ThemeQuestion> TeachingEnough { get; } = [.. Taught(openings: 3, endings: 2), Taught(openings: 1, endings: 0)[0] with { Decided = null, IsDecidedByOtherEpisodes = false }];
+
+    public static IReadOnlyList<ThemeQuestion> TeachingTooLittle { get; } = Taught(openings: 2, endings: 1);
+
+    public static AdoptedModel Learned { get; } = LearningResult.Of(TeachingEnough, SeriesLinks.None, null).Model!;
 
     public HandTurnedClock Clock { get; } = new(new DateTimeOffset(Start));
 
@@ -114,9 +140,9 @@ internal sealed class SegmentTrainingHarness : IDisposable
 
     public HeldSegmentModelVersions Versions { get; } = new();
 
-    public HeldSkipEvents Skips { get; } = new();
-
     public HeldSegmentLearningRounds Rounds { get; } = new();
+
+    public RefusingRounds Store { get; }
 
     public HeldTrainer Trainer { get; } = new();
 
@@ -128,41 +154,36 @@ internal sealed class SegmentTrainingHarness : IDisposable
 
     public DateTime Now => Clock.GetUtcNow().UtcDateTime;
 
-    public static SegmentEvaluation Evaluated(double recall, double seconds, EvaluationEvidence? evidence = null)
-        => new(
-            new SegmentMetrics(recall, Math.Round(recall - 0.1, 2), [new KindMetrics(SegmentKind.Break, seconds)], null, 0),
-            [],
-            evidence ?? Enough);
-
     public SegmentTrainingJob Job(SegmentTrainingSettings? settings = null)
         => new(provider.GetRequiredService<IServiceScopeFactory>(), settings ?? SegmentTrainingSettings.Default, Clock, Log);
 
-    public async Task SecondInUseAsync(int daysAgo)
-    {
-        DateTime adopted = Now.AddDays(-daysAgo);
-
-        Versions.Others.Add(SegmentModelVersion.Rehydrate(2, SegmentModelVersionState.Candidate, false, HandMadeModels.First, adopted.AddHours(-1), null, null, null, null));
-        await Versions.ChangeAsync(SegmentVersionChange.Adopting(2), adopted, CancellationToken.None);
-        Versions.Written.Clear();
-    }
-
-    public async Task SkippedAsync(int version, DateTime from, int skips, int returned)
-    {
-        RecordingId recording = RecordingId.New();
-
-        for (int at = 0; at < skips; at++)
-        {
-            await Skips.TakeAsync(Skip(recording, ViewerActionKind.Skipped, version, from.AddMinutes(at)), CancellationToken.None);
-        }
-
-        for (int at = 0; at < returned; at++)
-        {
-            await Skips.TakeAsync(Skip(recording, ViewerActionKind.Returned, version, from.AddMinutes(at).AddSeconds(30)), CancellationToken.None);
-        }
-    }
-
     public void Dispose() => provider.Dispose();
 
-    private static SkipEvent Skip(RecordingId recording, ViewerActionKind action, int version, DateTime at)
-        => SkipEvent.Of(recording, new ViewerAction(at, action, SegmentKind.Break, TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(690), version));
+    private static ThemeQuestion[] Taught(int openings, int endings)
+        =>
+        [
+            .. Series.Take(openings).SelectMany(series => Enumerable.Range(0, Weeks).Select(week => Decided(series, week, SegmentKind.Opening, 60))),
+            .. Series.Take(endings).SelectMany(series => Enumerable.Range(0, Weeks).Select(week => Decided(series, week, SegmentKind.Ending, week is 0 ? 75 : 60))),
+        ];
+
+    private static ThemeQuestion Decided(string series, int week, SegmentKind kind, double starts)
+        => new(
+            new SeriesMember(RecordingId.New(), new NetworkId(1), new ServiceId(1), series, Start.AddDays(-7 * (week + 1))),
+            kind,
+            [At(kind, 60, level: 1), At(kind, 200, level: -1)])
+        {
+            Decided = Place(kind, starts),
+            IsDecidedByOtherEpisodes = true,
+        };
+
+    private static ThemeCandidate At(SegmentKind kind, double starts, double level)
+    {
+        double[] clues = new double[ThemeModel.Clues];
+
+        clues[(int)ThemeClue.Level] = level;
+
+        return new ThemeCandidate(Place(kind, starts), clues);
+    }
+
+    private static ThemePlace Place(SegmentKind kind, double starts) => new(kind, TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(starts + 80));
 }

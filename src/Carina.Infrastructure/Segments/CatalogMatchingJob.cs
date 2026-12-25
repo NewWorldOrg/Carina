@@ -199,10 +199,10 @@ public sealed class CatalogMatchingJob(
         ICatalogRepository catalog = services.GetRequiredService<ICatalogRepository>();
 
         await catalog.KeepAsync(matched.Change, cancellationToken);
+        await HeardAnewAsync(services, matched.Change, cancellationToken);
+        await DetectAnewAsync(await services.GetRequiredService<CatalogMatchingDomainService>().LookingAtAsync(record, cancellationToken), cancellationToken);
 
         ExtractionChange marked = await records.ChangeAsync(record.RecordingId, found => found.MatchedAsRead(record.UpdatedAt, Now()), cancellationToken);
-
-        await HeardAnewAsync(services, matched.Change, cancellationToken);
 
         return new CatalogMatchingLook(verdict, matched, marked is ExtractionChange.Written);
     }
@@ -329,11 +329,13 @@ public sealed class CatalogMatchingJob(
     }
 
     private async Task HeardAnewAsync(IServiceProvider services, CatalogChange change, CancellationToken cancellationToken)
+        => await DetectAnewAsync(await services.GetRequiredService<CatalogMatchingDomainService>().HeardAnewAsync(change, cancellationToken), cancellationToken);
+
+    private async Task DetectAnewAsync(IReadOnlyList<RecordingId> recordings, CancellationToken cancellationToken)
     {
-        IReadOnlyList<RecordingId> heard = await services.GetRequiredService<CatalogMatchingDomainService>().HeardAnewAsync(change, cancellationToken);
         DateTime now = Now();
 
-        foreach (RecordingId recording in heard)
+        foreach (RecordingId recording in recordings)
         {
             await records.ChangeAsync(recording, record => record.CatalogChanged(now), cancellationToken);
         }

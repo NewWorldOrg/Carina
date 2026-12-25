@@ -4,27 +4,18 @@ namespace Carina.Domain.Encodings;
 
 public sealed record EncodeChapterChoice
 {
-    private EncodeChapterChoice(int modelVersion, SegmentStanding standing)
+    private EncodeChapterChoice(SegmentStanding standing)
     {
-        ModelVersion = modelVersion;
         Standing = standing;
     }
 
-    public int ModelVersion { get; }
-
     public SegmentStanding Standing { get; }
 
-    public static EncodeChapterChoice Of(int modelVersion, SegmentStanding standing)
+    public static EncodeChapterChoice Of(SegmentStanding standing)
     {
         ArgumentNullException.ThrowIfNull(standing);
-        ArgumentOutOfRangeException.ThrowIfLessThan(modelVersion, SegmentModelVersion.FirstNumber);
 
-        if (standing.Detection is { } detection && detection.ModelVersion != modelVersion)
-        {
-            throw new ArgumentException("A recording stands with the detection by the version in use.", nameof(standing));
-        }
-
-        return new EncodeChapterChoice(modelVersion, standing);
+        return new EncodeChapterChoice(standing);
     }
 
     public IReadOnlyList<SegmentSpan> Embedded(PlaybackFileClock clock)

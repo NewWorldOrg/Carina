@@ -10,7 +10,7 @@ public sealed class SegmentContextTests
 {
     private static readonly DateTime Started = new(2026, 10, 5, 12, 0, 0, DateTimeKind.Utc);
 
-    [Fact(DisplayName = "the copy of the programme gives the station, the series, the genres and the guide's start and end in the recording's own time")]
+    [Fact(DisplayName = "the copy of the programme gives the genres and the guide's start and end in the recording's own time")]
     public void TheProgrammeCopyGivesTheContext()
     {
         ProgrammeCopy programme = new(
@@ -26,10 +26,8 @@ public sealed class SegmentContextTests
             AudioMode.Stereo,
             null);
 
-        SegmentContext context = SegmentContext.Of(programme, [], []);
+        SegmentContext context = SegmentContext.Of(programme, []);
 
-        Assert.Equal("32736:1024", context.Station);
-        Assert.Equal("架空の物語", context.Series);
         Assert.Equal(TimeSpan.FromMinutes(1), context.ProgrammeStarts);
         Assert.Equal(TimeSpan.FromMinutes(31), context.ProgrammeEnds);
         Assert.Equal(7, Assert.Single(context.Genres).Kind);
@@ -39,14 +37,30 @@ public sealed class SegmentContextTests
     public void AProgrammeEndsAfterItStarts()
     {
         Assert.Throws<ArgumentException>(() => new SegmentContext(
-            new NetworkId(1),
-            new ServiceId(1),
-            null,
             TimeSpan.FromSeconds(60),
             TimeSpan.FromSeconds(60),
-            [],
             [],
             []));
-        Assert.Null(new SegmentContext(new NetworkId(1), new ServiceId(1), null, TimeSpan.FromSeconds(60), null, [], [], []).ProgrammeEnds);
+        Assert.Null(new SegmentContext(TimeSpan.FromSeconds(60), null, [], []).ProgrammeEnds);
+    }
+
+    [Fact(DisplayName = "BR-CD-029: a context without other episodes knows neither their openings and endings nor their pictures, and keeps everything else")]
+    public void AContextMayKnowNoOtherEpisode()
+    {
+        CatalogHeard advert = new(TimeSpan.FromSeconds(700), TimeSpan.FromSeconds(715), SegmentKind.Break, 0.9);
+        CatalogHeard untold = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(25), null, null);
+        CatalogHeard opening = new(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(140), SegmentKind.Opening, 0.8);
+        CatalogHeard ending = new(TimeSpan.FromSeconds(1600), TimeSpan.FromSeconds(1680), SegmentKind.Ending, 0.8);
+        SegmentContext context = new(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(31), [new ProgrammeGenre(7, 0)], [advert, untold, opening, ending])
+        {
+            Others = [new OtherEpisode(ReadOnlyMemory<PlacedFrame>.Empty, ReadOnlyMemory<uint>.Empty, [], new ProgrammeSpan(TimeSpan.Zero, TimeSpan.FromMinutes(30)))],
+        };
+
+        SegmentContext alone = context.WithoutOtherEpisodes();
+
+        Assert.Equal([untold, advert], alone.Catalog);
+        Assert.Empty(alone.Others);
+        Assert.Equal((context.ProgrammeStarts, context.ProgrammeEnds), (alone.ProgrammeStarts, alone.ProgrammeEnds));
+        Assert.Equal(context.Genres, alone.Genres);
     }
 }

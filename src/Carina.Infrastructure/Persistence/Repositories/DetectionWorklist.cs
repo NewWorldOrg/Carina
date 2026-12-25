@@ -7,7 +7,7 @@ namespace Carina.Infrastructure.Persistence.Repositories;
 
 public sealed class DetectionWorklist(CarinaDbContext context) : IDetectionWorklist
 {
-    public static IQueryable<LearningExtraction> Awaiting(CarinaDbContext context, int modelVersion)
+    public static IQueryable<LearningExtraction> Awaiting(CarinaDbContext context, int versionInUse)
     {
         ArgumentNullException.ThrowIfNull(context);
 
@@ -16,13 +16,13 @@ public sealed class DetectionWorklist(CarinaDbContext context) : IDetectionWorkl
                              && record.MatchedAt != null
                              && record.MatchedAt >= record.UpdatedAt
                              && !context.Set<RecordingDetection>().Any(detection => detection.RecordingId == record.RecordingId
-                                                                                   && detection.ModelVersion == modelVersion
+                                                                                   && detection.ModelVersion >= versionInUse
                                                                                    && detection.RulesVersion >= SegmentRules.Version
                                                                                    && detection.DetectedAt >= record.MatchedAt));
     }
 
     public async Task<LearningExtraction?> NextAsync(
-        int modelVersion,
+        int versionInUse,
         IReadOnlyCollection<RecordingId> passedOver,
         CancellationToken cancellationToken)
     {
@@ -30,31 +30,12 @@ public sealed class DetectionWorklist(CarinaDbContext context) : IDetectionWorkl
 
         RecordingId[] skipped = [.. passedOver];
 
-        return await Awaiting(context, modelVersion)
+        return await Awaiting(context, versionInUse)
             .Where(record => context.Set<Recording>().Any(recording => recording.Id == record.RecordingId)
                              && !skipped.Contains(record.RecordingId))
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .ThenBy(record => record.RecordingId)
             .FirstOrDefaultAsync(cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<LearningExtraction>> EarlierOnTheStationAsync(
-        SeriesMember judged,
-        int most,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(judged);
-        ArgumentOutOfRangeException.ThrowIfNegative(most);
-
-        return await Read(context)
-            .Where(record => record.Programme.NetworkId == judged.NetworkId
-                             && record.Programme.ServiceId == judged.ServiceId
-                             && record.Programme.RecordingStartedAt < judged.StartedAt
-                             && record.RecordingId != judged.RecordingId)
-            .OrderByDescending(record => record.Programme.RecordingStartedAt)
-            .ThenBy(record => record.RecordingId)
-            .Take(most)
-            .ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<LearningExtraction>> RecordsAsync(

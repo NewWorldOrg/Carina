@@ -38,7 +38,6 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/EncodeChapter.cs EncodeChapter.Kind ChapterKind",
         "/Carina.Domain/Encodings/EncodeChapter.cs EncodeChapter.Ordinal int",
         "/Carina.Domain/Encodings/EncodeChapter.cs EncodeChapter.StartsAt TimeSpan",
-        "/Carina.Domain/Encodings/EncodeChapterChoice.cs EncodeChapterChoice.ModelVersion int",
         "/Carina.Domain/Encodings/EncodeChapterChoice.cs EncodeChapterChoice.Standing SegmentStanding",
         "/Carina.Domain/Encodings/EncodeDestination.cs EncodeDestination.DefaultProfileId EncodeProfileId",
         "/Carina.Domain/Encodings/EncodeDestination.cs EncodeDestination.DefinedAt DateTime",

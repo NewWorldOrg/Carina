@@ -8,6 +8,8 @@ public sealed class AdvertRules
 
     public const int LongestCutByTheEdgeSteps = 2;
 
+    public const double SureOfAdverts = 0.9;
+
     public static readonly TimeSpan StationAnnouncement = TimeSpan.FromSeconds(5);
 
     public static readonly TimeSpan Announcement = TimeSpan.FromSeconds(10);
@@ -91,9 +93,6 @@ public sealed class AdvertRules
 
     public AdvertRule RuleOf(int piece) => rules[piece];
 
-    public AdvertRule RuleOver(int first, int last)
-        => rules.AsSpan(first..(last + 1)).Contains(AdvertRule.None) ? AdvertRule.None : rules[first];
-
     private int StartOfTheProgramme(TimeSpan? guide)
         => guide is { } start && start >= ShortestLead
             ? Enumerable.Range(0, Math.Max(0, candidates.Count - 1))
@@ -114,7 +113,7 @@ public sealed class AdvertRules
         CatalogHeard[] adverts =
         [
             .. catalog
-                .Where(heard => heard is { Kind: SegmentKind.Break, Confidence: >= CatalogTruth.SureOfBreaks })
+                .Where(heard => heard is { Kind: SegmentKind.Break, Confidence: >= SureOfAdverts })
                 .OrderBy(heard => heard.Starts)
                 .ThenByDescending(heard => heard.Ends),
         ];

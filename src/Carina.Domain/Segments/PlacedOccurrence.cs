@@ -1,6 +1,6 @@
 namespace Carina.Domain.Segments;
 
-public sealed record PlacedOccurrence(CatalogOccurrence Occurrence, TimeSpan? ProgrammeStarts, TimeSpan? ProgrammeEnds)
+public sealed record PlacedOccurrence(CatalogOccurrence Occurrence, SeriesMember Member, TimeSpan? ProgrammeStarts, TimeSpan? ProgrammeEnds)
 {
     public static PlacedOccurrence Of(CatalogOccurrence occurrence, ProgrammeCopy? programme)
     {
@@ -8,13 +8,10 @@ public sealed record PlacedOccurrence(CatalogOccurrence Occurrence, TimeSpan? Pr
 
         return new PlacedOccurrence(
             occurrence,
+            programme?.MemberAs(occurrence.RecordingId) ?? occurrence.Member,
             programme?.ProgrammeStartsAt - programme?.RecordingStartedAt,
             programme?.ProgrammeEndsAt - programme?.RecordingStartedAt);
     }
 
     public TimeSpan? IntoProgramme => Occurrence.StartsAt - ProgrammeStarts;
-
-    public SeriesMember Member => Occurrence.Member with { ProgrammeStartsAt = Occurrence.RecordingStartedAt + ProgrammeStarts };
-
-    public SeriesEpisode Episode => Member.Episode;
 }

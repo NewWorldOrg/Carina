@@ -1799,7 +1799,7 @@ public sealed class PlayDeliveryTests
         Assert.Equal(JsonValueKind.Null, read.GetProperty("artefactFile").ValueKind);
     }
 
-    [Fact(DisplayName = "BR-CD-001: the plan of an artefact carries the chapters the version in use detected, on the artefact's clock, a likely break with something after it offered to be skipped")]
+    [Fact(DisplayName = "BR-CD-001: the plan of an artefact carries the chapters detected in the recording, on the artefact's clock, a likely break with something after it offered to be skipped")]
     public async Task TheArtefactsPlanCarriesTheDetectedChaptersOnItsClock()
     {
         await using var feature = new PlayFeature();
@@ -1816,7 +1816,7 @@ public sealed class PlayDeliveryTests
             chapters.Select(Read));
     }
 
-    [Fact(DisplayName = "BR-CD-001: the plan of the recording itself carries the chapters the version in use detected at the recording's own time")]
+    [Fact(DisplayName = "BR-CD-001: the plan of the recording itself carries the chapters detected in it at the recording's own time")]
     public async Task TheRecordingsOwnPlanCarriesTheDetectedChaptersAtItsOwnTime()
     {
         await using var feature = new PlayFeature();
@@ -1950,6 +1950,32 @@ public sealed class PlayDeliveryTests
             plan.GetProperty("chapters").EnumerateArray().Select(chapter => chapter.GetProperty("skippable").GetBoolean()));
     }
 
+    [Fact(DisplayName = "BR-CD-009, BR-CD-029: at the highest threshold the settings take, an opening and a break the rules decided are still offered to be skipped, and an ending a learned model answered below it is marked but not offered")]
+    public async Task AtTheHighestThresholdWhatTheRulesDecidedIsStillOffered()
+    {
+        await using var feature = new PlayFeature();
+        await feature.SegmentSettings.SaveAsync(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, SegmentSettingsStanding.HighestSkipThreshold, RecordingFeature.Noon), CancellationToken.None);
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        await DetectedAsync(
+            feature,
+            recording.Id,
+            (0, 90, SegmentKind.Opening, 1),
+            (90, 900, SegmentKind.Programme, null),
+            (900, 960, SegmentKind.Break, 1),
+            (960, 1680, SegmentKind.Programme, null),
+            (1680, 1770, SegmentKind.Ending, 0.93),
+            (1770, 1800, SegmentKind.Programme, null));
+
+        JsonElement plan = await PlanAsync(feature, recording);
+
+        Assert.Equal(
+            [
+                (0d, 90d, "opening", true), (90d, 900d, "programme", false), (900d, 960d, "break", true),
+                (960d, 1680d, "programme", false), (1680d, 1770d, "ending", false), (1770d, 1800d, "programme", false),
+            ],
+            plan.GetProperty("chapters").EnumerateArray().Select(Read));
+    }
+
     [Fact(DisplayName = "BR-CS-002: a recording whose detected sequence was thrown away plays with no chapters, even with chapters its encode marked")]
     public async Task ASequenceThrownAwayPlaysWithNoChapters()
     {
@@ -1977,17 +2003,34 @@ public sealed class PlayDeliveryTests
         Assert.Empty(plan.GetProperty("chapters").EnumerateArray());
     }
 
-    [Fact(DisplayName = "BR-CS-002: a detection by a version no longer in use is not played")]
-    public async Task ADetectionByAnotherVersionIsNotPlayed()
+    [Fact(DisplayName = "BR-CS-002: a recording an earlier version detected still plays with the chapters of that detection, a break offered to be skipped, once a newer version is in use")]
+    public async Task ADetectionByAnEarlierVersionIsStillPlayed()
     {
         await using var feature = new PlayFeature();
         Recording recording = feature.Ended(RecordingOutcome.Complete);
         await DetectedAsync(feature, recording.Id, (0, 300, SegmentKind.Programme, 0.98), (300, 360, SegmentKind.Break, 0.93), (360, 1800, SegmentKind.Programme, 0.99));
-        feature.Versions.Active = HeldSegmentModelVersions.InUse(2, RecordingFeature.Noon);
+        feature.Versions.Keep(2, HandMadeModels.ForBothThemes);
 
         JsonElement plan = await PlanAsync(feature, recording);
 
-        Assert.Empty(plan.GetProperty("chapters").EnumerateArray());
+        Assert.Equal(
+            [(0d, 300d, "programme", false), (300d, 360d, "break", true), (360d, 1800d, "programme", false)],
+            plan.GetProperty("chapters").EnumerateArray().Select(Read));
+    }
+
+    [Fact(DisplayName = "BR-CS-002, BR-CD-020: a recording detected by earlier rules still plays with the chapters of that detection, a break offered to be skipped, until the rules in use detect it again")]
+    public async Task ADetectionByEarlierRulesIsStillPlayed()
+    {
+        await using var feature = new PlayFeature();
+        Recording recording = feature.Ended(RecordingOutcome.Complete);
+        await DetectedAsync(feature, recording.Id, (0, 300, SegmentKind.Programme, null), (300, 360, SegmentKind.Break, 1), (360, 1800, SegmentKind.Programme, null));
+        await EarlierRules.MadeAsync(feature.Detections, recording.Id);
+
+        JsonElement plan = await PlanAsync(feature, recording);
+
+        Assert.Equal(
+            [(0d, 300d, "programme", false), (300d, 360d, "break", true), (360d, 1800d, "programme", false)],
+            plan.GetProperty("chapters").EnumerateArray().Select(Read));
     }
 
     [Fact(DisplayName = "an artefact whose timeline was not kept has no detected stretch placed on it")]
@@ -2064,7 +2107,7 @@ public sealed class PlayDeliveryTests
         Assert.Equal(JsonValueKind.Null, plan.GetProperty("recordingOffsetSec").ValueKind);
     }
 
-    [Fact(DisplayName = "BR-CS-002: chapters an encode took from a detection, or from the reader of the source, are not played on an artefact the version in use has not detected")]
+    [Fact(DisplayName = "BR-CS-002: chapters an encode took from a detection, or from the reader of the source, are not played on an artefact whose recording was not detected")]
     public async Task ChaptersEncodedAreNotPlayedWithoutADetection()
     {
         await using var fromADetection = new PlayFeature();
@@ -2314,7 +2357,7 @@ public sealed class PlayDeliveryTests
             new ChapterSegment(TimeSpan.FromSeconds(150), TimeSpan.FromSeconds(1799.5), ChapterKind.Programme),
         ];
 
-    private static async Task DetectedAsync(PlayFeature feature, RecordingId recording, params (double Starts, double Ends, SegmentKind Kind, double Probability)[] stretches)
+    private static async Task DetectedAsync(PlayFeature feature, RecordingId recording, params (double Starts, double Ends, SegmentKind Kind, double? Probability)[] stretches)
     {
         SegmentSpan[] segments = [.. stretches.Select(stretch => new SegmentSpan(TimeSpan.FromSeconds(stretch.Starts), TimeSpan.FromSeconds(stretch.Ends), stretch.Kind, stretch.Probability))];
 

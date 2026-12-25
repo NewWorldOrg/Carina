@@ -13,6 +13,17 @@ public sealed class NetworkIdTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new NetworkId(value));
     }
 
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(6, true)]
+    [InlineData(7, true)]
+    [InlineData(5, false)]
+    [InlineData(32736, false)]
+    public void ASatelliteHasANetworkOfItsOwnNumber(int value, bool satellite)
+    {
+        Assert.Equal(satellite, new NetworkId(value).IsOfASatellite);
+    }
+
     [Fact]
     public void TheSameNumberIsTheSameIdentifier()
     {

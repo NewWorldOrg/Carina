@@ -90,6 +90,69 @@ public sealed class SponsorPicturesTests
         Assert.Throws<ArgumentNullException>(() => SponsorPictures.Before(null!, TimeSpan.FromSeconds(131)));
     }
 
+    [Theory(DisplayName = "BR-CD-022: two sponsors' pictures in a row are taken off the end of a film when the film ends with the second, with the first, as it does when each episode has another second one, or anywhere in them")]
+    [InlineData(131.5, 121)]
+    [InlineData(131, 121)]
+    [InlineData(128, 121)]
+    [InlineData(126, 121)]
+    [InlineData(121, 121)]
+    [InlineData(120.5, 121)]
+    [InlineData(120.4, 120.4)]
+    [InlineData(131.6, 131.6)]
+    [InlineData(140, 140)]
+    public void TheSponsorsAreTakenOffTheEnd(double ends, double left)
+        => Assert.Equal((60, left, ends), TakenOff(Stills.Cut(121, Changes).Cut(126, Changes).Cut(131, Changes), 60, ends));
+
+    [Theory(DisplayName = "BR-CD-022: two sponsors' pictures in a row are taken off the start of a film when the film starts with the first, with the second or anywhere in them")]
+    [InlineData(120.5, 131)]
+    [InlineData(121, 131)]
+    [InlineData(124, 131)]
+    [InlineData(126, 131)]
+    [InlineData(131, 131)]
+    [InlineData(131.5, 131)]
+    [InlineData(131.6, 131.6)]
+    [InlineData(120.4, 120.4)]
+    [InlineData(110, 110)]
+    public void TheSponsorsAreTakenOffTheStart(double starts, double left)
+        => Assert.Equal((left, 200, 200), TakenOff(Stills.Cut(121, Changes).Cut(126, Changes).Cut(131, Changes), starts, 200));
+
+    [Theory(DisplayName = "BR-CD-022: up to four sponsors' pictures in a row are taken off a film together, and more in a row are the film's own")]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, true)]
+    [InlineData(5, false)]
+    [InlineData(9, false)]
+    public void PicturesInARowAreTakenOffTogether(int pictures, bool sponsors)
+    {
+        const double From = 121;
+        double to = From + (pictures * 5);
+        SyntheticReadings readings = Enumerable.Range(0, pictures + 1).Aggregate(Readings.Still(110, to + 10), (stills, at) => stills.Cut(From + (at * 5), Changes));
+
+        Assert.Equal((60, sponsors ? From : to, to), TakenOff(readings, 60, to));
+        Assert.Equal((60, sponsors ? From : to - 5, to - 5), TakenOff(readings, 60, to - 5));
+        Assert.Equal((sponsors ? to : From, 200, 200), TakenOff(readings, From, 200));
+    }
+
+    [Theory(DisplayName = "BR-CD-022: where a row of sponsors' pictures ends is told from anywhere in it and from half a second beside it")]
+    [InlineData(120.4, null)]
+    [InlineData(120.5, 131d)]
+    [InlineData(126, 131d)]
+    [InlineData(131.5, 131d)]
+    [InlineData(131.6, null)]
+    public void WhereTheRowEndsIsTold(double at, double? ends)
+    {
+        Assert.Equal(ends, SponsorPictures.EndOfTheRowAt(Stills.Cut(121, Changes).Cut(126, Changes).Cut(131, Changes).Evidence(), TimeSpan.FromSeconds(at))?.TotalSeconds);
+        Assert.Throws<ArgumentNullException>(() => SponsorPictures.EndOfTheRowAt(null!, TimeSpan.FromSeconds(at)));
+    }
+
+    [Fact(DisplayName = "BR-CD-022: one still picture at the edge of a film stays with it, and nothing is taken off without readings or a film")]
+    public void OnePictureStaysWithTheFilm()
+    {
+        Assert.Equal((60, 131, 131), TakenOff(Stills.Cut(126, Changes).Cut(131, Changes), 60, 131));
+        Assert.Throws<ArgumentNullException>(() => SponsorPictures.TakenOff(null!, new ThemePlace(SegmentKind.Opening, TimeSpan.Zero, TimeSpan.FromSeconds(60))));
+        Assert.Throws<ArgumentNullException>(() => SponsorPictures.TakenOff(Stills.Evidence(), null!));
+    }
+
     [Theory(DisplayName = "BR-CD-014: a stretch is filled by still pictures when each of them lasts 5 seconds or a multiple, and there are two of them at least")]
     [InlineData(new double[] { 5 }, true)]
     [InlineData(new double[] { 10 }, true)]
@@ -194,6 +257,13 @@ public sealed class SponsorPicturesTests
         }
 
         return SponsorPictures.Fill(readings.Evidence(), TimeSpan.FromSeconds(110), TimeSpan.FromSeconds(125));
+    }
+
+    private static (double Starts, double Ends, double SlotEnds) TakenOff(SyntheticReadings readings, double starts, double ends)
+    {
+        ThemePlace left = SponsorPictures.TakenOff(readings.Evidence(), new ThemePlace(SegmentKind.Opening, TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends)));
+
+        return (left.Starts.TotalSeconds, left.Ends.TotalSeconds, left.SlotEnds.TotalSeconds);
     }
 
     private static double? Before(SyntheticReadings readings, params double[] changes)

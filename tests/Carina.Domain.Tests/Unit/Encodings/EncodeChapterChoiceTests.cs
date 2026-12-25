@@ -19,7 +19,7 @@ public sealed class EncodeChapterChoiceTests
     public void ADetectionThatMarkedBreaksIsEmbedded()
     {
         RecordingDetection marked = Detected([Span(0, 300, SegmentKind.Programme), Span(300, 360, SegmentKind.Break), Span(360, 1800, SegmentKind.Programme)]);
-        EncodeChapterChoice choice = EncodeChapterChoice.Of(1, SegmentStanding.Of(marked));
+        EncodeChapterChoice choice = EncodeChapterChoice.Of(SegmentStanding.Of(marked));
 
         Assert.Equal(marked.Segments, choice.Embedded(Artefact));
         Assert.Equal(
@@ -35,7 +35,7 @@ public sealed class EncodeChapterChoiceTests
     public void AStretchTheArtefactDoesNotPlayIsNotEmbedded()
     {
         RecordingDetection marked = Detected([Span(0, 0.4, SegmentKind.Break), Span(0.4, 300, SegmentKind.Programme), Span(300, 360, SegmentKind.Break), Span(360, 1800, SegmentKind.Programme)]);
-        EncodeChapterChoice choice = EncodeChapterChoice.Of(1, SegmentStanding.Of(marked));
+        EncodeChapterChoice choice = EncodeChapterChoice.Of(SegmentStanding.Of(marked));
 
         Assert.Equal(marked.Segments.Skip(1), choice.Embedded(Artefact));
         Assert.Equal(3, choice.Chapters(Artefact).Count);
@@ -50,17 +50,17 @@ public sealed class EncodeChapterChoiceTests
 
         foreach (RecordingDetection detection in new[] { plain, discarded })
         {
-            EncodeChapterChoice choice = EncodeChapterChoice.Of(1, SegmentStanding.Of(detection));
+            EncodeChapterChoice choice = EncodeChapterChoice.Of(SegmentStanding.Of(detection));
 
             Assert.Empty(choice.Embedded(Artefact));
             Assert.Empty(choice.Chapters(Artefact));
         }
     }
 
-    [Fact(DisplayName = "BR-CD-010: with no detection by the version in use nothing is embedded, and the ledger keeps that nobody was asked")]
+    [Fact(DisplayName = "BR-CD-010: with no detection nothing is embedded, and the ledger keeps that nobody was asked")]
     public void WithoutADetectionNothingIsEmbedded()
     {
-        EncodeChapterChoice choice = EncodeChapterChoice.Of(1, SegmentStanding.None);
+        EncodeChapterChoice choice = EncodeChapterChoice.Of(SegmentStanding.None);
         ChapterReading reading = choice.Reading(Noon);
 
         Assert.Empty(choice.Embedded(Artefact));
@@ -68,15 +68,15 @@ public sealed class EncodeChapterChoiceTests
         Assert.Equal((ChapterDetectorName.Segments, ChapterVerdict.NotAsked, (int?)null), (reading.Detector, reading.Verdict, reading.ModelVersion));
     }
 
-    [Fact(DisplayName = "BR-CD-010: the ledger keeps that the chapters came from the segments, with the version that detected them and the share breaks take")]
+    [Fact(DisplayName = "BR-CD-010: the ledger keeps that the chapters came from the segments, with the version of the model the detection was made with, in use or not, and the share breaks take")]
     public void TheReadingSaysTheChaptersCameFromTheSegments()
     {
         RecordingDetection marked = Detected([Span(0, 300, SegmentKind.Programme), Span(300, 360, SegmentKind.Break), Span(360, 1800, SegmentKind.Programme)], version: 3);
         RecordingDetection discarded = Detected([Span(0, 600, SegmentKind.Programme), Span(600, 1800, SegmentKind.Break)], version: 3);
 
-        ChapterReading embedded = EncodeChapterChoice.Of(3, SegmentStanding.Of(marked)).Reading(Noon);
-        ChapterReading thrownAway = EncodeChapterChoice.Of(3, SegmentStanding.Of(discarded)).Reading(Noon);
-        ChapterReading none = EncodeChapterChoice.Of(3, SegmentStanding.None).Reading(Noon);
+        ChapterReading embedded = EncodeChapterChoice.Of(SegmentStanding.Of(marked)).Reading(Noon);
+        ChapterReading thrownAway = EncodeChapterChoice.Of(SegmentStanding.Of(discarded)).Reading(Noon);
+        ChapterReading none = EncodeChapterChoice.Of(SegmentStanding.None).Reading(Noon);
 
         Assert.Equal((ChapterDetectorName.Segments, ChapterVerdict.Marked, 3, Noon), (embedded.Detector, embedded.Verdict, embedded.ModelVersion, embedded.DecidedAt));
         Assert.Equal(marked.CmShare, embedded.BreakShare);
@@ -84,10 +84,6 @@ public sealed class EncodeChapterChoiceTests
         Assert.Equal(discarded.CmShare, thrownAway.BreakShare);
         Assert.Equal((ChapterDetectorName.Segments, ChapterVerdict.NotAsked, (int?)null, 0d), (none.Detector, none.Verdict, none.ModelVersion, none.BreakShare));
     }
-
-    [Fact]
-    public void ARecordingStandsWithTheDetectionByTheVersionInUse()
-        => Assert.Throws<ArgumentException>(() => EncodeChapterChoice.Of(2, SegmentStanding.Of(Detected([Span(0, 1800, SegmentKind.Programme)]))));
 
     [Fact(DisplayName = "BR-CD-010: a stretch is embedded as a chapter of its own kind: the programme, a break, an opening or an ending")]
     public void AStretchIsEmbeddedAsAChapterOfItsOwnKind()
@@ -111,7 +107,7 @@ public sealed class EncodeChapterChoiceTests
             Span(960, 1710, SegmentKind.Programme),
             Span(1710, 1800, SegmentKind.Ending),
         ]);
-        EncodeChapterChoice choice = EncodeChapterChoice.Of(1, SegmentStanding.Of(marked));
+        EncodeChapterChoice choice = EncodeChapterChoice.Of(SegmentStanding.Of(marked));
 
         Assert.Equal(
             [ChapterKind.Programme, ChapterKind.Opening, ChapterKind.Programme, ChapterKind.Break, ChapterKind.Programme, ChapterKind.Ending],

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.TestSupport;
 
 namespace Carina.Api.Tests.Feature.Recordings;
 
@@ -39,11 +40,11 @@ public sealed class AddSkipEventActionTests
         Assert.Equal(0, feature.Settings.Saves);
     }
 
-    [Theory(DisplayName = "BR-CV-003: closing the button and coming back are taken, an opening and an ending too, and a chapter an encode marked names no version")]
-    [InlineData("""{"event":"dismissed","kind":"opening","fromSec":30,"toSec":120,"modelVersion":1}""", "dismissed", "opening")]
-    [InlineData("""{"event":"returned","kind":"ending","fromSec":1790,"toSec":1700,"modelVersion":null}""", "returned", "ending")]
-    [InlineData("""{"event":"skipped","kind":"break","fromSec":0,"toSec":1800}""", "skipped", "break")]
-    public async Task EveryActionIsTaken(string json, string action, string kind)
+    [Theory(DisplayName = "BR-CV-003: closing the button and coming back are taken, an opening and an ending too, and a screen that could not read the version names none")]
+    [InlineData("""{"event":"dismissed","kind":"opening","fromSec":30,"toSec":120,"modelVersion":1}""", "dismissed", "opening", 1)]
+    [InlineData("""{"event":"returned","kind":"ending","fromSec":1790,"toSec":1700,"modelVersion":null}""", "returned", "ending", null)]
+    [InlineData("""{"event":"skipped","kind":"break","fromSec":0,"toSec":1800}""", "skipped", "break", null)]
+    public async Task EveryActionIsTaken(string json, string action, string kind, int? version)
     {
         await using var feature = new RecordingSegmentsFeature();
         Recording recording = feature.Ended();
@@ -53,7 +54,7 @@ public sealed class AddSkipEventActionTests
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal((action, kind), (data.GetProperty("event").GetString(), data.GetProperty("kind").GetString()));
-        Assert.Single(feature.Skips.Taken);
+        Assert.Equal(version, Assert.Single(feature.Skips.Taken).ModelVersion);
     }
 
     [Theory(DisplayName = "BR-CV-003: an action or a kind it does not know, a moment outside the recording and a version that is not kept are refused, and nothing is taken")]
@@ -80,17 +81,18 @@ public sealed class AddSkipEventActionTests
         Assert.Empty(feature.Skips.Taken);
     }
 
-    [Fact(DisplayName = "BR-CV-003: a version used before the one in use is still one an event may name")]
+    [Fact(DisplayName = "BR-CS-003, BR-CV-003: a version used before the one in use is still one an event may name, and the event is kept with it")]
     public async Task AVersionUsedBeforeMayBeNamed()
     {
         await using var feature = new RecordingSegmentsFeature();
         Recording recording = feature.Ended();
-        feature.Versions.Others.Add(feature.Versions.Active);
-        feature.Versions.Active = Carina.TestSupport.HeldSegmentModelVersions.InUse(2, RecordingFeature.Noon);
+        feature.Versions.Keep(2, HandMadeModels.ForBothThemes);
 
-        (HttpStatusCode status, _) = await feature.PostAsync(RecordingSegmentsFeature.SkipsPath(recording.Id), Skipped);
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync(RecordingSegmentsFeature.SkipsPath(recording.Id), Skipped);
 
         Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(1, body.GetProperty("data").GetProperty("modelVersion").GetInt32());
+        Assert.Equal(1, Assert.Single(feature.Skips.Taken).ModelVersion);
     }
 
     [Fact(DisplayName = "BR-CV-003: past six hundred events of a recording within an hour the next is refused, while another recording and the hour after take theirs")]

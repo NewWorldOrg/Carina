@@ -322,7 +322,7 @@ public sealed class EncodeJobRunner(
         PlaybackFileClock onTheArtefact = PlaybackFileClock.Of(timeline);
         IReadOnlyList<SegmentSpan> embedded = choice.Embedded(onTheArtefact);
 
-        job.Judged(choice.Reading(clock.GetUtcNow().UtcDateTime));
+        job.Judged(choice.Reading(choice.Standing.Detection?.DetectedAt ?? clock.GetUtcNow().UtcDateTime));
         await jobs.SaveAsync(job, cancellationToken);
         await chapters.RecordAsync(job.Id, EncodeChapter.Mark(job.Id, choice.Chapters(onTheArtefact)), cancellationToken);
 
@@ -338,9 +338,8 @@ public sealed class EncodeJobRunner(
         else
         {
             logger.LogInformation(
-                "Job {Job} is encoded with no chapters, because version {Version} has not detected its recording; they are written into the artefact once it has.",
-                job.Id.Wire,
-                choice.ModelVersion);
+                "Job {Job} is encoded with no chapters, because its recording has not been detected yet; they are written into the artefact once it has.",
+                job.Id.Wire);
         }
 
         return embedded.Count is 0 ? null : ChapterMetadataFile.InRecordingTime(embedded);

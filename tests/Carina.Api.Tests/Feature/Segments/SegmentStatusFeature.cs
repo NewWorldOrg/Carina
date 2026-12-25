@@ -27,12 +27,9 @@ internal sealed class SegmentStatusFeature : IAsyncDisposable
         Built = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IHostedService>();
-            services.AddSingleton<ILearningDataAmountReader>(LearningData);
-            services.AddSingleton<ICatalogCountsReader>(Catalog);
+            services.AddSingleton<IRecordingDetectionRepository>(Detections);
             services.AddSingleton<ISegmentModelVersionRepository>(Versions);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
-            services.AddSingleton<ISkipEventRepository>(Skips);
-            services.AddSingleton<ICatalogEvidenceReader>(Evidence);
             services.AddSingleton<ISegmentLearningRoundRepository>(Rounds);
             services.AddSingleton<TimeProvider>(new MovingClock(Now));
         }));
@@ -45,28 +42,15 @@ internal sealed class SegmentStatusFeature : IAsyncDisposable
 
     public HttpClient Client { get; }
 
-    public HeldLearningDataAmount LearningData { get; } = new();
-
-    public HeldCatalogCounts Catalog { get; } = new();
+    public HeldRecordingDetections Detections { get; } = new();
 
     public HeldSegmentModelVersions Versions { get; } = new();
 
     public HeldSegmentSettings Settings { get; } = new();
 
-    public HeldSkipEvents Skips { get; } = new();
-
-    public HeldCatalogEvidence Evidence { get; } = new();
-
     public HeldSegmentLearningRounds Rounds { get; } = new();
 
     public HttpClient Anonymous() => Built.WithTestScheme().CreateClient();
-
-    public async Task<(HttpStatusCode Status, JsonElement LearningData)> GetAsync()
-    {
-        (HttpStatusCode status, JsonElement data) = await DataAsync();
-
-        return (status, data.GetProperty("learningData"));
-    }
 
     public async Task<(HttpStatusCode Status, JsonElement Data)> DataAsync()
     {

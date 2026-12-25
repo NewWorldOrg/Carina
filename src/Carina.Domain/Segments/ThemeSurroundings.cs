@@ -6,36 +6,32 @@ public sealed class ThemeSurroundings
 
     public static readonly TimeSpan BesideAnAdvert = TimeSpan.FromSeconds(1);
 
-    private readonly IReadOnlyList<AdvertStretch> stretches;
-
     private readonly IReadOnlyList<AdvertStretch> adverts;
 
     private readonly bool genreIsKnown;
 
     private readonly TimeSpan length;
 
-    private readonly TimeSpan programmeStarts;
-
-    private readonly TimeSpan programmeEnds;
-
     private ThemeSurroundings(SegmentEvidence evidence, SegmentContext context, IReadOnlyList<AdvertCut> cuts, AdvertRules rules)
     {
         Cuts = cuts;
-        stretches = rules.Stretches;
+        Stretches = rules.Stretches;
         adverts = rules.Adverts;
         genreIsKnown = context.Genres.Count > 0;
         length = evidence.Length;
-        programmeStarts = context.ProgrammeStarts ?? TimeSpan.Zero;
-        programmeEnds = context.ProgrammeEnds ?? evidence.Length;
+        Programme = new ProgrammeSpan(context.ProgrammeStarts ?? TimeSpan.Zero, context.ProgrammeEnds ?? evidence.Length);
+        ProgrammeFrom = rules.ProgrammeFrom;
     }
-
-    public static TimeSpan OutsideTheGuide => CatalogKinds.EdgeWithin;
-
-    public static TimeSpan InsideTheGuide => CatalogKinds.ThemeEdgeWithin;
 
     public static TimeSpan BesideTheRecordingsEdge => BoundaryCandidates.MergedWithin;
 
     public IReadOnlyList<AdvertCut> Cuts { get; }
+
+    public IReadOnlyList<AdvertStretch> Stretches { get; }
+
+    public ProgrammeSpan Programme { get; }
+
+    public TimeSpan? ProgrammeFrom { get; }
 
     public static ThemeSurroundings Of(SegmentEvidence evidence, SegmentContext context, IReadOnlyList<BoundaryCandidate> candidates, AdvertRules adverts)
     {
@@ -47,8 +43,19 @@ public sealed class ThemeSurroundings
         return new ThemeSurroundings(evidence, context, [.. candidates.Where(AdvertsByLength.MayEndAnAdvert).Select(candidate => candidate.Cut!)], adverts);
     }
 
-    public SegmentKind? ThemeAt(TimeSpan starts, TimeSpan ends)
-        => starts + ends < programmeStarts + programmeEnds ? OpeningAt(starts) : EndingAt(ends);
+    public SegmentKind? ThemeAt(TimeSpan starts, TimeSpan ends) => Programme.ThemeAt(starts, ends, ProgrammeSpan.ThemesWithin);
+
+    public IEnumerable<TimeSpan> CutsWithin(TimeSpan starts, TimeSpan ends) => Cuts.Select(cut => cut.At).Where(at => at > starts && at < ends);
+
+    public bool MayHoldAdverts(TimeSpan starts, TimeSpan ends) => AreAnAdvertAway(CutsWithin(starts, ends), starts, ends);
+
+    public bool MayHoldAdverts(QuietPlace head, QuietPlace tail)
+    {
+        ArgumentNullException.ThrowIfNull(head);
+        ArgumentNullException.ThrowIfNull(tail);
+
+        return AreAnAdvertAway(CutsWithin(head.Quiet.To, tail.Quiet.From), head.At, tail.At);
+    }
 
     public bool ReachesIntoAdverts(ThemePlace place)
     {
@@ -66,6 +73,10 @@ public sealed class ThemeSurroundings
             && adverts.Any(advert => IsBeside(advert.Starts, place.SlotEnds));
     }
 
+    public bool AdvertsEndBeside(TimeSpan at, TimeSpan within) => Stretches.Any(stretch => IsBeside(stretch.Ends, at, within));
+
+    public bool AdvertsStartBeside(TimeSpan at, TimeSpan within) => Stretches.Any(stretch => IsBeside(stretch.Starts, at, within));
+
     public bool IsBetweenDigitalSilences(ThemePlace place)
     {
         ArgumentNullException.ThrowIfNull(place);
@@ -77,31 +88,32 @@ public sealed class ThemeSurroundings
     {
         ArgumentNullException.ThrowIfNull(place);
 
-        return new ThemePlace(
-            place.Kind,
-            Beside(place.Starts, TimeSpan.Zero, stretches.Select(stretch => stretch.Ends)),
-            Beside(place.Ends, length, stretches.Select(stretch => stretch.Starts)));
+        return place with
+        {
+            Starts = Beside(place.Starts, TimeSpan.Zero, Stretches.Select(stretch => stretch.Ends)),
+            Ends = Beside(place.Ends, length, Stretches.Select(stretch => stretch.Starts)),
+            SlotEnds = Beside(place.SlotEnds, length, Stretches.Select(stretch => stretch.Starts)),
+        };
     }
+
+    private static bool AreAnAdvertAway(IEnumerable<TimeSpan> cuts, TimeSpan starts, TimeSpan ends)
+        => cuts.Any(at => AdvertsByLength.IsAsLongAsAnAdvert(at - starts) || AdvertsByLength.IsAsLongAsAnAdvert(ends - at));
 
     private TimeSpan Beside(TimeSpan at, TimeSpan recordingsEdge, IEnumerable<TimeSpan> advertEdges)
         => (at - recordingsEdge).Duration() <= BesideTheRecordingsEdge
             ? recordingsEdge
             : advertEdges.FirstOrDefault(edge => IsBeside(edge, at), at);
 
-    private bool IsBeside(TimeSpan advertsEdge, TimeSpan at) => (advertsEdge - at).Duration() <= BesideAnAdvert || AreInOneSilence(advertsEdge, at);
+    private bool IsBeside(TimeSpan advertsEdge, TimeSpan at) => IsBeside(advertsEdge, at, BesideAnAdvert);
+
+    private bool IsBeside(TimeSpan advertsEdge, TimeSpan at, TimeSpan within) => (advertsEdge - at).Duration() <= within || AreInOneSilence(advertsEdge, at);
 
     private bool AreInOneSilence(TimeSpan one, TimeSpan other) => Cuts.Any(cut => ThemesByLength.IsIn(one, cut) && ThemesByLength.IsIn(other, cut));
 
     private bool IsAtADigitalSilence(TimeSpan edge) => Cuts.Any(cut => ThemesByLength.IsIn(edge, cut));
 
-    private SegmentKind? OpeningAt(TimeSpan starts)
-        => starts >= programmeStarts - OutsideTheGuide && starts <= programmeStarts + InsideTheGuide ? SegmentKind.Opening : null;
-
-    private SegmentKind? EndingAt(TimeSpan ends)
-        => ends >= programmeEnds - InsideTheGuide && ends <= programmeEnds + OutsideTheGuide ? SegmentKind.Ending : null;
-
     private TimeSpan InAdverts(TimeSpan starts, TimeSpan ends)
-        => stretches
+        => Stretches
             .Where(stretch => stretch.Starts < ends && stretch.Ends > starts && !AreInOneSilence(stretch.Ends, starts) && !AreInOneSilence(stretch.Starts, ends))
             .Aggregate(TimeSpan.Zero, (total, stretch) => total + (stretch.Ends < ends ? stretch.Ends : ends) - (stretch.Starts > starts ? stretch.Starts : starts));
 }

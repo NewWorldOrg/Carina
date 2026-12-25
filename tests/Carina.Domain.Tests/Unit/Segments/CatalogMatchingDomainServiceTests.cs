@@ -35,13 +35,14 @@ public sealed class CatalogMatchingDomainServiceTests
         Assert.Equal((heard.RecordingId, TimeSpan.FromDays(7)), worklist.AskedAround);
     }
 
-    [Fact(DisplayName = "BR-CD-005: putting matches into the catalog reads the entries they name with every stretch, the programmes of every recording involved, and the stretches around in the recordings matched, the recording itself and every recording of an entry heard in one series only")]
+    [Fact(DisplayName = "BR-CD-005: putting matches into the catalog reads the entries they name with every stretch, the programmes of every recording involved, and the stretches around in every one of them")]
     public async Task PuttingMatchesInReadsWhatSettlesTheEntries()
     {
         RecordingId matched = RecordingId.New();
         RecordingId other = RecordingId.New();
         RecordingId[] ofOneSeries = [RecordingId.New(), RecordingId.New()];
         RecordingId ofTwoSeries = RecordingId.New();
+        HashSet<RecordingId> involved = Set(matched, other, ofOneSeries[0], ofOneSeries[1], ofTwoSeries);
         CatalogEntry single = Entry(seriesCount: 1);
         CatalogEntry shared = Entry(seriesCount: 2);
         catalog.Entries.AddRange([single, shared, Entry(seriesCount: 1)]);
@@ -58,8 +59,8 @@ public sealed class CatalogMatchingDomainServiceTests
 
         Assert.Equal([single.Id, shared.Id], known.Entries.Select(entry => entry.Id));
         Assert.Equal(3, known.Occurrences.Count);
-        Assert.Equal(Set(matched, other, ofOneSeries[0], ofOneSeries[1], ofTwoSeries), Set([.. worklist.AskedProgrammes]));
-        Assert.Equal(Set(other, matched, ofOneSeries[0], ofOneSeries[1]), Set([.. catalog.AskedAround]));
+        Assert.Equal(involved, Set([.. worklist.AskedProgrammes]));
+        Assert.Equal(involved, Set([.. catalog.AskedAround]));
     }
 
     [Fact(DisplayName = "BR-CD-005: matches that name no entry read no entry, and the stretches around only in the recordings matched")]
@@ -74,10 +75,10 @@ public sealed class CatalogMatchingDomainServiceTests
         Assert.Equal(Set(matched), Set([.. catalog.AskedAround]));
     }
 
-    [Theory(DisplayName = "BR-CD-005: estimating an entry again reads every stretch it has, and the stretches around them only when it is heard in one series")]
-    [InlineData(1, true)]
-    [InlineData(2, false)]
-    public async Task EstimatingAgainReadsTheStretchesAroundOneSeries(int seriesCount, bool around)
+    [Theory(DisplayName = "BR-CD-005: estimating an entry again reads every stretch it has and the stretches around them, in however many series it was heard before")]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task EstimatingAgainReadsTheStretchesAround(int seriesCount)
     {
         CatalogEntry entry = Entry(seriesCount);
         RecordingId[] heardIn = [RecordingId.New(), RecordingId.New()];
@@ -89,7 +90,7 @@ public sealed class CatalogMatchingDomainServiceTests
         Assert.Equal([entry.Id], known.Entries.Select(kept => kept.Id));
         Assert.Equal(3, known.Occurrences.Count);
         Assert.Equal(Set(heardIn), Set([.. worklist.AskedProgrammes]));
-        Assert.Equal(around ? Set(heardIn) : Set(), Set([.. catalog.AskedAround]));
+        Assert.Equal(Set(heardIn), Set([.. catalog.AskedAround]));
     }
 
     [Fact(DisplayName = "BR-CD-004: once the catalog changes, every recording hearing an entry recast and every recording with a stretch taken for another kind is detected again, each once")]
@@ -123,11 +124,40 @@ public sealed class CatalogMatchingDomainServiceTests
         Assert.Equal(again ? [before[1]] : [], await Service.HeardAnewAsync(new CatalogChange([], [joined], found, [], [], []), Cancel));
     }
 
+    [Fact(DisplayName = "BR-CD-004, BR-CD-022: once a recording is matched, the episodes whose pictures are compared with it are detected again")]
+    public async Task TheEpisodesComparedWithANewOneAreDetectedAgain()
+    {
+        LearningExtraction[] season = [.. Enumerable.Range(0, 5).Select(week => Record(Weekly(week)))];
+        worklist.Around.AddRange(season[..4]);
+
+        Assert.Equal([season[2].RecordingId, season[3].RecordingId], await Service.LookingAtAsync(season[4], Cancel));
+        Assert.Equal((season[4].RecordingId, EpisodesAround.Within), worklist.AskedAround);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Service.LookingAtAsync(null!, Cancel));
+    }
+
     private static HashSet<RecordingId> Set(params RecordingId[] recordings) => [.. recordings];
 
-    private static LearningExtraction Record()
+    private static ProgrammeCopy Weekly(int week)
     {
-        LearningExtraction record = LearningExtraction.Waiting(RecordingId.New(), LearningExtractionTests.Programme(), Now);
+        ProgrammeCopy first = LearningExtractionTests.Programme();
+
+        return new ProgrammeCopy(
+            first.NetworkId,
+            first.ServiceId,
+            first.ProgrammeStartsAt.AddDays(7 * week),
+            first.ProgrammeEndsAt?.AddDays(7 * week),
+            first.RecordingStartedAt.AddDays(7 * week),
+            $"架空の物語 第{week + 1}話",
+            first.Genres,
+            first.Marks,
+            first.Episode,
+            first.Audio,
+            first.SeriesName);
+    }
+
+    private static LearningExtraction Record(ProgrammeCopy? programme = null)
+    {
+        LearningExtraction record = LearningExtraction.Waiting(RecordingId.New(), programme ?? LearningExtractionTests.Programme(), Now);
 
         record.Read(ExtractionVersion.Current, Now);
         record.Reached(TimeSpan.FromMinutes(30), Now);

@@ -1,182 +1,44 @@
 using Carina.Domain.Segments;
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Carina.Infrastructure.Persistence.Repositories;
 
 public sealed class SegmentModelVersionRepository(CarinaDbContext context) : ISegmentModelVersionRepository
 {
-    public const long WriterLock = 5_243_197_610_103;
-
-    private const string HighestGivenSql =
-        """
-        SELECT coalesce(greatest(
-            (SELECT max(number) FROM segment_model_version),
-            (SELECT max(candidate) FROM segment_learning_round),
-            (SELECT max(in_use_version) FROM segment_learning_round),
-            (SELECT max(model_version) FROM segment_detection),
-            (SELECT max(model_version) FROM segment_skip_event),
-            (SELECT max(chapters_model_version) FROM encode_job)), 0) AS "Value"
-        """;
-
-    private static readonly string TakeTurnSql = $"SELECT pg_advisory_xact_lock({WriterLock})";
-
-    public async Task<IReadOnlyList<SegmentModelVersion>> ListAsync(CancellationToken cancellationToken)
-        => await context.Set<SegmentModelVersion>()
-            .AsNoTracking()
-            .OrderByDescending(version => version.Number)
-            .ToListAsync(cancellationToken);
-
-    public async Task<SegmentModelVersion?> ChangeAsync(SegmentVersionChange change, DateTime at, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(change);
-
-        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        await context.Database.ExecuteSqlRawAsync(TakeTurnSql, cancellationToken);
-
-        if (SegmentModelVersion.Change(await ListAsync(cancellationToken), change, at) is not { } changed)
-        {
-            return null;
-        }
-
-        await RestateAsync(changed.Written, cancellationToken);
-        await transaction.CommitAsync(CancellationToken.None);
-
-        return changed.Active;
-    }
-
-    public async Task<SegmentBuiltInKept?> KeepBuiltInAsync(SegmentModel builtIn, DateTime at, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(builtIn);
-
-        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        await context.Database.ExecuteSqlRawAsync(TakeTurnSql, cancellationToken);
-
-        if (SegmentModelVersion.KeepBuiltIn(await ListAsync(cancellationToken), builtIn, at, await HighestGivenAsync(cancellationToken)) is not { } kept)
-        {
-            return null;
-        }
-
-        await RestateAsync(kept.Moved, cancellationToken);
-        context.Add(kept.Added);
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(CancellationToken.None);
-        context.Entry(kept.Added).State = EntityState.Detached;
-
-        return kept;
-    }
-
-    public async Task<SegmentModelVersion> AddCandidateAsync(SegmentModel model, SegmentEvaluation evaluation, DateTime trainedAt, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(model);
-        ArgumentNullException.ThrowIfNull(evaluation);
-
-        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        await context.Database.ExecuteSqlRawAsync(TakeTurnSql, cancellationToken);
-
-        int number = SegmentModelVersion.NumberAfter(await HighestGivenAsync(cancellationToken));
-        SegmentModelVersion candidate = SegmentModelVersion.Learned(number, model, evaluation, trainedAt);
-
-        context.Add(candidate);
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(CancellationToken.None);
-        context.Entry(candidate).State = EntityState.Detached;
-
-        return candidate;
-    }
-
-    public async Task<IReadOnlySet<int>> NamedAmongAsync(IReadOnlyCollection<int> numbers, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(numbers);
-
-        if (numbers.Count is 0)
-        {
-            return new HashSet<int>();
-        }
-
-        int[] asked = [.. numbers];
-        List<int> named = await context.Database
-            .SqlQuery<int>(
-                $"""
-                SELECT asked.number AS "Value"
-                FROM unnest({asked}) AS asked(number)
-                WHERE EXISTS (SELECT 1 FROM segment_detection WHERE model_version = asked.number)
-                   OR EXISTS (SELECT 1 FROM segment_skip_event WHERE model_version = asked.number)
-                   OR EXISTS (SELECT 1 FROM encode_job WHERE chapters_model_version = asked.number)
-                   OR EXISTS (SELECT 1 FROM segment_learning_round WHERE in_use_version = asked.number)
-                """)
-            .ToListAsync(cancellationToken);
-
-        return named.ToHashSet();
-    }
-
-    public async Task<IReadOnlyList<int>> LetGoAsync(IReadOnlyCollection<int> numbers, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(numbers);
-
-        if (numbers.Count is 0)
-        {
-            return [];
-        }
-
-        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        await context.Database.ExecuteSqlRawAsync(TakeTurnSql, cancellationToken);
-
-        int[] named = [.. numbers];
-        string candidate = nameof(SegmentModelVersionState.Candidate);
-        List<int> letGo = await context.Database
-            .SqlQuery<int>(
-                $"""
-                DELETE FROM segment_model_version AS version
-                WHERE version.number = ANY({named})
-                  AND version.state = {candidate}
-                  AND NOT version.built_in
-                  AND version.adopted_at IS NULL
-                  AND version.chosen_by_hand_at IS NULL
-                  AND NOT EXISTS (SELECT 1 FROM segment_detection WHERE model_version = version.number)
-                  AND NOT EXISTS (SELECT 1 FROM segment_skip_event WHERE model_version = version.number)
-                  AND NOT EXISTS (SELECT 1 FROM encode_job WHERE chapters_model_version = version.number)
-                  AND NOT EXISTS (SELECT 1 FROM segment_learning_round WHERE in_use_version = version.number)
-                RETURNING version.number AS "Value"
-                """)
-            .ToListAsync(cancellationToken);
-
-        await transaction.CommitAsync(CancellationToken.None);
-
-        return [.. letGo.Order()];
-    }
-
-    public async Task<SegmentModelVersion> ActiveAsync(CancellationToken cancellationToken)
+    public async Task<SegmentModelVersion> InUseAsync(CancellationToken cancellationToken)
         => await context.Set<SegmentModelVersion>()
                .AsNoTracking()
-               .SingleOrDefaultAsync(version => version.State == SegmentModelVersionState.Active, cancellationToken)
-           ?? throw new InvalidOperationException("No version of the model is in use; the built-in version is kept and put in use when the application starts.");
+               .OrderByDescending(version => version.Number)
+               .FirstOrDefaultAsync(cancellationToken)
+           ?? throw new InvalidOperationException("No version of the model is kept; the migrations keep the first.");
 
-    public async Task<SegmentModelVersion?> FindAsync(int number, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<SegmentKind>> EverAnsweredForAsync(CancellationToken cancellationToken)
+    {
+        List<string> kinds = await context.Database.SqlQuery<string>(
+            $"""
+            SELECT DISTINCT kind AS "Value"
+            FROM segment_model_version
+            CROSS JOIN LATERAL jsonb_array_elements_text(model -> 'kinds') AS kind
+            """).ToListAsync(cancellationToken);
+
+        return [.. kinds.Select(Enum.Parse<SegmentKind>).Order()];
+    }
+
+    public async Task<bool> IsKeptAsync(int number, CancellationToken cancellationToken)
         => await context.Set<SegmentModelVersion>()
             .AsNoTracking()
-            .SingleOrDefaultAsync(version => version.Number == number, cancellationToken);
+            .AnyAsync(version => version.Number == number, cancellationToken);
 
-    private async Task<int> HighestGivenAsync(CancellationToken cancellationToken)
-        => await context.Database.SqlQueryRaw<int>(HighestGivenSql).SingleAsync(cancellationToken);
-
-    private async Task RestateAsync(IReadOnlyList<SegmentModelVersion> written, CancellationToken cancellationToken)
+    public async Task<SegmentModelVersion> AddAsync(AdoptedModel? model, DateTime madeAt, CancellationToken cancellationToken)
     {
-        foreach (SegmentModelVersion version in written)
-        {
-            await context.Set<SegmentModelVersion>()
-                .Where(row => row.Number == version.Number)
-                .ExecuteUpdateAsync(
-                    row => row
-                        .SetProperty(held => held.State, version.State)
-                        .SetProperty(held => held.ByHand, version.ByHand)
-                        .SetProperty(held => held.AdoptedAt, version.AdoptedAt)
-                        .SetProperty(held => held.RetiredAt, version.RetiredAt)
-                        .SetProperty(held => held.ChosenByHandAt, version.ChosenByHandAt)
-                        .SetProperty(held => held.RolledBackAt, version.RolledBackAt)
-                        .SetProperty(held => held.Rollback, version.Rollback),
-                    cancellationToken);
-        }
+        SegmentModelVersion inUse = await InUseAsync(cancellationToken);
+        SegmentModelVersion added = SegmentModelVersion.Rehydrate(inUse.Number + 1, madeAt, model);
+
+        context.Add(added);
+        await context.SaveChangesAsync(cancellationToken);
+        context.Entry(added).State = EntityState.Detached;
+
+        return added;
     }
 }

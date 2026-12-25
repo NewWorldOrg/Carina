@@ -2,9 +2,7 @@ extern alias db;
 
 using Carina.Api.Authentication;
 using Carina.Api.Tests.Support;
-using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
-using Carina.Infrastructure.Persistence.Repositories;
 
 using db::Carina.Db;
 
@@ -21,8 +19,6 @@ namespace Carina.Api.Tests.DbIntegration;
 
 public sealed class AppDatabase : IAsyncLifetime
 {
-    public static readonly DateTime Installed = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
-
     private const string ScratchDatabase = "carina_app_service_test";
 
     private const string ConnectionStringVariable = "CARINA_DB_CONNECTION";
@@ -34,7 +30,6 @@ public sealed class AppDatabase : IAsyncLifetime
         await using CarinaDbContext context = CarinaDbContextFactory.Create(ConnectionString);
         await context.Database.EnsureDeletedAsync();
         await context.Database.MigrateAsync();
-        await new SegmentModelVersionRepository(context).KeepBuiltInAsync(SegmentModel.BuiltIn, Installed, CancellationToken.None);
     }
 
     public Task DisposeAsync() => Task.CompletedTask;

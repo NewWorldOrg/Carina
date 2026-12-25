@@ -1,8 +1,7 @@
-using System.Runtime.InteropServices;
-
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
+using Carina.TestSupport;
 
 using static Carina.Infrastructure.Tests.Unit.Infra.Segments.SegmentDetectionHarness;
 
@@ -26,8 +25,37 @@ public sealed class SegmentDetectingTests
         Assert.Equal(Seconds * FramesASecond, inputs.Evidence.Frames.Length);
         Assert.Contains(SoundLoudness.Silent, inputs.Evidence.Loudness.ToArray());
         Assert.Equal([gap], inputs.Evidence.Gaps);
-        Assert.Equal(Now, inputs.CatalogUntil);
         Assert.Equal(TimeSpan.Zero, inputs.Context.ProgrammeStarts);
+    }
+
+    [Fact(DisplayName = "a detection reads the fingerprints of the sound, the differences between the channels, the outlines in the corners and the captions of a recording too, where they are kept")]
+    public async Task ADetectionReadsTheRestOfTheReadings()
+    {
+        using SegmentDetectionHarness harness = new();
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語");
+        ChannelDifference[] channels = [new(80, 30), new(20, 40)];
+        byte[] outlines = [.. Enumerable.Range(0, CornerOutline.Bytes).Select(at => (byte)(at % 2))];
+        byte[] captions = [CaptionPresence.Hidden, CaptionPresence.Shown];
+        LearningDataChunk chunk = LearningDataChunk.Of(0, FrameClock.Of(FramesASecond, 1, TimeSpan.Zero), Fifteen, [], channels, [], outlines);
+        LearningDataPart[] parts =
+        [
+            LearningDataPart.Of(chunk, LearningDataKind.SoundFingerprints),
+            LearningDataPart.Of(chunk, LearningDataKind.ChannelDifferences),
+            LearningDataPart.Of(chunk, LearningDataKind.CornerOutlines),
+            LearningDataPart.OfCaptions(0, captions),
+        ];
+
+        foreach (LearningDataPart part in parts)
+        {
+            await harness.Data.KeepAsync(LearningDataBlock.Of(recording, part, ExtractionVersion.Current, Now), CancellationToken.None);
+        }
+
+        SegmentEvidence evidence = (await GatherAsync(harness, recording)).Evidence;
+
+        Assert.Equal(Fifteen, evidence.Fingerprints.ToArray());
+        Assert.Equal(channels, evidence.Channels.ToArray());
+        Assert.Equal(outlines, evidence.Outlines.ToArray());
+        Assert.Equal(captions, evidence.Captions.ToArray());
     }
 
     [Fact(DisplayName = "the catalog's stretches heard in the recording are read with their entry's kind, or the kind the stretch alone is taken for")]
@@ -55,127 +83,43 @@ public sealed class SegmentDetectingTests
             inputs.Context.Catalog.Select(stretch => (stretch.Starts.TotalSeconds, stretch.Kind!.Value)));
     }
 
-    [Fact(DisplayName = "the earlier episodes are what the version in use detected of the series' earlier recordings, leaving out what it threw away, other series and later episodes")]
-    public async Task TheEarlierEpisodesAreWhatTheVersionInUseDetected()
+    [Fact(DisplayName = "BR-CS-003, BR-CD-029: a detection carries the number of the version it was made with, and that version's model shows an opening the rules leave undecided, which a version without a model does not")]
+    public async Task TheModelOfTheVersionReachesTheDetection()
     {
         using SegmentDetectionHarness harness = new();
-        RecordingId judged = await harness.ReadAsync(0, "架空の物語");
-        RecordingId lastWeek = await harness.ReadAsync(7, "架空の物語");
-        RecordingId twoWeeksAgo = await harness.ReadAsync(14, "架空の物語");
-        RecordingId thrownAway = await harness.ReadAsync(21, "架空の物語");
-        RecordingId otherSeries = await harness.ReadAsync(7, "架空のクイズ", station: 2);
-        RecordingId byAnotherVersion = await harness.ReadAsync(28, "架空の物語");
-        await Detected(harness, lastWeek, SegmentModelVersion.FirstNumber, (0, 100, SegmentKind.Programme), (100, 160, SegmentKind.Break), (160, 300, SegmentKind.Programme));
-        await Detected(harness, twoWeeksAgo, SegmentModelVersion.FirstNumber, (0, 300, SegmentKind.Programme));
-        await Detected(harness, thrownAway, SegmentModelVersion.FirstNumber, (0, 100, SegmentKind.Programme), (100, 300, SegmentKind.Break));
-        await Detected(harness, otherSeries, SegmentModelVersion.FirstNumber, (0, 100, SegmentKind.Programme), (100, 160, SegmentKind.Break), (160, 300, SegmentKind.Programme));
-        await Detected(harness, byAnotherVersion, 2, (0, 100, SegmentKind.Programme), (100, 160, SegmentKind.Break), (160, 300, SegmentKind.Programme));
-        await Detected(harness, judged, SegmentModelVersion.FirstNumber, (0, 300, SegmentKind.Programme));
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: AnOpening, anime: true);
+        SegmentModelVersion rulesAlone = harness.Versions.InUse;
+        SegmentModelVersion learned = harness.Versions.Keep(2, HandMadeModels.ForBothThemes);
 
-        DetectionInputs inputs = await GatherAsync(harness, lastWeek);
+        RecordingDetection byTheRules = await DetectAsync(harness, recording, rulesAlone);
+        RecordingDetection byTheModel = await DetectAsync(harness, recording, learned);
 
-        PastEpisode episode = Assert.Single(inputs.Context.Past);
-        Assert.Equal(TimeSpan.Zero, episode.ProgrammeStarts);
-        Assert.Single(episode.Segments);
-        Assert.Equal("架空の物語", inputs.Context.Series);
+        Assert.Equal((rulesAlone.Number, SegmentDetectionState.NothingFound), (byTheRules.ModelVersion, byTheRules.State));
+        Assert.Equal((learned.Number, SegmentDetectionState.Marked), (byTheModel.ModelVersion, byTheModel.State));
+        Assert.Equal(
+            [(0d, 60d, SegmentKind.Programme, null), (60d, 130d, SegmentKind.Opening, 0.881), (130d, 300d, SegmentKind.Programme, null)],
+            byTheModel.Segments.Select(segment => (Math.Round(segment.Starts.TotalSeconds, 1), Math.Round(segment.Ends.TotalSeconds, 1), segment.Kind, Chance(segment))));
+        Assert.Equal((Now, Now, LearningData.ExtractionVersion), (byTheModel.CatalogUntil, byTheModel.DetectedAt, byTheModel.ExtractionVersionNumber));
     }
 
-    [Fact(DisplayName = "BR-CD-007: an earlier episode is remembered by what the version in use detected in it alone, one it did not detect or whose sequence it threw away is not, and each keeps where its programme ends")]
-    public async Task TheEarlierEpisodesStandOnTheirDetections()
+    [Fact(DisplayName = "BR-CD-029: the model of the version has no say in a recording that is not an anime")]
+    public async Task TheModelHasNoSayInARecordingThatIsNotAnAnime()
     {
         using SegmentDetectionHarness harness = new();
-        RecordingId first = await harness.ReadAsync(28, "架空の物語");
-        RecordingId undetected = await harness.ReadAsync(21, "架空の物語");
-        RecordingId discarded = await harness.ReadAsync(14, "架空の物語");
-        RecordingId judged = await harness.ReadAsync(0, "架空の物語");
-        await Detected(harness, first, SegmentModelVersion.FirstNumber, (0, 30, SegmentKind.Programme), (30, 120, SegmentKind.Break), (120, 150, SegmentKind.Programme), (150, 240, SegmentKind.Opening), (240, 300, SegmentKind.Programme));
-        await Detected(harness, discarded, SegmentModelVersion.FirstNumber, (0, 30, SegmentKind.Programme), (30, 300, SegmentKind.Break));
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: AnOpening);
 
-        DetectionInputs inputs = await GatherAsync(harness, judged);
-        TimeSpan within = TimeSpan.Zero;
+        RecordingDetection detection = await DetectAsync(harness, recording, harness.Versions.Keep(2, HandMadeModels.ForBothThemes));
 
-        PastEpisode episode = Assert.Single(inputs.Context.Past);
-        Assert.Equal(first, episode.Recording);
-        Assert.True(episode.HadABreakNear(TimeSpan.FromSeconds(75), within));
-        Assert.True(episode.HadAnOpeningNear(TimeSpan.FromSeconds(195), within));
-        Assert.Equal(TimeSpan.FromSeconds(Seconds), episode.ProgrammeEnds);
-        Assert.DoesNotContain(inputs.Context.Past, remembered => remembered.Recording.Equals(undetected) || remembered.Recording.Equals(discarded));
-    }
-
-    [Theory(DisplayName = "BR-CD-011: an earlier recording on another station sharing the sound of an opening, an ending or a programme fixture with the recording is an earlier episode of its series")]
-    [InlineData(CatalogKind.ProgrammeFixture)]
-    [InlineData(CatalogKind.Opening)]
-    [InlineData(CatalogKind.Ending)]
-    public async Task ARecordingSharingAFixtureOnAnotherStationIsAnEarlierEpisode(CatalogKind kind)
-    {
-        using SegmentDetectionHarness harness = new();
-        RecordingId judged = await harness.ReadAsync(0, "架空の物語");
-        RecordingId delayed = await harness.ReadAsync(7, "まるで違う架空の名前", station: 2);
-        await Detected(harness, delayed, SegmentModelVersion.FirstNumber, (0, 100, SegmentKind.Programme), (100, 160, SegmentKind.Break), (160, 300, SegmentKind.Programme));
-        CatalogEntryId id = CatalogEntryId.New();
-        CatalogOccurrence[] heard =
-        [
-            CatalogOccurrence.Found(id, judged, new SoundSpan(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(40)), harness.Records.Row(judged)!.Programme, 0.05, Now),
-            CatalogOccurrence.Found(id, delayed, new SoundSpan(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(40)), harness.Records.Row(delayed)!.Programme, 0.05, Now),
-        ];
-        harness.Catalog.Entries.Add(Fixture(id, heard, kind));
-        harness.Catalog.Occurrences.AddRange(heard);
-
-        DetectionInputs inputs = await GatherAsync(harness, judged);
-
-        Assert.Single(inputs.Context.Past);
-    }
-
-    [Theory(DisplayName = "BR-CD-011: a recording on another station heard in a stretch of an advert or of part of an opening is not an earlier episode of the series")]
-    [InlineData(CatalogKind.Cm, 30)]
-    [InlineData(CatalogKind.Opening, 15)]
-    public async Task ARecordingSharingAnAdvertOrPartOfAnOpeningIsNoEarlierEpisode(CatalogKind kind, double seconds)
-    {
-        using SegmentDetectionHarness harness = new();
-        RecordingId judged = await harness.ReadAsync(0, "架空の物語");
-        RecordingId elsewhere = await harness.ReadAsync(7, "まるで違う架空の名前", station: 2);
-        await Detected(harness, elsewhere, SegmentModelVersion.FirstNumber, (0, 100, SegmentKind.Programme), (100, 160, SegmentKind.Break), (160, 300, SegmentKind.Programme));
-        CatalogEntryId id = CatalogEntryId.New();
-        CatalogOccurrence[] heard =
-        [
-            CatalogOccurrence.Found(id, judged, new SoundSpan(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(40)), harness.Records.Row(judged)!.Programme, 0.05, Now),
-            CatalogOccurrence.Found(id, elsewhere, new SoundSpan(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10 + seconds)), harness.Records.Row(elsewhere)!.Programme, 0.05, Now),
-        ];
-        harness.Catalog.Entries.Add(Fixture(id, heard, kind));
-        harness.Catalog.Occurrences.AddRange(heard);
-
-        DetectionInputs inputs = await GatherAsync(harness, judged);
-
-        Assert.Empty(inputs.Context.Past);
+        Assert.Equal((2, SegmentDetectionState.NothingFound), (detection.ModelVersion, detection.State));
     }
 
     private static async Task<DetectionInputs> GatherAsync(SegmentDetectionHarness harness, RecordingId recording)
-        => await harness.Detecting().GatherAsync(harness.Records.Row(recording)!, SegmentModelVersion.FirstNumber, Now, CancellationToken.None);
+        => await harness.Detecting().GatherAsync(harness.Records.Row(recording)!, CancellationToken.None);
 
-    private static async Task Detected(SegmentDetectionHarness harness, RecordingId recording, int version, params (double Starts, double Ends, SegmentKind Kind)[] stretches)
-    {
-        SegmentSpan[] segments = [.. stretches.Select(stretch => new SegmentSpan(TimeSpan.FromSeconds(stretch.Starts), TimeSpan.FromSeconds(stretch.Ends), stretch.Kind, 0.9))];
+    private static async Task<RecordingDetection> DetectAsync(SegmentDetectionHarness harness, RecordingId recording, SegmentModelVersion version)
+        => await harness.Detecting().DetectAsync(harness.Records.Row(recording)!, version, Now, CancellationToken.None);
 
-        await harness.Detections.KeepAsync(
-            RecordingDetection.Of(recording, version, SegmentDetection.Judged(segments, TimeSpan.FromSeconds(Seconds), []), 2, Now, Now),
-            CancellationToken.None);
-    }
-
-    private static CatalogEntry Fixture(CatalogEntryId id, CatalogOccurrence[] heard, CatalogKind kind = CatalogKind.ProgrammeFixture)
-        => CatalogEntry.Rehydrate(
-            id,
-            kind,
-            0.9,
-            CatalogDecision.Pattern,
-            TimeSpan.FromSeconds(30),
-            MemoryMarshal.AsBytes(Fifteen.AsSpan()).ToArray(),
-            heard.Length,
-            2,
-            2,
-            Now,
-            Now,
-            Now,
-            CatalogKinds.Version);
+    private static double? Chance(SegmentSpan segment) => segment.Probability is double chance ? Math.Round(chance, 3) : null;
 
     private static CatalogOccurrence Overridden(CatalogOccurrence found, SegmentKind kind)
         => CatalogOccurrence.Rehydrate(

@@ -37,7 +37,7 @@ public sealed class SkipEventService(
 
         if (!await intake.IsOfferedByAVersionKeptAsync(sent.ModelVersion, cancellationToken))
         {
-            return Failure("modelVersion: expected the number of a version of the model, or null for a chapter an encode marked.", SkipEventFailure.Unreadable);
+            return Failure("modelVersion: expected the number of a version of the model.", SkipEventFailure.Unreadable);
         }
 
         SkipEvent skip = SkipEvent.Of(id, new ViewerAction(clock.GetUtcNow().UtcDateTime, read.Action, read.Kind, read.From, read.To, sent.ModelVersion));

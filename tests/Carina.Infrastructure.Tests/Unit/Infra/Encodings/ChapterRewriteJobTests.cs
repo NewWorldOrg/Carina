@@ -22,8 +22,6 @@ public sealed class ChapterRewriteJobTests : IDisposable
 
     private readonly ChapterRewriteHarness harness = new();
 
-    private readonly HeldSegmentModelVersions versions = new();
-
     private readonly ServiceProvider provider;
 
     private Busyness busy = new(false, false, null);
@@ -33,7 +31,6 @@ public sealed class ChapterRewriteJobTests : IDisposable
         provider = new ServiceCollection()
             .AddSingleton<IBusynessReader>(new HeldBusyness(() => busy))
             .AddScoped<IOccupancyReader, OccupancyReader>()
-            .AddSingleton<ISegmentModelVersionRepository>(versions)
             .AddScoped(_ => harness.Rewrites)
             .BuildServiceProvider();
     }
@@ -57,16 +54,25 @@ public sealed class ChapterRewriteJobTests : IDisposable
         Assert.Empty(harness.Worklist.Asked);
     }
 
-    [Fact(DisplayName = "BR-CD-010: in spare time the artefacts are compared with the detections by the version in use, a few a look")]
-    public async Task InSpareTimeTheArtefactsAreComparedWithTheVersionInUse()
+    [Fact(DisplayName = "BR-CD-010: in spare time the artefacts are compared with the detections of their recordings, a few a look, and one that agrees is written down as standing for the detection by its version")]
+    public async Task InSpareTimeTheArtefactsAreComparedWithTheDetections()
     {
-        versions.Active = HeldSegmentModelVersions.InUse(3, HeldSegmentModelVersions.Installed);
+        EncodeJob agreeing = harness.Stood(Recorded, [], [1, 2, 3]);
+        RecordingDetection detection = harness.Awaiting(
+            agreeing,
+            SegmentModelVersion.FirstNumber + 1,
+            SegmentDetectionState.NothingFound,
+            null,
+            Span(0, Recorded.TotalSeconds, SegmentKind.Programme));
 
         ChapterRewriteLook look = await Job().LookAsync(Cancel);
 
         Assert.Equal(SpareTimeVerdict.Spare, look.Verdict);
-        Assert.NotNull(look.Round);
-        Assert.Equal((3, ChapterRewriteSettings.Default.AtMostALook), (harness.Worklist.Asked.Single().ModelVersion, harness.Worklist.Asked.Single().AtMost));
+        Assert.Equal((1, 1), (look.Round!.Read, look.Round.AsCarried));
+        Assert.Equal(
+            (ChapterDetectorName.Segments, ChapterVerdict.NothingFound, detection.ModelVersion),
+            (agreeing.Chapters!.Detector, agreeing.Chapters.Verdict, agreeing.Chapters.ModelVersion));
+        Assert.Equal(ChapterRewriteSettings.Default.AtMostALook, harness.Worklist.Asked.Single().AtMost);
     }
 
     [Fact(DisplayName = "BR-CD-010: an artefact that could not be written again is passed over for a day")]
@@ -145,7 +151,6 @@ public sealed class ChapterRewriteJobTests : IDisposable
         ServiceProvider watched = new ServiceCollection()
             .AddSingleton<IBusynessReader>(new HeldBusyness(() => new Busyness(false, ++asked > 1, null)))
             .AddScoped<IOccupancyReader, OccupancyReader>()
-            .AddSingleton<ISegmentModelVersionRepository>(versions)
             .AddScoped(_ => harness.Rewrites)
             .BuildServiceProvider();
 

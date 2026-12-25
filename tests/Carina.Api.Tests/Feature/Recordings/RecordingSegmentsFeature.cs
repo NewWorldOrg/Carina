@@ -15,18 +15,36 @@ using Microsoft.Extensions.Hosting;
 
 namespace Carina.Api.Tests.Feature.Recordings;
 
+internal sealed class CountedDetections(IRecordingDetectionRepository held) : IRecordingDetectionRepository
+{
+    public int Reads { get; private set; }
+
+    public Task<RecordingDetection?> FindAsync(RecordingId recording, CancellationToken cancellationToken)
+    {
+        Reads++;
+
+        return held.FindAsync(recording, cancellationToken);
+    }
+
+    public Task<SkippableRecordings> CountSkippableAsync(double threshold, CancellationToken cancellationToken)
+        => held.CountSkippableAsync(threshold, cancellationToken);
+
+    public Task KeepAsync(RecordingDetection detection, CancellationToken cancellationToken) => held.KeepAsync(detection, cancellationToken);
+}
+
 internal sealed class RecordingSegmentsFeature : IAsyncDisposable
 {
     private readonly TestingWebApplicationFactory factory = new();
 
     public RecordingSegmentsFeature()
     {
+        Answered = new CountedDetections(Detections);
         Built = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IHostedService>();
             services.AddSingleton<IRecordingDirectory>(Recordings);
             services.AddSingleton<ISegmentModelVersionRepository>(Versions);
-            services.AddSingleton<IRecordingDetectionRepository>(Detections);
+            services.AddSingleton<IRecordingDetectionRepository>(Answered);
             services.AddSingleton<ISkipEventRepository>(Skips);
             services.AddSingleton<ISeekEventRepository>(Seeks);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
@@ -46,6 +64,8 @@ internal sealed class RecordingSegmentsFeature : IAsyncDisposable
     public HeldSegmentModelVersions Versions { get; } = new();
 
     public HeldRecordingDetections Detections { get; } = new();
+
+    public CountedDetections Answered { get; }
 
     public HeldSkipEvents Skips { get; } = new();
 
@@ -83,7 +103,7 @@ internal sealed class RecordingSegmentsFeature : IAsyncDisposable
         return recording;
     }
 
-    public async Task DetectedAsync(RecordingId recording, IReadOnlyList<TimeSpan> snaps, params (double Starts, double Ends, SegmentKind Kind, double Probability)[] stretches)
+    public async Task DetectedAsync(RecordingId recording, IReadOnlyList<TimeSpan> snaps, params (double Starts, double Ends, SegmentKind Kind, double? Probability)[] stretches)
     {
         SegmentSpan[] segments = [.. stretches.Select(stretch => new SegmentSpan(TimeSpan.FromSeconds(stretch.Starts), TimeSpan.FromSeconds(stretch.Ends), stretch.Kind, stretch.Probability))];
 

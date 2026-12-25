@@ -207,11 +207,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SourcePlacementDomainService>();
         services.AddScoped<ILearningExtractionRepository, LearningExtractionRepository>();
         services.AddScoped<ILearningDataRepository, LearningDataRepository>();
-        services.AddScoped<ILearningDataAmountReader, LearningDataAmountReader>();
         services.AddScoped<ILearningBacklog, LearningBacklogReader>();
         services.AddScoped<ICatalogRepository, CatalogRepository>();
-        services.AddScoped<ICatalogCountsReader, CatalogCountsReader>();
-        services.AddScoped<ICatalogEvidenceReader, CatalogEvidenceReader>();
         services.AddScoped<ICatalogWorklist, CatalogWorklist>();
         services.AddScoped<ISegmentModelVersionRepository, SegmentModelVersionRepository>();
         services.AddScoped<IRecordingDetectionRepository, RecordingDetectionRepository>();
@@ -292,9 +289,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISegmentTrainer, SegmentTrainer>();
         services.AddScoped<ViewerActionIntakeDomainService>();
         services.AddScoped<LearningExtractionRecoveryDomainService>();
-        services.AddScoped<SegmentVersionDomainService>();
         services.AddScoped<SegmentLearningRoundDomainService>();
-        services.AddScoped<SegmentFiguresDomainService>();
         services.AddScoped<CatalogMatchingDomainService>();
         services.AddScoped<SegmentContextDomainService>();
         services.AddScoped<CaptionTrackMux>();
@@ -561,7 +556,6 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<DriverLogReadability>();
         services.TryAddSingleton<LogLineWriterJob>();
         services.AddHostedService(provider => provider.GetRequiredService<LogLineWriterJob>());
-        services.AddHostedService<BuiltInSegmentVersion>();
         services.AddHostedService<LocalAccountBootstrap>();
         services.AddHostedService<ClientSecretSealing>();
         services.AddHostedService<AuthUpkeepJob>();

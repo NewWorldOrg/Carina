@@ -7,6 +7,9 @@ using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Repositories;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+
 using Npgsql;
 
 namespace Carina.Db.Tests.DbIntegration.Infra.Segments;
@@ -16,69 +19,94 @@ namespace Carina.Db.Tests.DbIntegration.Infra.Segments;
 public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database)
     : IClassFixture<MigratedScratchDatabase>
 {
+    private const string OneStretch = """'[{"kind": "Programme", "startsAtSec": 0, "endsAtSec": 1800}]'""";
+
+    private const string TwoStretches = """'[{"kind": "Programme", "startsAtSec": 0, "endsAtSec": 900}, {"kind": "Break", "startsAtSec": 900, "endsAtSec": 1800}]'""";
+
     private static readonly DateTime Noon = new(2026, 10, 18, 12, 0, 0, DateTimeKind.Utc);
 
     private static readonly TimeSpan HalfAnHour = TimeSpan.FromMinutes(30);
 
+    private static readonly AdoptedModel ForTheEnding = new(new ThemeModel(EachClue(0.25), -1.5, EachClue(-0.5), EachClue(2)), [SegmentKind.Ending]);
+
     private int nextEvent = 8_100;
 
-    [Fact(DisplayName = "BR-CS-003: from the start the built-in version of this release is the first version and the one in use, marked built in, telling four kinds apart, with no figures of an evaluation")]
-    public async Task TheBuiltInVersionIsInUseFromTheStart()
+    [Fact(DisplayName = "BR-CS-003: from the start version 1 is the only one and the one in use, with no model")]
+    public async Task TheVersionWithoutAModelIsInUseFromTheStart()
     {
-        SegmentModelVersion active = await ActiveAsync();
+        await using CarinaDbContext context = Context();
 
-        Assert.Equal((SegmentModelVersion.FirstNumber, true, false, 4), (active.Number, active.BuiltIn, active.ByHand, active.Kinds));
-        Assert.Equal(SegmentModel.BuiltIn, active.Model);
-        Assert.Equal((DateTime?)MigratedScratchDatabase.Installed, active.AdoptedAt);
-        Assert.Null(active.RetiredAt);
-        Assert.Null(active.Evaluation);
-        Assert.Equal(
-            "NULL NULL NULL NULL",
-            await ScalarAsync("SELECT concat_ws(' ', coalesce(metrics::text, 'NULL'), coalesce(stations::text, 'NULL'), coalesce(evidence::text, 'NULL'), coalesce(rollback::text, 'NULL')) FROM segment_model_version WHERE number = 1"));
+        SegmentModelVersion inUse = await new SegmentModelVersionRepository(context).InUseAsync(CancellationToken.None);
+
+        Assert.Equal((SegmentModelVersion.FirstNumber, null), (inUse.Number, inUse.Model));
+        Assert.Equal("1 NULL", await ScalarAsync("SELECT string_agg(concat_ws(' ', number, coalesce(model::text, 'NULL')), ', ' ORDER BY number) FROM segment_model_version"));
     }
 
-    [Fact(DisplayName = "BR-CS-003: exactly one version is in use: a second one in use is refused by the unique index, while any number of candidates and versions used before are kept beside it")]
-    public async Task ExactlyOneVersionIsInUse()
+    [Fact(DisplayName = "BR-CS-003: a version added takes the number after the highest and is the one in use, with its model read back as it was written or with none, and the ones before it are kept")]
+    public async Task TheVersionInUseIsTheHighestNumber()
     {
-        await using NpgsqlConnection connection = await database.OpenAsync();
-        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+        await using CarinaDbContext context = Context();
+        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync();
+        SegmentModelVersionRepository versions = new(context);
 
-        await ExecuteAsync(connection, Version(21, "'Candidate'", "NULL"));
-        await ExecuteAsync(connection, Version(22, "'Candidate'", "NULL"));
-        await ExecuteAsync(connection, Version(23, "'Retired'", "now()", retiredAt: "now()"));
-        await ExecuteAsync(connection, Version(24, "'Retired'", "now()", retiredAt: "now()"));
-        await ExecuteAsync(connection, "SAVEPOINT before_second");
-        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, Version(25, "'Active'", "now()")));
-        await ExecuteAsync(connection, "ROLLBACK TO SAVEPOINT before_second");
+        await versions.AddAsync(ForTheEnding, Noon, CancellationToken.None);
+        SegmentModelVersion learned = await versions.InUseAsync(CancellationToken.None);
+        await versions.AddAsync(null, Noon.AddDays(1), CancellationToken.None);
+        SegmentModelVersion wentBack = await versions.InUseAsync(CancellationToken.None);
 
-        Assert.Equal(PostgresErrorCodes.UniqueViolation, refused.SqlState);
-        Assert.Equal("ux_segment_model_version_active", refused.ConstraintName);
-        Assert.Equal("1", await ScalarAsync(connection, "SELECT count(*) FROM segment_model_version WHERE state = 'Active'"));
+        Assert.Equal((2, Noon), (learned.Number, learned.MadeAt));
+        Assert.Equal(ForTheEnding.Kinds, learned.Model?.Kinds);
+        Assert.Equal(ForTheEnding.Model.Intercept, learned.Model?.Model.Intercept);
+        Assert.Equal(ForTheEnding.Model.Weights, learned.Model?.Model.Weights);
+        Assert.Equal(ForTheEnding.Model.Means, learned.Model?.Model.Means);
+        Assert.Equal(ForTheEnding.Model.Deviations, learned.Model?.Model.Deviations);
+        Assert.Equal((3, Noon.AddDays(1), null), (wentBack.Number, wentBack.MadeAt, wentBack.Model));
         Assert.Equal(
-            "Candidate Candidate Retired Retired",
-            await ScalarAsync(connection, "SELECT string_agg(state, ' ' ORDER BY number) FROM segment_model_version WHERE number BETWEEN 21 AND 25"));
+            "1 NULL, 2 object, 3 NULL",
+            await ScalarAsync(Joined(context), "SELECT string_agg(concat_ws(' ', number, coalesce(jsonb_typeof(model), 'NULL')), ', ' ORDER BY number) FROM segment_model_version"));
+        Assert.Equal(
+            "t t 12 t",
+            await ScalarAsync(
+                Joined(context),
+                """
+                SELECT concat_ws(' ',
+                    model->'kinds' = '["Ending"]'::jsonb,
+                    model->'intercept' = '-1.5'::jsonb,
+                    (SELECT count(*) FROM jsonb_object_keys(model->'clues')),
+                    model#>'{clues,Likeness}' = '{"weight": 0.75, "mean": -1.5, "deviation": 6}'::jsonb)
+                FROM segment_model_version WHERE number = 2
+                """));
 
         await transaction.RollbackAsync();
     }
 
-    [Theory(DisplayName = "the version table refuses a version chosen by hand that is not in use, a candidate put in use, a version in use taken out of it, or a rollback on a version still in use")]
-    [InlineData("'Candidate'", "now()", "NULL", "false", "NULL", "ck_segment_model_version_times")]
-    [InlineData("'Retired'", "now()", "NULL", "false", "NULL", "ck_segment_model_version_times")]
-    [InlineData("'Retired'", "now()", "now()", "true", "NULL", "ck_segment_model_version_by_hand")]
-    [InlineData("'Retired'", "now()", "now()", "false", "now()", "ck_segment_model_version_rollback")]
-    public async Task TheVersionTableRefusesWhatDoesNotHold(string state, string adoptedAt, string retiredAt, string byHand, string rolledBackAt, string constraint)
+    [Theory(DisplayName = "BR-CS-003: the version table refuses a number below 1, a number already kept, a model that is no object, and a version that does not say when it was made")]
+    [InlineData("0", "now()", "NULL", PostgresErrorCodes.CheckViolation, "ck_segment_model_version_number")]
+    [InlineData("1", "now()", "NULL", PostgresErrorCodes.UniqueViolation, "pk_segment_model_version")]
+    [InlineData("9", "now()", "'[]'", PostgresErrorCodes.CheckViolation, "ck_segment_model_version_model")]
+    [InlineData("9", "now()", "'null'", PostgresErrorCodes.CheckViolation, "ck_segment_model_version_model")]
+    [InlineData("9", "NULL", "NULL", PostgresErrorCodes.NotNullViolation, "made_at")]
+    public async Task TheVersionTableRefusesWhatDoesNotHold(string number, string madeAt, string model, string state, string refusedBy)
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
-        string statement =
-            $$"""
-            INSERT INTO segment_model_version (number, state, by_hand, kinds, weights, station_offsets, series_offsets, thresholds, standardisation, trained_at, adopted_at, retired_at, chosen_by_hand_at, rolled_back_at)
-            VALUES (9, {{state}}, {{byHand}}, 2, '{}', '{}', '{}', '{}', '{}', now(), {{adoptedAt}}, {{retiredAt}}, now(), {{rolledBackAt}})
-            """;
 
-        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, statement));
+        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(
+            () => ExecuteAsync(connection, $"INSERT INTO segment_model_version (number, made_at, model) VALUES ({number}, {madeAt}, {model})"));
 
-        Assert.Equal(PostgresErrorCodes.CheckViolation, refused.SqlState);
-        Assert.Equal(constraint, refused.ConstraintName);
+        Assert.Equal((state, refusedBy), (refused.SqlState, refused.ConstraintName ?? refused.ColumnName));
+    }
+
+    [Theory(DisplayName = "BR-CS-003: the version table keeps a version with a number not kept yet, with a model that is an object or with none")]
+    [InlineData("2", "NULL")]
+    [InlineData("9", "'{}'")]
+    public async Task TheVersionTableKeepsWhatHolds(string number, string model)
+    {
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+
+        Assert.Equal(1, await ExecuteAsync(connection, $"INSERT INTO segment_model_version (number, made_at, model) VALUES ({number}, now(), {model})"));
+
+        await transaction.RollbackAsync();
     }
 
     [Fact(DisplayName = "BR-CS-002: a recording not detected, one where only the programme was found and one with breaks marked are three different answers")]
@@ -87,7 +115,7 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         RecordingId notDetected = RecordingId.New();
         RecordingId plain = RecordingId.New();
         RecordingId withBreaks = RecordingId.New();
-        RecordingDetection nothing = Detection(plain, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []));
+        RecordingDetection nothing = Detection(plain, ProgrammeAlone());
         RecordingDetection marked = Detection(
             withBreaks,
             SegmentDetection.Judged(
@@ -99,9 +127,9 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         await KeepAsync(nothing);
         await KeepAsync(marked);
 
-        Assert.Null(await FindAsync(notDetected, 1));
-        RecordingDetection keptNothing = (await FindAsync(plain, 1))!;
-        RecordingDetection keptMarked = (await FindAsync(withBreaks, 1))!;
+        Assert.Null(await FindAsync(notDetected));
+        RecordingDetection keptNothing = (await FindAsync(plain))!;
+        RecordingDetection keptMarked = (await FindAsync(withBreaks))!;
         Assert.Equal(SegmentDetectionState.NothingFound, keptNothing.State);
         Assert.Equal(0, keptNothing.CmShare);
         Assert.Equal(nothing.Segments, keptNothing.Segments);
@@ -130,39 +158,61 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
 
         await KeepAsync(Detection(recording, SegmentDetection.Judged([Span(0, 600, SegmentKind.Programme, 0.6), Span(600, 1800, SegmentKind.Break, 0.8)], HalfAnHour, [])));
 
-        RecordingDetection kept = (await FindAsync(recording, 1))!;
+        RecordingDetection kept = (await FindAsync(recording))!;
         Assert.Equal(SegmentDetectionState.Discarded, kept.State);
         Assert.Equal(2, kept.Segments.Count);
         Assert.Equal(1200d / 1800, kept.CmShare, 12);
     }
 
-    [Fact(DisplayName = "a detection kept again for the same recording and version takes the place of the one kept, one row a pair, and another version adds its own")]
-    public async Task OneRowIsKeptPerRecordingAndVersion()
+    [Fact(DisplayName = "BR-CS-002: one detection is kept of a recording: one made again replaces the whole of the one kept, whichever version of the model made it")]
+    public async Task OneDetectionIsKeptOfARecording()
     {
         RecordingId recording = RecordingId.New();
-        await KeepAsync(Detection(recording, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, [])));
-
-        await KeepAsync(Detection(
+        RecordingDetection madeAgain = RecordingDetection.Of(
             recording,
-            SegmentDetection.Judged([Span(0, 300, SegmentKind.Programme, 0.9), Span(300, 360, SegmentKind.Break, 0.8), Span(360, 1800, SegmentKind.Programme, 0.9)], HalfAnHour, [], TimeSpan.FromSeconds(9)),
-            at: Noon.AddHours(1)));
+            1,
+            SegmentDetection.Judged(
+                [Span(0, 300, SegmentKind.Programme, 0.9), Span(300, 360, SegmentKind.Break, 0.8), Span(360, 1800, SegmentKind.Programme, 0.9)],
+                HalfAnHour,
+                [TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(360)],
+                TimeSpan.FromSeconds(9)),
+            3,
+            Noon.AddMinutes(50),
+            Noon.AddHours(1));
+        await KeepAsync(Detection(recording, ProgrammeAlone()));
+
+        await KeepAsync(madeAgain);
 
         Assert.Equal("1", await ScalarAsync($"SELECT count(*) FROM segment_detection WHERE recording_id = '{recording.Value}'"));
-        RecordingDetection kept = (await FindAsync(recording, 1))!;
-        Assert.Equal(SegmentDetectionState.Marked, kept.State);
-        Assert.Equal((Noon.AddHours(1), TimeSpan.FromSeconds(9)), (kept.DetectedAt, kept.ProgrammeFrom));
+        AssertSame(madeAgain, await FindAsync(recording));
 
+        await using CarinaDbContext context = Context();
+        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync();
+        RecordingDetectionRepository detections = new(context);
+        SegmentModelVersion learned = await new SegmentModelVersionRepository(context).AddAsync(ForTheEnding, Noon.AddHours(2), CancellationToken.None);
+        RecordingDetection byTheVersionLearned = Detection(recording, ProgrammeAlone(), at: Noon.AddHours(3), version: learned.Number);
+        await detections.KeepAsync(byTheVersionLearned, CancellationToken.None);
+
+        Assert.Equal("1", await ScalarAsync(Joined(context), $"SELECT count(*) FROM segment_detection WHERE recording_id = '{recording.Value}'"));
+        AssertSame(byTheVersionLearned, await detections.FindAsync(recording, CancellationToken.None));
+
+        await transaction.RollbackAsync();
+    }
+
+    [Fact(DisplayName = "BR-CS-002: a second detection of a recording is refused by the key, whichever version it names, while each other recording has its own")]
+    public async Task ASecondDetectionOfARecordingIsRefused()
+    {
+        RecordingId recording = RecordingId.New();
         await using NpgsqlConnection connection = await database.OpenAsync();
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
-        await ExecuteAsync(connection, Version(32, "'Candidate'", "NULL"));
-        await ExecuteAsync(
-            connection,
-            $"""
-            INSERT INTO segment_detection (recording_id, model_version, state, segments, cm_share, snaps, extraction_version, catalog_until, detected_at)
-            SELECT recording_id, 32, state, segments, cm_share, snaps, extraction_version, catalog_until, detected_at FROM segment_detection WHERE recording_id = '{recording.Value}'
-            """);
+        await ExecuteAsync(connection, Version(32));
 
-        Assert.Equal("2", await ScalarAsync(connection, $"SELECT count(*) FROM segment_detection WHERE recording_id = '{recording.Value}'"));
+        Assert.Equal(1, await ExecuteAsync(connection, Row(("recording_id", $"'{recording.Value}'"))));
+        Assert.Equal(1, await ExecuteAsync(connection, Row(("recording_id", $"'{RecordingId.New().Value}'"))));
+        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(
+            () => ExecuteAsync(connection, Row(("recording_id", $"'{recording.Value}'"), ("model_version", "32"))));
+
+        Assert.Equal((PostgresErrorCodes.UniqueViolation, "pk_segment_detection"), (refused.SqlState, refused.ConstraintName));
 
         await transaction.RollbackAsync();
     }
@@ -171,7 +221,7 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
     public async Task TheDetectionsOutliveTheRecording()
     {
         Recording recording = await RecordedAsync();
-        await KeepAsync(Detection(recording.Id, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, [])));
+        await KeepAsync(Detection(recording.Id, ProgrammeAlone()));
 
         await using (NpgsqlConnection connection = await database.OpenAsync())
         {
@@ -180,52 +230,89 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
             Assert.Equal(1, await erasing.ExecuteNonQueryAsync());
         }
 
-        Assert.NotNull(await FindAsync(recording.Id, 1));
+        Assert.NotNull(await FindAsync(recording.Id));
     }
 
-    [Fact(DisplayName = "a version of the model is never removed while a detection names it")]
+    [Fact(DisplayName = "a detection names a version of the model that is kept, and the version is never removed while a detection names it")]
     public async Task AVersionNamedByADetectionIsNotRemoved()
     {
-        await KeepAsync(Detection(RecordingId.New(), SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, [])));
+        const string Named = "fk_segment_detection_segment_model_version_model_version";
+        await KeepAsync(Detection(RecordingId.New(), ProgrammeAlone()));
         await using NpgsqlConnection connection = await database.OpenAsync();
 
+        PostgresException unkept = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, Row(("model_version", "33"))));
         PostgresException refused = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, "DELETE FROM segment_model_version WHERE number = 1"));
 
-        Assert.Equal(PostgresErrorCodes.RestrictViolation, refused.SqlState);
+        Assert.Equal((PostgresErrorCodes.ForeignKeyViolation, Named), (unkept.SqlState, unkept.ConstraintName));
+        Assert.Equal((PostgresErrorCodes.RestrictViolation, Named), (refused.SqlState, refused.ConstraintName));
+
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+        await ExecuteAsync(connection, Version(33));
+        await ExecuteAsync(connection, Version(34));
+
+        Assert.Equal(1, await ExecuteAsync(connection, Row(("model_version", "33"))));
+        Assert.Equal(1, await ExecuteAsync(connection, "DELETE FROM segment_model_version WHERE number = 34"));
+
+        await transaction.RollbackAsync();
     }
 
-    [Theory(DisplayName = "the detection table refuses a state it does not know, a share outside 0 to 1, and breaks marked in a single stretch")]
+    [Theory(DisplayName = "the detection table refuses a state it does not know, stretches or boundary candidates that are no list, a share outside 0 to 1, a version of the extraction below 1 or of the rules below 0, and a programme that starts with its recording")]
     [InlineData("state", "'Answered'", "ck_segment_detection_state")]
-    [InlineData("cm_share", "1.5", "ck_segment_detection_cm_share")]
-    [InlineData("segments", "'[{\"kind\": \"Break\", \"startsAtSec\": 0, \"endsAtSec\": 1800}]'", "ck_segment_detection_segments")]
+    [InlineData("segments", "'{}'", "ck_segment_detection_segments")]
+    [InlineData("snaps", "'{}'", "ck_segment_detection_segments")]
+    [InlineData("cm_share", "-0.001", "ck_segment_detection_cm_share")]
+    [InlineData("cm_share", "1.001", "ck_segment_detection_cm_share")]
     [InlineData("extraction_version", "0", "ck_segment_detection_extraction_version")]
     [InlineData("rules_version", "-1", "ck_segment_detection_rules_version")]
     [InlineData("programme_from", "interval '0'", "ck_segment_detection_programme_from")]
     public async Task TheDetectionTableRefusesWhatDoesNotHold(string column, string value, string constraint)
     {
-        Dictionary<string, string> row = new(StringComparer.Ordinal)
-        {
-            ["recording_id"] = $"'{Guid.NewGuid()}'",
-            ["model_version"] = "1",
-            ["state"] = "'Marked'",
-            ["segments"] = "'[{\"kind\": \"Programme\", \"startsAtSec\": 0, \"endsAtSec\": 900}, {\"kind\": \"Break\", \"startsAtSec\": 900, \"endsAtSec\": 1800}]'",
-            ["cm_share"] = "0.5",
-            ["snaps"] = "'[]'",
-            ["extraction_version"] = "2",
-            ["catalog_until"] = "now()",
-            ["detected_at"] = "now()",
-        };
-        row[column] = value;
         await using NpgsqlConnection connection = await database.OpenAsync();
 
-        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(
-            () => ExecuteAsync(connection, $"INSERT INTO segment_detection ({string.Join(", ", row.Keys)}) VALUES ({string.Join(", ", row.Values)})"));
+        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, Row((column, value))));
 
-        Assert.Equal(PostgresErrorCodes.CheckViolation, refused.SqlState);
-        Assert.Equal(constraint, refused.ConstraintName);
+        Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
     }
 
-    [Fact(DisplayName = "the recordings waiting to be detected are the ones still kept, matched since they last changed and not detected by the version since, the most recently started first; one matched again waits again")]
+    [Theory(DisplayName = "the detection table keeps every state it knows, a share from 0 to 1, a version of the extraction from 1 and of the rules from 0, and a programme that starts after its recording or at no known moment")]
+    [InlineData("state", "'Marked'")]
+    [InlineData("state", "'NothingFound'")]
+    [InlineData("state", "'Discarded'")]
+    [InlineData("snaps", "'[0, 900]'")]
+    [InlineData("cm_share", "0")]
+    [InlineData("cm_share", "1")]
+    [InlineData("extraction_version", "1")]
+    [InlineData("rules_version", "0")]
+    [InlineData("programme_from", "interval '1 microsecond'")]
+    [InlineData("programme_from", "NULL")]
+    public async Task TheDetectionTableKeepsWhatHolds(string column, string value)
+    {
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+
+        Assert.Equal(1, await ExecuteAsync(connection, Row((column, value))));
+
+        await transaction.RollbackAsync();
+    }
+
+    [Theory(DisplayName = "breaks are marked in two stretches at least, and a detection that marks none holds one at least")]
+    [InlineData("'Marked'", TwoStretches, OneStretch)]
+    [InlineData("'NothingFound'", OneStretch, "'[]'")]
+    [InlineData("'Discarded'", OneStretch, "'[]'")]
+    public async Task ADetectionHoldsTheStretchesItsStateNeeds(string state, string enough, string tooFew)
+    {
+        await using NpgsqlConnection connection = await database.OpenAsync();
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+
+        Assert.Equal(1, await ExecuteAsync(connection, Row(("state", state), ("segments", enough))));
+        PostgresException refused = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync(connection, Row(("state", state), ("segments", tooFew))));
+
+        Assert.Equal((PostgresErrorCodes.CheckViolation, "ck_segment_detection_segments"), (refused.SqlState, refused.ConstraintName));
+
+        await transaction.RollbackAsync();
+    }
+
+    [Fact(DisplayName = "the recordings waiting to be detected are the ones still kept, with something read of them, matched since they last changed and not detected since by the version in use, the most recently started first; one matched again waits again")]
     public async Task TheRecordingsWaitingToBeDetected()
     {
         Recording older = await RecordedAsync();
@@ -233,6 +320,8 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         Recording unmatched = await RecordedAsync();
         Recording detected = await RecordedAsync();
         Recording passed = await RecordedAsync();
+        Recording changedSince = await RecordedAsync();
+        Recording nothingRead = await RecordedAsync();
         RecordingId thrownAway = RecordingId.New();
         await ReadAsync(older.Id, Noon.AddDays(-3), matched: true);
         await ReadAsync(newer.Id, Noon.AddDays(-2), matched: true);
@@ -240,7 +329,9 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         await ReadAsync(detected.Id, Noon.AddDays(-1), matched: true);
         await ReadAsync(passed.Id, Noon.AddDays(-1).AddMinutes(30), matched: true);
         await ReadAsync(thrownAway, Noon, matched: true);
-        await KeepAsync(Detection(detected.Id, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []), at: Noon.AddDays(1)));
+        await AddAsync(Done(changedSince.Id, HalfAnHour, matchedAt: Noon.AddMinutes(30)));
+        await AddAsync(Done(nothingRead.Id, TimeSpan.Zero, matchedAt: Noon.AddMinutes(32)));
+        await KeepAsync(Detection(detected.Id, ProgrammeAlone(), at: Noon.AddDays(1)));
 
         Assert.Equal(newer.Id, (await NextAsync(1, [passed.Id]))?.RecordingId);
         Assert.Equal(older.Id, (await NextAsync(1, [passed.Id, newer.Id]))?.RecordingId);
@@ -268,38 +359,42 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
             VALUES ('{{recording.Id.Value}}', 1, 'NothingFound', '[{"kind": "Programme", "startsAtSec": 0, "endsAtSec": 1800}]', 0, '[]', 2, timestamptz '2027-06-01T00:00:00Z', timestamptz '2027-06-01T00:00:00Z')
             """);
 
-        Assert.Equal((0, null), ((await FindAsync(recording.Id, 1))!.RulesVersion, (await FindAsync(recording.Id, 1))!.ProgrammeFrom));
+        Assert.Equal((0, null), ((await FindAsync(recording.Id))!.RulesVersion, (await FindAsync(recording.Id))!.ProgrammeFrom));
         Assert.Equal(recording.Id, (await NextAsync(1, []))?.RecordingId);
 
-        await KeepAsync(Detection(recording.Id, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []), at: Noon.AddDays(120)));
+        await KeepAsync(Detection(recording.Id, ProgrammeAlone(), at: Noon.AddDays(120)));
 
         Assert.NotEqual(recording.Id, (await NextAsync(1, []))?.RecordingId);
 
         await ExecuteAsync(connection, $"DELETE FROM recording WHERE id = '{recording.Id.Value}'");
     }
 
-    [Fact(DisplayName = "the earlier recordings on a station are those read on the same station that started strictly before the one judged, the most recently started first, never the one judged")]
-    public async Task TheEarlierRecordingsOnAStation()
+    [Fact(DisplayName = "BR-CS-002: a recording detected with an earlier version of the model than the one in use waits to be detected again, and the detection kept stays until the one made with the version in use takes its place")]
+    public async Task ARecordingDetectedWithAnEarlierVersionWaits()
     {
-        DateTime judgedAt = Noon.AddDays(40);
-        RecordingId judged = RecordingId.New();
-        RecordingId lastWeek = RecordingId.New();
-        RecordingId twoWeeksAgo = RecordingId.New();
-        RecordingId later = RecordingId.New();
-        RecordingId sameTime = RecordingId.New();
-        RecordingId elsewhere = RecordingId.New();
-        RecordingId unread = RecordingId.New();
-        await ReadAsync(judged, judgedAt, matched: true, station: 7);
-        await ReadAsync(lastWeek, judgedAt.AddDays(-7), matched: false, station: 7);
-        await ReadAsync(twoWeeksAgo, judgedAt.AddDays(-14), matched: true, station: 7);
-        await ReadAsync(later, judgedAt.AddDays(1), matched: true, station: 7);
-        await ReadAsync(sameTime, judgedAt, matched: true, station: 7);
-        await ReadAsync(elsewhere, judgedAt.AddDays(-1), matched: true, station: 8);
-        await AddAsync(LearningExtraction.Waiting(unread, Copy(judgedAt.AddDays(-3), 7), judgedAt.AddDays(-3)));
-        SeriesMember member = Copy(judgedAt, 7).MemberAs(judged);
+        Recording recording = await RecordedAsync();
+        await ReadAsync(recording.Id, Noon.AddDays(180), matched: true);
+        await using CarinaDbContext context = Context();
+        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync();
+        RecordingDetectionRepository detections = new(context);
+        DetectionWorklist worklist = new(context);
+        await detections.KeepAsync(Detection(recording.Id, ProgrammeAlone(), at: Noon.AddDays(181)), CancellationToken.None);
 
-        Assert.Equal([lastWeek, twoWeeksAgo], (await EarlierAsync(member, 200)).Select(record => record.RecordingId));
-        Assert.Equal([lastWeek], (await EarlierAsync(member, 1)).Select(record => record.RecordingId));
+        Assert.NotEqual(recording.Id, (await worklist.NextAsync(1, [], CancellationToken.None))?.RecordingId);
+
+        SegmentModelVersion learned = await new SegmentModelVersionRepository(context).AddAsync(ForTheEnding, Noon.AddDays(182), CancellationToken.None);
+
+        Assert.Equal(recording.Id, (await worklist.NextAsync(learned.Number, [], CancellationToken.None))?.RecordingId);
+        RecordingDetection meanwhile = (await detections.FindAsync(recording.Id, CancellationToken.None))!;
+        Assert.Equal((1, Noon.AddDays(181)), (meanwhile.ModelVersion, meanwhile.DetectedAt));
+
+        await detections.KeepAsync(Detection(recording.Id, ProgrammeAlone(), at: Noon.AddDays(183), version: learned.Number), CancellationToken.None);
+
+        Assert.NotEqual(recording.Id, (await worklist.NextAsync(learned.Number, [], CancellationToken.None))?.RecordingId);
+        Assert.NotEqual(recording.Id, (await worklist.NextAsync(1, [], CancellationToken.None))?.RecordingId);
+
+        await transaction.RollbackAsync();
+        await ScalarAsync($"DELETE FROM recording WHERE id = '{recording.Id.Value}'");
     }
 
     [Fact(DisplayName = "the records named are read when read to their end or as far as they could be, the earliest started first")]
@@ -342,49 +437,59 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         Assert.Equal([(LearningDataKind.Loudness, 0), (LearningDataKind.Loudness, 1)], parts.Select(part => (part.Kind, part.Index)));
     }
 
-    [Fact(DisplayName = "the detections listed are those of the recordings named made by the version named")]
-    public async Task TheDetectionsListedAreThoseOfTheVersionNamed()
+    private static IReadOnlyList<double> EachClue(double step) => [.. Enumerable.Range(1, ThemeModel.Clues).Select(clue => clue * step)];
+
+    private static string Version(int number) => $"INSERT INTO segment_model_version (number, made_at) VALUES ({number}, now())";
+
+    private static string Row(params (string Column, string Value)[] changed)
     {
-        RecordingId first = RecordingId.New();
-        RecordingId second = RecordingId.New();
-        RecordingId unnamed = RecordingId.New();
-        await using (NpgsqlConnection connection = await database.OpenAsync())
+        Dictionary<string, string> row = new(StringComparer.Ordinal)
         {
-            await ExecuteAsync(connection, Version(31, "'Candidate'", "NULL"));
+            ["recording_id"] = $"'{Guid.NewGuid()}'",
+            ["model_version"] = "1",
+            ["state"] = "'Marked'",
+            ["segments"] = TwoStretches,
+            ["cm_share"] = "0.5",
+            ["snaps"] = "'[]'",
+            ["extraction_version"] = "2",
+            ["catalog_until"] = "now()",
+            ["detected_at"] = "now()",
+        };
+
+        foreach ((string column, string value) in changed)
+        {
+            row[column] = value;
         }
 
-        await KeepAsync(Detection(first, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, [])));
-        await KeepAsync(Detection(second, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, [])));
-        await KeepAsync(Detection(unnamed, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, [])));
-        await KeepAsync(RecordingDetection.Of(second, 31, SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []), 2, Noon, Noon));
-
-        await using CarinaDbContext context = Context();
-        RecordingDetectionRepository detections = new(context);
-        IReadOnlyList<RecordingDetection> byTheFirst = await detections.ListAsync([first, second, RecordingId.New()], 1, CancellationToken.None);
-        IReadOnlyList<RecordingDetection> byTheOther = await detections.ListAsync([first, second], 31, CancellationToken.None);
-
-        Assert.Equal([first, second], byTheFirst.Select(detection => detection.RecordingId).OrderBy(id => id.Equals(second)));
-        Assert.All(byTheFirst, detection => Assert.Equal(1, detection.ModelVersion));
-        Assert.Equal((second, 31), (Assert.Single(byTheOther).RecordingId, byTheOther[0].ModelVersion));
+        return $"INSERT INTO segment_detection ({string.Join(", ", row.Keys)}) VALUES ({string.Join(", ", row.Values)})";
     }
 
-    private static string Version(int number, string state, string adoptedAt, string retiredAt = "NULL")
-        => $$"""
-            INSERT INTO segment_model_version (number, state, by_hand, kinds, weights, station_offsets, series_offsets, thresholds, standardisation, trained_at, adopted_at, retired_at)
-            VALUES ({{number}}, {{state}}, false, 2, '{}', '{}', '{}', '{}', '{}', now(), {{adoptedAt}}, {{retiredAt}})
-            """;
+    private static SegmentDetection ProgrammeAlone() => SegmentDetection.Judged([Span(0, 1800, SegmentKind.Programme, 0.97)], HalfAnHour, []);
 
     private static SegmentSpan Span(double starts, double ends, SegmentKind kind, double probability)
         => new(TimeSpan.FromSeconds(starts), TimeSpan.FromSeconds(ends), kind, probability);
 
-    private static RecordingDetection Detection(RecordingId recording, SegmentDetection detection, DateTime? at = null)
-        => RecordingDetection.Of(recording, 1, detection, 2, (at ?? Noon).AddMinutes(-1), at ?? Noon);
+    private static RecordingDetection Detection(RecordingId recording, SegmentDetection detection, DateTime? at = null, int version = 1)
+        => RecordingDetection.Of(recording, version, detection, 2, (at ?? Noon).AddMinutes(-1), at ?? Noon);
 
-    private static async Task ExecuteAsync(NpgsqlConnection connection, string statement)
+    private static void AssertSame(RecordingDetection expected, RecordingDetection? kept)
+    {
+        Assert.NotNull(kept);
+        Assert.Equal(
+            (expected.ModelVersion, expected.State, expected.CmShare, expected.ProgrammeFrom),
+            (kept.ModelVersion, kept.State, kept.CmShare, kept.ProgrammeFrom));
+        Assert.Equal(
+            (expected.RulesVersion, expected.ExtractionVersionNumber, expected.CatalogUntil, expected.DetectedAt),
+            (kept.RulesVersion, kept.ExtractionVersionNumber, kept.CatalogUntil, kept.DetectedAt));
+        Assert.Equal(expected.Segments, kept.Segments);
+        Assert.Equal(expected.Snaps, kept.Snaps);
+    }
+
+    private static async Task<int> ExecuteAsync(NpgsqlConnection connection, string statement)
     {
         await using var command = new NpgsqlCommand(statement, connection);
 
-        await command.ExecuteNonQueryAsync();
+        return await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<string?> ScalarAsync(NpgsqlConnection connection, string query)
@@ -401,14 +506,9 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         return await ScalarAsync(connection, query);
     }
 
+    private static NpgsqlConnection Joined(CarinaDbContext context) => (NpgsqlConnection)context.Database.GetDbConnection();
+
     private CarinaDbContext Context() => CarinaDbContextFactory.Create(database.ConnectionString);
-
-    private async Task<SegmentModelVersion> ActiveAsync()
-    {
-        await using CarinaDbContext context = Context();
-
-        return await new SegmentModelVersionRepository(context).ActiveAsync(CancellationToken.None);
-    }
 
     private async Task KeepAsync(RecordingDetection detection)
     {
@@ -417,11 +517,11 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         await new RecordingDetectionRepository(context).KeepAsync(detection, CancellationToken.None);
     }
 
-    private async Task<RecordingDetection?> FindAsync(RecordingId recording, int version)
+    private async Task<RecordingDetection?> FindAsync(RecordingId recording)
     {
         await using CarinaDbContext context = Context();
 
-        return await new RecordingDetectionRepository(context).FindAsync(recording, version, CancellationToken.None);
+        return await new RecordingDetectionRepository(context).FindAsync(recording, CancellationToken.None);
     }
 
     private async Task<LearningExtraction?> NextAsync(int version, IReadOnlyCollection<RecordingId> passedOver)
@@ -433,6 +533,9 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
 
     private static ProgrammeCopy Copy(DateTime startedAt, int station = 1)
         => new(new NetworkId(station), new ServiceId(station), startedAt, startedAt.AddMinutes(30), startedAt, "架空の物語 #1", [], [], 1, AudioMode.Stereo, "架空の物語");
+
+    private static LearningExtraction Done(RecordingId recording, TimeSpan readThrough, DateTime matchedAt)
+        => LearningExtraction.Rehydrate(recording, LearningExtractionState.Done, ExtractionVersion.Current, readThrough, [], null, null, 0, Copy(Noon), Noon, Noon.AddMinutes(31), matchedAt);
 
     private static LearningDataBlock Block(RecordingId recording, LearningDataKind kind, int chunk)
     {
@@ -460,13 +563,6 @@ public sealed class SegmentDetectionSchemaTests(MigratedScratchDatabase database
         await using CarinaDbContext context = Context();
 
         await new LearningExtractionRepository(context).AddAsync(record, CancellationToken.None);
-    }
-
-    private async Task<IReadOnlyList<LearningExtraction>> EarlierAsync(SeriesMember judged, int most)
-    {
-        await using CarinaDbContext context = Context();
-
-        return await new DetectionWorklist(context).EarlierOnTheStationAsync(judged, most, CancellationToken.None);
     }
 
     private async Task ReadAsync(RecordingId recording, DateTime startedAt, bool matched, int station = 1)

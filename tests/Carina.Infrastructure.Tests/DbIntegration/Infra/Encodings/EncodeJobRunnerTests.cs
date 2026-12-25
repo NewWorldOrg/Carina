@@ -17,7 +17,11 @@ namespace Carina.Infrastructure.Tests.DbIntegration.Infra.Encodings;
 [Trait("Category", "DbIntegration")]
 public sealed class EncodeJobRunnerTests(RepositoryDatabase database) : IAsyncLifetime
 {
+    private const int InUse = SegmentModelVersion.FirstNumber + 1;
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
+
+    private static readonly DateTime Detected = EncodeHarness.Queued.AddMinutes(-10);
 
     private readonly ServiceProvider container = database.Infrastructure();
 
@@ -101,6 +105,67 @@ public sealed class EncodeJobRunnerTests(RepositoryDatabase database) : IAsyncLi
             (await Jobs(reading).FindAsync(written.Id, Cancel))!.Status);
     }
 
+    [Fact(DisplayName = "BR-CD-010: a recording whose detection was made by a version older than the one in use is encoded with that detection's chapters, and its artefact is compared once when the recording is detected again, not before and not twice")]
+    public async Task ARecordingDetectedByAnOlderVersionIsEncodedWithThatDetectionsChapters()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("printf 'the picture' > \"$destination\"");
+        (Recording recording, EncodeJob written) = await LedgerAsync(harness);
+        await KeepTwoVersionsAsync();
+        await DetectAsync(recording, SegmentModelVersion.FirstNumber, Detected);
+        await using ServiceProvider standingIn = StandingIn(harness);
+
+        Assert.Equal(EncodeJobStatus.Completed, await RunAsync(standingIn, written.Id));
+
+        await using (AsyncServiceScope reading = container.CreateAsyncScope())
+        {
+            EncodeJob made = (await Jobs(reading).FindAsync(written.Id, Cancel))!;
+            Assert.Equal(InUse, (await Versions(reading).InUseAsync(Cancel)).Number);
+            Assert.Equal(
+                (ChapterDetectorName.Segments, ChapterVerdict.Marked, SegmentModelVersion.FirstNumber),
+                (made.Chapters!.Detector, made.Chapters.Verdict, made.Chapters.ModelVersion));
+            Assert.NotNull(made.Timeline);
+            Assert.Equal(
+                [
+                    (TimeSpan.Zero, TimeSpan.FromSeconds(3), ChapterKind.Programme),
+                    (TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6.25), ChapterKind.Break),
+                    (TimeSpan.FromSeconds(6.25), EncodeHarness.Whole, ChapterKind.Programme),
+                ],
+                (await Chapters(reading).ListForJobAsync(written.Id, Cancel)).Select(chapter => (chapter.StartsAt, chapter.EndsAt, chapter.Kind)));
+        }
+
+        Assert.Equal(0, (await CompareAsync(standingIn)).Read);
+
+        await DetectAsync(recording, InUse, EncodeHarness.Started);
+
+        ChapterRewriteRound again = await CompareAsync(standingIn);
+        Assert.Equal((1, 1), (again.Read, again.AsCarried));
+        Assert.Equal(0, (await CompareAsync(standingIn)).Read);
+    }
+
+    [Theory(DisplayName = "BR-CD-010: a detection begun before the encoder read the one it embedded, before the job too, but kept after that, is still compared with the artefact")]
+    [InlineData(-0.5)]
+    [InlineData(0)]
+    [InlineData(0.5)]
+    public async Task ADetectionKeptRightAfterTheEncoderReadIsComparedToo(double afterTheJobStarted)
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("printf 'the picture' > \"$destination\"");
+        (Recording recording, EncodeJob written) = await LedgerAsync(harness);
+        await KeepTwoVersionsAsync();
+        await DetectAsync(recording, SegmentModelVersion.FirstNumber, Detected);
+        await using ServiceProvider standingIn = StandingIn(harness);
+
+        Assert.Equal(EncodeJobStatus.Completed, await RunAsync(standingIn, written.Id));
+        Assert.Equal(0, (await CompareAsync(standingIn)).Read);
+
+        await DetectAsync(recording, SegmentModelVersion.FirstNumber, EncodeHarness.Started.AddSeconds(afterTheJobStarted));
+
+        ChapterRewriteRound again = await CompareAsync(standingIn);
+        Assert.Equal((1, 1), (again.Read, again.AsCarried));
+        Assert.Equal(0, (await CompareAsync(standingIn)).Read);
+    }
+
     private async Task<(Recording Recording, EncodeJob Job)> LedgerAsync(
         EncodeHarness harness,
         int attempt = EncodeJob.FirstAttempt,
@@ -142,13 +207,51 @@ public sealed class EncodeJobRunnerTests(RepositoryDatabase database) : IAsyncLi
         return (recording, job);
     }
 
-    private ServiceProvider StandingIn(EncodeHarness harness)
-        => database.Infrastructure(replace =>
-        {
-            harness.StandIn(replace);
-            replace.AddSingleton<ISegmentModelVersionRepository>(harness.Versions);
-            replace.AddSingleton<IRecordingDetectionRepository>(harness.Detections);
-        });
+    private ServiceProvider StandingIn(EncodeHarness harness) => database.Infrastructure(harness.StandIn);
+
+    private async Task KeepTwoVersionsAsync()
+    {
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        await Context(writing).Database.ExecuteSqlAsync(
+            $"INSERT INTO segment_model_version (number, made_at) VALUES ({SegmentModelVersion.FirstNumber}, now()), ({InUse}, now()) ON CONFLICT DO NOTHING",
+            Cancel);
+    }
+
+    private async Task DetectAsync(Recording recording, int version, DateTime at)
+    {
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        await Detections(writing).KeepAsync(
+            RecordingDetection.Rehydrate(
+                recording.Id,
+                version,
+                SegmentDetectionState.Marked,
+                [
+                    new SegmentSpan(TimeSpan.Zero, TimeSpan.FromSeconds(3), SegmentKind.Programme, 1),
+                    new SegmentSpan(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6.25), SegmentKind.Break, 1),
+                    new SegmentSpan(TimeSpan.FromSeconds(6.25), EncodeHarness.Whole, SegmentKind.Programme, 1),
+                ],
+                0.325,
+                [],
+                2,
+                at,
+                at),
+            Cancel);
+    }
+
+    private static async Task<EncodeJobStatus> RunAsync(ServiceProvider standingIn, EncodeJobId id)
+    {
+        await using AsyncServiceScope running = standingIn.CreateAsyncScope();
+
+        return await Runner(running).RunAsync((await Jobs(running).FindAsync(id, Cancel))!, Cancel);
+    }
+
+    private static async Task<ChapterRewriteRound> CompareAsync(ServiceProvider standingIn)
+    {
+        await using AsyncServiceScope comparing = standingIn.CreateAsyncScope();
+
+        return await comparing.ServiceProvider.GetRequiredService<ArtefactChapterRewrites>()
+            .RewriteAsync(4, [], _ => Task.FromResult(true), Cancel);
+    }
 
     private static EncodeJobRunner Runner(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<EncodeJobRunner>();
@@ -173,7 +276,15 @@ public sealed class EncodeJobRunnerTests(RepositoryDatabase database) : IAsyncLi
         await Context(clearing).Set<EncodeChapter>().ExecuteDeleteAsync(Cancel);
         await Context(clearing).Set<EncodeScratchFile>().ExecuteDeleteAsync(Cancel);
         await Context(clearing).Set<EncodeJob>().ExecuteDeleteAsync(Cancel);
+        await Context(clearing).Set<RecordingDetection>().ExecuteDeleteAsync(Cancel);
+        await Context(clearing).Set<SegmentModelVersion>().Where(version => version.Number == InUse).ExecuteDeleteAsync(Cancel);
     }
+
+    private static IEncodeChapterRepository Chapters(AsyncServiceScope scope)
+        => scope.ServiceProvider.GetRequiredService<IEncodeChapterRepository>();
+
+    private static IRecordingDetectionRepository Detections(AsyncServiceScope scope)
+        => scope.ServiceProvider.GetRequiredService<IRecordingDetectionRepository>();
 
     private static IEncodeDestinationRepository Destinations(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<IEncodeDestinationRepository>();
@@ -186,6 +297,9 @@ public sealed class EncodeJobRunnerTests(RepositoryDatabase database) : IAsyncLi
 
     private static IRecordingRepository Recordings(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<IRecordingRepository>();
+
+    private static ISegmentModelVersionRepository Versions(AsyncServiceScope scope)
+        => scope.ServiceProvider.GetRequiredService<ISegmentModelVersionRepository>();
 
     private static CarinaDbContext Context(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<CarinaDbContext>();

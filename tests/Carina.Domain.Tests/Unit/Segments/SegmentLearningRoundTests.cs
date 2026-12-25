@@ -5,6 +5,12 @@ namespace Carina.Domain.Tests.Unit.Segments;
 [Trait("Category", "Unit")]
 public sealed class SegmentLearningRoundTests
 {
+    private static readonly DateTime At = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
+
+    private static readonly DateOnly Day = new(2026, 10, 20);
+
+    private static readonly LearningFigures Figures = new(new ThemeFigures(12, 3, 0.92), new ThemeFigures(4, 1, 1));
+
     [Theory(DisplayName = "BR-CD-004: a day of learning runs from three in the morning in Japan to three the next morning")]
     [InlineData("2026-10-18T18:00:00Z", "2026-10-19")]
     [InlineData("2026-10-18T17:59:59Z", "2026-10-18")]
@@ -16,131 +22,69 @@ public sealed class SegmentLearningRoundTests
         DateTime moment = DateTime.Parse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
 
         Assert.Equal(DateOnly.Parse(day, System.Globalization.CultureInfo.InvariantCulture), SegmentLearningRound.DayOf(moment));
-        Assert.Equal(SegmentLearningRound.DayOf(moment), SegmentLearningRound.Taken(moment).Day);
     }
 
-    [Theory(DisplayName = "BR-CD-004: a round learns while no round has kept a candidate, and otherwise only when something changed after the last one that did was taken")]
+    [Theory(DisplayName = "BR-CD-004: a round learns while no round has read the recordings, and otherwise only when something changed after the last one that did was taken")]
     [InlineData(null, null, true)]
     [InlineData(null, "2026-10-19T03:00:00Z", true)]
     [InlineData("2026-10-19T03:00:00Z", null, false)]
     [InlineData("2026-10-19T03:00:00Z", "2026-10-19T03:00:00Z", false)]
     [InlineData("2026-10-19T03:00:00Z", "2026-10-19T02:59:59Z", false)]
     [InlineData("2026-10-19T03:00:00Z", "2026-10-19T03:00:01Z", true)]
-    public void ARoundLearnsOnlyFromSomethingNew(string? lastLearnedFrom, string? lastChanged, bool news)
+    public void ARoundLearnsOnlyFromSomethingNew(string? lastRead, string? lastChanged, bool news)
     {
-        Assert.Equal(news, SegmentLearningRound.HasNews(Moment(lastLearnedFrom), Moment(lastChanged)));
+        Assert.Equal(news, SegmentLearningRound.HasNews(Moment(lastRead), Moment(lastChanged)));
     }
 
     [Fact(DisplayName = "a round is taken in universal time, no earlier than the day it is for")]
     public void ARoundIsTakenNoEarlierThanItsDay()
     {
         DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
+        SegmentLearningRound late = SegmentLearningRound.Rehydrate(new DateOnly(2026, 10, 18), at, SegmentTrainingOutcome.NothingNew);
 
-        Assert.Equal(new DateOnly(2026, 10, 18), SegmentLearningRound.Rehydrate(new DateOnly(2026, 10, 18), at, null).Day);
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(new DateOnly(2026, 10, 21), at, null));
-        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentLearningRound.Rehydrate(new DateOnly(2026, 10, 18), at, 0));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Taken(DateTime.SpecifyKind(at, DateTimeKind.Local)));
+        Assert.Equal((new DateOnly(2026, 10, 18), at), (late.Day, late.TakenAt));
+        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(new DateOnly(2026, 10, 21), at, SegmentTrainingOutcome.NothingNew));
+        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(new DateOnly(2026, 10, 18), DateTime.SpecifyKind(at, DateTimeKind.Local), SegmentTrainingOutcome.NothingNew));
     }
 
-    [Theory(DisplayName = "BR-CD-004: the next round may begin at three in the morning in Japan of the day it is while that day's round is not finished, and of the next day once it is")]
-    [InlineData("2026-10-20T00:00:00Z", false, "2026-10-19T18:00:00Z")]
-    [InlineData("2026-10-20T00:00:00Z", true, "2026-10-20T18:00:00Z")]
-    [InlineData("2026-10-19T17:59:59Z", false, "2026-10-18T18:00:00Z")]
-    [InlineData("2026-10-19T17:59:59Z", true, "2026-10-19T18:00:00Z")]
-    [InlineData("2026-10-19T18:00:00Z", true, "2026-10-20T18:00:00Z")]
-    public void TheNextRoundMayBeginAtThreeInTheMorningInJapan(string now, bool finishedToday, string notBefore)
+    [Theory(DisplayName = "BR-CD-004, BR-CD-029: a round is kept with how it ended, naming a version exactly when it made one and holding figures exactly when it tried what it learned")]
+    [InlineData(SegmentTrainingOutcome.NothingNew, false, false)]
+    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom, false, false)]
+    [InlineData(SegmentTrainingOutcome.NotYet, false, true)]
+    [InlineData(SegmentTrainingOutcome.Adopted, true, true)]
+    [InlineData(SegmentTrainingOutcome.Unchanged, false, true)]
+    [InlineData(SegmentTrainingOutcome.WentBack, true, true)]
+    [InlineData(SegmentTrainingOutcome.Failed, false, false)]
+    public void ARoundIsKeptAsItEnded(SegmentTrainingOutcome outcome, bool madeAVersion, bool tried)
     {
-        DateTime next = SegmentLearningRound.NextNotBefore(Moment(now)!.Value, finishedToday);
+        LearningFigures? figures = tried ? Figures : null;
+        int? version = madeAVersion ? 3 : null;
+        SegmentLearningRound round = SegmentLearningRound.Rehydrate(Day, At, outcome, version, figures);
 
-        Assert.Equal(Moment(notBefore), next);
-        Assert.Equal(DateTimeKind.Utc, next.Kind);
+        Assert.Equal((Day, At, outcome, version, figures), (round.Day, round.TakenAt, round.Outcome, round.Version, round.Figures));
+        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(Day, At, outcome, madeAVersion ? null : 3, figures));
+        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(Day, At, outcome, version, tried ? null : Figures));
     }
 
-    [Fact(DisplayName = "BR-CD-008: a round that learned a candidate is kept with what became of it, the verdict on the candidate and the figures of the version in use beside it")]
-    public void ARoundThatLearnedIsKeptWithHowItWasJudged()
+    [Fact(DisplayName = "BR-CD-004: a round that stopped partway is never kept, nor one that ended in no known way, nor one naming a version before the first")]
+    public void ARoundIsNotKeptOtherwise()
     {
-        DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
-        SegmentMetrics inUse = new(0.08, 0.05, [new KindMetrics(SegmentKind.Break, 0.4)], null, 0);
-
-        SegmentLearningRound round = SegmentLearningRound.Ended(SegmentLearningRound.DayOf(at), at, SegmentTrainingOutcome.Kept, 5, AdoptionVerdict.TooLittleEvidence, inUse);
-
-        Assert.Equal(
-            (new DateOnly(2026, 10, 20), at, (int?)5, (SegmentTrainingOutcome?)SegmentTrainingOutcome.Kept, (AdoptionVerdict?)AdoptionVerdict.TooLittleEvidence, inUse),
-            (round.Day, round.TakenAt, round.Candidate, round.Outcome, round.Verdict, round.InUseMetrics));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentLearningRound.Rehydrate(Day, At, SegmentTrainingOutcome.Stopped));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentLearningRound.Rehydrate(Day, At, (SegmentTrainingOutcome)9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentLearningRound.Rehydrate(Day, At, SegmentTrainingOutcome.Adopted, 0, Figures));
     }
 
-    [Fact(DisplayName = "BR-CD-008: a round that learned a candidate is kept with the number of the version in use it measured, which a round kept before the number was kept may lack")]
-    public void ARoundThatLearnedIsKeptWithTheNumberOfTheVersionItMeasured()
-    {
-        DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
-        DateOnly day = SegmentLearningRound.DayOf(at);
-        SegmentMetrics inUse = new(0.08, 0.05, [], null, 0);
-
-        Assert.Equal(3, SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Kept, 5, AdoptionVerdict.TooLittleEvidence, inUse, 3).InUseVersion);
-        Assert.Equal(3, SegmentLearningRound.Rehydrate(day, at, 5, SegmentTrainingOutcome.Kept, AdoptionVerdict.TooLittleEvidence, inUse, 3).InUseVersion);
-        Assert.Null(SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Kept, 5, AdoptionVerdict.TooLittleEvidence, inUse).InUseVersion);
-        Assert.Null(SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.NothingNew).InUseVersion);
-    }
-
-    [Fact(DisplayName = "BR-CD-008: the number of the version in use a round measured is a version number, and only a round that kept a candidate has one")]
-    public void TheNumberOfTheVersionMeasuredIsAVersionNumberOfARoundThatKeptACandidate()
-    {
-        DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
-        DateOnly day = SegmentLearningRound.DayOf(at);
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Kept, 5, AdoptionVerdict.TooLittleEvidence, null, 0));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.NothingNew, null, null, null, 1));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(day, at, null, null, null, null, 1));
-    }
-
-    [Fact(DisplayName = "BR-CS-003: a round that learned a candidate keeps the candidate's own figures and what they stand on, so that what it said reads once the candidate is let go")]
-    public void ARoundKeepsTheFiguresOfItsCandidate()
-    {
-        DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
-        DateOnly day = SegmentLearningRound.DayOf(at);
-        SegmentMetrics inUse = new(0.08, 0.05, [new KindMetrics(SegmentKind.Break, 0.4)], null, 0);
-        SegmentMetrics candidate = new(0.11, 0.07, [new KindMetrics(SegmentKind.Break, 0.42)], null, 0);
-        EvaluationEvidence evidence = new(12, 56, at.AddHours(-6));
-
-        SegmentLearningRound round = SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Kept, 5, AdoptionVerdict.TooLittleEvidence, inUse, 3, candidate, evidence);
-        SegmentLearningRound read = SegmentLearningRound.Rehydrate(day, at, 5, SegmentTrainingOutcome.Kept, AdoptionVerdict.TooLittleEvidence, inUse, 3, candidate, evidence);
-        SegmentLearningRound keptBefore = SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Kept, 5, AdoptionVerdict.TooLittleEvidence, inUse, 3);
-
-        Assert.Equal((candidate, evidence), (round.CandidateMetrics, round.CandidateEvidence));
-        Assert.Equal((candidate, evidence), (read.CandidateMetrics, read.CandidateEvidence));
-        Assert.Equal(((SegmentMetrics?)null, (EvaluationEvidence?)null), (keptBefore.CandidateMetrics, keptBefore.CandidateEvidence));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.NothingNew, candidateMetrics: candidate));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Failed, candidateEvidence: evidence));
-    }
-
-    [Theory(DisplayName = "BR-CD-004: a round that learned nothing, or failed, is kept with what became of it and nothing of a candidate")]
-    [InlineData(SegmentTrainingOutcome.NothingNew)]
-    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom)]
-    [InlineData(SegmentTrainingOutcome.Failed)]
-    public void ARoundThatLearnedNothingKeepsNoCandidate(SegmentTrainingOutcome outcome)
-    {
-        DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
-
-        SegmentLearningRound round = SegmentLearningRound.Ended(SegmentLearningRound.DayOf(at), at, outcome);
-
-        Assert.Equal(((SegmentTrainingOutcome?)outcome, (int?)null, (AdoptionVerdict?)null, (SegmentMetrics?)null), (round.Outcome, round.Candidate, round.Verdict, round.InUseMetrics));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Ended(round.Day, at, outcome, 5, AdoptionVerdict.TooLittleEvidence));
-    }
-
-    [Fact(DisplayName = "BR-CD-004: a round that stopped partway is never kept as finished, and one that learned a candidate keeps it with the verdict on it")]
-    public void ARoundIsKeptOnlyAsItEnded()
-    {
-        DateTime at = new(2026, 10, 19, 18, 30, 0, DateTimeKind.Utc);
-        DateOnly day = SegmentLearningRound.DayOf(at);
-        SegmentMetrics inUse = new(0.08, 0.05, [], null, 0);
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Stopped));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Kept));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Ended(day, at, SegmentTrainingOutcome.Adopted, 5));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(day, at, null, null, AdoptionVerdict.Adopted));
-        Assert.Throws<ArgumentException>(() => SegmentLearningRound.Rehydrate(day, at, null, null, null, inUse));
-        Assert.Null(SegmentLearningRound.Rehydrate(day, at, 5).Outcome);
-    }
+    [Theory(DisplayName = "BR-CD-004: a round read the recordings unless there was nothing new, it failed or it stopped partway, and only one that stopped is not kept")]
+    [InlineData(SegmentTrainingOutcome.NothingNew, false, true)]
+    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom, true, true)]
+    [InlineData(SegmentTrainingOutcome.NotYet, true, true)]
+    [InlineData(SegmentTrainingOutcome.Adopted, true, true)]
+    [InlineData(SegmentTrainingOutcome.Unchanged, true, true)]
+    [InlineData(SegmentTrainingOutcome.WentBack, true, true)]
+    [InlineData(SegmentTrainingOutcome.Failed, false, true)]
+    [InlineData(SegmentTrainingOutcome.Stopped, false, false)]
+    public void ARoundReadTheRecordingsOrNot(SegmentTrainingOutcome outcome, bool read, bool kept)
+        => Assert.Equal((read, kept), (SegmentLearningRound.IsRead(outcome), SegmentLearningRound.IsKept(outcome)));
 
     private static DateTime? Moment(string? at)
         => at is null ? null : DateTime.Parse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);

@@ -1,3 +1,6 @@
+using Carina.Domain.Channels;
+using Carina.Domain.Recordings;
+
 namespace Carina.Domain.Segments;
 
 public sealed record CatalogEstimate(CatalogKind Kind, double? Confidence, CatalogDecision? DecidedBy)
@@ -13,7 +16,7 @@ public static class CatalogKinds
 
     public const int FirstVersion = 1;
 
-    public const int Version = 5;
+    public const int Version = 6;
 
     public static readonly TimeSpan Grid = TimeSpan.FromSeconds(15);
 
@@ -64,19 +67,25 @@ public static class CatalogKinds
         ArgumentNullException.ThrowIfNull(occurrences);
         ArgumentNullException.ThrowIfNull(links);
 
-        PlacedOccurrence[] counted = Counted(length, occurrences);
-        IReadOnlyList<IReadOnlyList<PlacedOccurrence>> linked = links.Group(counted, placed => placed.Member);
+        HashSet<PlacedOccurrence> heard = [.. Heard(length, occurrences)];
+        IReadOnlyList<PlacedOccurrence>[] episodes = [.. SeriesLinks.GroupByEpisode(occurrences, placed => placed.Member).Where(episode => episode.Any(heard.Contains))];
+        HashSet<PlacedOccurrence> counted = Counted([.. episodes.Select(episode => (PlacedOccurrence[])[.. episode.Where(heard.Contains)])]);
+        Series[] linked =
+        [
+            .. links.Group([.. heard.Union(episodes.SelectMany(episode => episode))], placed => placed.Member)
+                .Select(series => new Series(series, [.. series.Where(counted.Contains)])),
+        ];
         Theme? theme = ThemeOf(length, linked);
-        IReadOnlyList<IReadOnlyList<PlacedOccurrence>> series = theme?.Series ?? linked;
-        int stations = counted.Select(placed => (placed.Occurrence.NetworkId, placed.Occurrence.ServiceId)).Distinct().Count();
+        IReadOnlyList<Series> series = theme?.Series ?? linked;
+        int stations = counted.Select(StationOf).Distinct().Count();
         CatalogEstimate estimate = Spread(length, series, stations, theme);
-        IReadOnlyList<PlacedOccurrence> own = theme?.Own ?? series.MaxBy(group => group.Count) ?? [];
+        PlacedOccurrence[] home = theme is null ? [] : AtHome(theme.Own, occurrences, links);
 
         return new CatalogPattern(
             estimate,
             series.Count,
             stations,
-            [.. occurrences.Select(placed => Override(placed, length, estimate.Kind, own, links))]);
+            [.. occurrences.Select(placed => Override(placed, length, estimate.Kind, home.Contains(placed)))]);
     }
 
     public static CatalogPattern Estimate(TimeSpan length, IReadOnlyList<PlacedOccurrence> occurrences, SeriesLinks links, CatalogSurroundings around)
@@ -147,6 +156,10 @@ public static class CatalogKinds
         }
 
         Carried[] carried = [.. occurrences.Where(placed => IsWhole(placed.Occurrence.Length, length)).SelectMany(placed => Carriers(placed, around))];
+        Dictionary<RecordingId, int> episodes = SeriesLinks.GroupByEpisode(occurrences, placed => placed.Member)
+            .SelectMany((episode, at) => episode.Select(placed => (placed.Occurrence.RecordingId, Episode: at)))
+            .Distinct()
+            .ToDictionary(heard => heard.RecordingId, heard => heard.Episode);
         Carried[]? kept = carried
             .Select(one => (Carried[])[.. carried.Where(other => other.SameAs(one))])
             .Where(together => Episodes(together) >= FewestEpisodes)
@@ -167,6 +180,8 @@ public static class CatalogKinds
             own.SeriesCount,
             own.StationCount,
             [.. occurrences.Select(placed => taken.Contains(placed.Occurrence) ? null : (SegmentKind?)elsewhere)]);
+
+        int Episodes(Carried[] together) => together.Select(one => episodes[one.Placed.Occurrence.RecordingId]).Distinct().Count();
     }
 
     public static bool MaySettle(CatalogPattern own)
@@ -233,18 +248,47 @@ public static class CatalogKinds
 
     private static bool IsWhole(TimeSpan stretch, TimeSpan length) => stretch >= length - WholeWithin;
 
-    private static PlacedOccurrence[] Counted(TimeSpan length, IReadOnlyList<PlacedOccurrence> occurrences)
+    private static HashSet<PlacedOccurrence> Counted(PlacedOccurrence[][] episodes)
+    {
+        Dictionary<(NetworkId, ServiceId), int> episodesOn = episodes
+            .SelectMany(episode => episode.Select(StationOf).Distinct())
+            .CountBy(station => station)
+            .ToDictionary();
+
+        return
+        [
+            .. episodes.SelectMany(episode => episode
+                .GroupBy(placed => (Station: StationOf(placed), placed.Occurrence.RecordingId))
+                .OrderByDescending(recorded => episodesOn[recorded.Key.Station])
+                .ThenBy(recorded => recorded.Key.Station.Network.Value)
+                .ThenBy(recorded => recorded.Key.Station.Service.Value)
+                .ThenBy(recorded => recorded.Key.RecordingId.Value)
+                .First()),
+        ];
+    }
+
+    private static PlacedOccurrence[] AtHome(IReadOnlyList<PlacedOccurrence> own, IReadOnlyList<PlacedOccurrence> occurrences, SeriesLinks links)
+        =>
+        [
+            .. links.Group(occurrences, placed => placed.Member)
+                .Where(series => series.Any(placed => own.Contains(placed) || CalledAlike(own, placed)))
+                .SelectMany(series => series),
+        ];
+
+    private static PlacedOccurrence[] Heard(TimeSpan length, IReadOnlyList<PlacedOccurrence> occurrences)
     {
         PlacedOccurrence[] whole = [.. occurrences.Where(placed => IsWhole(placed.Occurrence.Length, length))];
 
         return whole.Length > 0 ? whole : [.. occurrences];
     }
 
+    private static (NetworkId Network, ServiceId Service) StationOf(PlacedOccurrence placed) => (placed.Occurrence.NetworkId, placed.Occurrence.ServiceId);
+
     private static CatalogPattern Sponsored(TimeSpan length, IReadOnlyList<PlacedOccurrence> occurrences, CatalogPattern own, CatalogSurroundings around)
     {
         if (own.Estimate != new CatalogEstimate(CatalogKind.ProgrammeFixture, SamePlace, CatalogDecision.Pattern)
             || !OnTheGrid(length, MostInOneSeries)
-            || !Counted(length, occurrences).Any(placed => BesideAnAdvert(placed.Occurrence, around)))
+            || !Heard(length, occurrences).Any(placed => BesideAnAdvert(placed.Occurrence, around)))
         {
             return own;
         }
@@ -265,7 +309,7 @@ public static class CatalogKinds
     private static TimeSpan Apart(SoundSpan one, SoundSpan other)
         => (one.Starts > other.Starts ? one.Starts : other.Starts) - (one.Ends < other.Ends ? one.Ends : other.Ends);
 
-    private static CatalogEstimate Spread(TimeSpan length, IReadOnlyList<IReadOnlyList<PlacedOccurrence>> series, int stations, Theme? theme)
+    private static CatalogEstimate Spread(TimeSpan length, IReadOnlyList<Series> series, int stations, Theme? theme)
     {
         if (theme is { Prevails: true })
         {
@@ -287,7 +331,7 @@ public static class CatalogKinds
             return new CatalogEstimate(CatalogKind.ProgrammeFixture, SamePlace, CatalogDecision.Pattern);
         }
 
-        if (length < StationFixtureShorterThan && series.Count(group => group.Any(AtAnEdge)) >= 2)
+        if (length < StationFixtureShorterThan && series.Count(one => one.Counted.Any(AtAnEdge)) >= 2)
         {
             return new CatalogEstimate(CatalogKind.StationFixture, AtTheEdges, CatalogDecision.Pattern);
         }
@@ -297,14 +341,14 @@ public static class CatalogKinds
             : CatalogEstimate.Unknown;
     }
 
-    private static Theme? ThemeOf(TimeSpan length, IReadOnlyList<IReadOnlyList<PlacedOccurrence>> linked)
+    private static Theme? ThemeOf(TimeSpan length, IReadOnlyList<Series> linked)
     {
         if (length < ThemeShortest || length > ThemeLongest || OnTheGrid(length, MostInOneSeries))
         {
             return null;
         }
 
-        IReadOnlyList<PlacedOccurrence>[] recurring = [.. linked.Where(group => Recurs(group, CatalogKind.Opening) || Recurs(group, CatalogKind.Ending))];
+        Series[] recurring = [.. linked.Where(group => Recurs(group, CatalogKind.Opening) || Recurs(group, CatalogKind.Ending))];
 
         if (recurring.Length is 0)
         {
@@ -314,39 +358,43 @@ public static class CatalogKinds
         CatalogKind kind = recurring.Sum(group => Episodes(group, CatalogKind.Opening)) >= recurring.Sum(group => Episodes(group, CatalogKind.Ending))
             ? CatalogKind.Opening
             : CatalogKind.Ending;
-        IReadOnlyList<PlacedOccurrence> main = recurring.Where(group => Recurs(group, kind)).MaxBy(group => Episodes(group, kind))!;
-        IReadOnlyList<PlacedOccurrence>[] joined =
+        Series main = recurring.Where(group => Recurs(group, kind)).MaxBy(group => Episodes(group, kind))!;
+        Series[] joined =
         [
             .. linked.Where(group => ReferenceEquals(group, main) || NamedAs(group, main) || (InTheSlotOf(group, main) && (Recurs(group, kind) || HeardOnlyAs(group, kind)))),
         ];
-        PlacedOccurrence[] slot = [.. joined.SelectMany(group => group)];
-        IReadOnlyList<IReadOnlyList<PlacedOccurrence>> series =
+        Series slot = new([.. joined.SelectMany(group => group.Recorded)], [.. joined.SelectMany(group => group.Counted)]);
+        IReadOnlyList<Series> series =
         [
             .. linked.Where(group => !joined.Contains(group) || ReferenceEquals(group, joined[0])).Select(group => joined.Contains(group) ? slot : group),
         ];
 
         bool prevails = joined.Length == linked.Count;
 
-        return new Theme(kind, [.. slot, .. recurring.Where(group => !joined.Contains(group)).SelectMany(group => group)], series, prevails);
+        return new Theme(kind, [.. slot.Recorded, .. recurring.Where(group => !joined.Contains(group)).SelectMany(group => group.Recorded)], series, prevails);
     }
 
-    private static bool Recurs(IReadOnlyList<PlacedOccurrence> group, CatalogKind place) => Episodes(group, place) >= FewestEpisodes;
+    private static bool Recurs(Series group, CatalogKind place) => Episodes(group, place) >= FewestEpisodes;
 
-    private static int Episodes(IReadOnlyList<PlacedOccurrence> group, CatalogKind place)
-        => group.Where(placed => PlaceOf(placed) == place).Select(placed => placed.Episode).Distinct().Count();
+    private static int Episodes(Series group, CatalogKind place)
+        => group.Counted.Where(placed => PlaceOf(placed) == place).Select(placed => placed.Occurrence.RecordingId).Distinct().Count();
 
-    private static bool HeardOnlyAs(IReadOnlyList<PlacedOccurrence> group, CatalogKind place)
-        => group.Any(placed => PlaceOf(placed) == place) && group.All(placed => PlaceOf(placed) is null || PlaceOf(placed) == place);
+    private static bool HeardOnlyAs(Series group, CatalogKind place)
+        => group.Counted.Any(placed => PlaceOf(placed) == place) && group.Counted.All(placed => PlaceOf(placed) is null || PlaceOf(placed) == place);
 
-    private static bool InTheSlotOf(IReadOnlyList<PlacedOccurrence> group, IReadOnlyList<PlacedOccurrence> main)
+    private static bool InTheSlotOf(Series group, Series main)
     {
-        SeriesMember[] episodes = [.. main.Select(member => member.Member)];
+        SeriesMember[] recorded = [.. main.Recorded.Select(placed => placed.Member)];
 
-        return group.All(placed => SeriesLinks.AnotherEpisodeInTheSlot(placed.Member, episodes));
+        return SeriesLinks.GroupByEpisode(group.Recorded, placed => placed.Member)
+            .All(episode => episode.Any(placed => SeriesLinks.AnotherEpisodeInTheSlot(placed.Member, recorded)));
     }
 
-    private static bool NamedAs(IReadOnlyList<PlacedOccurrence> group, IReadOnlyList<PlacedOccurrence> main)
-        => group.Any(placed => main.Any(member => SeriesNames.Same(member.Occurrence.Member.SeriesName, placed.Occurrence.Member.SeriesName)));
+    private static bool NamedAs(Series group, Series main)
+        => group.Recorded.Any(placed => CalledAlike(main.Recorded, placed));
+
+    private static bool CalledAlike(IReadOnlyList<PlacedOccurrence> some, PlacedOccurrence placed)
+        => some.Any(one => SeriesNames.Same(one.Member.SeriesName, placed.Member.SeriesName));
 
     private static CatalogKind? PlaceOf(PlacedOccurrence placed)
     {
@@ -368,11 +416,11 @@ public static class CatalogKinds
         };
     }
 
-    private static bool HeardTwiceInOnePlace(IReadOnlyList<PlacedOccurrence> series)
-        => series.Any(one => series.Any(other => SamePlaceInAnotherEpisode(one, other)));
+    private static bool HeardTwiceInOnePlace(Series series)
+        => series.Counted.Any(one => series.Counted.Any(other => SamePlaceInAnotherEpisode(one, other)));
 
     private static bool SamePlaceInAnotherEpisode(PlacedOccurrence one, PlacedOccurrence other)
-        => !one.Episode.Equals(other.Episode)
+        => !one.Occurrence.RecordingId.Equals(other.Occurrence.RecordingId)
            && one.IntoProgramme is TimeSpan here
            && other.IntoProgramme is TimeSpan there
            && (here - there).Duration() <= SamePlaceWithin;
@@ -383,14 +431,12 @@ public static class CatalogKinds
     private static bool Near(CatalogOccurrence occurrence, TimeSpan? edge)
         => edge is TimeSpan at && occurrence.StartsAt >= at - EdgeWithin && occurrence.EndsAt <= at + EdgeWithin;
 
-    private static SegmentKind? Override(PlacedOccurrence placed, TimeSpan length, CatalogKind kind, IReadOnlyList<PlacedOccurrence> own, SeriesLinks links)
+    private static SegmentKind? Override(PlacedOccurrence placed, TimeSpan length, CatalogKind kind, bool atHome)
     {
         if (kind is not (CatalogKind.Opening or CatalogKind.Ending))
         {
             return null;
         }
-
-        bool atHome = own.Any(member => links.Link(member.Member, placed.Member));
 
         return (IsWhole(placed.Occurrence.Length, length), atHome) switch
         {
@@ -410,8 +456,6 @@ public static class CatalogKinds
     private static bool CarriesOn(CatalogEstimate estimate, int seriesCount)
         => seriesCount == 1
            && (estimate.Kind is CatalogKind.ProgrammeFixture or CatalogKind.Unknown || estimate == new CatalogEstimate(CatalogKind.Cm, OneSeries, CatalogDecision.Pattern));
-
-    private static int Episodes(Carried[] together) => together.Select(one => one.Placed.Episode).Distinct().Count();
 
     private static IEnumerable<Carried> Carriers(PlacedOccurrence placed, CatalogSurroundings around)
     {
@@ -472,7 +516,9 @@ public static class CatalogKinds
 
     private static bool Joins(ThemeStretch stretch, ThemeStretch theme) => stretch.Part is ThemePart.Piece || stretch.Part == theme.Part;
 
-    private sealed record Theme(CatalogKind Kind, IReadOnlyList<PlacedOccurrence> Own, IReadOnlyList<IReadOnlyList<PlacedOccurrence>> Series, bool Prevails);
+    private sealed record Series(IReadOnlyList<PlacedOccurrence> Recorded, IReadOnlyList<PlacedOccurrence> Counted);
+
+    private sealed record Theme(CatalogKind Kind, IReadOnlyList<PlacedOccurrence> Own, IReadOnlyList<Series> Series, bool Prevails);
 
     private sealed record Carried(PlacedOccurrence Placed, CatalogEntryId Theme, CatalogKind Kind, TimeSpan After)
     {

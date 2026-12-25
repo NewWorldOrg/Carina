@@ -29,21 +29,11 @@ public sealed record AdvertCut(TimeSpan At, TimeSpan Length)
     public bool StandsForLostSound { get; init; }
 }
 
-public sealed record BoundaryCandidate(
-    TimeSpan At,
-    TimeSpan Earliest,
-    TimeSpan Latest,
-    BoundaryCue Cues,
-    double SilenceDepth,
-    TimeSpan SilenceLength)
+public sealed record BoundaryCandidate(TimeSpan At, BoundaryCue Cues)
 {
     public AdvertCut? Cut { get; init; }
 
-    public bool IsSilentCut => Cues.HasFlag(BoundaryCue.SilentCut);
-
     public bool IsRecordingEdge => Cues.HasFlag(BoundaryCue.RecordingEdge);
-
-    public int Strength => StrengthOf(Cues);
 
     public static int StrengthOf(BoundaryCue cues) => cues switch
     {

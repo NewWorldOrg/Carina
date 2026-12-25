@@ -773,12 +773,12 @@ public sealed class LearningExtractionTests
         record.Matched(Noon.AddMinutes(5));
         RecordingDetection detected = RecordingDetection.Rehydrate(record.RecordingId, 1, SegmentDetectionState.NothingFound, [new SegmentSpan(TimeSpan.Zero, TimeSpan.FromMinutes(30), SegmentKind.Programme, 0.9)], 0, [], 1, Noon.AddMinutes(5), Noon.AddMinutes(6));
 
-        Assert.False(RecordingDetection.IsAwaited(record, detected));
+        Assert.False(RecordingDetection.IsAwaited(record, detected, 1));
         Assert.False(record.CatalogChanged(Noon.AddMinutes(5)));
         Assert.True(record.CatalogChanged(Noon.AddMinutes(30)));
         Assert.Equal(Noon.AddMinutes(30), record.MatchedAt);
         Assert.False(record.AwaitsMatching);
-        Assert.True(RecordingDetection.IsAwaited(record, detected));
+        Assert.True(RecordingDetection.IsAwaited(record, detected, 1));
     }
 
     [Theory(DisplayName = "BR-CD-004: a record never matched, or waiting to be matched, is left as it is when the catalog changes under it, being matched and detected anyway once it is matched")]
@@ -1059,19 +1059,6 @@ public sealed class LearningExtractionTests
             null,
             failures,
             failedAt);
-
-    [Theory(DisplayName = "BR-CD-006: learning learns only from a record that read something with a version of the extraction")]
-    [InlineData(LearningExtractionState.Done, 5, true)]
-    [InlineData(LearningExtractionState.Partial, 1, true)]
-    [InlineData(LearningExtractionState.Done, 0, false)]
-    [InlineData(LearningExtractionState.Waiting, 0, false)]
-    [InlineData(LearningExtractionState.Failed, 3, true)]
-    public void LearningLearnsOnlyFromARecordThatReadSomething(LearningExtractionState state, int minutes, bool learned)
-        => Assert.Equal(learned, ReadThrough(state, TimeSpan.FromMinutes(minutes)).IsLearnedFrom);
-
-    [Fact(DisplayName = "BR-CD-006: a record waiting without a version is not learned from however far it is said to have read")]
-    public void ARecordWithoutAVersionIsNotLearnedFrom()
-        => Assert.False(Rehydrated(LearningExtractionState.Waiting, null, TimeSpan.FromMinutes(5)).IsLearnedFrom);
 
     private static LearningExtraction ReadThrough(LearningExtractionState state, TimeSpan readThrough)
         => state switch

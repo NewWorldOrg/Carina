@@ -21,16 +21,14 @@ public sealed class AdvertsByLengthTests
         Assert.Equal([None, Run, Run, Run, Run, Run, None, None], Rules(candidates));
     }
 
-    [Theory(DisplayName = "BR-CD-014: a cut between adverts is a candidate that carries a stretch of digital silence, and a silence that carries none ends no advert however deep or long it is, so an advert with such a silence inside it stays whole")]
-    [InlineData(BoundaryCue.Silence | BoundaryCue.SilentCut, 0.64, 35)]
-    [InlineData(BoundaryCue.Silence | BoundaryCue.SilentCut, 6, 77)]
-    [InlineData(BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.CatalogEdge, 1, 70)]
-    [InlineData(BoundaryCue.CatalogEdge, 0, 0)]
-    public void ASilenceThatIsNotDigitalEndsNoAdvert(BoundaryCue cues, double lasting, double depth)
+    [Theory(DisplayName = "BR-CD-014: a cut between adverts is a candidate that carries a stretch of digital silence, and a silence that carries none ends no advert, so an advert with such a silence inside it stays whole")]
+    [InlineData(BoundaryCue.Silence)]
+    [InlineData(BoundaryCue.Silence | BoundaryCue.SilentCut)]
+    [InlineData(BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.CatalogEdge)]
+    [InlineData(BoundaryCue.CatalogEdge)]
+    public void ASilenceThatIsNotDigitalEndsNoAdvert(BoundaryCue cues)
     {
-        BoundaryCandidate inside = new(Seconds(620), Seconds(620), Seconds(620), cues, depth, Seconds(lasting));
-
-        Assert.Equal([None, Run, Run, Run, Run, None], Rules([Edge(0), Cut(600), Cut(615), inside, Cut(645), Cut(660), Edge(Length)]));
+        Assert.Equal([None, Run, Run, Run, Run, None], Rules([Edge(0), Cut(600), Cut(615), new BoundaryCandidate(Seconds(620), cues), Cut(645), Cut(660), Edge(Length)]));
         Assert.Equal([None, Alone, None, None, None, None], Rules([Edge(0), Cut(600), Cut(615), Cut(620), Cut(645.6), Cut(700), Edge(Length)]));
     }
 
@@ -194,8 +192,6 @@ public sealed class AdvertsByLengthTests
 
         Assert.Equal([None, first, first, Run, None], Rules(candidates));
         Assert.Equal([false, preview, preview, false, false], Enumerable.Range(0, 5).Select(adverts.IsAPreview));
-        Assert.Equal(preview ? 0 : 1, adverts.Beside(candidates[1], candidates[3]));
-        Assert.Equal(1, adverts.Beside(candidates[3], candidates[4]));
     }
 
     [Fact(DisplayName = "BR-CD-014: whether a stretch is the programme is asked from the middle of a silence to the middle of the next when it is as long as an advert by the silences, and from one change of the picture to the other when it is by those alone")]
@@ -217,7 +213,7 @@ public sealed class AdvertsByLengthTests
         Assert.Equal([None, Alone, None, None, None], Enumerable.Range(0, 5).Select(adverts.RuleOf));
     }
 
-    [Fact(DisplayName = "BR-CD-014: a stretch said to be the programme is no advert whatever its length, and lies beside none")]
+    [Fact(DisplayName = "BR-CD-014: a stretch said to be the programme is no advert whatever its length, and makes no run of the stretches beside it")]
     public void AStretchSaidToBeTheProgrammeIsNoAdvert()
     {
         BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630.2), Cut(645.4), Edge(Length)];
@@ -225,13 +221,12 @@ public sealed class AdvertsByLengthTests
 
         Assert.Equal([None, Run, Run, Run, None], Rules(candidates));
         Assert.Equal([None, Alone, None, None, None], Enumerable.Range(0, 5).Select(adverts.RuleOf));
-        Assert.Equal(0, adverts.Beside(candidates[2], candidates[3]));
     }
 
     [Fact(DisplayName = "BR-CD-014: a stretch is measured on the digital silences its two cuts carry, whatever else those candidates took in, so the programme after a run that ends in a nearby shallower silence is no advert")]
     public void AStretchIsMeasuredOnItsCutsOwnSilences()
     {
-        BoundaryCandidate tookIn = new(Seconds(630), Seconds(630), Seconds(631.1), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, 49, Seconds(1))
+        BoundaryCandidate tookIn = new(Seconds(630), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut)
         {
             Cut = new AdvertCut(Seconds(631.9), Seconds(0.56)),
         };
@@ -313,20 +308,19 @@ public sealed class AdvertsByLengthTests
 
     private static PlacedFrame Change(double at, byte change = 100) => new(Seconds(at), new FrameLight(128, change));
 
-    private static BoundaryCandidate Edge(double at) => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.RecordingEdge, 0, TimeSpan.Zero);
+    private static BoundaryCandidate Edge(double at) => new(Seconds(at), BoundaryCue.RecordingEdge);
 
     private static BoundaryCandidate Cut(double at, double lasting = 0.5)
-        => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, 70, Seconds(lasting))
+        => new(Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut)
         {
             Cut = new AdvertCut(Seconds(at), Seconds(lasting)),
         };
 
     private static BoundaryCandidate Over(double starts, double ends) => Cut((starts + ends) / 2, ends - starts);
 
-    private static BoundaryCandidate Shallow(double at)
-        => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut, 35, Seconds(0.64));
+    private static BoundaryCandidate Shallow(double at) => new(Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut);
 
-    private static BoundaryCandidate Plain(double at) => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Black, 0, TimeSpan.Zero);
+    private static BoundaryCandidate Plain(double at) => new(Seconds(at), BoundaryCue.Black);
 
     private static TimeSpan Seconds(double seconds) => TimeSpan.FromTicks((long)Math.Round(seconds * TimeSpan.TicksPerSecond, MidpointRounding.AwayFromZero));
 }

@@ -10,25 +10,49 @@ public static class SponsorPictures
 
     public const double MostMovingInAll = 0.1;
 
+    public const int MostInARow = 4;
+
     public static readonly TimeSpan Each = TimeSpan.FromSeconds(5);
 
     public static readonly TimeSpan EachWithin = TimeSpan.FromSeconds(0.25);
 
     public static readonly TimeSpan EndsWithin = TimeSpan.FromSeconds(0.5);
 
+    private static readonly TimeSpan ReachOfTwo = ((Each + EachWithin) * 2) + EndsWithin;
+
+    private static readonly TimeSpan ReachOfARow = ((Each + EachWithin) * (MostInARow + 1)) + EndsWithin;
+
     public static TimeSpan? Before(SegmentEvidence evidence, TimeSpan ends)
     {
         ArgumentNullException.ThrowIfNull(evidence);
 
-        TimeSpan earliest = ends - EndsWithin - ((Each + EachWithin) * 2);
-        PlacedFrame[] frames = [.. evidence.Frames.ToArray().Where(frame => frame.At >= earliest && frame.At <= ends + EndsWithin)];
-        int[] changes = [.. Enumerable.Range(0, frames.Length).Where(at => frames[at].Light.Change >= HardChange)];
+        PlacedFrame[] frames = Between(evidence.Frames, ends - ReachOfTwo, ends + EndsWithin);
+        int[] changes = ChangesIn(frames);
 
         return changes
             .Zip(changes.Skip(1), changes.Skip(2))
-            .Where(change => frames[change.Third].At >= ends - EndsWithin && IsOne(frames, change.First, change.Second) && IsOne(frames, change.Second, change.Third))
-            .Select(change => (TimeSpan?)frames[change.First].At)
+            .Where(two => IsOne(frames, two.First, two.Second) && IsOne(frames, two.Second, two.Third) && frames[two.Third].At >= ends - EndsWithin)
+            .Select(two => (TimeSpan?)frames[two.First].At)
             .FirstOrDefault();
+    }
+
+    public static ThemePlace TakenOff(SegmentEvidence evidence, ThemePlace film)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(film);
+
+        return film with
+        {
+            Starts = EndOfTheRowAt(evidence, film.Starts) ?? film.Starts,
+            Ends = RowAt(evidence, film.Ends)?.First ?? film.Ends,
+        };
+    }
+
+    public static TimeSpan? EndOfTheRowAt(SegmentEvidence evidence, TimeSpan at)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+
+        return RowAt(evidence, at)?.End;
     }
 
     public static bool Fill(SegmentEvidence evidence, TimeSpan from, TimeSpan to)
@@ -44,6 +68,31 @@ public static class SponsorPictures
         return starts.Any(start => later.Any(change => change - start >= Each - EachWithin) && later.All(change => IsAfterWholePictures(change - start)))
             && inside.Count(frame => frame.Light.Change is >= Moving and < HardChange) <= inside.Length * MostMovingInAll;
     }
+
+    private static (TimeSpan First, TimeSpan End)? RowAt(SegmentEvidence evidence, TimeSpan edge)
+    {
+        PlacedFrame[] frames = Between(evidence.Frames, edge - ReachOfARow, edge + ReachOfARow);
+        int[] changes = ChangesIn(frames);
+
+        for (int first = 0, end = 0; first < changes.Length; first = end + 1, end = first)
+        {
+            while (end + 1 < changes.Length && IsOne(frames, changes[end], changes[end + 1]))
+            {
+                end++;
+            }
+
+            (TimeSpan First, TimeSpan End) row = (frames[changes[first]].At, frames[changes[end]].At);
+
+            if (end - first is >= 2 and <= MostInARow && edge >= row.First - EndsWithin && edge <= row.End + EndsWithin)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private static int[] ChangesIn(PlacedFrame[] frames) => [.. Enumerable.Range(0, frames.Length).Where(at => frames[at].Light.Change >= HardChange)];
 
     private static bool IsAfterWholePictures(TimeSpan change)
     {

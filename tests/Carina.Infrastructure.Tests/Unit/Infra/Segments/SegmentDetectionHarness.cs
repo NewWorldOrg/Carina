@@ -1,12 +1,12 @@
 using Carina.Domain.Base;
 using Carina.Domain.Channels;
+using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 
@@ -20,37 +20,26 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
 
     public List<RecordingId> Read { get; } = [];
 
-    public Task<LearningExtraction?> NextAsync(int modelVersion, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken)
+    public List<RecordingId> ComparedWith { get; } = [];
+
+    public Task<LearningExtraction?> NextAsync(int versionInUse, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken)
     {
         Asked++;
 
         return Task.FromResult(records.All()
             .Where(record => Kept.Contains(record.RecordingId)
                              && !passedOver.Contains(record.RecordingId)
-                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId, modelVersion)))
+                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse))
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .ThenBy(record => record.RecordingId.Value)
             .FirstOrDefault());
     }
 
-    public Task<IReadOnlyList<LearningExtraction>> EarlierOnTheStationAsync(SeriesMember judged, int most, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<LearningExtraction>>(
-        [
-            .. Readable()
-                .Where(record => record.Programme.NetworkId.Equals(judged.NetworkId)
-                                 && record.Programme.ServiceId.Equals(judged.ServiceId)
-                                 && record.Programme.RecordingStartedAt < judged.StartedAt
-                                 && !record.RecordingId.Equals(judged.RecordingId))
-                .OrderByDescending(record => record.Programme.RecordingStartedAt)
-                .ThenBy(record => record.RecordingId.Value)
-                .Take(most),
-        ]);
-
     public Task<IReadOnlyList<LearningExtraction>> RecordsAsync(IReadOnlyCollection<RecordingId> recordings, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<LearningExtraction>>(
         [
-            .. Readable()
-                .Where(record => recordings.Contains(record.RecordingId))
+            .. records.All()
+                .Where(record => record.State is LearningExtractionState.Done or LearningExtractionState.Partial && recordings.Contains(record.RecordingId))
                 .OrderBy(record => record.Programme.RecordingStartedAt)
                 .ThenBy(record => record.RecordingId.Value),
         ]);
@@ -62,7 +51,7 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
             throw new InvalidDataException("The learning data of this recording cannot be read.");
         }
 
-        Read.Add(recording);
+        (kinds.Contains(LearningDataKind.Loudness) ? Read : ComparedWith).Add(recording);
 
         return Task.FromResult<IReadOnlyList<LearningDataPart>>(
         [
@@ -74,9 +63,6 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
                 .OfType<LearningDataPart>(),
         ]);
     }
-
-    private IEnumerable<LearningExtraction> Readable()
-        => records.All().Where(record => record.State is LearningExtractionState.Done or LearningExtractionState.Partial);
 
     private static LearningDataPart? Part(LearningDataBlock block) => block.TryRead(out LearningDataPart? part) ? part : null;
 }
@@ -91,7 +77,11 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public static readonly DateTime Now = new(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
 
+    public static readonly double[] AnOpening = [60, 130];
+
     private readonly ServiceProvider provider;
+
+    private readonly List<string> films = [];
 
     public SegmentDetectionHarness()
     {
@@ -102,6 +92,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             .AddSingleton<IBusynessReader>(Busyness)
             .AddScoped<IOccupancyReader, OccupancyReader>()
             .AddSingleton<IDetectionWorklist>(Worklist)
+            .AddSingleton<ICatalogWorklist>(new HeldCatalogWorklist(Records, Data))
             .AddSingleton<ICatalogRepository>(Catalog)
             .AddSingleton<ISegmentModelVersionRepository>(Versions)
             .AddSingleton<IRecordingDetectionRepository>(Detections)
@@ -134,21 +125,11 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public MatchedAtOnce MatchedAtOnce { get; } = new();
 
+    public KeptLines<SegmentDetectionJob> Log { get; } = new();
+
     public bool Recording { get; set; }
 
-    public static ProgrammeCopy Copy(string series, DateTime startedAt, int station = 1)
-        => new(
-            new NetworkId(station),
-            new ServiceId(station),
-            startedAt,
-            startedAt.AddSeconds(Seconds),
-            startedAt,
-            $"{series} #1",
-            [],
-            [],
-            1,
-            AudioMode.Stereo,
-            series);
+    public static ProgrammeCopy Copy(string series, DateTime startedAt, int station = 1) => Copy(series, startedAt, station, []);
 
     public SegmentDetectionJob Job(SegmentDetectionSettings? settings = null)
         => new(
@@ -157,7 +138,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             MatchedAtOnce,
             settings ?? SegmentDetectionSettings.Default,
             new FixedClock(Now),
-            NullLogger<SegmentDetectionJob>.Instance);
+            Log);
 
     public SegmentDetecting Detecting() => provider.CreateScope().ServiceProvider.GetRequiredService<SegmentDetecting>();
 
@@ -167,11 +148,13 @@ internal sealed class SegmentDetectionHarness : IDisposable
         int station = 1,
         double[]? cuts = null,
         bool matched = true,
-        LearningDataGap? gap = null)
+        LearningDataGap? gap = null,
+        bool anime = false,
+        double[]? theme = null)
     {
         RecordingId id = RecordingId.New();
         DateTime started = Now.AddDays(-daysAgo).AddMinutes(-20);
-        LearningExtraction record = LearningExtraction.Waiting(id, Copy(series, started, station), started);
+        LearningExtraction record = LearningExtraction.Waiting(id, Copy(series, started, station, anime ? [new ProgrammeGenre(7, 0)] : []), started);
 
         record.Read(ExtractionVersion.Current, started);
         record.ReadOn(null, gap is null ? [] : [gap], TimeSpan.Zero, started);
@@ -192,7 +175,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             [],
             Loudness(cuts ?? []),
             [],
-            Frames(cuts ?? []),
+            Frames(cuts ?? [], theme ?? cuts ?? [], Film(series), Film(id.Wire)),
             []);
 
         foreach (LearningDataKind kind in new[] { LearningDataKind.Loudness, LearningDataKind.FrameLights })
@@ -216,10 +199,55 @@ internal sealed class SegmentDetectionHarness : IDisposable
         Records.Hold(record);
     }
 
+    public void KnowTheOpening(double from, double to, params RecordingId[] heardIn)
+    {
+        CatalogEntryId id = CatalogEntryId.New();
+
+        Catalog.Entries.Add(CatalogEntry.Rehydrate(
+            id,
+            CatalogKind.Opening,
+            0.8,
+            CatalogDecision.Pattern,
+            TimeSpan.FromSeconds(to - from),
+            new byte[sizeof(uint) * 4],
+            Math.Max(2, heardIn.Length),
+            1,
+            1,
+            Now,
+            Now,
+            Now,
+            CatalogKinds.Version));
+        Catalog.Occurrences.AddRange(heardIn.Select(recording => CatalogOccurrence.Found(
+            id,
+            recording,
+            new SoundSpan(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)),
+            Records.Row(recording)!.Programme,
+            0.05,
+            Now)));
+    }
+
     public void Dispose()
     {
         provider.Dispose();
         Lowest.Dispose();
+    }
+
+    private static ProgrammeCopy Copy(string series, DateTime startedAt, int station, IReadOnlyList<ProgrammeGenre> genres)
+    {
+        int episode = (startedAt - DateTime.UnixEpoch).Days;
+
+        return new ProgrammeCopy(
+            new NetworkId(station),
+            new ServiceId(station),
+            startedAt,
+            startedAt.AddSeconds(Seconds),
+            startedAt,
+            $"{series} #{episode}",
+            genres,
+            [],
+            episode,
+            AudioMode.Stereo,
+            series);
     }
 
     private static byte[] Loudness(double[] cuts)
@@ -237,9 +265,19 @@ internal sealed class SegmentDetectionHarness : IDisposable
         return loudness;
     }
 
-    private static FrameLight[] Frames(double[] cuts)
+    private int Film(string name)
     {
-        FrameLight[] frames = [.. Enumerable.Repeat(new FrameLight(128, 2), Seconds * FramesASecond)];
+        if (!films.Contains(name))
+        {
+            films.Add(name);
+        }
+
+        return films.IndexOf(name);
+    }
+
+    private static FrameLight[] Frames(double[] cuts, double[] theme, int ofTheTheme, int ofItsOwn)
+    {
+        FrameLight[] frames = [.. Enumerable.Range(0, Seconds * FramesASecond).Select(frame => new FrameLight(BrightnessAt((double)frame / FramesASecond), 2))];
 
         foreach (double cut in cuts)
         {
@@ -249,6 +287,11 @@ internal sealed class SegmentDetectionHarness : IDisposable
         }
 
         return frames;
+
+        byte BrightnessAt(double second)
+            => theme is [double from, double to] && second >= from && second < to
+                ? SyntheticFilm.BrightnessAt(second - from, ofTheTheme)
+                : SyntheticFilm.BrightnessAt(second, ofItsOwn);
     }
 
     private sealed class FixedClock(DateTime at) : TimeProvider

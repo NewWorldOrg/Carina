@@ -1,4 +1,5 @@
 using Carina.Domain.Encodings;
+using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
 
@@ -9,7 +10,6 @@ namespace Carina.Infrastructure.Encodings;
 public sealed class ChapterRewriteWorklist(CarinaDbContext context) : IChapterRewriteWorklist
 {
     public async Task<IReadOnlyList<ChapterRewriteSubject>> AwaitingAsync(
-        int modelVersion,
         DateTime rewrittenSince,
         IReadOnlyCollection<EncodeJobId> passedOver,
         int atMost,
@@ -22,12 +22,12 @@ public sealed class ChapterRewriteWorklist(CarinaDbContext context) : IChapterRe
 
         List<Row> rows = await (
                 from job in Standing()
-                join detection in context.Set<RecordingDetection>().AsNoTracking() on job.RecordingId equals detection.RecordingId
-                where detection.ModelVersion == modelVersion
-                      && job.Timeline != null
+                join recording in context.Set<Recording>().AsNoTracking() on job.RecordingId equals recording.Id
+                join detection in context.Set<RecordingDetection>().AsNoTracking() on recording.Id equals detection.RecordingId
+                where job.Timeline != null
                       && (job.Chapters == null
-                          || job.Chapters.ModelVersion != modelVersion
-                          || job.Chapters.DecidedAt < detection.DetectedAt)
+                          || job.Chapters.ModelVersion != detection.ModelVersion
+                          || job.Chapters.DecidedAt != detection.DetectedAt)
                       && !skipped.Contains(job.Id)
                       && !InHand().Any(other => other.RecordingId == job.RecordingId)
                       && !Rewritten().Any(scratch => scratch.JobId == job.Id && scratch.RemovedAt >= rewrittenSince)

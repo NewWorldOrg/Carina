@@ -52,7 +52,6 @@ public sealed class ArtefactChapterRewrites(
 
     private static readonly string[] WaitsForRoom = [NoWorkPlace, RoomUnmeasured, NoRoom];
     public async Task<ChapterRewriteRound> RewriteAsync(
-        int modelVersion,
         int atMost,
         IReadOnlyCollection<EncodeJobId> passedOver,
         Func<CancellationToken, Task<bool>> spare,
@@ -63,7 +62,6 @@ public sealed class ArtefactChapterRewrites(
         ArgumentNullException.ThrowIfNull(spare);
 
         IReadOnlyList<ChapterRewriteSubject> awaiting = await worklist.AwaitingAsync(
-            modelVersion,
             Now() - ChapterRewrite.OncePer,
             passedOver,
             atMost,
@@ -148,30 +146,32 @@ public sealed class ArtefactChapterRewrites(
             return ChapterRewriteOutcome.PassedOver;
         }
 
-        EncodeChapterChoice choice = EncodeChapterChoice.Of(subject.Detection.ModelVersion, SegmentStanding.Of(subject.Detection));
+        EncodeChapterChoice choice = EncodeChapterChoice.Of(subject.Standing);
         IReadOnlyList<ChapterSegment> wanted = choice.Chapters(PlaybackFileClock.Of(timeline));
         IReadOnlyList<ChapterSegment> carried = [.. (await chapters.ListForJobAsync(job.Id, cancellationToken)).Select(chapter => chapter.Segment)];
 
         switch (ChapterRewrite.Judge(carried, wanted, subject.LastRewrittenAt, Now()))
         {
             case ChapterRewriteVerdict.AsCarried:
-                await StandsForAsync(job, choice, cancellationToken);
+                await StandsForAsync(subject, choice, cancellationToken);
 
                 return ChapterRewriteOutcome.AsCarried;
             case ChapterRewriteVerdict.RewrittenToday:
                 return ChapterRewriteOutcome.PassedOver;
             default:
-                return await RewrittenAsync(job, choice, wanted, spare, cancellationToken);
+                return await RewrittenAsync(subject, choice, wanted, spare, cancellationToken);
         }
     }
 
     private async Task<ChapterRewriteOutcome> RewrittenAsync(
-        EncodeJob job,
+        ChapterRewriteSubject subject,
         EncodeChapterChoice choice,
         IReadOnlyList<ChapterSegment> wanted,
         Func<CancellationToken, Task<bool>> spare,
         CancellationToken cancellationToken)
     {
+        EncodeJob job = subject.Job;
+
         if (Where(job) is not { } artefact || !File.Exists(artefact))
         {
             logger.Log(
@@ -222,29 +222,29 @@ public sealed class ArtefactChapterRewrites(
         }
 
         await chapters.RecordAsync(job.Id, EncodeChapter.Mark(job.Id, wanted), cancellationToken);
-        await StandsForAsync(job, choice, cancellationToken);
+        await StandsForAsync(subject, choice, cancellationToken);
 
         logger.LogInformation(
             "The artefact of job {Job} was written again with the {Chapters} chapter(s) of the detection by version {Version}.",
             job.Id.Wire,
             wanted.Count,
-            choice.ModelVersion);
+            choice.Standing.ModelVersion);
 
         return ChapterRewriteOutcome.Rewritten;
     }
 
-    private async Task StandsForAsync(EncodeJob job, EncodeChapterChoice choice, CancellationToken cancellationToken)
+    private async Task StandsForAsync(ChapterRewriteSubject subject, EncodeChapterChoice choice, CancellationToken cancellationToken)
     {
-        if (await jobs.FindAsync(job.Id, cancellationToken) is not { StandsAsTheArtefact: true } held)
+        if (await jobs.FindAsync(subject.Job.Id, cancellationToken) is not { StandsAsTheArtefact: true } held)
         {
             logger.LogInformation(
                 "The artefact of job {Job} stopped standing while its chapters were compared with the segments, so what they stand for is not written down.",
-                job.Id.Wire);
+                subject.Job.Id.Wire);
 
             return;
         }
 
-        held.Rechaptered(choice.Reading(Now()));
+        held.Rechaptered(choice.Reading(subject.Detection.DetectedAt));
         await jobs.SaveAsync(held, cancellationToken);
     }
 

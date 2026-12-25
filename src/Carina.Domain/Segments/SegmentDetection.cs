@@ -15,6 +15,8 @@ public sealed class SegmentDetection
 
     public const int MostStretchesAnHour = 80;
 
+    public static readonly TimeSpan Resolution = TimeSpan.FromMilliseconds(10);
+
     private SegmentDetection(SegmentDetectionState state, IReadOnlyList<SegmentSpan> segments, double cmShare, IReadOnlyList<TimeSpan> snaps, TimeSpan? programmeFrom)
     {
         State = state;
@@ -64,6 +66,9 @@ public sealed class SegmentDetection
             programmeFrom is null ? null : from);
     }
 
+    public static TimeSpan Rounded(TimeSpan at)
+        => TimeSpan.FromTicks((long)Math.Round(at.Ticks / (double)Resolution.Ticks, MidpointRounding.AwayFromZero) * Resolution.Ticks);
+
     private static long CutByBreaks(IReadOnlyList<SegmentSpan> segments)
         => 1 + segments.Zip(segments.Skip(1)).LongCount(pair => (pair.First.Kind is SegmentKind.Break) != (pair.Second.Kind is SegmentKind.Break));
 
@@ -82,7 +87,4 @@ public sealed class SegmentDetection
             }
         }
     }
-
-    private static TimeSpan Rounded(TimeSpan at)
-        => TimeSpan.FromTicks((long)Math.Round(at.Ticks / (double)SegmentSequence.Resolution.Ticks, MidpointRounding.AwayFromZero) * SegmentSequence.Resolution.Ticks);
 }

@@ -99,20 +99,6 @@ public sealed class AdvertsByLength
 
     public bool IsAPreview(int piece) => previews[piece];
 
-    public bool EdgesAnAdvert(BoundaryCandidate candidate)
-    {
-        int at = Array.IndexOf(cuts, candidate);
-
-        return at >= 0 && (Has(at - 1) || Has(at));
-    }
-
-    public double Beside(BoundaryCandidate head, BoundaryCandidate tail)
-    {
-        int from = Array.IndexOf(cuts, head);
-
-        return from >= 0 && Array.IndexOf(cuts, tail) == from + 1 && InARun(from) && !IsAPreviewBetween(from) ? 1 : 0;
-    }
-
     private AdvertRule Between(int between)
     {
         if (InARun(between) || IsASliver(between))

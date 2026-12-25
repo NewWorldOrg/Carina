@@ -9,14 +9,23 @@ public sealed record SeriesMember(
     ServiceId ServiceId,
     string? SeriesName,
     DateTime StartedAt,
-    DateTime? ProgrammeStartsAt = null)
+    DateTime? ProgrammeStartsAt = null,
+    NumberedEpisode? Episode = null,
+    string? ProgrammeName = null)
 {
-    public SeriesEpisode Episode => ProgrammeStartsAt is DateTime starts
-        ? new SeriesEpisode(NetworkId, ServiceId, starts, null)
-        : new SeriesEpisode(NetworkId, ServiceId, null, RecordingId);
-}
+    public bool IsOfTheSameEpisodeAs(SeriesMember other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
 
-public sealed record SeriesEpisode(NetworkId NetworkId, ServiceId ServiceId, DateTime? ProgrammeStartsAt, RecordingId? Recording);
+        return RecordingId.Equals(other.RecordingId) || IsTheSameBroadcastAs(other) || (Episode is not null && Episode == other.Episode);
+    }
+
+    private bool IsTheSameBroadcastAs(SeriesMember other)
+        => ProgrammeStartsAt is not null
+           && ProgrammeStartsAt == other.ProgrammeStartsAt
+           && NetworkId.Equals(other.NetworkId)
+           && (ServiceId.Equals(other.ServiceId) || (!NetworkId.IsOfASatellite && SeriesNames.Same(ProgrammeName, other.ProgrammeName)));
+}
 
 public sealed class SeriesLinks
 {
@@ -42,8 +51,26 @@ public sealed class SeriesLinks
         ArgumentNullException.ThrowIfNull(member);
         ArgumentNullException.ThrowIfNull(series);
 
-        return series.Any(episode => OnOneStation(episode, member) && WeeksApart(episode.StartedAt, member.StartedAt))
-               && series.All(episode => (episode.StartedAt - member.StartedAt).Duration() >= EpisodesApart);
+        SeriesMember[] atThisHour = [.. series.Where(episode => AtOneHour(episode, member))];
+
+        return atThisHour.Any(episode => WeeksApart(episode.StartedAt, member.StartedAt))
+               && atThisHour.All(episode => (episode.StartedAt - member.StartedAt).Duration() >= EpisodesApart);
+    }
+
+    public static bool AreNamedAsOne(SeriesMember one, SeriesMember other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+
+        return SeriesNames.Same(one.SeriesName, other.SeriesName) || Neighbours(one, other);
+    }
+
+    public static bool AreInOneWeeklySlot(SeriesMember one, SeriesMember other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+
+        return AtOneHour(one, other) && WeeksApart(one.StartedAt, other.StartedAt);
     }
 
     public static SeriesLinks SharingSound(IEnumerable<IReadOnlyCollection<RecordingId>> groups)
@@ -70,17 +97,25 @@ public sealed class SeriesLinks
         return new SeriesLinks(soundGroups.ToDictionary(pair => pair.Key, pair => Root(parents, pair.Value)));
     }
 
+    public static IReadOnlyList<IReadOnlyList<T>> GroupByEpisode<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member)
+        => Group(items, member, (one, other) => one.IsOfTheSameEpisodeAs(other));
+
     public bool Link(SeriesMember one, SeriesMember other)
     {
         ArgumentNullException.ThrowIfNull(one);
         ArgumentNullException.ThrowIfNull(other);
 
-        return one.RecordingId.Equals(other.RecordingId) || one.Episode.Equals(other.Episode) || ShareSound(one, other) || Neighbours(one, other);
+        return one.IsOfTheSameEpisodeAs(other) || ShareSound(one, other) || Neighbours(one, other);
     }
 
     public IReadOnlyList<IReadOnlyList<SeriesMember>> Group(IReadOnlyList<SeriesMember> members) => Group(members, member => member);
 
-    public IReadOnlyList<IReadOnlyList<T>> Group<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member)
+    public IReadOnlyList<IReadOnlyList<T>> Group<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member) => Group(items, member, Link);
+
+    public IReadOnlyList<IReadOnlyList<T>> GroupByWork<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member)
+        => Group(items, member, (one, other) => SeriesNames.MayBeOneWork(one.SeriesName, other.SeriesName) || Link(one, other));
+
+    private static IReadOnlyList<IReadOnlyList<T>> Group<T>(IReadOnlyList<T> items, Func<T, SeriesMember> member, Func<SeriesMember, SeriesMember, bool> link)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(member);
@@ -92,7 +127,7 @@ public sealed class SeriesLinks
         {
             for (int other = one + 1; other < members.Length; other++)
             {
-                if (Link(members[one], members[other]))
+                if (link(members[one], members[other]))
                 {
                     parents[Root(parents, other)] = Root(parents, one);
                 }
@@ -108,28 +143,18 @@ public sealed class SeriesLinks
         ];
     }
 
-    public IReadOnlyList<SeriesMember> SeriesOf(SeriesMember judged, IReadOnlyList<SeriesMember> others)
-    {
-        ArgumentNullException.ThrowIfNull(judged);
-        ArgumentNullException.ThrowIfNull(others);
-
-        IReadOnlyList<SeriesMember> series = Group([judged, .. others.Where(other => !other.RecordingId.Equals(judged.RecordingId))])[0];
-
-        return [.. series.Skip(1)];
-    }
-
     private bool ShareSound(SeriesMember one, SeriesMember other)
         => soundGroups.TryGetValue(one.RecordingId, out int oneGroup)
            && soundGroups.TryGetValue(other.RecordingId, out int otherGroup)
            && oneGroup == otherGroup;
 
     private static bool Neighbours(SeriesMember one, SeriesMember other)
-        => OnOneStation(one, other)
-           && SeriesNames.Link(one.SeriesName, other.SeriesName)
-           && ApartInTheDay(one.StartedAt, other.StartedAt) <= StartsWithin;
+        => AtOneHour(one, other) && SeriesNames.Link(one.SeriesName, other.SeriesName);
 
-    private static bool OnOneStation(SeriesMember one, SeriesMember other)
-        => one.NetworkId.Equals(other.NetworkId) && one.ServiceId.Equals(other.ServiceId);
+    private static bool AtOneHour(SeriesMember one, SeriesMember other)
+        => one.NetworkId.Equals(other.NetworkId)
+           && one.ServiceId.Equals(other.ServiceId)
+           && ApartInTheDay(one.StartedAt, other.StartedAt) <= StartsWithin;
 
     private static bool WeeksApart(DateTime one, DateTime other)
     {

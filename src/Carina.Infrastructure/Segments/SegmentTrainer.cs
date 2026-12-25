@@ -5,22 +5,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Segments;
 
-public sealed record TrainingMaterial(IReadOnlyList<LearningRecording> Recordings, LearningCatalog Catalog);
-
-public sealed record Trained(SegmentLearned? Learned, bool Stopped)
-{
-    public static Trained NothingToLearnFrom { get; } = new(null, false);
-
-    public static Trained StoppedPartway { get; } = new(null, true);
-}
-
 public interface ISegmentTrainer
 {
-    Task<Trained> TrainAsync(
-        SegmentModelVersion active,
-        DateTime now,
-        Func<CancellationToken, Task<bool>> mayGoOn,
-        CancellationToken cancellationToken);
+    Task<LearningResult> TrainAsync(AdoptedModel? inUse, Func<CancellationToken, Task<bool>> mayGoOn, CancellationToken cancellationToken);
 }
 
 public sealed class SegmentTrainer(
@@ -28,76 +15,53 @@ public sealed class SegmentTrainer(
     ITrainingWorklist candidates,
     IDetectionWorklist worklist,
     ICatalogRepository catalog,
-    ICatalogWorklist programmes,
     ISkipEventRepository skips,
     ISeekEventRepository seeks,
     LowestPriorityScheduler lowest,
-    SegmentTrainingSettings settings,
     ILogger<SegmentTrainer> logger) : ISegmentTrainer
 {
-    public async Task<Trained> TrainAsync(
-        SegmentModelVersion active,
-        DateTime now,
-        Func<CancellationToken, Task<bool>> mayGoOn,
-        CancellationToken cancellationToken)
+    public async Task<LearningResult> TrainAsync(AdoptedModel? inUse, Func<CancellationToken, Task<bool>> mayGoOn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mayGoOn);
 
-        if (await GatherAsync(active, now, mayGoOn, cancellationToken) is not { } material)
+        if (await ReadAsync(mayGoOn, cancellationToken) is not { } read)
         {
-            return Trained.StoppedPartway;
+            return LearningResult.Stopped;
         }
 
-        if (material.Recordings.Count is 0)
-        {
-            return Trained.NothingToLearnFrom;
-        }
+        SeriesLinks links = SeriesLinks.SharingSound(await catalog.SoundSharersAsync(cancellationToken));
+        LearningResult result = await lowest.Run(() => LearningResult.Of(read.Questions, links, inUse), cancellationToken).WaitAsync(cancellationToken);
 
-        SegmentSearch search = settings.Search;
-        SegmentLearningRun run = await lowest
-            .Run(() => SegmentLearning.Begin(material.Recordings, material.Catalog, active, search, now), cancellationToken)
-            .WaitAsync(cancellationToken);
-        bool done = false;
-
-        while (!done)
-        {
-            done = await lowest.Run(() => run.Step(cancellationToken), cancellationToken).WaitAsync(cancellationToken);
-
-            if (!await mayGoOn(cancellationToken))
-            {
-                return Trained.StoppedPartway;
-            }
-        }
-
-        return new Trained(await lowest.Run(run.Result, cancellationToken).WaitAsync(cancellationToken), false);
+        return read.LeftOut is 0 ? result : WithRecordingsLeftOut(result, read.LeftOut, inUse);
     }
 
-    public async Task<TrainingMaterial?> GatherAsync(
-        SegmentModelVersion active,
-        DateTime now,
-        Func<CancellationToken, Task<bool>> mayGoOn,
-        CancellationToken cancellationToken)
+    private LearningResult WithRecordingsLeftOut(LearningResult result, int leftOut, AdoptedModel? inUse)
     {
-        ArgumentNullException.ThrowIfNull(active);
-        ArgumentNullException.ThrowIfNull(mayGoOn);
+        LearningResult ended = result.WithRecordingsLeftOut(inUse);
 
-        RecordingId[] chosen = [.. LearningSelection.Choose(await candidates.CandidatesAsync(cancellationToken))];
-
-        if (chosen.Length is 0)
+        if (!ReferenceEquals(ended, result))
         {
-            return new TrainingMaterial([], LearningCatalog.Empty);
+            logger.LogWarning(
+                "The round of learning would take away what the model in use answers, but {LeftOut} recording(s) could not be read, so the model stays and the round ends as failed.",
+                leftOut);
         }
 
+        return ended;
+    }
+
+    private async Task<Material?> ReadAsync(Func<CancellationToken, Task<bool>> mayGoOn, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<RecordingId> chosen = LearningSelection.Choose(await candidates.CandidatesAsync(cancellationToken));
         ILookup<RecordingId, ViewerAction> actions = (await skips.ListAsync(chosen, cancellationToken)).ToLookup(skip => skip.RecordingId, skip => skip.Action());
         ILookup<RecordingId, ViewerSeek> sought = (await seeks.ListAsync(chosen, cancellationToken)).ToLookup(seek => seek.RecordingId, seek => seek.Seek());
-        List<LearningRecording> recordings = [];
+        List<ThemeQuestion> questions = [];
+        int leftOut = 0;
 
-        foreach (LearningExtraction record in (await worklist.RecordsAsync(chosen, cancellationToken)).Where(record => record.IsLearnedFrom))
+        foreach (LearningExtraction record in await worklist.RecordsAsync(chosen, cancellationToken))
         {
-            if (await ReadAsync(record, active, now, [.. actions[record.RecordingId]], [.. sought[record.RecordingId]], cancellationToken) is { } read)
-            {
-                recordings.Add(read);
-            }
+            IReadOnlyList<ThemeQuestion>? asked = await AskedAsync(record, [.. actions[record.RecordingId]], [.. sought[record.RecordingId]], cancellationToken);
+            questions.AddRange(asked ?? []);
+            leftOut += asked is null ? 1 : 0;
 
             if (!await mayGoOn(cancellationToken))
             {
@@ -105,27 +69,21 @@ public sealed class SegmentTrainer(
             }
         }
 
-        IReadOnlyList<CatalogEntry> entries = await catalog.ListEntriesAsync(cancellationToken);
-        IReadOnlyList<CatalogOccurrence> occurrences = entries.Count is 0
-            ? []
-            : await catalog.OccurrencesOfAsync([.. entries.Select(entry => entry.Id)], cancellationToken);
-
-        return new TrainingMaterial(recordings, await CatalogAsync(entries, occurrences, cancellationToken));
+        return new Material(questions, leftOut);
     }
 
-    private async Task<LearningRecording?> ReadAsync(
+    private async Task<IReadOnlyList<ThemeQuestion>?> AskedAsync(
         LearningExtraction record,
-        SegmentModelVersion active,
-        DateTime now,
         IReadOnlyList<ViewerAction> actions,
         IReadOnlyList<ViewerSeek> sought,
         CancellationToken cancellationToken)
     {
         try
         {
-            DetectionInputs inputs = await detecting.GatherAsync(record, active.Number, now, cancellationToken);
+            DetectionInputs inputs = await detecting.GatherAsync(record, cancellationToken);
+            SeriesMember member = record.Programme.MemberAs(record.RecordingId);
 
-            return new LearningRecording(record.RecordingId, record.Programme.RecordingStartedAt, inputs.Evidence, inputs.Context, actions, sought);
+            return await lowest.Run(() => ThemeQuestions.Of(member, inputs.Evidence, inputs.Context, actions, sought), cancellationToken);
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
@@ -135,24 +93,5 @@ public sealed class SegmentTrainer(
         }
     }
 
-    private async Task<LearningCatalog> CatalogAsync(
-        IReadOnlyList<CatalogEntry> entries,
-        IReadOnlyList<CatalogOccurrence> occurrences,
-        CancellationToken cancellationToken)
-    {
-        IReadOnlyDictionary<RecordingId, ProgrammeCopy> copies = occurrences.Count is 0
-            ? new Dictionary<RecordingId, ProgrammeCopy>()
-            : await programmes.ProgrammesAsync([.. occurrences.Select(occurrence => occurrence.RecordingId).Distinct()], cancellationToken);
-        ILookup<CatalogEntryId, CatalogOccurrence> stretches = occurrences.ToLookup(occurrence => occurrence.EntryId);
-        CatalogSound[] sounds =
-        [
-            .. entries.Select(entry => new CatalogSound(
-                entry.Id,
-                entry.Length,
-                [.. stretches[entry.Id].Select(occurrence => PlacedOccurrence.Of(occurrence, copies.GetValueOrDefault(occurrence.RecordingId)))])),
-        ];
-
-        return new LearningCatalog(sounds, SeriesLinks.SharingSound(await catalog.SoundSharersAsync(cancellationToken)));
-    }
+    private sealed record Material(IReadOnlyList<ThemeQuestion> Questions, int LeftOut);
 }
-

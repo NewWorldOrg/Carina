@@ -1,4 +1,3 @@
-using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Segments;
 
@@ -51,14 +50,14 @@ public sealed class AdvertRulesTests
             LogoSeconds.GoneShare, LogoSeconds.DrawnAsUsual, LogoSeconds.MostAroundOverUsual, LogoSeconds.AwayFromTheCuts.TotalSeconds, CornerLogo.AwayFromTheEdges.TotalSeconds,
         ];
 
-        Assert.Equal(3, SegmentRules.Version);
+        Assert.Equal(4, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10, 0.06, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3], besides.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1], logo);
         Assert.Equal(
             [4, 8, 5, 20, 8, 2],
             [AdvertsByLength.LongestSteps, AdvertRules.LongestWithoutTheLogoSteps, AdvertRules.LongestWithoutTheLogoInAnimeSteps, CornerLogo.FewestAdvertSeconds, CornerLogo.FewestBlocks, CornerLogo.BlocksAround]);
-        Assert.Equal(0.9, CatalogTruth.SureOfBreaks);
+        Assert.Equal(0.9, AdvertRules.SureOfAdverts);
         Assert.Equal((0.5, 0.5, 80), (BoundaryCandidates.CorroboratedWithin.TotalSeconds, SegmentDetection.MostBreakShare, SegmentDetection.MostStretchesAnHour));
     }
 
@@ -131,6 +130,12 @@ public sealed class AdvertRulesTests
             [None, Run, Run, WithoutTheLogo, WithoutTheLogo, None, None, None, None],
             Rules(candidates, second => second is < 600 or >= 660, Variety));
     }
+
+    [Fact(DisplayName = "BR-CD-015: the next episode's preview is as long as an advert, so a longer stretch without the logo beside adverts is with them, however long the silences around it are")]
+    public void ALongStretchBetweenLongSilencesIsNoPreview()
+        => Assert.Equal(
+            [None, Run, Run, WithoutTheLogo, None],
+            Rules([Edge(0), Cut(600), Cut(615), Cut(630, 3), Cut(705, 2), Edge(Length)], second => second is < 600 or >= 705, Variety));
 
     [Fact(DisplayName = "BR-CD-015: a stretch without the logo is nothing away from adverts, and nothing where the recording has no logo to be gone")]
     public void WithoutAdvertsBesideOrALogoNothingIsDecided()
@@ -702,16 +707,10 @@ public sealed class AdvertRulesTests
         Assert.Equal([ByTheEdge, Run, Run, None], Rules([start, Cut(7), Cut(22), Cut(37), Edge(Length)]));
     }
 
-    [Fact(DisplayName = "a run of segments is decided when every one of them is, by the rule of its first, and nothing is with no cut at all")]
-    public void ARunOfSegmentsIsDecidedWhenEveryOneIs()
+    [Fact(DisplayName = "BR-CD-014: a candidate that is no cut, inside an advert, parts it in two decided by the rule of the whole, and nothing is decided with no cut at all")]
+    public void EveryPartOfAnAdvertIsDecidedAsTheWhole()
     {
-        AdvertRules adverts = AdvertRules.Of([Edge(0), Cut(600), Cut(615), Plain(620), Cut(630), Cut(635), Edge(Length)], new SyntheticReadings(Length).Evidence(), Context());
-
-        Assert.Equal(Run, adverts.RuleOver(1, 3));
-        Assert.Equal(Run, adverts.RuleOver(1, 4));
-        Assert.Equal(ShortBeside, adverts.RuleOver(4, 4));
-        Assert.Equal(None, adverts.RuleOver(0, 3));
-        Assert.Equal(None, adverts.RuleOver(4, 5));
+        Assert.Equal([None, Run, Run, Run, ShortBeside, None], Rules([Edge(0), Cut(600), Cut(615), Plain(620), Cut(630), Cut(635), Edge(Length)]));
         Assert.Equal([None, None], Rules([Edge(0), Plain(600), Edge(Length)]));
         Assert.Equal([None], Rules([Edge(0), Edge(Length)]));
     }
@@ -727,26 +726,25 @@ public sealed class AdvertRulesTests
         return [.. Enumerable.Range(0, candidates.Length - 1).Select(adverts.RuleOf)];
     }
 
-    private static BoundaryCandidate Edge(double at) => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.RecordingEdge, 0, TimeSpan.Zero);
+    private static BoundaryCandidate Edge(double at) => new(Seconds(at), BoundaryCue.RecordingEdge);
 
     private static BoundaryCandidate Cut(double at, double lasting = 0.5)
-        => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut, 70, Seconds(lasting))
+        => new(Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut | BoundaryCue.AdvertCut)
         {
             Cut = new AdvertCut(Seconds(at), Seconds(lasting)),
         };
 
     private static BoundaryCandidate Over(double starts, double ends) => Cut((starts + ends) / 2, ends - starts);
 
-    private static BoundaryCandidate Shallow(double at)
-        => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut, 35, Seconds(0.64));
+    private static BoundaryCandidate Shallow(double at) => new(Seconds(at), BoundaryCue.Silence | BoundaryCue.SilentCut);
 
-    private static BoundaryCandidate Plain(double at) => new(Seconds(at), Seconds(at), Seconds(at), BoundaryCue.Black, 0, TimeSpan.Zero);
+    private static BoundaryCandidate Plain(double at) => new(Seconds(at), BoundaryCue.Black);
 
     private static CatalogHeard Sound(double starts, double ends, SegmentKind kind, double confidence)
-        => new(Seconds(starts), Seconds(ends), kind, 3, 2, 1, confidence);
+        => new(Seconds(starts), Seconds(ends), kind, confidence);
 
     private static SegmentContext Context(double? starts = null, IReadOnlyList<ProgrammeGenre>? genres = null, IReadOnlyList<CatalogHeard>? catalog = null, double? ends = null)
-        => new(new NetworkId(1), new ServiceId(1), "架空の物語", starts is double from ? Seconds(from) : null, ends is double to ? Seconds(to) : null, genres ?? [], catalog ?? [], []);
+        => new(starts is double from ? Seconds(from) : null, ends is double to ? Seconds(to) : null, genres ?? [], catalog ?? []);
 
     private static TimeSpan Seconds(double seconds) => TimeSpan.FromTicks((long)Math.Round(seconds * TimeSpan.TicksPerSecond, MidpointRounding.AwayFromZero));
 }

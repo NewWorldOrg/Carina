@@ -10,7 +10,6 @@ public sealed record ChapterRewriteSubject(EncodeJob Job, RecordingDetection Det
 public interface IChapterRewriteWorklist
 {
     Task<IReadOnlyList<ChapterRewriteSubject>> AwaitingAsync(
-        int modelVersion,
         DateTime rewrittenSince,
         IReadOnlyCollection<EncodeJobId> passedOver,
         int atMost,

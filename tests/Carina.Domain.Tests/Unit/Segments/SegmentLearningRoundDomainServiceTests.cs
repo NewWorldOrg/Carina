@@ -8,72 +8,92 @@ public sealed class SegmentLearningRoundDomainServiceTests
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
-    private static readonly DateTime Now = new(2026, 11, 1, 18, 30, 0, DateTimeKind.Utc);
+    private static readonly DateTime Now = new(2026, 11, 12, 12, 0, 0, DateTimeKind.Utc);
 
-    private static readonly SegmentEvaluation Evaluated = new(
-        new SegmentMetrics(0.9, 0.8, [new KindMetrics(SegmentKind.Break, 0.9)], null, 0),
-        [],
-        new EvaluationEvidence(12, 148, Now.AddHours(-6)));
+    private static readonly DateOnly Today = SegmentLearningRound.DayOf(Now);
 
     private readonly HeldSegmentLearningRounds rounds = new();
 
+    private readonly HeldSegmentModelVersions versions = new();
+
     private readonly HeldLearningMaterialChanges changes = new();
 
-    private SegmentLearningRoundDomainService Service => new(rounds, changes);
+    private readonly HandTurnedClock clock = new(Now.AddMinutes(40));
+
+    private SegmentLearningRoundDomainService Service => new(rounds, versions, changes, new UnguardedWrites(), clock);
 
     [Fact(DisplayName = "BR-CD-004: the day's round is due until a round of that day is kept, failed included, and the next day's is due again")]
     public async Task TheDaysRoundIsDueOnce()
     {
-        DateOnly today = SegmentLearningRound.DayOf(Now);
+        Assert.True(await Service.IsDueAsync(Today, Cancel));
 
-        Assert.True(await Service.IsDueAsync(today, Cancel));
+        await Service.EndAsync(Today, Now, LearningResult.Failed, Cancel);
 
-        await rounds.TakeAsync(SegmentLearningRound.Ended(today, Now, SegmentTrainingOutcome.Failed), Cancel);
-
-        Assert.False(await Service.IsDueAsync(today, Cancel));
-        Assert.True(await Service.IsDueAsync(today.AddDays(1), Cancel));
+        Assert.False(await Service.IsDueAsync(Today, Cancel));
+        Assert.True(await Service.IsDueAsync(Today.AddDays(1), Cancel));
     }
 
-    [Fact(DisplayName = "BR-CD-004: a round has something new to learn from while no round kept a candidate, and later only when what learning reads changed after the last round that kept one")]
+    [Fact(DisplayName = "BR-CD-004: a round has something new to learn from until one has read the recordings, and later only when what learning reads changed after the last one that did, a round that failed or found nothing new counting for neither")]
     public async Task ARoundHasNewsOnlyAfterAChange()
     {
+        await Service.EndAsync(Today.AddDays(-2), Now.AddDays(-2), LearningResult.Failed, Cancel);
+
         Assert.True(await Service.HasNewsAsync(Cancel));
 
-        await rounds.TakeAsync(SegmentLearningRound.Ended(SegmentLearningRound.DayOf(Now), Now, SegmentTrainingOutcome.Kept, 2, AdoptionVerdict.NoBetterAtBoundaries), Cancel);
-        changes.LastChanged = Now.AddMinutes(-1);
+        await Service.EndAsync(Today.AddDays(-1), Now.AddDays(-1), LearningResult.Of([], SeriesLinks.None, null), Cancel);
+        await Service.EndAsync(Today, Now, LearningResult.NothingNew, Cancel);
+        changes.LastChanged = Now.AddDays(-1);
 
         Assert.False(await Service.HasNewsAsync(Cancel));
 
-        changes.LastChanged = Now.AddMinutes(1);
+        changes.LastChanged = Now.AddDays(-1).AddSeconds(1);
 
         Assert.True(await Service.HasNewsAsync(Cancel));
     }
 
-    [Theory(DisplayName = "BR-CD-004: a round that stopped partway is not kept, and every other round is")]
-    [InlineData(SegmentTrainingOutcome.Stopped, false)]
-    [InlineData(SegmentTrainingOutcome.NothingNew, true)]
-    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom, true)]
-    [InlineData(SegmentTrainingOutcome.Kept, true)]
-    [InlineData(SegmentTrainingOutcome.Adopted, true)]
-    [InlineData(SegmentTrainingOutcome.Failed, true)]
-    public void ARoundStoppedPartwayIsNotKept(SegmentTrainingOutcome outcome, bool kept)
+    [Fact(DisplayName = "BR-CD-029: a round that adopted what it learned puts it in use as the next version, made when the round ended, and is kept naming it with the figures")]
+    public async Task AnAdoptedModelIsTheNextVersion()
     {
-        Assert.Equal(kept, SegmentLearningRound.IsKept(outcome));
+        LearningResult learned = LearningResult.Of([.. ThemeTrialTests.Weeks("架空の物語", 4), .. ThemeTrialTests.Weeks("べつの航海", 4), .. ThemeTrialTests.Weeks("さらに別の庭", 4)], SeriesLinks.None, null);
 
-        if (!kept)
-        {
-            Assert.ThrowsAny<ArgumentException>(() => SegmentLearningRound.Ended(SegmentLearningRound.DayOf(Now), Now, outcome));
-        }
+        SegmentLearningRound round = await Service.EndAsync(Today, Now, learned, Cancel);
+
+        Assert.Equal((2, Now.AddMinutes(40), learned.Model), (versions.InUse.Number, versions.InUse.MadeAt, versions.InUse.Model));
+        Assert.Equal((Today, Now, SegmentTrainingOutcome.Adopted, (int?)2, learned.Figures), (round.Day, round.TakenAt, round.Outcome, round.Version, round.Figures));
+        Assert.Same(round, Assert.Single(rounds.Taken));
     }
 
-    [Theory(DisplayName = "BR-CD-008: a candidate judged on no recording had nothing to learn from and is not kept, and one judged on any is")]
-    [InlineData(0, false)]
-    [InlineData(1, true)]
-    [InlineData(12, true)]
-    public void ACandidateJudgedOnNoRecordingIsNotKept(int recordings, bool kept)
+    [Fact(DisplayName = "BR-CD-029: a round that found the model in use no longer good enough puts a version without a model in use")]
+    public async Task GoingBackIsAVersionWithoutAModel()
     {
-        SegmentEvaluation judged = Evaluated with { Evidence = new EvaluationEvidence(recordings, recordings * 10, Now) };
+        versions.Keep(2, HandMadeModels.ForBothThemes);
 
-        Assert.Equal(kept, new SegmentLearned(HandMadeModels.First, judged, Evaluated, AdoptionVerdict.Adopted).IsKept);
+        SegmentLearningRound round = await Service.EndAsync(Today, Now, LearningResult.Of([], SeriesLinks.None, versions.InUse.Model), Cancel);
+
+        Assert.Equal((3, (AdoptedModel?)null), (versions.InUse.Number, versions.InUse.Model));
+        Assert.Equal((SegmentTrainingOutcome.WentBack, (int?)3, LearningFigures.None), (round.Outcome, round.Version, round.Figures));
+    }
+
+    [Fact(DisplayName = "BR-CD-004: a day keeps one round, and a second is refused")]
+    public async Task ADayKeepsOneRound()
+    {
+        SegmentLearningRound first = await Service.EndAsync(Today, Now, LearningResult.NothingNew, Cancel);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service.EndAsync(Today, Now.AddMinutes(10), LearningResult.Failed, Cancel));
+
+        Assert.Same(first, Assert.Single(rounds.Taken));
+    }
+
+    [Fact(DisplayName = "BR-CD-004, BR-CD-029: a round that changes nothing makes no version, and one that stopped partway is refused with no version made")]
+    public async Task ARoundThatChangesNothingMakesNoVersion()
+    {
+        LearningResult notYet = LearningResult.Of(ThemeTrialTests.Weeks("架空の物語", 4), SeriesLinks.None, null);
+
+        await Service.EndAsync(Today, Now, notYet, Cancel);
+        await Service.EndAsync(Today.AddDays(1), Now.AddDays(1), LearningResult.NothingNew, Cancel);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Service.EndAsync(Today.AddDays(2), Now.AddDays(2), LearningResult.Stopped, Cancel));
+
+        Assert.Equal([SegmentTrainingOutcome.NotYet, SegmentTrainingOutcome.NothingNew], rounds.Taken.Select(round => round.Outcome));
+        Assert.Single(versions.Kept);
     }
 }

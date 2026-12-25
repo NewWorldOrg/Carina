@@ -11,6 +11,8 @@ public sealed class ThemesBySongTests
 
     private const SegmentKind Ending = SegmentKind.Ending;
 
+    private static readonly CatalogEntryId Entry = CatalogEntryId.New();
+
     [Fact(DisplayName = "BR-CD-022: a song known for the opening or the ending of its series is one where it is heard, from its first sound to its last where no silence is near")]
     public void AKnownSongIsATheme()
         => Assert.Equal([(Opening, 61d, 131d), (Ending, 1600d, 1670d)], Found(Readings, Song(61, 131), Song(1600, 1670, Ending)));
@@ -88,9 +90,25 @@ public sealed class ThemesBySongTests
     public void ASongLastsAMinuteToThree(double lasts, bool found)
         => Assert.Equal(found ? 1 : 0, Found(Readings, Song(61, 61 + lasts)).Length);
 
-    [Fact(DisplayName = "BR-CD-022: a theme made for one minute, silent for half a second at its head and at its end, is one though the middles of the two silences lie half a second nearer")]
-    public void AThemeOfOneMinuteIsFound()
-        => Assert.Equal([(Opening, 60.25, 119.75)], Found(Readings.Quiet(60, 60.5).Quiet(119.5, 120), Song(60.5, 119.5)));
+    [Fact(DisplayName = "BR-CD-022: a theme made for one minute is one when it is known by one sound with what is said right before it every week, cut at the silence between the two")]
+    public void AThemeOfOneMinuteIsFoundWithWhatIsSaidBeforeIt()
+        => Assert.Equal([(Opening, 60d, 119.75)], Found(Readings.QuietAround(60).Quiet(119.5, 120), Song(56, 119.5)));
+
+    [Theory(DisplayName = "BR-CD-022: the sound of a theme made for one minute is as long as an advert's, so the catalog takes it for one and the theme is not found, while one made for two seconds more is")]
+    [InlineData(60, CatalogKind.Cm, false)]
+    [InlineData(62, CatalogKind.Opening, true)]
+    public void ASoundAsLongAsAnAdvertIsNoTheme(double made, CatalogKind kind, bool found)
+    {
+        CatalogSeries series = new(1, "架空の物語", new DateTime(2026, 10, 5, 10, 0, 0, DateTimeKind.Utc));
+        PlacedOccurrence[] weeks = [.. Enumerable.Range(0, 3).Select(week => CatalogSeries.At(Entry, series.Episode(week), 50, made - 1))];
+        CatalogEstimate estimate = CatalogKinds.Estimate(TimeSpan.FromSeconds(made - 1), weeks, SeriesLinks.None).Estimate;
+        SyntheticReadings readings = Readings.Quiet(60, 60.5).Quiet(60 + made - 0.5, 60 + made);
+
+        Assert.Equal(kind, estimate.Kind);
+        Assert.Equal(
+            found ? [(Opening, 60.25, 60 + made - 0.25)] : [],
+            Found(readings, new CatalogHeard(TimeSpan.FromSeconds(60.5), TimeSpan.FromSeconds(60 + made - 0.5), CatalogHeard.CountsAs(estimate.Kind), estimate.Confidence)));
+    }
 
     [Theory(DisplayName = "BR-CD-022: sounds of a kind that follow each other within 0.3 of a second are one song")]
     [InlineData(0.3, 131)]

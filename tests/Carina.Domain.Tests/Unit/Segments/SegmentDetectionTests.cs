@@ -108,6 +108,64 @@ public sealed class SegmentDetectionTests
         Assert.Equal(SegmentDetectionState.Discarded, SegmentDetection.Judged(Tiled([.. Enumerable.Repeat(37.5, 8)]), fiveMinutes, []).State);
     }
 
+    [Fact(DisplayName = "BR-CD-007: an opening or an ending inside the programme makes no stretch of its own and none of the programme on its other side")]
+    public void AThemeInsideTheProgrammeMakesNoStretch()
+    {
+        SegmentSpan[] segments =
+        [
+            Span(0, 20, SegmentKind.Programme), Span(20, 80, SegmentKind.Opening), Span(80, 130, SegmentKind.Programme), Span(130, 160, SegmentKind.Break),
+            Span(160, 170, SegmentKind.Programme), Span(170, 220, SegmentKind.Ending), Span(220, 255, SegmentKind.Programme), Span(255, 285, SegmentKind.Break),
+            Span(285, 300, SegmentKind.Programme),
+        ];
+
+        Assert.Equal(SegmentDetectionState.Marked, SegmentDetection.Judged(segments, TimeSpan.FromSeconds(300), []).State);
+    }
+
+    [Theory(DisplayName = "BR-CD-007: a recording of five minutes holds six stretches, and an opening or an ending in one of them makes no seventh")]
+    [InlineData(SegmentKind.Opening)]
+    [InlineData(SegmentKind.Ending)]
+    public void AThemeMakesNoStretchMoreThanItsRecordingMayHold(SegmentKind theme)
+    {
+        SegmentSpan[] segments =
+        [
+            Span(0, 15, SegmentKind.Break), Span(15, 45, SegmentKind.Programme), Span(45, 105, theme), Span(105, 130, SegmentKind.Programme),
+            Span(130, 160, SegmentKind.Break), Span(160, 240, SegmentKind.Programme), Span(240, 270, SegmentKind.Break), Span(270, 300, SegmentKind.Programme),
+        ];
+
+        Assert.Equal(SegmentDetectionState.Marked, SegmentDetection.Judged(segments, TimeSpan.FromSeconds(300), []).State);
+    }
+
+    [Fact(DisplayName = "BR-CD-007: the stretches an hour are counted over the whole recording, though its programme starts later")]
+    public void TheStretchesAreCountedOverTheWholeRecording()
+    {
+        SegmentSpan[] segments =
+        [
+            Span(0, 15, SegmentKind.Break), Span(15, 45, SegmentKind.Programme), Span(45, 60, SegmentKind.Break), Span(60, 200, SegmentKind.Programme),
+            Span(200, 230, SegmentKind.Break), Span(230, 300, SegmentKind.Programme),
+        ];
+        SegmentSpan[] more =
+        [
+            .. segments[..3], Span(60, 100, SegmentKind.Programme), Span(100, 130, SegmentKind.Break), Span(130, 200, SegmentKind.Programme), .. segments[4..],
+        ];
+
+        Assert.Equal(SegmentDetectionState.Marked, SegmentDetection.Judged(segments, TimeSpan.FromSeconds(300), [], TimeSpan.FromSeconds(60)).State);
+        Assert.Equal(SegmentDetectionState.Discarded, SegmentDetection.Judged(more, TimeSpan.FromSeconds(300), [], TimeSpan.FromSeconds(60)).State);
+    }
+
+    [Theory(DisplayName = "BR-CD-007: an opening or an ending between two adverts is a stretch, as the programme there would be")]
+    [InlineData(SegmentKind.Opening)]
+    [InlineData(SegmentKind.Ending)]
+    public void AThemeBetweenTwoAdvertsIsAStretch(SegmentKind theme)
+    {
+        SegmentSpan[] segments =
+        [
+            Span(0, 6, SegmentKind.Break), Span(6, 20, SegmentKind.Programme), Span(20, 50, SegmentKind.Break), Span(50, 110, theme),
+            Span(110, 140, SegmentKind.Break), Span(140, 200, SegmentKind.Programme), Span(200, 215, SegmentKind.Break), Span(215, 300, SegmentKind.Programme),
+        ];
+
+        Assert.Equal(SegmentDetectionState.Discarded, SegmentDetection.Judged(segments, TimeSpan.FromSeconds(300), []).State);
+    }
+
     [Fact(DisplayName = "the snaps are kept to a hundredth of a second")]
     public void TheSnapsAreKeptToAHundredth()
         => Assert.Equal(

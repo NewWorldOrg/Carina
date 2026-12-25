@@ -11,290 +11,107 @@ public sealed class SegmentTrainingJobTests : IDisposable
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
+    private static readonly DateOnly Day = new(2026, 11, 2);
+
+    private static readonly LearningFigures Enough = new(new ThemeFigures(12, 3, 1), new ThemeFigures(6, 2, 0.75));
+
+    private static readonly LearningFigures TooLittle = new(new ThemeFigures(8, 2, 1), new ThemeFigures(3, 1, 0.75));
+
     private readonly SegmentTrainingHarness harness = new();
 
     public void Dispose() => harness.Dispose();
 
-    [Fact(DisplayName = "BR-CD-008: with nothing to learn from, the day's round keeps no version and leaves the version in use")]
-    public async Task NothingToLearnFromKeepsNoVersion()
+    [Fact(DisplayName = "BR-CD-004, BR-CS-003: a round that adopts what it learned adds one version with the model, in use from then on, and is kept with that version's number and its figures")]
+    public async Task ARoundThatAdoptsAddsOneVersionWithItsModel()
     {
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal(SegmentTrainingOutcome.NothingToLearnFrom, look.Round?.Outcome);
-        Assert.Empty(harness.Versions.Added);
-        Assert.Empty(harness.Versions.Written);
-        Assert.Equal(SegmentModelVersion.FirstNumber, harness.Versions.Active.Number);
-        Assert.Equal([SegmentLearningRound.DayOf(SegmentTrainingHarness.Start)], harness.Rounds.Taken.Select(round => round.Day));
-        Assert.Equal([Kept(SegmentTrainingOutcome.NothingToLearnFrom, null, null, null)], harness.Rounds.Taken.Select(KeptAs));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a round that judged no recording keeps no candidate, says there was nothing to learn from, and leaves the version in use")]
-    public async Task ARoundThatJudgedNoRecordingKeepsNoCandidate()
-    {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.93, 0.9, new EvaluationEvidence(0, 0, null));
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
 
         SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
 
-        Assert.Equal((SegmentTrainingOutcome.NothingToLearnFrom, (SegmentModelVersion?)null), (look.Round?.Outcome, look.Round?.Candidate));
-        Assert.Empty(harness.Versions.Added);
-        Assert.Empty(harness.Versions.Written);
-        Assert.Equal(SegmentModelVersion.FirstNumber, harness.Versions.Active.Number);
-        Assert.Equal([Kept(SegmentTrainingOutcome.NothingToLearnFrom, null, null, null)], harness.Rounds.Taken.Select(KeptAs));
-        Assert.Equal([(int?)null], harness.Rounds.Taken.Select(round => round.InUseVersion));
+        Assert.Equal(SpareTimeVerdict.Spare, look.Verdict);
+        Assert.Same(look.Round, Assert.Single(harness.Rounds.Taken));
+        Assert.Equal(new KeptRound(Day, SegmentTrainingOutcome.Adopted, 2, Enough), KeptRound.Of(look.Round!));
+        Assert.Equal([1, 2], harness.Versions.Kept.Select(version => version.Number));
+        Assert.Equal((2, harness.Now), (harness.Versions.InUse.Number, harness.Versions.InUse.MadeAt));
+        Assert.Equal([SegmentKind.Opening], harness.Versions.InUse.Model?.Kinds);
     }
 
-    [Fact(DisplayName = "BR-CD-008: a candidate on enough evidence that finds more boundaries is kept and put in use in place of the version in use")]
-    public async Task ABetterCandidateOnEnoughEvidenceIsPutInUse()
+    [Theory(DisplayName = "BR-CD-004, BR-CS-003: a round that finds the model in use right too seldom, or nothing to learn from any more, adds one version without a model, in use from then on, and is kept with that version's number and its figures")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARoundThatGoesBackAddsOneVersionWithoutAModel(bool teaches)
     {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.93, 0.9);
+        harness.Versions.Keep(2, HandMadeModels.ForBothThemes);
+        harness.Trainer.Questions = teaches ? SegmentTrainingHarness.TeachingTooLittle : [];
 
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
+        await harness.Job().LookAsync(Cancel);
 
-        Assert.Equal((SegmentTrainingOutcome.Adopted, (AdoptionVerdict?)AdoptionVerdict.Adopted), (look.Round?.Outcome, look.Round?.Verdict));
-        SegmentModelVersion kept = Assert.Single(harness.Versions.Added);
-        Assert.Equal((2, SegmentModelVersionState.Candidate, harness.Now), (kept.Number, kept.State, kept.TrainedAt));
-        Assert.Equal(harness.Trainer.Candidate.Metrics, kept.Metrics);
-        Assert.Equal((2, SegmentModelVersionState.Active, false), (harness.Versions.Active.Number, harness.Versions.Active.State, harness.Versions.Active.ByHand));
-        Assert.Equal([(1, SegmentModelVersionState.Retired), (2, SegmentModelVersionState.Active)], harness.Versions.Written.Select(version => (version.Number, version.State)));
-        Assert.Equal([(SegmentModelVersion.FirstNumber, SegmentTrainingHarness.Start)], harness.Trainer.Asked);
-        Assert.Equal([Kept(SegmentTrainingOutcome.Adopted, 2, AdoptionVerdict.Adopted, harness.Trainer.InUse.Metrics)], harness.Rounds.Taken.Select(KeptAs));
-        Assert.Equal([(int?)SegmentModelVersion.FirstNumber], harness.Rounds.Taken.Select(round => round.InUseVersion));
+        Assert.Equal([new KeptRound(Day, SegmentTrainingOutcome.WentBack, 3, teaches ? TooLittle : LearningFigures.None)], harness.Rounds.Taken.Select(KeptRound.Of));
+        Assert.Equal([1, 2, 3], harness.Versions.Kept.Select(version => version.Number));
+        Assert.Equal((3, (AdoptedModel?)null), (harness.Versions.InUse.Number, harness.Versions.InUse.Model));
     }
 
-    [Theory(DisplayName = "BR-CD-008: a candidate that finds no more boundaries, as many with fewer seconds of adverts, or stands on too little is kept as a candidate only, and the candidate before it is let go")]
-    [InlineData(0.80, 0.9, 12, AdoptionVerdict.NoBetterAtBoundaries)]
-    [InlineData(0.85, 0.8, 12, AdoptionVerdict.NoBetterAtBoundaries)]
-    [InlineData(0.93, 0.9, 9, AdoptionVerdict.TooLittleEvidence)]
-    public async Task AWorseCandidateIsKeptOnly(double recall, double seconds, int recordings, AdoptionVerdict verdict)
+    [Theory(DisplayName = "BR-CD-004, BR-CS-003: a round with nothing new, nothing to learn from, answers not right often enough yet or answers like those of the model in use adds no version, and is kept with its figures when it has any")]
+    [InlineData(SegmentTrainingOutcome.NothingNew)]
+    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom)]
+    [InlineData(SegmentTrainingOutcome.NotYet)]
+    [InlineData(SegmentTrainingOutcome.Unchanged)]
+    public async Task ARoundThatEndsAnyOtherWayAddsNoVersion(SegmentTrainingOutcome outcome)
     {
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(2, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.5, 0.9), SegmentTrainingHarness.Start.AddDays(-1)));
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(recall, seconds, new EvaluationEvidence(recordings, 148, SegmentTrainingHarness.Start));
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal((SegmentTrainingOutcome.Kept, (AdoptionVerdict?)verdict), (look.Round?.Outcome, look.Round?.Verdict));
-        Assert.Equal([3], harness.Versions.Added.Select(version => version.Number));
-        Assert.Equal(
-            [(1, SegmentModelVersionState.Active), (3, SegmentModelVersionState.Candidate)],
-            (await harness.Versions.ListAsync(Cancel)).OrderBy(version => version.Number).Select(version => (version.Number, version.State)));
-        Assert.Equal([2], look.Round?.LetGo);
-        Assert.Empty(harness.Versions.Written);
-        Assert.Equal([Kept(SegmentTrainingOutcome.Kept, 3, verdict, harness.Trainer.InUse.Metrics)], harness.Rounds.Taken.Select(KeptAs));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a candidate that finds more boundaries but loses the openings the version in use finds is kept as a candidate only, and the round says so")]
-    public async Task ACandidateThatLosesTheOpeningsIsKeptOnly()
-    {
-        EvaluationEvidence themes = new(12, 148, SegmentTrainingHarness.Start, openings: 3, endings: 3);
-        harness.Trainer.InUse = Themed(0.85, themes, 0.83);
-        harness.Trainer.Candidate = Themed(0.90, themes, 0.0);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal((SegmentTrainingOutcome.Kept, (AdoptionVerdict?)AdoptionVerdict.LosesOpeningsOrEndings), (look.Round?.Outcome, look.Round?.Verdict));
-        Assert.Equal((SegmentModelVersion.FirstNumber, SegmentModelVersionState.Active), (harness.Versions.Active.Number, harness.Versions.Active.State));
-        Assert.Empty(harness.Versions.Written);
-        Assert.Equal([Kept(SegmentTrainingOutcome.Kept, 2, AdoptionVerdict.LosesOpeningsOrEndings, harness.Trainer.InUse.Metrics)], harness.Rounds.Taken.Select(KeptAs));
-    }
-
-    [Fact(DisplayName = "BR-CS-003: a round lets go of the candidates before its own that learning made and nobody used, and keeps one something still names, one built in and the version in use")]
-    public async Task ARoundLetsGoOfTheCandidatesNobodyUsed()
-    {
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(2, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.5, 0.9), SegmentTrainingHarness.Start.AddDays(-4)));
-        harness.Versions.Others.Add(SegmentModelVersion.Rehydrate(3, SegmentModelVersionState.Candidate, false, HandMadeModels.First, SegmentTrainingHarness.Start.AddDays(-3), null, null, null, null, builtIn: true));
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(4, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.6, 0.9), SegmentTrainingHarness.Start.AddDays(-2)));
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(5, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.7, 0.9), SegmentTrainingHarness.Start.AddDays(-1)));
-        harness.Versions.Named.Add(4);
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal((SegmentTrainingOutcome.Kept, (int?)6), (look.Round?.Outcome, look.Round?.Candidate?.Number));
-        Assert.Equal([2, 5], look.Round?.LetGo);
-        Assert.Equal([1, 3, 4, 6], (await harness.Versions.ListAsync(Cancel)).Select(version => version.Number).Order());
-        Assert.Contains(harness.Log.Lines, line => line.Level is LogLevel.Information && line.Line.Contains("let go of candidates 2, 5", StringComparison.Ordinal));
-    }
-
-    [Fact(DisplayName = "BR-CS-003: the round keeps its candidate's figures and what they stand on, so that what it said reads once the next round lets the candidate go")]
-    public async Task TheRoundKeepsTheFiguresOfItsCandidate()
-    {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9, new EvaluationEvidence(12, 56, SegmentTrainingHarness.Start));
-        harness.Trainer.WhileLearning = () =>
+        LearningFigures? figures = outcome switch
         {
-            harness.Changes.LastChanged = harness.Now.AddSeconds(1);
-
-            return Task.CompletedTask;
+            SegmentTrainingOutcome.NotYet => TooLittle,
+            SegmentTrainingOutcome.Unchanged => Enough,
+            _ => null,
         };
+        await LayOutARoundEndingAsync(outcome);
+        IReadOnlyList<SegmentModelVersion> before = harness.Versions.Kept;
+
+        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal(new KeptRound(Day, outcome, null, figures), KeptRound.Of(look.Round!));
+        Assert.Same(look.Round, harness.Rounds.Taken[^1]);
+        Assert.Equal(before, harness.Versions.Kept);
+    }
+
+    [Fact(DisplayName = "BR-CD-004, BR-CS-003: the trainer is given the model of the version in use, the one with the highest number, and none when that version has none")]
+    public async Task TheTrainerIsGivenTheModelOfTheVersionInUse()
+    {
+        AdoptedModel inUse = HandMadeModels.Answering(1, SegmentKind.Ending);
+        harness.Versions.Keep(2, HandMadeModels.ForBothThemes);
+        harness.Versions.Keep(3, inUse);
+
         await harness.Job().LookAsync(Cancel);
         harness.Clock.Turn(TimeSpan.FromDays(1));
-        SegmentEvaluation first = harness.Trainer.Candidate;
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.82, 0.9);
+        harness.Changes.LastChanged = harness.Now;
+        await harness.Job().LookAsync(Cancel);
 
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal([2], look.Round?.LetGo);
-        Assert.Null(await harness.Versions.FindAsync(2, Cancel));
-        SegmentLearningRound kept = harness.Rounds.Taken[0];
-        Assert.Equal((2, first.Metrics, first.Evidence), (kept.Candidate, kept.CandidateMetrics, kept.CandidateEvidence));
-        Assert.Equal((3, harness.Trainer.Candidate.Metrics, harness.Trainer.Candidate.Evidence), (harness.Rounds.Taken[1].Candidate, harness.Rounds.Taken[1].CandidateMetrics, harness.Rounds.Taken[1].CandidateEvidence));
-    }
-
-    [Fact(DisplayName = "BR-CS-003: a number let go is never given again: each round's candidate goes on after the highest number given, those let go and one only remembered elsewhere included")]
-    public async Task ANumberLetGoIsNeverGivenAgain()
-    {
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(2, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.5, 0.9), SegmentTrainingHarness.Start.AddDays(-2)));
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(3, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.6, 0.9), SegmentTrainingHarness.Start.AddDays(-1)));
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
-        harness.Trainer.WhileLearning = () =>
-        {
-            harness.Changes.LastChanged = harness.Now.AddSeconds(1);
-
-            return Task.CompletedTask;
-        };
-
-        SegmentTrainingLook first = await harness.Job().LookAsync(Cancel);
-        harness.Clock.Turn(TimeSpan.FromDays(1));
-        SegmentTrainingLook second = await harness.Job().LookAsync(Cancel);
-        harness.Versions.RememberedElsewhere = 9;
-        harness.Clock.Turn(TimeSpan.FromDays(1));
-        SegmentTrainingLook third = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal([4, 5, 10], new[] { first, second, third }.Select(look => look.Round?.Candidate?.Number ?? 0));
-        Assert.Equal([2, 3], first.Round?.LetGo);
-        Assert.Equal([4], second.Round?.LetGo);
-        Assert.Equal([5], third.Round?.LetGo);
-        Assert.Equal([1, 10], (await harness.Versions.ListAsync(Cancel)).Select(version => version.Number).Order());
-        Assert.Equal([4, 5, 10], harness.Rounds.Taken.Select(round => round.Candidate ?? 0));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: while the version in use is chosen by hand, learning still keeps and evaluates a candidate but never puts it in use")]
-    public async Task AVersionChosenByHandIsNeverReplaced()
-    {
-        harness.Versions.Others.Add(SegmentModelVersion.Learned(2, HandMadeModels.First, SegmentTrainingHarness.Evaluated(0.5, 0.9), SegmentTrainingHarness.Start.AddDays(-2)));
-        await harness.Versions.ChangeAsync(SegmentVersionChange.ChosenByHand(2), SegmentTrainingHarness.Start.AddDays(-1), Cancel);
-        harness.Versions.Written.Clear();
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.99, 0.9);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal((SegmentTrainingOutcome.Kept, (AdoptionVerdict?)AdoptionVerdict.ChosenByHand), (look.Round?.Outcome, look.Round?.Verdict));
-        Assert.Equal((2, true), (harness.Versions.Active.Number, harness.Versions.Active.ByHand));
-        Assert.Equal([3], harness.Versions.Added.Select(version => version.Number));
-        Assert.Empty(harness.Versions.Written);
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a better candidate is not put in use when the version in use is chosen by hand while it is learned")]
-    public async Task AChoiceByHandWhileLearningKeepsTheCandidateOut()
-    {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.93, 0.9);
-        harness.Trainer.WhileLearning = () => harness.Versions.ChangeAsync(SegmentVersionChange.ChosenByHand(SegmentModelVersion.FirstNumber), harness.Now, Cancel);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal(SegmentTrainingOutcome.InUseChangedMeanwhile, look.Round?.Outcome);
-        Assert.Equal((SegmentModelVersion.FirstNumber, true), (harness.Versions.Active.Number, harness.Versions.Active.ByHand));
-        Assert.Equal(SegmentModelVersionState.Candidate, Assert.Single(harness.Versions.Added).State);
-        Assert.Equal([Kept(SegmentTrainingOutcome.InUseChangedMeanwhile, 2, AdoptionVerdict.Adopted, harness.Trainer.InUse.Metrics)], harness.Rounds.Taken.Select(KeptAs));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: viewers coming back from more than one and a half times the share of skips within seven days roll the version in use back, kept on the version left, before the day's candidate is judged")]
-    public async Task TooManyReturnsRollTheVersionInUseBack()
-    {
-        await harness.SecondInUseAsync(daysAgo: 3);
-        DateTime adopted = harness.Versions.Active.AdoptedAt!.Value;
-        await harness.SkippedAsync(2, adopted.AddHours(1), skips: 25, returned: 10);
-        await harness.SkippedAsync(1, adopted.AddDays(-3), skips: 40, returned: 4);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal(new SegmentRollback(0.4, 0.1, 25, 1), look.Round?.Rollback);
-        Assert.Equal(SegmentModelVersion.FirstNumber, harness.Versions.Active.Number);
-        SegmentModelVersion left = harness.Versions.Others.Single(version => version.Number == 2);
-        Assert.Equal((SegmentModelVersionState.Retired, (DateTime?)harness.Now, new SegmentRollback(0.4, 0.1, 25, 1)), (left.State, left.RolledBackAt, left.Rollback));
-        Assert.Equal([SegmentModelVersion.FirstNumber], harness.Trainer.Asked.Select(asked => asked.Active));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a round that rolls the version in use back and learns a candidate keeps the number of the version it went back to as the version in use it measured")]
-    public async Task ARoundThatRollsBackKeepsTheNumberOfTheVersionItWentBackTo()
-    {
-        await harness.SecondInUseAsync(daysAgo: 3);
-        DateTime adopted = harness.Versions.Active.AdoptedAt!.Value;
-        await harness.SkippedAsync(2, adopted.AddHours(1), skips: 25, returned: 10);
-        await harness.SkippedAsync(1, adopted.AddDays(-3), skips: 40, returned: 4);
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.93, 0.9);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.NotNull(look.Round?.Rollback);
-        Assert.Equal([SegmentModelVersion.FirstNumber], harness.Trainer.Asked.Select(asked => asked.Active));
-        SegmentLearningRound kept = Assert.Single(harness.Rounds.Taken);
-        Assert.Equal((SegmentModelVersion.FirstNumber, harness.Trainer.InUse.Metrics), (kept.InUseVersion, kept.InUseMetrics));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a round that learns nothing keeps the number of no version")]
-    public async Task ARoundThatLearnsNothingKeepsNoVersionNumber()
-    {
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Equal(SegmentTrainingOutcome.NothingToLearnFrom, look.Round?.Outcome);
-        Assert.Equal([(int?)null], harness.Rounds.Taken.Select(round => round.InUseVersion));
-    }
-
-    [Theory(DisplayName = "BR-CD-008: the version in use stays with no more than one and a half times the returns, fewer than twenty skips, or seven days on")]
-    [InlineData(3, 20, 3)]
-    [InlineData(3, 19, 19)]
-    [InlineData(8, 25, 25)]
-    public async Task TheVersionInUseStaysOtherwise(int daysAgo, int skips, int returned)
-    {
-        await harness.SecondInUseAsync(daysAgo);
-        DateTime adopted = harness.Versions.Active.AdoptedAt!.Value;
-        await harness.SkippedAsync(2, adopted.AddHours(1), skips, returned);
-        await harness.SkippedAsync(1, adopted.AddDays(-3), skips: 40, returned: 4);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Null(look.Round?.Rollback);
-        Assert.Equal(2, harness.Versions.Active.Number);
-        Assert.Empty(harness.Versions.Written);
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a version chosen by hand is never rolled back, however many viewers came back")]
-    public async Task AVersionChosenByHandIsNeverRolledBack()
-    {
-        await harness.SecondInUseAsync(daysAgo: 3);
-        DateTime adopted = harness.Versions.Active.AdoptedAt!.Value;
-        await harness.Versions.ChangeAsync(SegmentVersionChange.ChosenByHand(2), adopted, Cancel);
-        harness.Versions.Written.Clear();
-        await harness.SkippedAsync(2, adopted.AddHours(1), skips: 30, returned: 30);
-        await harness.SkippedAsync(1, adopted.AddDays(-3), skips: 40, returned: 0);
-
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
-
-        Assert.Null(look.Round?.Rollback);
-        Assert.Equal((2, true), (harness.Versions.Active.Number, harness.Versions.Active.ByHand));
-        Assert.Empty(harness.Versions.Written);
+        Assert.Equal([inUse, null], harness.Trainer.Asked);
+        Assert.Equal([SegmentTrainingOutcome.WentBack, SegmentTrainingOutcome.NothingToLearnFrom], harness.Rounds.Taken.Select(round => round.Outcome));
     }
 
     [Fact(DisplayName = "BR-CD-004: while anything is recorded nothing is learned and the day's round waits for spare time")]
     public async Task NothingHappensWhileTheMachineIsBusy()
     {
         harness.Recording = true;
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.93, 0.9);
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
         SegmentTrainingJob job = harness.Job();
 
         SegmentTrainingLook busy = await job.LookAsync(Cancel);
+        int askedMeanwhile = harness.Trainer.Asked.Count;
         harness.Recording = false;
         SegmentTrainingLook spare = await job.LookAsync(Cancel);
 
         Assert.Equal(new SegmentTrainingLook(SpareTimeVerdict.Recording, null), busy);
+        Assert.Equal(0, askedMeanwhile);
         Assert.Equal(SegmentTrainingOutcome.Adopted, spare.Round?.Outcome);
         Assert.Single(harness.Trainer.Asked);
     }
 
-    [Fact(DisplayName = "BR-CD-004: a recording starting while a round learns stops it at the next boundary, nothing kept and no day taken, and the round is taken again in spare time the same day")]
+    [Fact(DisplayName = "BR-CD-004: a recording starting while a round learns stops it, no version added and no day taken, one log line says so, and the round is taken again in spare time the same day")]
     public async Task ARoundStoppedByARecordingIsTakenAgainTheSameDay()
     {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
         harness.Trainer.WhileLearning = () =>
         {
             harness.Recording = true;
@@ -304,51 +121,27 @@ public sealed class SegmentTrainingJobTests : IDisposable
 
         SegmentTrainingLook stopped = await harness.Job().LookAsync(Cancel);
         SegmentTrainingLook busy = await harness.Job().LookAsync(Cancel);
+        (int rounds, int versions) = (harness.Rounds.Taken.Count, harness.Versions.Kept.Count);
+        (LogLevel level, string line, _) = Assert.Single(harness.Log.Lines);
         harness.Trainer.WhileLearning = null;
         harness.Recording = false;
         harness.Clock.Turn(TimeSpan.FromHours(2));
         SegmentTrainingLook resumed = await harness.Job().LookAsync(Cancel);
 
-        Assert.Equal((SegmentTrainingOutcome.Stopped, (SpareTimeVerdict?)SpareTimeVerdict.Recording), (stopped.Round?.Outcome, stopped.Round?.StoppedBy));
+        Assert.Equal(new SegmentTrainingLook(SpareTimeVerdict.Spare, null), stopped);
         Assert.Equal(new SegmentTrainingLook(SpareTimeVerdict.Recording, null), busy);
-        Assert.Equal((SegmentTrainingOutcome.Kept, stopped.Round!.Day), (resumed.Round?.Outcome, resumed.Round?.Day));
-        Assert.Equal([2], harness.Versions.Added.Select(version => version.Number));
-        Assert.Equal([(stopped.Round.Day, (int?)2)], harness.Rounds.Taken.Select(round => (round.Day, round.Candidate)));
-    }
-
-    [Fact(DisplayName = "BR-CD-008: a round that rolls the version in use back keeps a better candidate but holds it out of use, and so do rounds for seven days after")]
-    public async Task ACandidateIsHeldOutAfterARollback()
-    {
-        await harness.SecondInUseAsync(daysAgo: 3);
-        DateTime adopted = harness.Versions.Active.AdoptedAt!.Value;
-        await harness.SkippedAsync(2, adopted.AddHours(1), skips: 25, returned: 10);
-        await harness.SkippedAsync(1, adopted.AddDays(-3), skips: 40, returned: 4);
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.99, 0.9);
-
-        SegmentTrainingLook rolledBack = await harness.Job().LookAsync(Cancel);
-        harness.Clock.Turn(TimeSpan.FromDays(6));
-        harness.Changes.LastChanged = harness.Now;
-        SegmentTrainingLook sixDaysOn = await harness.Job().LookAsync(Cancel);
-        harness.Clock.Turn(TimeSpan.FromDays(2));
-        harness.Changes.LastChanged = harness.Now;
-        SegmentTrainingLook eightDaysOn = await harness.Job().LookAsync(Cancel);
-
-        Assert.NotNull(rolledBack.Round?.Rollback);
-        Assert.Equal(
-            [(SegmentTrainingOutcome.HeldAfterRollback, (AdoptionVerdict?)AdoptionVerdict.HeldAfterRollback), (SegmentTrainingOutcome.HeldAfterRollback, AdoptionVerdict.HeldAfterRollback), (SegmentTrainingOutcome.Adopted, AdoptionVerdict.Adopted)],
-            new[] { rolledBack, sixDaysOn, eightDaysOn }.Select(look => (look.Round!.Outcome, look.Round.Verdict)));
-        Assert.Equal([3, 4, 5], harness.Versions.Added.Select(version => version.Number));
-        Assert.Equal(5, harness.Versions.Active.Number);
-        Assert.Equal(
-            [(SegmentTrainingOutcome.HeldAfterRollback, AdoptionVerdict.HeldAfterRollback), (SegmentTrainingOutcome.HeldAfterRollback, AdoptionVerdict.HeldAfterRollback), ((SegmentTrainingOutcome?)SegmentTrainingOutcome.Adopted, (AdoptionVerdict?)AdoptionVerdict.Adopted)],
-            harness.Rounds.Taken.Select(round => (round.Outcome, round.Verdict)));
+        Assert.Equal((0, 1), (rounds, versions));
+        Assert.Equal(LogLevel.Information, level);
+        Assert.StartsWith("The round of learning of 2026-11-02 stopped partway", line, StringComparison.Ordinal);
+        Assert.Equal(new KeptRound(Day, SegmentTrainingOutcome.Adopted, 2, Enough), KeptRound.Of(resumed.Round!));
+        Assert.Same(resumed.Round, Assert.Single(harness.Rounds.Taken));
     }
 
     [Fact(DisplayName = "BR-CD-004: while another process takes a round, nothing is learned and no day is taken")]
     public async Task NothingIsLearnedWhileAnotherProcessTakesARound()
     {
         harness.Rounds.HeldElsewhere = true;
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.93, 0.9);
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
 
         SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
 
@@ -357,81 +150,248 @@ public sealed class SegmentTrainingJobTests : IDisposable
         Assert.Empty(harness.Rounds.Taken);
     }
 
+    [Fact(DisplayName = "BR-CD-004: a day another process took just before the turn was got is not taken again")]
+    public async Task ADayTakenBeforeTheTurnWasGotIsNotTakenAgain()
+    {
+        SegmentLearningRound theirs = SegmentLearningRound.Rehydrate(Day, SegmentTrainingHarness.Start, SegmentTrainingOutcome.NothingNew);
+        harness.Store.BeforeTheTurn = () => harness.Rounds.TakeAsync(theirs, Cancel);
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
+
+        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal(new SegmentTrainingLook(null, null), look);
+        Assert.Equal(1, harness.Rounds.Holds);
+        Assert.Empty(harness.Trainer.Asked);
+        Assert.Same(theirs, Assert.Single(harness.Rounds.Taken));
+    }
+
+    [Theory(DisplayName = "BR-CD-004: a round holds its turn as long as it learns and gives it back once it ends, one that fails too")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARoundHoldsItsTurnWhileItLearns(bool fails)
+    {
+        IAsyncDisposable? meanwhile = null;
+        harness.Trainer.Failure = fails ? new InvalidDataException("The learning data could not be read.") : null;
+        harness.Trainer.WhileLearning = async () => meanwhile = await harness.Rounds.HoldAsync(Cancel);
+
+        await Record.ExceptionAsync(() => harness.Job().LookAsync(Cancel));
+        IAsyncDisposable? afterwards = await harness.Rounds.HoldAsync(Cancel);
+
+        Assert.Single(harness.Trainer.Asked);
+        Assert.Null(meanwhile);
+        Assert.NotNull(afterwards);
+    }
+
     [Fact(DisplayName = "BR-CD-004: the day's round is taken once, not again after the process starts again, and again once the next day begins at three in the morning in Japan")]
     public async Task TheRoundIsTakenOnceADay()
     {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
-
         SegmentTrainingLook first = await harness.Job().LookAsync(Cancel);
         harness.Clock.Turn(TimeSpan.FromHours(23));
         harness.Changes.LastChanged = harness.Now;
         SegmentTrainingLook again = await harness.Job().LookAsync(Cancel);
-        harness.Clock.Turn(TimeSpan.FromHours(1));
+        harness.Clock.Turn(TimeSpan.FromMinutes(30));
         SegmentTrainingLook nextDay = await harness.Job().LookAsync(Cancel);
 
-        Assert.NotNull(first.Round);
         Assert.Equal(new SegmentTrainingLook(null, null), again);
-        Assert.Equal(first.Round!.Day.AddDays(1), nextDay.Round?.Day);
-        Assert.Equal([2, 3], harness.Versions.Added.Select(version => version.Number));
-        Assert.Equal(2, harness.Trainer.Asked.Count);
-        Assert.Equal([2, 3], harness.Rounds.Taken.Select(round => round.Candidate));
+        Assert.Equal([Day, Day.AddDays(1)], new[] { first, nextDay }.Select(look => look.Round?.Day));
+        Assert.Equal((2, 2), (harness.Rounds.Holds, harness.Trainer.Asked.Count));
     }
 
-    [Fact(DisplayName = "BR-CD-004: with nothing changed since the last round that kept a candidate was taken, the next day's round still rolls back and is taken, says so, and learns nothing")]
-    public async Task NothingChangedLearnsNothing()
+    [Theory(DisplayName = "BR-CD-004: a round still learning when the next day begins is kept for the day it began on, with the time it began at, one that then fails too, and the next day's round is still taken")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARoundIsKeptForTheDayItBeganOn(bool fails)
     {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
-        harness.Changes.LastChanged = SegmentTrainingHarness.Start.AddDays(-1);
+        harness.Clock.Turn(TimeSpan.FromHours(23));
+        DateTime began = harness.Now;
+        harness.Trainer.Failure = fails ? new InvalidDataException("The learning data could not be read.") : null;
+        harness.Trainer.WhileLearning = () =>
+        {
+            harness.Clock.Turn(TimeSpan.FromHours(1));
+
+            return Task.CompletedTask;
+        };
+
+        await Record.ExceptionAsync(() => harness.Job().LookAsync(Cancel));
+        harness.Trainer.WhileLearning = null;
+        harness.Trainer.Failure = null;
+        await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal([(Day, began), (Day.AddDays(1), began.AddHours(1))], harness.Rounds.Taken.Select(round => (round.Day, round.TakenAt)));
+        Assert.Equal(fails ? SegmentTrainingOutcome.Failed : SegmentTrainingOutcome.NothingToLearnFrom, harness.Rounds.Taken[0].Outcome);
+    }
+
+    [Theory(DisplayName = "BR-CD-004: with nothing learning reads changed since the last round that read the recordings, however that round ended, the next day's round ends with nothing new and the trainer is not asked")]
+    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom)]
+    [InlineData(SegmentTrainingOutcome.NotYet)]
+    [InlineData(SegmentTrainingOutcome.Adopted)]
+    [InlineData(SegmentTrainingOutcome.Unchanged)]
+    [InlineData(SegmentTrainingOutcome.WentBack)]
+    public async Task NothingChangedLearnsNothing(SegmentTrainingOutcome read)
+    {
+        await LayOutARoundEndingAsync(read);
+        harness.Changes.LastChanged = SegmentTrainingHarness.Start;
         await harness.Job().LookAsync(Cancel);
         harness.Clock.Turn(TimeSpan.FromDays(1));
-        harness.Changes.LastChanged = SegmentTrainingHarness.Start;
-        DateTime adopted = harness.Now;
-        await harness.Versions.ChangeAsync(SegmentVersionChange.Adopting(2), adopted, Cancel);
-        await harness.SkippedAsync(2, adopted.AddMinutes(1), skips: 25, returned: 10);
-        await harness.SkippedAsync(1, adopted.AddDays(-3), skips: 40, returned: 4);
-        harness.Clock.Turn(TimeSpan.FromHours(1));
 
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
+        await harness.Job().LookAsync(Cancel);
 
-        Assert.Equal((SegmentTrainingOutcome.NothingNew, (SegmentModelVersion?)null), (look.Round?.Outcome, look.Round?.Candidate));
-        Assert.Equal(new SegmentRollback(0.4, 0.1, 25, 1), look.Round?.Rollback);
-        Assert.Equal([2], harness.Versions.Added.Select(version => version.Number));
+        Assert.Equal([(Day, read), (Day.AddDays(1), SegmentTrainingOutcome.NothingNew)], harness.Rounds.Taken.Select(round => (round.Day, round.Outcome)));
         Assert.Single(harness.Trainer.Asked);
-        Assert.Equal([(int?)2, null], harness.Rounds.Taken.Select(round => round.Candidate));
-        Assert.Equal(Kept(SegmentTrainingOutcome.NothingNew, null, null, null), KeptAs(harness.Rounds.Taken[1]));
-        Assert.Contains(harness.Log.Lines, line => line.Level is LogLevel.Information && line.Line.Contains("learned nothing", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "BR-CD-004: something changed after the last round that kept a candidate was taken, even while it was learning, is learned from the next day")]
+    [Theory(DisplayName = "BR-CD-004: a round with nothing new, or one that failed, does not count as having read the recordings, so what changed before it is learned from the day after")]
+    [InlineData(SegmentTrainingOutcome.NothingNew)]
+    [InlineData(SegmentTrainingOutcome.Failed)]
+    public async Task ARoundThatReadNoRecordingsIsNotCounted(SegmentTrainingOutcome unread)
+    {
+        await harness.Job().LookAsync(Cancel);
+        harness.Clock.Turn(TimeSpan.FromDays(1));
+        DateTime changed = harness.Now.AddHours(-1);
+        harness.Changes.LastChanged = unread is SegmentTrainingOutcome.Failed ? changed : null;
+        harness.Trainer.Failure = unread is SegmentTrainingOutcome.Failed ? new InvalidDataException("The learning data could not be read.") : null;
+        await Record.ExceptionAsync(() => harness.Job().LookAsync(Cancel));
+        harness.Changes.LastChanged = changed;
+        harness.Trainer.Failure = null;
+        harness.Clock.Turn(TimeSpan.FromDays(1));
+
+        await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal(
+            [SegmentTrainingOutcome.NothingToLearnFrom, unread, SegmentTrainingOutcome.NothingToLearnFrom],
+            harness.Rounds.Taken.Select(round => round.Outcome));
+    }
+
+    [Fact(DisplayName = "BR-CD-004: something changed after the last round that read the recordings was taken, even while it was learning, is learned from the next day")]
     public async Task SomethingChangedSinceIsLearnedFrom()
     {
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
         harness.Trainer.WhileLearning = () =>
         {
             harness.Changes.LastChanged = harness.Now.AddSeconds(1);
+            harness.Clock.Turn(TimeSpan.FromMinutes(40));
 
             return Task.CompletedTask;
         };
         await harness.Job().LookAsync(Cancel);
+        harness.Trainer.WhileLearning = null;
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
         harness.Clock.Turn(TimeSpan.FromDays(1));
 
         SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
 
-        Assert.Equal(SegmentTrainingOutcome.Kept, look.Round?.Outcome);
-        Assert.Equal([2, 3], harness.Versions.Added.Select(version => version.Number));
+        Assert.Equal(SegmentTrainingOutcome.Adopted, look.Round?.Outcome);
+        Assert.Equal(2, harness.Trainer.Asked.Count);
     }
 
-    [Fact(DisplayName = "BR-CD-004: a round that kept no candidate does not hold the next day back, changed or not")]
-    public async Task ARoundThatKeptNoCandidateDoesNotHoldTheNextBack()
+    [Theory(DisplayName = "BR-CD-004: a round that fails, while it learns or before that, is kept as failed with no version added, throws what it failed with, and is not taken again that day")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedRoundIsKeptAsFailedAndStillThrown(bool whileLearning)
     {
+        InvalidDataException failure = new("The learning data could not be read.");
+        harness.Trainer.Failure = whileLearning ? failure : null;
+        harness.Store.Unreadable = whileLearning ? null : failure;
+
+        InvalidDataException thrown = await Assert.ThrowsAsync<InvalidDataException>(() => harness.Job().LookAsync(Cancel));
+        harness.Trainer.Failure = null;
+        harness.Store.Unreadable = null;
+        SegmentTrainingLook again = await harness.Job().LookAsync(Cancel);
+
+        Assert.Same(failure, thrown);
+        Assert.Equal([new KeptRound(Day, SegmentTrainingOutcome.Failed)], harness.Rounds.Taken.Select(KeptRound.Of));
+        Assert.Single(harness.Versions.Kept);
+        Assert.Equal(new SegmentTrainingLook(null, null), again);
+        Assert.Empty(harness.Log.Lines);
+    }
+
+    [Fact(DisplayName = "BR-CD-004: a failed round that cannot be kept is an error carrying why it could not, throws what the round failed with, and is taken again at the next look")]
+    public async Task AFailureThatCannotBeKeptIsLogged()
+    {
+        InvalidDataException failure = new("The learning data could not be read.");
+        StoreRefusedException refusal = new("The round could not be kept.");
+        harness.Trainer.Failure = failure;
+        harness.Store.Refusal = refusal;
+
+        InvalidDataException thrown = await Assert.ThrowsAsync<InvalidDataException>(() => harness.Job().LookAsync(Cancel));
+        harness.Trainer.Failure = null;
+        harness.Store.Refusal = null;
+        (LogLevel level, string line, Exception? carried) = Assert.Single(harness.Log.Lines);
         await harness.Job().LookAsync(Cancel);
-        harness.Clock.Turn(TimeSpan.FromDays(1));
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
 
-        SegmentTrainingLook look = await harness.Job().LookAsync(Cancel);
+        Assert.Same(failure, thrown);
+        Assert.Equal(LogLevel.Error, level);
+        Assert.StartsWith("The failed round of learning of 2026-11-02 could not be kept as finished", line, StringComparison.Ordinal);
+        Assert.Same(refusal, carried);
+        Assert.Equal([new KeptRound(Day, SegmentTrainingOutcome.NothingToLearnFrom)], harness.Rounds.Taken.Select(KeptRound.Of));
+    }
 
-        Assert.Equal(SegmentTrainingOutcome.Kept, look.Round?.Outcome);
+    [Fact(DisplayName = "BR-CD-004: a round interrupted by the process stopping is not kept as failed, and is taken again once the process is back")]
+    public async Task ARoundInterruptedByTheProcessStoppingIsTakenAgain()
+    {
+        using CancellationTokenSource stopping = new();
+        harness.Trainer.WhileLearning = () =>
+        {
+            stopping.Cancel();
+
+            return Task.FromCanceled(stopping.Token);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness.Job().LookAsync(stopping.Token));
+        harness.Trainer.WhileLearning = null;
+        await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal([new KeptRound(Day, SegmentTrainingOutcome.NothingToLearnFrom)], harness.Rounds.Taken.Select(KeptRound.Of));
+    }
+
+    [Fact(DisplayName = "BR-CD-004: a round that learned but could not be kept throws why it could not, is not said to have ended, and is taken again at the next look")]
+    public async Task ARoundThatCouldNotBeKeptIsTakenAgain()
+    {
+        StoreRefusedException refusal = new("The round could not be kept.");
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingTooLittle;
+        harness.Store.Refusal = refusal;
+
+        StoreRefusedException thrown = await Assert.ThrowsAsync<StoreRefusedException>(() => harness.Job().LookAsync(Cancel));
+        int said = harness.Log.Lines.Count;
+        harness.Store.Refusal = null;
+        await harness.Job().LookAsync(Cancel);
+
+        Assert.Same(refusal, thrown);
+        Assert.Equal(0, said);
         Assert.Equal(2, harness.Trainer.Asked.Count);
+        Assert.Equal([new KeptRound(Day, SegmentTrainingOutcome.NotYet, null, TooLittle)], harness.Rounds.Taken.Select(KeptRound.Of));
+    }
+
+    [Theory(DisplayName = "BR-CD-004: a finished round writes one log line with how it ended and its figures, without figures when it has none, and one more with the version it made")]
+    [InlineData(
+        SegmentTrainingOutcome.Adopted,
+        "The round of learning of 2026-11-02 ended Adopted: 12 openings right in 3 series (100.0 %), 6 endings right in 2 series (75.0 %).",
+        "Version 2 of the model is in use from now on, and the recordings are detected again with it in spare time.")]
+    [InlineData(
+        SegmentTrainingOutcome.WentBack,
+        "The round of learning of 2026-11-02 ended WentBack: 8 openings right in 2 series (100.0 %), 3 endings right in 1 series (75.0 %).",
+        "Version 3 of the model is in use from now on, and the recordings are detected again with it in spare time.")]
+    [InlineData(SegmentTrainingOutcome.Unchanged, "The round of learning of 2026-11-02 ended Unchanged: 12 openings right in 3 series (100.0 %), 6 endings right in 2 series (75.0 %).")]
+    [InlineData(SegmentTrainingOutcome.NotYet, "The round of learning of 2026-11-02 ended NotYet: 8 openings right in 2 series (100.0 %), 3 endings right in 1 series (75.0 %).")]
+    [InlineData(SegmentTrainingOutcome.NothingToLearnFrom, "The round of learning of 2026-11-02 ended NothingToLearnFrom.")]
+    [InlineData(SegmentTrainingOutcome.NothingNew, "The round of learning of 2026-11-02 ended NothingNew.")]
+    public async Task AFinishedRoundWritesHowItEnded(SegmentTrainingOutcome outcome, params string[] lines)
+    {
+        await LayOutARoundEndingAsync(outcome);
+
+        await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal(lines.Select(line => (LogLevel.Information, line)), harness.Log.Lines.Select(line => (line.Level, line.Line)));
+    }
+
+    [Fact(DisplayName = "BR-CD-004, BR-CD-029: a round that lets the model in use go because there is nothing to try writes so for the openings and for the endings")]
+    public async Task ARoundWithNothingToTrySaysSo()
+    {
+        harness.Versions.Keep(2, HandMadeModels.ForBothThemes);
+        harness.Trainer.Questions = [];
+
+        await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal("The round of learning of 2026-11-02 ended WentBack: no openings to try, no endings to try.", harness.Log.Lines[0].Line);
     }
 
     [Fact(DisplayName = "a round that fails is said so and not taken again that day, and the job goes on to the next day's round")]
@@ -445,35 +405,46 @@ public sealed class SegmentTrainingJobTests : IDisposable
         harness.Clock.Turn(TimeSpan.FromMinutes(1));
         await Eventually.Happens(() => harness.Log.Lines.Any(line => line.Level is LogLevel.Error), "the failed round was never said");
         harness.Trainer.Failure = null;
-        harness.Trainer.Candidate = SegmentTrainingHarness.Evaluated(0.80, 0.9);
+        harness.Trainer.Questions = SegmentTrainingHarness.TeachingEnough;
         await Eventually.Happens(() => harness.Clock.Pending > 0, "the job never waited for its next look");
+        IReadOnlyList<TimeSpan> waiting = harness.Clock.Waiting;
         harness.Clock.Turn(TimeSpan.FromHours(12));
         await Eventually.Happens(() => harness.Clock.Pending > 0, "the job never waited after its second look");
         int askedOnTheDay = harness.Trainer.Asked.Count;
         harness.Clock.Turn(TimeSpan.FromHours(12));
-        await Eventually.Happens(() => harness.Versions.Added.Count is 1, "the next day's round never kept its candidate");
+        await Eventually.Happens(() => harness.Rounds.Taken.Count is 2, "the next day's round was never kept");
         await job.StopAsync(Cancel);
 
+        Assert.Equal([TimeSpan.FromHours(12)], waiting);
         Assert.Equal(1, askedOnTheDay);
         Assert.IsType<InvalidDataException>(harness.Log.Lines.Single(line => line.Level is LogLevel.Error).Failure);
         Assert.Equal(
-            [Kept(SegmentTrainingOutcome.Failed, null, null, null), Kept(SegmentTrainingOutcome.Kept, 2, AdoptionVerdict.NoBetterAtBoundaries, harness.Trainer.InUse.Metrics)],
-            harness.Rounds.Taken.Select(KeptAs));
+            [new KeptRound(Day, SegmentTrainingOutcome.Failed), new KeptRound(Day.AddDays(1), SegmentTrainingOutcome.Adopted, 2, Enough)],
+            harness.Rounds.Taken.Select(KeptRound.Of));
     }
 
-    private static (SegmentTrainingOutcome? Outcome, int? Candidate, AdoptionVerdict? Verdict, SegmentMetrics? InUse) Kept(
-        SegmentTrainingOutcome outcome,
-        int? candidate,
-        AdoptionVerdict? verdict,
-        SegmentMetrics? inUse)
-        => (outcome, candidate, verdict, inUse);
+    private async Task LayOutARoundEndingAsync(SegmentTrainingOutcome outcome)
+    {
+        harness.Trainer.Questions = outcome switch
+        {
+            SegmentTrainingOutcome.Adopted or SegmentTrainingOutcome.Unchanged => SegmentTrainingHarness.TeachingEnough,
+            SegmentTrainingOutcome.WentBack or SegmentTrainingOutcome.NotYet => SegmentTrainingHarness.TeachingTooLittle,
+            _ => [],
+        };
 
-    private static (SegmentTrainingOutcome? Outcome, int? Candidate, AdoptionVerdict? Verdict, SegmentMetrics? InUse) KeptAs(SegmentLearningRound round)
-        => (round.Outcome, round.Candidate, round.Verdict, round.InUseMetrics);
+        if (outcome is SegmentTrainingOutcome.Unchanged or SegmentTrainingOutcome.WentBack)
+        {
+            harness.Versions.Keep(2, SegmentTrainingHarness.Learned);
+        }
 
-    private static SegmentEvaluation Themed(double recall, EvaluationEvidence evidence, double openings)
-        => new(
-            new SegmentMetrics(recall, Math.Round(recall - 0.1, 2), [new KindMetrics(SegmentKind.Break, 0.9), new KindMetrics(SegmentKind.Opening, openings)], null, 0),
-            [],
-            evidence);
+        if (outcome is SegmentTrainingOutcome.NothingNew)
+        {
+            await harness.Rounds.TakeAsync(SegmentLearningRound.Rehydrate(Day.AddDays(-1), SegmentTrainingHarness.Start.AddDays(-1), SegmentTrainingOutcome.NothingToLearnFrom), Cancel);
+        }
+    }
+
+    private sealed record KeptRound(DateOnly Day, SegmentTrainingOutcome Outcome, int? Version = null, LearningFigures? Figures = null)
+    {
+        public static KeptRound Of(SegmentLearningRound round) => new(round.Day, round.Outcome, round.Version, round.Figures);
+    }
 }

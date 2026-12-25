@@ -1,4 +1,5 @@
 using Carina.Domain.Segments;
+using Carina.TestSupport;
 
 namespace Carina.Domain.Tests.Unit.Segments;
 
@@ -16,7 +17,11 @@ internal sealed class SyntheticReadings
 
     public const int FramesASecond = 10;
 
+    private const int ReadingsOfAWord = 5;
+
     public static readonly TimeSpan LoudnessStep = TimeSpan.FromTicks(TimeSpan.TicksPerSecond * SoundLoudness.Hop / SoundReader.SampleRate);
+
+    public static readonly TimeSpan SoundStep = SegmentMatcher.Frame;
 
     public static readonly TimeSpan ChannelStep = TimeSpan.FromTicks(TimeSpan.TicksPerSecond * ChannelDifference.Hop / SoundReader.SampleRate);
 
@@ -26,6 +31,8 @@ internal sealed class SyntheticReadings
 
     private readonly byte[] loudness;
 
+    private readonly uint[] fingerprints;
+
     private readonly ChannelDifference[] channels;
 
     private readonly FrameLight[] frames;
@@ -34,7 +41,7 @@ internal sealed class SyntheticReadings
 
     private byte[] outlines = [];
 
-    private byte[]? captions;
+    private byte[] captions = [];
 
     public SyntheticReadings(double lengthSeconds, double? reachSeconds = null, int framesASecond = FramesASecond)
     {
@@ -43,8 +50,54 @@ internal sealed class SyntheticReadings
         length = TimeSpan.FromSeconds(lengthSeconds);
         frameStep = TimeSpan.FromTicks(TimeSpan.TicksPerSecond / framesASecond);
         loudness = [.. Enumerable.Repeat(Loud, (int)Math.Ceiling(reach / LoudnessStep.TotalSeconds))];
+        fingerprints = SyntheticFilm.SoundOf(0)[..(int)Math.Ceiling(reach / SoundStep.TotalSeconds)].ToArray();
         channels = [.. Enumerable.Repeat(new ChannelDifference(AlikeChannels, 100), (int)Math.Ceiling(reach / ChannelStep.TotalSeconds))];
-        frames = [.. Enumerable.Repeat(new FrameLight(128, 2), (int)Math.Floor(reach * framesASecond) + 1)];
+        frames = [.. Enumerable.Range(0, (int)Math.Floor(reach * framesASecond) + 1).Select(frame => new FrameLight(SyntheticFilm.BrightnessAt((frameStep * frame).TotalSeconds), 2))];
+    }
+
+    public SyntheticReadings Showing(double from, double to, int film, double startingAt = 0)
+        => Lit(from, to, second => SyntheticFilm.BrightnessAt(second - from + startingAt, film)).Sounding(from, to, film, startingAt);
+
+    public SyntheticReadings Sounding(double from, double to, int film, double startingAt = 0)
+    {
+        int first = (int)Reading(from, SoundStep);
+        int length = Math.Min((int)Reading(to, SoundStep), fingerprints.Length) - first;
+
+        SyntheticFilm.SoundOf(film).Slice((int)Reading(startingAt, SoundStep), length).CopyTo(fingerprints.AsSpan(first));
+
+        return this;
+    }
+
+    public SyntheticReadings Talking(double from, double to, int voice) => Sounding(from, to, voice, from).Moving(from, to);
+
+    public SyntheticReadings Moving(double from, double to, byte louder = Loud, byte quieter = Loud + 20)
+    {
+        for (long at = Reading(from, LoudnessStep); at < Reading(to, LoudnessStep) && at < loudness.Length; at++)
+        {
+            loudness[at] = at / ReadingsOfAWord % 2 is 0 ? louder : quieter;
+        }
+
+        return this;
+    }
+
+    public SyntheticReadings Disturbed(double from, double to, int bits)
+    {
+        for (long at = Reading(from, SoundStep); at < Reading(to, SoundStep) && at < fingerprints.Length; at++)
+        {
+            fingerprints[at] ^= (1u << bits) - 1;
+        }
+
+        return this;
+    }
+
+    public SyntheticReadings Lit(double from, double to, Func<double, byte> brightness)
+    {
+        for (long frame = Reading(from, frameStep); frame < Math.Min(frames.Length, Reading(to, frameStep)); frame++)
+        {
+            frames[frame] = frames[frame] with { Brightness = brightness((frameStep * frame).TotalSeconds) };
+        }
+
+        return this;
     }
 
     public SyntheticReadings Quiet(double from, double to, byte level = SoundLoudness.Silent)
@@ -57,11 +110,13 @@ internal sealed class SyntheticReadings
         return this;
     }
 
-    public SyntheticReadings Lost(double from, double to)
+    public SyntheticReadings Lost(double from, double to) => Unseen(from, to).Quiet(from, to);
+
+    public SyntheticReadings Unseen(double from, double to)
     {
         gaps.Add(new LearningDataGap(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to)));
 
-        return Quiet(from, to);
+        return this;
     }
 
     public SyntheticReadings QuietAround(double at, double lasting = 0.5, byte level = SoundLoudness.Silent)
@@ -152,6 +207,7 @@ internal sealed class SyntheticReadings
         => SegmentEvidence.Of(
             length,
             loudness,
+            fingerprints,
             channels,
             [.. frames.Select((light, at) => new PlacedFrame(frameStep * at, light))],
             outlines,

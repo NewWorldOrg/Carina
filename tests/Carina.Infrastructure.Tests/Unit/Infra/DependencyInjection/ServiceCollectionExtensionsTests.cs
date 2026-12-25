@@ -26,7 +26,6 @@ using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.DataBroadcast;
 using Carina.Infrastructure.DependencyInjection;
 using Carina.Infrastructure.Driver;
-using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Events;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Migration;
@@ -54,11 +53,12 @@ public sealed class ServiceCollectionExtensionsTests
 {
     private const string ConnectionString = "Host=db;Port=5432;Database=carina;Username=carina;Password=placeholder";
 
-    private static ServiceProvider Build(Dictionary<string, string?> settings)
+    private static ServiceProvider Build(Dictionary<string, string?> settings) => Registered(settings).BuildServiceProvider();
+
+    private static IServiceCollection Registered(Dictionary<string, string?> settings)
         => new ServiceCollection()
             .AddLogging()
-            .AddCarinaInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(settings).Build())
-            .BuildServiceProvider();
+            .AddCarinaInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
 
     private static Dictionary<string, string?> ValidSettings() => new()
     {
@@ -372,24 +372,13 @@ public sealed class ServiceCollectionExtensionsTests
             scope.ServiceProvider.GetRequiredService<ILearningDataRepository>());
     }
 
-    [Fact(DisplayName = "registers what reads how much learning data is kept")]
-    public void RegistersWhatReadsHowMuchLearningDataIsKept()
-    {
-        using ServiceProvider provider = Build(ValidSettings());
-        using IServiceScope scope = provider.CreateScope();
-
-        Assert.IsType<LearningDataAmountReader>(
-            scope.ServiceProvider.GetRequiredService<ILearningDataAmountReader>());
-    }
-
-    [Fact(DisplayName = "registers where the catalog is kept, what counts it, and what matching reads")]
+    [Fact(DisplayName = "registers where the catalog is kept and what matching reads")]
     public void RegistersTheCatalog()
     {
         using ServiceProvider provider = Build(ValidSettings());
         using IServiceScope scope = provider.CreateScope();
 
         Assert.IsType<CatalogRepository>(scope.ServiceProvider.GetRequiredService<ICatalogRepository>());
-        Assert.IsType<CatalogCountsReader>(scope.ServiceProvider.GetRequiredService<ICatalogCountsReader>());
         Assert.IsType<CatalogWorklist>(scope.ServiceProvider.GetRequiredService<ICatalogWorklist>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<CatalogMatching>());
     }
@@ -419,15 +408,14 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<SegmentDetecting>());
     }
 
-    [Fact(DisplayName = "registers where the skip events and the seeks are kept and what the catalog would give an evaluation to stand on")]
-    public void RegistersTheSkipEventsAndTheCatalogEvidence()
+    [Fact(DisplayName = "registers where the skip events and the seeks are kept")]
+    public void RegistersTheSkipEventsAndTheSeeks()
     {
         using ServiceProvider provider = Build(ValidSettings());
         using IServiceScope scope = provider.CreateScope();
 
         Assert.IsType<SkipEventRepository>(scope.ServiceProvider.GetRequiredService<ISkipEventRepository>());
         Assert.IsType<SeekEventRepository>(scope.ServiceProvider.GetRequiredService<ISeekEventRepository>());
-        Assert.IsType<CatalogEvidenceReader>(scope.ServiceProvider.GetRequiredService<ICatalogEvidenceReader>());
     }
 
     [Fact(DisplayName = "registers the detection of segments as the same job that is stopped with the app, told by the matching what it matched at once")]
@@ -458,19 +446,32 @@ public sealed class ServiceCollectionExtensionsTests
             service => ReferenceEquals(service, provider.GetRequiredService<SegmentTrainingJob>()));
     }
 
-    [Fact(DisplayName = "BR-CS-003: the built-in version is kept at startup before detection, learning or the chapters of an encode can ask for the version in use")]
-    public void KeepsTheBuiltInVersionBeforeTheJobsThatReadTheVersionInUse()
+    [Fact(DisplayName = "BR-CS-003: nothing runs for CM, OP and ED detection but its jobs, nothing keeping a version of the model at start-up, and nothing decides for it but its domain services")]
+    public void RegistersNothingElseForTheSegments()
     {
-        using ServiceProvider provider = Build(ValidSettings());
+        IServiceCollection services = Registered(ValidSettings());
+        using ServiceProvider provider = services.BuildServiceProvider();
 
-        IHostedService[] started = [.. provider.GetServices<IHostedService>()];
-        int kept = Array.FindIndex(started, service => service is BuiltInSegmentVersion);
-
-        Assert.Single(started.OfType<BuiltInSegmentVersion>());
-        Assert.True(kept < Array.FindIndex(started, service => ReferenceEquals(service, provider.GetRequiredService<SegmentDetectionJob>())));
-        Assert.True(kept < Array.FindIndex(started, service => ReferenceEquals(service, provider.GetRequiredService<SegmentTrainingJob>())));
-        Assert.True(kept < Array.FindIndex(started, service => ReferenceEquals(service, provider.GetRequiredService<ChapterRewriteJob>())));
-        Assert.True(kept < Array.FindIndex(started, service => service is EncodeDispatch));
+        Assert.Equal(
+            [nameof(CatalogMatchingJob), nameof(LearningBacklogJob), nameof(LearningFollowJob), nameof(LowestPriorityCheck), nameof(SegmentDetectionJob), nameof(SegmentTrainingJob)],
+            provider.GetServices<IHostedService>()
+                .Select(service => service.GetType())
+                .Where(type => type.Namespace == typeof(SegmentTrainingJob).Namespace)
+                .Select(type => type.Name)
+                .Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [
+                nameof(CatalogMatchingDomainService),
+                nameof(LearningExtractionRecoveryDomainService),
+                nameof(SegmentContextDomainService),
+                nameof(SegmentLearningRoundDomainService),
+                nameof(ViewerActionIntakeDomainService),
+            ],
+            services
+                .Select(service => service.ServiceType)
+                .Where(type => type.Namespace == typeof(SegmentContextDomainService).Namespace && type.Name.EndsWith("DomainService", StringComparison.Ordinal))
+                .Select(type => type.Name)
+                .Order(StringComparer.Ordinal));
     }
 
     [Fact(DisplayName = "registers where the segment settings are kept")]
@@ -647,9 +648,7 @@ public sealed class ServiceCollectionExtensionsTests
 
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<ViewerActionIntakeDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<LearningExtractionRecoveryDomainService>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<SegmentVersionDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<SegmentLearningRoundDomainService>());
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<SegmentFiguresDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<CatalogMatchingDomainService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<SegmentContextDomainService>());
     }

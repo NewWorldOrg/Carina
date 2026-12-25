@@ -45,6 +45,8 @@ public static class ThemesByLength
         return IsIn(edge, silence.Starts, silence.Ends);
     }
 
+    public static bool IsIn(TimeSpan change, QuietStretch quiet) => IsIn(change, quiet.From, quiet.To);
+
     private static IEnumerable<Slot> ByPicture(SegmentEvidence evidence)
     {
         IReadOnlyList<PlacedFrame> changes = evidence.Changes(LeastChange);
@@ -57,7 +59,7 @@ public static class ThemesByLength
             .OfType<Slot>());
     }
 
-    private static PlacedFrame[] In(QuietStretch quiet, IReadOnlyList<PlacedFrame> changes) => [.. changes.Where(change => IsIn(change.At, quiet.From, quiet.To))];
+    private static PlacedFrame[] In(QuietStretch quiet, IReadOnlyList<PlacedFrame> changes) => [.. changes.Where(change => IsIn(change.At, quiet))];
 
     private static bool IsIn(TimeSpan change, TimeSpan from, TimeSpan to) => change >= from - BesideTheQuiet && change <= to + BesideTheQuiet;
 
@@ -83,20 +85,16 @@ public static class ThemesByLength
 
     private static ThemePlace? Placed(Slot slot, ThemeSurroundings around)
     {
-        TimeSpan[] inside = [.. around.Cuts.Select(cut => cut.At).Where(at => at > slot.Starts && at < slot.Ends)];
-
-        if (around.ThemeAt(slot.Starts, slot.Ends) is not { } kind || inside.Any(at => IsAnAdvertAway(at, slot)))
+        if (around.ThemeAt(slot.Starts, slot.Ends) is not { } kind || around.MayHoldAdverts(slot.Starts, slot.Ends))
         {
             return null;
         }
 
-        ThemePlace place = new(kind, slot.Starts, inside.FirstOrDefault(at => IsBeforeTheSponsor(at, slot), slot.Ends)) { SlotEnds = slot.Ends };
+        TimeSpan ends = around.CutsWithin(slot.Starts, slot.Ends).FirstOrDefault(at => IsBeforeTheSponsor(at, slot), slot.Ends);
+        ThemePlace place = new(kind, slot.Starts, ends) { SlotEnds = slot.Ends };
 
         return around.ReachesIntoAdverts(place) || around.MayBeAPartBetweenAdverts(place) ? null : place;
     }
-
-    private static bool IsAnAdvertAway(TimeSpan at, Slot slot)
-        => AdvertsByLength.IsAsLongAsAnAdvert(at - slot.Starts) || AdvertsByLength.IsAsLongAsAnAdvert(slot.Ends - at);
 
     private static bool IsBeforeTheSponsor(TimeSpan at, Slot slot) => Sponsors.Any(sponsor => (slot.Ends - at - sponsor).Duration() <= SponsorWithin);
 

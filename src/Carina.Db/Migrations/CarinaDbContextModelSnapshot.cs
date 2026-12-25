@@ -1075,7 +1075,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_encode_job_caption_track", "(caption_track IS NULL) = (caption_track_from IS NULL)\nAND (caption_track IS NULL OR caption_track IN ('Added', 'Withheld', 'Failed'))\nAND caption_track_attempts >= 0\nAND (caption_track_attempts = 0 OR caption_track = 'Failed')");
 
-                            t.HasCheckConstraint("ck_encode_job_chapters", "((chapters_verdict IS NULL) = (chapters_decided_at IS NULL))\nAND ((chapters_verdict IS NULL) = (chapters_detector IS NULL))\nAND ((chapters_verdict IS NULL) = (chapters_break_share IS NULL))\nAND (chapters_verdict IS NULL OR status <> 'Queued')\nAND (chapters_verdict IS NULL OR chapters_verdict IN ('NotAsked', 'Marked', 'NothingFound', 'Discarded', 'Unreadable'))\nAND (chapters_detector IS NULL OR chapters_detector IN ('Nobody', 'Ffmpeg', 'Segments'))\nAND (chapters_break_share IS NULL OR chapters_break_share BETWEEN 0 AND 1)\nAND (chapters_decided_at IS NULL OR chapters_decided_at >= started_at)\nAND (chapters_model_version IS NULL OR chapters_model_version >= 1)\nAND (chapters_model_version IS NULL OR chapters_detector IS NOT DISTINCT FROM 'Segments')\nAND (chapters_detector IS DISTINCT FROM 'Segments'\n    OR ((chapters_model_version IS NOT NULL) = (chapters_verdict <> 'NotAsked')))");
+                            t.HasCheckConstraint("ck_encode_job_chapters", "((chapters_verdict IS NULL) = (chapters_decided_at IS NULL))\nAND ((chapters_verdict IS NULL) = (chapters_detector IS NULL))\nAND ((chapters_verdict IS NULL) = (chapters_break_share IS NULL))\nAND (chapters_verdict IS NULL OR status <> 'Queued')\nAND (chapters_verdict IS NULL OR chapters_verdict IN ('NotAsked', 'Marked', 'NothingFound', 'Discarded', 'Unreadable'))\nAND (chapters_detector IS NULL OR chapters_detector IN ('Nobody', 'Ffmpeg', 'Segments'))\nAND (chapters_break_share IS NULL OR chapters_break_share BETWEEN 0 AND 1)\nAND (chapters_model_version IS NULL OR chapters_model_version >= 1)\nAND (chapters_model_version IS NULL OR chapters_detector IS NOT DISTINCT FROM 'Segments')\nAND (chapters_detector IS DISTINCT FROM 'Segments'\n    OR ((chapters_model_version IS NOT NULL) = (chapters_verdict <> 'NotAsked')))");
 
                             t.HasCheckConstraint("ck_encode_job_failure", "((status = 'Failed') = (failure IS NOT NULL))\nAND ((failure IS NULL) = (failure_note IS NULL))\nAND ((failure IS NULL) = (failure_noticed_at IS NULL))\nAND (failure IS NULL OR failure IN ('FfmpegExitedNonZero', 'NotEnoughRoom', 'SourceMissing', 'CapabilityUnavailable', 'TimedOut', 'DestinationCollision', 'HeadTooFar', 'EndingNotKept', 'Interrupted'))");
 
@@ -4678,10 +4678,6 @@ namespace Carina.Db.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("recording_id");
 
-                    b.Property<int>("ModelVersion")
-                        .HasColumnType("integer")
-                        .HasColumnName("model_version");
-
                     b.Property<DateTime>("CatalogUntil")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("catalog_until");
@@ -4697,6 +4693,10 @@ namespace Carina.Db.Migrations
                     b.Property<int>("ExtractionVersionNumber")
                         .HasColumnType("integer")
                         .HasColumnName("extraction_version");
+
+                    b.Property<int>("ModelVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("model_version");
 
                     b.Property<TimeSpan?>("ProgrammeFrom")
                         .HasColumnType("interval")
@@ -4724,7 +4724,7 @@ namespace Carina.Db.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("state");
 
-                    b.HasKey("RecordingId", "ModelVersion")
+                    b.HasKey("RecordingId")
                         .HasName("pk_segment_detection");
 
                     b.HasIndex("DetectedAt")
@@ -4813,27 +4813,12 @@ namespace Carina.Db.Migrations
                         .HasColumnType("date")
                         .HasColumnName("day");
 
-                    b.Property<int?>("Candidate")
-                        .HasColumnType("integer")
-                        .HasColumnName("candidate");
-
-                    b.Property<string>("CandidateEvidence")
+                    b.Property<string>("Figures")
                         .HasColumnType("jsonb")
-                        .HasColumnName("candidate_evidence");
-
-                    b.Property<string>("CandidateMetrics")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("candidate_metrics");
-
-                    b.Property<string>("InUseMetrics")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("in_use_metrics");
-
-                    b.Property<int?>("InUseVersion")
-                        .HasColumnType("integer")
-                        .HasColumnName("in_use_version");
+                        .HasColumnName("figures");
 
                     b.Property<string>("Outcome")
+                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("outcome");
@@ -4842,25 +4827,20 @@ namespace Carina.Db.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("taken_at");
 
-                    b.Property<string>("Verdict")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)")
-                        .HasColumnName("verdict");
+                    b.Property<int?>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
 
                     b.HasKey("Day")
                         .HasName("pk_segment_learning_round");
 
                     b.ToTable("segment_learning_round", null, t =>
                         {
-                            t.HasCheckConstraint("ck_segment_learning_round_candidate_figures", "(candidate IS NOT NULL OR (candidate_metrics IS NULL AND candidate_evidence IS NULL))\nAND (candidate_metrics IS NULL OR jsonb_typeof(candidate_metrics) = 'object')\nAND (candidate_evidence IS NULL OR jsonb_typeof(candidate_evidence) = 'object')");
+                            t.HasCheckConstraint("ck_segment_learning_round_figures", "jsonb_typeof(figures) = 'object'");
 
-                            t.HasCheckConstraint("ck_segment_learning_round_in_use_version", "in_use_version >= 1");
+                            t.HasCheckConstraint("ck_segment_learning_round_outcome", "outcome IN ('NothingNew', 'NothingToLearnFrom', 'NotYet', 'Adopted', 'Unchanged', 'WentBack', 'Failed', 'Stopped') AND outcome <> 'Stopped'");
 
-                            t.HasCheckConstraint("ck_segment_learning_round_judged", "(candidate IS NOT NULL OR (verdict IS NULL AND in_use_metrics IS NULL AND in_use_version IS NULL)) AND (in_use_metrics IS NULL OR jsonb_typeof(in_use_metrics) = 'object')");
-
-                            t.HasCheckConstraint("ck_segment_learning_round_outcome", "outcome IN ('NothingToLearnFrom', 'Kept', 'Adopted', 'Stopped', 'InUseChangedMeanwhile', 'NothingNew', 'HeldAfterRollback', 'Failed') AND outcome <> 'Stopped'");
-
-                            t.HasCheckConstraint("ck_segment_learning_round_verdict", "verdict IN ('Adopted', 'ChosenByHand', 'TooLittleEvidence', 'NoBetterAtBoundaries', 'HeldAfterRollback', 'LosesOpeningsOrEndings')");
+                            t.HasCheckConstraint("ck_segment_learning_round_version", "(version IS NOT NULL) = (outcome IN ('Adopted', 'WentBack')) AND (version IS NULL OR version >= 1)");
                         });
                 });
 
@@ -4870,112 +4850,22 @@ namespace Carina.Db.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("number");
 
-                    b.Property<DateTime?>("AdoptedAt")
+                    b.Property<DateTime>("MadeAt")
                         .HasColumnType("timestamp with time zone")
-                        .HasColumnName("adopted_at");
+                        .HasColumnName("made_at");
 
-                    b.Property<bool>("BuiltIn")
-                        .HasColumnType("boolean")
-                        .HasColumnName("built_in");
-
-                    b.Property<bool>("ByHand")
-                        .HasColumnType("boolean")
-                        .HasColumnName("by_hand");
-
-                    b.Property<DateTime?>("ChosenByHandAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("chosen_by_hand_at");
-
-                    b.Property<string>("Evidence")
+                    b.Property<string>("Model")
                         .HasColumnType("jsonb")
-                        .HasColumnName("evidence");
-
-                    b.Property<short>("Kinds")
-                        .HasColumnType("smallint")
-                        .HasColumnName("kinds");
-
-                    b.Property<string>("Metrics")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("metrics");
-
-                    b.Property<DateTime?>("RetiredAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("retired_at");
-
-                    b.Property<string>("Rollback")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("rollback");
-
-                    b.Property<DateTime?>("RolledBackAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("rolled_back_at");
-
-                    b.Property<string>("SeriesOffsets")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("series_offsets");
-
-                    b.Property<string>("Standardisation")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("standardisation");
-
-                    b.Property<string>("State")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)")
-                        .HasColumnName("state");
-
-                    b.Property<string>("StationOffsets")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("station_offsets");
-
-                    b.Property<string>("Stations")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("stations");
-
-                    b.Property<string>("Thresholds")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("thresholds");
-
-                    b.Property<DateTime>("TrainedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("trained_at");
-
-                    b.Property<string>("Weights")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("weights");
+                        .HasColumnName("model");
 
                     b.HasKey("Number")
                         .HasName("pk_segment_model_version");
 
-                    b.HasIndex("State")
-                        .IsUnique()
-                        .HasDatabaseName("ux_segment_model_version_active")
-                        .HasFilter("state = 'Active'");
-
                     b.ToTable("segment_model_version", null, t =>
                         {
-                            t.HasCheckConstraint("ck_segment_model_version_built_in", "NOT built_in OR evidence IS NULL");
-
-                            t.HasCheckConstraint("ck_segment_model_version_by_hand", "NOT by_hand OR (state = 'Active' AND chosen_by_hand_at IS NOT NULL)");
-
-                            t.HasCheckConstraint("ck_segment_model_version_evaluation", "(metrics IS NULL OR jsonb_typeof(metrics) = 'object')\nAND (stations IS NULL OR jsonb_typeof(stations) = 'array')\nAND (evidence IS NULL OR jsonb_typeof(evidence) = 'object')\nAND (rollback IS NULL OR jsonb_typeof(rollback) = 'object')");
-
-                            t.HasCheckConstraint("ck_segment_model_version_kinds", "kinds IN (2, 4)");
+                            t.HasCheckConstraint("ck_segment_model_version_model", "jsonb_typeof(model) = 'object'");
 
                             t.HasCheckConstraint("ck_segment_model_version_number", "number >= 1");
-
-                            t.HasCheckConstraint("ck_segment_model_version_parameters", "jsonb_typeof(weights) = 'object'\nAND jsonb_typeof(station_offsets) = 'object'\nAND jsonb_typeof(series_offsets) = 'object'\nAND jsonb_typeof(thresholds) = 'object'\nAND jsonb_typeof(standardisation) = 'object'");
-
-                            t.HasCheckConstraint("ck_segment_model_version_rollback", "(rolled_back_at IS NULL) = (rollback IS NULL) AND (rolled_back_at IS NULL OR state = 'Retired')");
-
-                            t.HasCheckConstraint("ck_segment_model_version_state", "state IN ('Candidate', 'Active', 'Retired')");
-
-                            t.HasCheckConstraint("ck_segment_model_version_times", "(adopted_at IS NULL) = (state = 'Candidate')\nAND (retired_at IS NOT NULL) = (state = 'Retired')\nAND (adopted_at IS NULL OR adopted_at >= trained_at)\nAND (retired_at IS NULL OR retired_at >= adopted_at)");
                         });
                 });
 

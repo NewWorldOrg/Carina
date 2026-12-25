@@ -12,6 +12,8 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
 [Trait("Category", "Unit")]
 public sealed class ArtefactChapterRewritesTests : IDisposable
 {
+    private const int Later = SegmentModelVersion.FirstNumber + 1;
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     private static readonly TimeSpan Recorded = TimeSpan.FromMinutes(30);
@@ -35,35 +37,50 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
         harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Needed, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Needed, Cancel);
 
         Assert.True(round.Yielded);
         Assert.Equal(ChapterDetectorName.Ffmpeg, job.Chapters!.Detector);
         Assert.Empty(harness.Encodes.Scratch.Files);
     }
 
-    [Fact(DisplayName = "BR-CD-010: chapters that still agree with the detection are left in the artefact and written down as standing for it")]
+    [Fact(DisplayName = "BR-CD-010: chapters that still agree with the detection are left in the artefact and written down as standing for it, from the instant it was made, and the version that made it")]
     public async Task ChaptersThatStillAgreeAreWrittenDownAsStandingForTheDetection()
     {
         EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
         RecordingDetection detection = harness.Awaiting(
             job,
+            Later,
             SegmentDetectionState.Marked,
             null,
             Span(0, 300.4, SegmentKind.Programme),
             Span(300.4, 360, SegmentKind.Break),
             Span(360, Recorded.TotalSeconds, SegmentKind.Programme));
+        ((HandTurnedClock)harness.Encodes.Clock).Turn(TimeSpan.FromMinutes(5));
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal((1, 1, 0), (round.Read, round.AsCarried, round.Rewritten));
         Assert.Equal(
-            (ChapterDetectorName.Segments, ChapterVerdict.Marked, 1, harness.Now),
+            (ChapterDetectorName.Segments, ChapterVerdict.Marked, Later, detection.DetectedAt),
             (job.Chapters!.Detector, job.Chapters.Verdict, job.Chapters.ModelVersion, job.Chapters.DecidedAt));
         Assert.Equal(detection.CmShare, job.Chapters.BreakShare);
         Assert.Equal(APod, harness.Encodes.Chapters.Chapters.Select(chapter => chapter.Segment));
         Assert.Equal(TheArtefact, File.ReadAllBytes(harness.Encodes.ArtefactPathOf(job)));
         Assert.Empty(harness.Encodes.Scratch.Files);
+    }
+
+    [Fact(DisplayName = "BR-CD-010: chapters compared with a detection begun before their job ended are written down from the instant the detection was begun")]
+    public async Task ChaptersAreDecidedWhenTheirDetectionWasBegun()
+    {
+        EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
+        harness.DetectedAt = job.StartedAt!.Value.AddMinutes(-1);
+        RecordingDetection detection = harness.Awaiting(job, SegmentDetectionState.Discarded, null, Span(0, 600, SegmentKind.Programme), Span(600, Recorded.TotalSeconds, SegmentKind.Break));
+        await harness.Encodes.Chapters.RecordAsync(job.Id, [], Cancel);
+
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
+
+        Assert.Equal((1, detection.DetectedAt), (round.AsCarried, job.Chapters!.DecidedAt));
     }
 
     [Fact(DisplayName = "BR-CD-010: an artefact opened in the last half hour is passed over and tried later")]
@@ -74,7 +91,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Openings.Opened(job.OutputRoot, job.ArtefactName!.Value);
         ((HandTurnedClock)harness.Encodes.Clock).Turn(ArtefactRewriteDomainService.LeftAloneAfterAnOpening - TimeSpan.FromSeconds(1));
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal((1, 0, 0), (round.PassedOver, round.Rewritten, round.Failed.Count));
         Assert.Empty(harness.Encodes.Scratch.Files);
@@ -88,14 +105,14 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
         harness.Room.Free = TheArtefact.Length - 1;
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal((1, 0), (round.PassedOver, round.Failed.Count));
         Assert.Empty(harness.Encodes.Scratch.Files);
 
         harness.Room.Free = null;
 
-        Assert.Equal(1, (await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel)).PassedOver);
+        Assert.Equal(1, (await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel)).PassedOver);
     }
 
     [Fact(DisplayName = "BR-CD-010: an artefact written again within the day is not written again, however its chapters moved")]
@@ -104,7 +121,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
         harness.Awaiting(job, SegmentDetectionState.Marked, harness.Now.AddHours(-23), Moved());
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal((1, 0), (round.PassedOver, round.Rewritten));
         Assert.Empty(harness.Encodes.Scratch.Files);
@@ -118,7 +135,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
         File.Delete(harness.Encodes.ArtefactPathOf(job));
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal(1, round.PassedOver);
         Assert.Empty(harness.Encodes.Scratch.Files);
@@ -131,7 +148,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
         harness.Encodes.Standing("printf 'half a copy' > \"$destination\"; exit 1");
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal([job.Id], round.Failed);
         Assert.Equal(TheArtefact, File.ReadAllBytes(harness.Encodes.ArtefactPathOf(job)));
@@ -142,6 +159,38 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         Assert.Equal([harness.Encodes.ArtefactPathOf(job)], Directory.EnumerateFiles(harness.Encodes.Shelf.Root));
     }
 
+    [Fact(DisplayName = "BR-CD-010: a copy that passes its check takes the artefact's place, its chapters are kept as standing for the detection, from the instant it was made, and the version that made it, and the log says how many there are and by which version")]
+    public async Task ACopyThatPassesItsCheckTakesTheArtefactsPlace()
+    {
+        EncodeJob job = harness.Stood(Recorded, APod, TheArtefact);
+        RecordingDetection detection = harness.Awaiting(job, Later, SegmentDetectionState.Marked, null, Moved());
+        harness.Encodes.Standing("printf 'the copy' > \"$destination\"");
+        harness.Encodes.Programmes = harness.Encodes.Programmes with { Prober = ProberReadingTheMovedPod() };
+        ((HandTurnedClock)harness.Encodes.Clock).Turn(TimeSpan.FromMinutes(5));
+
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
+
+        Assert.Equal((1, 1, 0), (round.Read, round.Rewritten, round.Failed.Count));
+        Assert.Equal("the copy", File.ReadAllText(harness.Encodes.ArtefactPathOf(job)));
+        Assert.Equal([harness.Encodes.ArtefactPathOf(job)], Directory.EnumerateFiles(harness.Encodes.Shelf.Root));
+        Assert.Equal(
+            [
+                (TimeSpan.Zero, TimeSpan.FromSeconds(309.5), ChapterKind.Programme),
+                (TimeSpan.FromSeconds(309.5), TimeSpan.FromSeconds(359.5), ChapterKind.Break),
+                (TimeSpan.FromSeconds(359.5), Recorded - ChapterRewriteHarness.HeadSkip, ChapterKind.Programme),
+            ],
+            harness.Encodes.Chapters.Chapters.Select(chapter => (chapter.StartsAt, chapter.EndsAt, chapter.Kind)));
+        Assert.Equal(
+            (ChapterDetectorName.Segments, ChapterVerdict.Marked, Later, detection.CmShare, detection.DetectedAt),
+            (job.Chapters!.Detector, job.Chapters.Verdict, job.Chapters.ModelVersion, job.Chapters.BreakShare, job.Chapters.DecidedAt));
+
+        HeardLine told = Assert.Single(harness.Log.Saying("was written again with"));
+        Assert.Equal(LogLevel.Information, told.Level);
+        Assert.Equal(job.Id.Wire, told.Value("Job"));
+        Assert.Equal(3, told.Value("Chapters"));
+        Assert.Equal(Later, told.Value("Version"));
+    }
+
     [Fact(DisplayName = "BR-CD-010: a detection thrown away takes the chapters out of the artefact: the copy reads no chapters file and is written with none")]
     public async Task ADetectionThrownAwayTakesTheChaptersOut()
     {
@@ -150,7 +199,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         string arguments = harness.Encodes.Room.Under("arguments");
         harness.Encodes.Standing($"printf '%s\\n' \"$@\" > \"{arguments}\"; exit 1");
 
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         string[] handed = File.ReadAllLines(arguments);
         Assert.DoesNotContain("ffmetadata", handed);
@@ -166,7 +215,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         string handed = harness.Encodes.Room.Under("handed-chapters");
         harness.Encodes.Standing($"for chapters in \"$@\"; do if head -c 12 \"$chapters\" 2>/dev/null | grep -q FFMETADATA; then cp \"$chapters\" \"{handed}\"; fi; done; exit 1");
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal((0, 1), (round.AsCarried, round.Failed.Count));
         Assert.Contains("START=299500\nEND=359500\ntitle=OP", File.ReadAllText(handed), StringComparison.Ordinal);
@@ -180,16 +229,16 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
         File.Delete(harness.Encodes.ArtefactPathOf(job));
 
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         HeardLine[] missing = [.. harness.Log.Saying("is not where the ledger says")];
         Assert.Equal([LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], missing.Select(line => line.Level));
         Assert.All(missing, line => Assert.Equal(job.Id.Wire, line.Value("Job")));
 
         ((HandTurnedClock)harness.Encodes.Clock).Turn(TroublesToldLately.ToldAgainAfter);
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal(LogLevel.Warning, harness.Log.Saying("is not where the ledger says")[^1].Level);
         Assert.Equal(1, harness.Lately.Held);
@@ -202,13 +251,13 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
         harness.Awaiting(job, SegmentDetectionState.Marked, null, Moved());
         harness.Room.Free = TheArtefact.Length - 1;
 
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
         harness.Room.Free = null;
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
         harness.Room.Free = TheArtefact.Length - 1;
-        await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         HeardLine[] told = [.. harness.Log.Lines.Where(line => line.Text.Contains("not written again yet", StringComparison.Ordinal))];
         Assert.Equal(
@@ -232,7 +281,7 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
             Prober = StandInProgramme.Written(harness.Encodes.Room.Under("prober-that-refuses.sh"), "printf 'moov atom not found\\n' >&2; exit 4"),
         };
 
-        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(1, 4, [], Spare, Cancel);
+        ChapterRewriteRound round = await harness.Rewrites.RewriteAsync(4, [], Spare, Cancel);
 
         Assert.Equal([job.Id], round.Failed);
         HeardLine failed = Assert.Single(harness.Log.Saying("could not be written again"));
@@ -244,6 +293,20 @@ public sealed class ArtefactChapterRewritesTests : IDisposable
     private static Task<bool> Spare(CancellationToken cancellationToken) => Task.FromResult(true);
 
     private static Task<bool> Needed(CancellationToken cancellationToken) => Task.FromResult(false);
+
+    private string ProberReadingTheMovedPod()
+        => StandInProgramme.Written(
+            harness.Encodes.Room.Under("prober-reading-the-moved-pod.sh"),
+            """
+            case " $* " in
+              *" -show_chapters "*)
+                printf '{"chapters": ['
+                printf '{"start_time": "0.000", "end_time": "309.500", "tags": {"title": "本編"}},'
+                printf '{"start_time": "309.500", "end_time": "359.500", "tags": {"title": "CM"}},'
+                printf '{"start_time": "359.500", "end_time": "1799.500", "tags": {"title": "本編"}}]}' ;;
+              *) printf '{"streams": [{"codec_type": "video"}, {"codec_type": "audio"}], "format": {"duration": "1799.500"}}' ;;
+            esac
+            """);
 
     private static SegmentSpan[] Moved()
         => [Span(0, 310, SegmentKind.Programme), Span(310, 360, SegmentKind.Break), Span(360, Recorded.TotalSeconds, SegmentKind.Programme)];

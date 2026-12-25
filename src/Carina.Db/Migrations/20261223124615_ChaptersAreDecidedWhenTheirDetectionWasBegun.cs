@@ -1,0 +1,64 @@
+using System;
+
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace Carina.Db.Migrations;
+
+public partial class ChaptersAreDecidedWhenTheirDetectionWasBegun : Migration
+{
+    private const string DecideNothingBeforeTheStart =
+        "UPDATE encode_job SET chapters_decided_at = started_at WHERE chapters_decided_at < started_at";
+
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+
+        migrationBuilder.DropCheckConstraint(
+            name: "ck_encode_job_chapters",
+            table: "encode_job");
+
+        migrationBuilder.AddCheckConstraint(
+            name: "ck_encode_job_chapters",
+            table: "encode_job",
+            sql: "((chapters_verdict IS NULL) = (chapters_decided_at IS NULL))\n"
+                + "AND ((chapters_verdict IS NULL) = (chapters_detector IS NULL))\n"
+                + "AND ((chapters_verdict IS NULL) = (chapters_break_share IS NULL))\n"
+                + "AND (chapters_verdict IS NULL OR status <> 'Queued')\n"
+                + "AND (chapters_verdict IS NULL OR chapters_verdict IN ('NotAsked', 'Marked', 'NothingFound', 'Discarded', 'Unreadable'))\n"
+                + "AND (chapters_detector IS NULL OR chapters_detector IN ('Nobody', 'Ffmpeg', 'Segments'))\n"
+                + "AND (chapters_break_share IS NULL OR chapters_break_share BETWEEN 0 AND 1)\n"
+                + "AND (chapters_model_version IS NULL OR chapters_model_version >= 1)\n"
+                + "AND (chapters_model_version IS NULL OR chapters_detector IS NOT DISTINCT FROM 'Segments')\n"
+                + "AND (chapters_detector IS DISTINCT FROM 'Segments'\n"
+                + "    OR ((chapters_model_version IS NOT NULL) = (chapters_verdict <> 'NotAsked')))");
+    }
+
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+
+        migrationBuilder.DropCheckConstraint(
+            name: "ck_encode_job_chapters",
+            table: "encode_job");
+
+        migrationBuilder.Sql(DecideNothingBeforeTheStart);
+
+        migrationBuilder.AddCheckConstraint(
+            name: "ck_encode_job_chapters",
+            table: "encode_job",
+            sql: "((chapters_verdict IS NULL) = (chapters_decided_at IS NULL))\n"
+                + "AND ((chapters_verdict IS NULL) = (chapters_detector IS NULL))\n"
+                + "AND ((chapters_verdict IS NULL) = (chapters_break_share IS NULL))\n"
+                + "AND (chapters_verdict IS NULL OR status <> 'Queued')\n"
+                + "AND (chapters_verdict IS NULL OR chapters_verdict IN ('NotAsked', 'Marked', 'NothingFound', 'Discarded', 'Unreadable'))\n"
+                + "AND (chapters_detector IS NULL OR chapters_detector IN ('Nobody', 'Ffmpeg', 'Segments'))\n"
+                + "AND (chapters_break_share IS NULL OR chapters_break_share BETWEEN 0 AND 1)\n"
+                + "AND (chapters_decided_at IS NULL OR chapters_decided_at >= started_at)\n"
+                + "AND (chapters_model_version IS NULL OR chapters_model_version >= 1)\n"
+                + "AND (chapters_model_version IS NULL OR chapters_detector IS NOT DISTINCT FROM 'Segments')\n"
+                + "AND (chapters_detector IS DISTINCT FROM 'Segments'\n"
+                + "    OR ((chapters_model_version IS NOT NULL) = (chapters_verdict <> 'NotAsked')))");
+    }
+}
