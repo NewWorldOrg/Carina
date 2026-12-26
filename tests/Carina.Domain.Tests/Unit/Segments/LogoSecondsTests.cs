@@ -44,6 +44,44 @@ public sealed class LogoSecondsTests
         Assert.True(learned.Read(Drawn(Length, [.. TheCorner.Take(18), .. TopRight], _ => true, 5)).StaysAsUsual(Seconds(300), Seconds(400)));
     }
 
+    [Fact(DisplayName = "BR-CD-014: the logo is drawn through a stretch when at least 85% of it is on average, whatever else fills the corner around it")]
+    public void TheLogoIsDrawnThroughAStretchWhateverIsAroundIt()
+    {
+        CornerLogo learned = Learned();
+
+        Assert.True(learned.Read(Drawn(Length, TheCorner, _ => true, 4)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.True(learned.Read(Drawn(Length, TopRight, second => second is >= 301 and < 387, 3)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(Length, TopRight, second => second is >= 301 and < 383, 3)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(320, TopRight, _ => true, 7)).IsDrawnThrough(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(Length, TopRight, _ => true, 7)).IsDrawnThrough(Seconds(300), Seconds(301)));
+    }
+
+    [Theory(DisplayName = "BR-CD-031: the logo stays for long in a stretch when it stays as usual through ten seconds in a row, read 0.6 of a second away from the cuts")]
+    [InlineData(350, 360, true)]
+    [InlineData(350, 359, true)]
+    [InlineData(350, 358, false)]
+    [InlineData(391, 401, true)]
+    [InlineData(392, 402, false)]
+    [InlineData(292, 302, false)]
+    public void TheLogoStaysForLongThroughTenSecondsInARow(int from, int to, bool stays)
+    {
+        LogoSeconds logo = Learned().Read(Drawn(Length, TopRight, second => second >= from && second < to, 8));
+
+        Assert.Equal(stays, logo.StaysAsUsualForLong(Seconds(300), Seconds(400)));
+    }
+
+    [Fact(DisplayName = "BR-CD-031: seconds of the logo that do not follow one another are not long, nor is a picture that fills the corner with outlines, nor a stretch of fewer than ten seconds")]
+    public void OnlyTheLogoItselfInARowStaysForLong()
+    {
+        CornerLogo learned = Learned();
+        LogoSeconds always = learned.Read(Drawn(Length, TopRight, _ => true, 9));
+
+        Assert.False(learned.Read(Drawn(Length, TopRight, second => second % 5 < 4, 10)).StaysAsUsualForLong(Seconds(300), Seconds(400)));
+        Assert.False(learned.Read(Drawn(Length, TheCorner, _ => true, 11)).StaysAsUsualForLong(Seconds(300), Seconds(400)));
+        Assert.True(always.StaysAsUsualForLong(Seconds(300), Seconds(311)));
+        Assert.False(always.StaysAsUsualForLong(Seconds(300), Seconds(310)));
+    }
+
     [Fact(DisplayName = "where no outline was read the logo is known neither to be gone nor to stay, and nothing is told of a stretch too short to be read between its cuts")]
     public void WhatWasNotReadTellsNothing()
     {

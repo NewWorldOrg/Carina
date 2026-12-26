@@ -10,6 +10,8 @@ public sealed class LogoSeconds
 
     public const double MostAroundOverUsual = 0.2;
 
+    public const int LongAsUsual = 10;
+
     public static readonly TimeSpan AwayFromTheCuts = TimeSpan.FromSeconds(0.6);
 
     private readonly LogoSecond[] seconds;
@@ -24,21 +26,38 @@ public sealed class LogoSeconds
 
     public bool[] Shown { get; }
 
-    public bool IsGone(TimeSpan from, TimeSpan to)
+    public bool IsGone(TimeSpan from, TimeSpan to, double share = GoneShare)
     {
         (LogoSecond[] read, int all) = Inside(from, to);
 
-        return read.Length > 0 && read.Count(second => !second.Shown) / (double)all >= GoneShare;
+        return read.Length > 0 && read.Count(second => !second.Shown) / (double)all >= share;
     }
 
     public bool StaysAsUsual(TimeSpan from, TimeSpan to)
     {
         (LogoSecond[] read, int all) = Inside(from, to);
 
-        return read.Length > 0
-            && read.Sum(second => second.Drawn) / all >= DrawnAsUsual
-            && read.Average(second => second.AroundOverUsual) <= MostAroundOverUsual;
+        return AreAsUsual(read, all);
     }
+
+    public bool IsDrawnThrough(TimeSpan from, TimeSpan to)
+    {
+        (LogoSecond[] read, int all) = Inside(from, to);
+
+        return IsDrawn(read, all);
+    }
+
+    public bool StaysAsUsualForLong(TimeSpan from, TimeSpan to)
+    {
+        (LogoSecond[] read, _) = Inside(from, to);
+
+        return Enumerable.Range(0, Math.Max(0, read.Length - LongAsUsual + 1)).Any(first => AreAsUsual(read[first..(first + LongAsUsual)], LongAsUsual));
+    }
+
+    private static bool AreAsUsual(LogoSecond[] read, int all)
+        => IsDrawn(read, all) && read.Average(second => second.AroundOverUsual) <= MostAroundOverUsual;
+
+    private static bool IsDrawn(LogoSecond[] read, int all) => read.Length > 0 && read.Sum(second => second.Drawn) / all >= DrawnAsUsual;
 
     private (LogoSecond[] Read, int All) Inside(TimeSpan from, TimeSpan to)
     {

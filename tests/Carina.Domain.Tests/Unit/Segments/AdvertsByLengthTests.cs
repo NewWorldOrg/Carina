@@ -171,7 +171,7 @@ public sealed class AdvertsByLengthTests
     public void APreviewMeasuredBetweenTheChangesOfThePictureIsOneToo()
     {
         BoundaryCandidate[] candidates = [Edge(0), Over(1696, 1700), Over(1711.3, 1713.3), Over(1726.2, 1726.8), Edge(Length)];
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [Change(1696.5), Change(1711.5), Change(1726.5)], (_, _) => false);
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [Change(1696.5), Change(1711.5), Change(1726.5)], (_, _) => false, (_, _) => false);
 
         Assert.Equal([None, None, None, None], Rules(candidates));
         Assert.Equal([None, None, Run, None], Enumerable.Range(0, 4).Select(adverts.RuleOf));
@@ -187,7 +187,7 @@ public sealed class AdvertsByLengthTests
     public void WhatLiesBetweenTwoLongSilencesIsThePreview(double head, double tail, bool preview)
     {
         BoundaryCandidate[] candidates = [Edge(0), Cut(1700, head), Plain(1706), Cut(1715, tail), Cut(1730.2, 0.5), Edge(Length)];
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [], (_, _) => false);
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [], (_, _) => false, (_, _) => false);
         AdvertRule first = preview ? None : Run;
 
         Assert.Equal([None, first, first, Run, None], Rules(candidates));
@@ -207,7 +207,8 @@ public sealed class AdvertsByLengthTests
                 asked.Add((from.TotalSeconds, to.TotalSeconds));
 
                 return from == Seconds(600.1);
-            });
+            },
+            (_, _) => false);
 
         Assert.Equal([(585, 600), (600.1, 615.2)], asked);
         Assert.Equal([None, Alone, None, None, None], Enumerable.Range(0, 5).Select(adverts.RuleOf));
@@ -217,7 +218,7 @@ public sealed class AdvertsByLengthTests
     public void AStretchSaidToBeTheProgrammeIsNoAdvert()
     {
         BoundaryCandidate[] candidates = [Edge(0), Cut(600), Cut(615), Cut(630.2), Cut(645.4), Edge(Length)];
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [Change(615), Change(630)], (from, to) => from == Seconds(615) && to == Seconds(630.2));
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, [Change(615), Change(630)], (from, to) => from == Seconds(615) && to == Seconds(630.2), (_, _) => false);
 
         Assert.Equal([None, Run, Run, Run, None], Rules(candidates));
         Assert.Equal([None, Alone, None, None, None], Enumerable.Range(0, 5).Select(adverts.RuleOf));
@@ -301,7 +302,7 @@ public sealed class AdvertsByLengthTests
 
     private static AdvertRule[] Rules(BoundaryCandidate[] candidates, IReadOnlyList<PlacedFrame> changes)
     {
-        AdvertsByLength adverts = AdvertsByLength.Of(candidates, changes, (_, _) => false);
+        AdvertsByLength adverts = AdvertsByLength.Of(candidates, changes, (_, _) => false, (_, _) => false);
 
         return [.. Enumerable.Range(0, candidates.Length - 1).Select(adverts.RuleOf)];
     }

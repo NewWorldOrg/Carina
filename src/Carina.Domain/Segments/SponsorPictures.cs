@@ -65,9 +65,20 @@ public static class SponsorPictures
         TimeSpan[] later = [.. changes.Where(change => change >= from + EndsWithin)];
         TimeSpan[] starts = [from, .. changes.Except(later).TakeLast(1)];
 
-        return starts.Any(start => later.Any(change => change - start >= Each - EachWithin) && later.All(change => IsAfterWholePictures(change - start)))
-            && inside.Count(frame => frame.Light.Change is >= Moving and < HardChange) <= inside.Length * MostMovingInAll;
+        return starts.Any(start => later.Any(change => change - start >= Each - EachWithin) && later.All(change => IsAfterWholePictures(change - start))) && StandStill(inside);
     }
+
+    public static bool StandStill(SegmentEvidence evidence, TimeSpan from, TimeSpan to)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+
+        return StandStill([.. Between(evidence.Frames, from + EndsWithin, to - EndsWithin).Where(frame => !IsLost(evidence, frame.At))]);
+    }
+
+    private static bool IsLost(SegmentEvidence evidence, TimeSpan at) => evidence.Gaps.Any(gap => gap.From <= at && gap.Until > at);
+
+    private static bool StandStill(PlacedFrame[] frames)
+        => frames.Length > 0 && frames.Count(frame => frame.Light.Change is >= Moving and < HardChange) <= frames.Length * MostMovingInAll;
 
     private static (TimeSpan First, TimeSpan End)? RowAt(SegmentEvidence evidence, TimeSpan edge)
     {

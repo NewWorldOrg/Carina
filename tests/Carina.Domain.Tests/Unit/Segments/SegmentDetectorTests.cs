@@ -261,6 +261,31 @@ public sealed class SegmentDetectorTests
         Assert.Null(unguided.ProgrammeFrom);
     }
 
+    [Fact(DisplayName = "BR-CD-016: a programme that starts at a pause and not at a silence is told where it starts, and what lies before it is a break")]
+    public void WhatIsBeforeAPauseTheProgrammeStartsAtIsABreak()
+    {
+        SyntheticReadings Paused(double lasting) => Cuts(new SyntheticReadings(Length), 600, 615, 630).QuietAround(61.7, lasting, SyntheticReadings.Hushed).Cut(61.7, 0.1);
+
+        SegmentDetection started = ByTheRules(Paused(0.4).Evidence(), Context(starts: TimeSpan.FromSeconds(60)));
+        SegmentDetection flowing = ByTheRules(Paused(0.36).Evidence(), Context(starts: TimeSpan.FromSeconds(60)));
+
+        Assert.Equal([(0d, 61.7), (600d, 630d)], Breaks(started));
+        Assert.Equal(TimeSpan.FromSeconds(61.7), started.ProgrammeFrom);
+        Assert.Equal([(600d, 630d)], Breaks(flowing));
+        Assert.Null(flowing.ProgrammeFrom);
+    }
+
+    [Fact(DisplayName = "BR-CD-031: a break that is one long advert, longer than any the lengths alone tell, is a break from silence to silence, though it writes at the logo's place for a part of its time")]
+    public void ABreakOfOneLongAdvertIsABreak()
+    {
+        bool Shows(int second) => second is not ((>= 300 and < 345) or (>= 900 and < 1020)) || (second is >= 980 and < 1016 && second % 3 > 0);
+
+        SegmentEvidence evidence = Cuts(new SyntheticReadings(Length), 300, 315, 330, 345, 900, 1020).Corners(Drawn((int)Length, TopRight, Shows, 5)).Evidence();
+
+        Assert.Equal([(300d, 345d), (900d, 1020d)], Breaks(ByTheRules(evidence, Context(genres: [new ProgrammeGenre(3, 0)]))));
+        Assert.Equal([(300d, 345d)], Breaks(ByTheRules(evidence, Context())));
+    }
+
     [Fact(DisplayName = "breaks taking exactly half the recording are marked, not discarded")]
     public void ExactlyHalfIsMarked()
     {
@@ -433,8 +458,8 @@ public sealed class SegmentDetectorTests
     private static string Summary(SegmentDetection detection)
         => $"{detection.State} {detection.CmShare:F12} {string.Join(" ", detection.Segments.Select(segment => $"{segment.Starts}-{segment.Ends}:{segment.Kind}:{segment.Probability:F9}"))}";
 
-    private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null, TimeSpan? starts = null)
-        => new(starts, null, [], catalog ?? []);
+    private static SegmentContext Context(IReadOnlyList<CatalogHeard>? catalog = null, TimeSpan? starts = null, IReadOnlyList<ProgrammeGenre>? genres = null)
+        => new(starts, null, genres ?? [], catalog ?? []);
 
     private static readonly TimeSpan HalfAnHour = TimeSpan.FromMinutes(30);
 
