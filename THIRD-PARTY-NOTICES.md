@@ -36,6 +36,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 | FFmpeg 6.1.6, built with `--enable-gpl` and libx264 | GPL-2.0-or-later | <https://ffmpeg.org/releases/ffmpeg-6.1.6.tar.xz> | `/usr/share/doc/carina/ffmpeg/` |
 | libaribcaption v1.1.2 | MIT | <https://github.com/xqq/libaribcaption> | `/usr/share/doc/carina/libaribcaption/` |
 | nv-codec-headers n12.1.14.0 | MIT | <https://github.com/FFmpeg/nv-codec-headers> | `/usr/share/doc/carina/nv-codec-headers/` (the notice at the head of each header) |
+| whisper.cpp v1.9.6, with ggml | MIT | <https://github.com/ggml-org/whisper.cpp> | `/usr/share/doc/carina/whisper.cpp/` |
 
 ## Fonts fetched into the image
 
@@ -55,6 +56,16 @@ an NVIDIA card; its archive as downloaded is at
 `/usr/share/doc/carina/nv-codec-headers/source/`. The NVIDIA libraries FFmpeg
 loads at run time for that (`libcuda`, `libnvidia-encode`) are not in the image:
 the NVIDIA container runtime mounts them from the host.
+
+## Models fetched into the image
+
+| Component | License | Obtained from | License text in the image |
+| --- | --- | --- | --- |
+| Whisper large-v3-turbo by OpenAI, converted to ggml (`q5_0`) by the whisper.cpp project | MIT | <https://huggingface.co/ggerganov/whisper.cpp> | `/usr/share/doc/carina/whisper-model/` (from <https://github.com/openai/whisper>) |
+
+The model is fetched at the revision `WHISPER_MODEL_REVISION` names and checked
+against `WHISPER_MODEL_SHA256` in the `Dockerfile`. It is read on the machine it
+runs on, and nothing is sent anywhere.
 
 ## .NET
 
