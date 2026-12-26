@@ -2061,7 +2061,7 @@ public sealed class RecordingTests
                 "Abort", "Acquire", "Adopt", "Caption", "Conclude", "DataBroadcastAgain", "DataBroadcastFailed",
                 "DataBroadcastTaken", "Descrambled", "Erased", "Extend", "FailOnAFullDisk", "Illustrate", "Interrupt", "Measure",
                 "Missed", "Note", "NoteEndUndecided", "Prechecked", "ReachedItsEnd", "Resume", "Settle", "SettleOnWhatWasLeft",
-                "Wrote", "WroteUntilStoppedByHand",
+                "Wrote", "WroteUntilItsEnd", "WroteUntilStoppedByHand",
             ],
             offered);
         Assert.Equal(offered.Length, Declared(BindingFlags.Public | BindingFlags.Instance).Count(Changes));
@@ -2156,6 +2156,7 @@ public sealed class RecordingTests
         Assert.Throws<InvalidOperationException>(
             () => recording.Conclude(1, ExpectedBitrate.Terrestrial, AsShipped, AnHourLater));
         Assert.Throws<InvalidOperationException>(() => recording.ReachedItsEnd(null, AnHourLater));
+        Assert.Throws<InvalidOperationException>(() => recording.WroteUntilItsEnd(Now, AnHourLater));
         Assert.Throws<InvalidOperationException>(() => recording.Adopt("pt3-4"));
         Assert.Throws<InvalidOperationException>(() => recording.NoteEndUndecided(AnHourLater));
         Assert.Throws<InvalidOperationException>(() => recording.Prechecked(
@@ -3137,6 +3138,97 @@ public sealed class RecordingTests
         recording.WroteUntilStoppedByHand(Now, Now.AddSeconds(15));
 
         Assert.Equal(TimeSpan.FromSeconds(5), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: what the driver wrote after the last watch and before the end it was holding is counted")]
+    public void WhatTheDriverWroteAfterTheLastWatchAndBeforeItsEndIsCounted()
+    {
+        Recording recording = CountedFor(TimeSpan.FromSeconds(20));
+        recording.ReachedItsEnd(Now.AddSeconds(28.5), Now.AddSeconds(35));
+
+        recording.WroteUntilItsEnd(Now, Now.AddSeconds(28.5));
+
+        Assert.Equal(TimeSpan.FromSeconds(28.5), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: a stop asked for once the window had closed is counted only to the end the driver was holding")]
+    public void AStopAskedForOnceTheWindowHadClosedIsCountedOnlyToTheEndTheDriverWasHolding()
+    {
+        Recording recording = CountedFor(TimeSpan.FromSeconds(20));
+        recording.Abort(Now.AddSeconds(33));
+
+        recording.WroteUntilItsEnd(Now, Now.AddSeconds(28.5));
+
+        Assert.Equal(TimeSpan.FromSeconds(28.5), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: a stop asked for before the end the driver was holding is counted only to the stop")]
+    public void AStopAskedForBeforeTheEndTheDriverWasHoldingIsCountedOnlyToTheStop()
+    {
+        Recording recording = CountedFor(TimeSpan.FromSeconds(20));
+        recording.Abort(Now.AddSeconds(25));
+
+        recording.WroteUntilItsEnd(Now, Now.AddSeconds(28.5));
+
+        Assert.Equal(TimeSpan.FromSeconds(25), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: the time before the last session was opened is not counted as written up to the end")]
+    public void TheTimeBeforeTheLastSessionWasOpenedIsNotCountedAsWrittenUpToTheEnd()
+    {
+        Recording recording = CountedFor(TimeSpan.FromSeconds(20));
+        recording.Abort(Now.AddSeconds(33));
+
+        recording.WroteUntilItsEnd(Now.AddSeconds(24), Now.AddSeconds(28));
+
+        Assert.Equal(TimeSpan.FromSeconds(24), recording.Written);
+    }
+
+    [Theory(DisplayName = "BR-KD-002: an end already counted to, or one the driver never named, adds nothing")]
+    [InlineData(20.0)]
+    [InlineData(12.0)]
+    [InlineData(null)]
+    public void AnEndAlreadyCountedToOrNeverNamedAddsNothing(double? held)
+    {
+        Recording recording = CountedFor(TimeSpan.FromSeconds(20));
+        recording.Abort(Now.AddSeconds(33));
+
+        recording.WroteUntilItsEnd(Now, held is { } seconds ? Now.AddSeconds(seconds) : null);
+
+        Assert.Equal(TimeSpan.FromSeconds(20), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: a recording nobody asked to stop is not counted on past its last watch")]
+    public void ARecordingNobodyAskedToStopIsNotCountedOnToAnEnd()
+    {
+        Recording recording = CountedFor(TimeSpan.FromSeconds(20));
+
+        recording.WroteUntilItsEnd(Now, Now.AddSeconds(28.5));
+
+        Assert.Equal(TimeSpan.FromSeconds(20), recording.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-029: a recording stopped by hand is counted to that stop once, never to the end the driver was holding")]
+    public void ARecordingStoppedByHandIsNeverCountedToTheEndTheDriverWasHolding()
+    {
+        Recording recording = CountedThenStoppedByHand(Now.AddSeconds(5), Now.AddSeconds(15));
+
+        recording.WroteUntilItsEnd(Now, Now.AddSeconds(28.5));
+
+        Assert.Equal(TimeSpan.FromSeconds(5), recording.Written);
+
+        recording.WroteUntilStoppedByHand(Now, Now.AddSeconds(15.3));
+
+        Assert.Equal(TimeSpan.FromSeconds(15), recording.Written);
+    }
+
+    private static Recording CountedFor(TimeSpan written)
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Wrote(written);
+        recording.Measure(DropCounters.Counted(0, 900), DropTimeline.Unlocated, null, 0, Now + written, Now);
+
+        return recording;
     }
 
     [Fact(DisplayName = "BR-KD-029: a recording stopped by hand that nothing concluded is settled on what its file holds, as before")]

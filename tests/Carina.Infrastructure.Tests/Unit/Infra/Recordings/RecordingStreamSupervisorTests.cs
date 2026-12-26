@@ -35,6 +35,8 @@ public sealed class RecordingStreamSupervisorTests
 
     private static readonly DateTime Ended = Airs.AddMinutes(31);
 
+    private static readonly TimeSpan CountedAtTheLastWatch = TimeSpan.FromMinutes(30) - TimeSpan.FromSeconds(9);
+
     private static readonly SessionCounters WhatTheSessionEndedWith = new(
         Packets: Packets + 50_000,
         Drops: 7,
@@ -2700,6 +2702,122 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal(TimeSpan.FromSeconds(8), read.Written);
     }
 
+    [Fact(DisplayName = "BR-KD-002: a recording the driver ended at its end is as long as it was written, not as long as the last watch saw")]
+    public async Task ARecordingTheDriverEndedAtItsEndIsCountedToThatEnd()
+    {
+        Recording read = await ClosedAfterItsLastWatch(SessionStopReason.EndTimeReached);
+
+        Assert.Equal(TimeSpan.FromMinutes(30), read.Written);
+        Assert.Equal(Airs.AddMinutes(30), read.AbortedAt);
+        Assert.Equal(RecordingOutcome.Complete, read.Outcome);
+        Assert.Empty(read.OutcomeDetail);
+    }
+
+    [Theory(DisplayName = "BR-KD-002: a recording asked to stop once its window closed is counted to the end the driver was holding")]
+    [InlineData(SessionStopReason.EndTimeReached)]
+    [InlineData(SessionStopReason.Requested)]
+    public async Task ARecordingAskedToStopOnceItsWindowClosedIsCountedToItsEnd(SessionStopReason reason)
+    {
+        Recording read = await ClosedAfterItsLastWatch(reason, askedToStop: Airs.AddMinutes(30).AddSeconds(3));
+
+        Assert.Equal(TimeSpan.FromMinutes(30), read.Written);
+        Assert.Equal(Airs.AddMinutes(30).AddSeconds(3), read.AbortedAt);
+        Assert.Equal(RecordingOutcome.Complete, read.Outcome);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: the counts read as a recording closes do not hide what was written since the last watch")]
+    public async Task TheCountsReadAsARecordingClosesDoNotHideWhatWasWrittenSinceTheLastWatch()
+    {
+        Recording read = await ClosedAfterItsLastWatch(
+            SessionStopReason.EndTimeReached,
+            counters: WhatTheSessionEndedWith);
+
+        Assert.Equal(TimeSpan.FromMinutes(30), read.Written);
+        Assert.Equal(Airs.AddMinutes(30).AddSeconds(6), read.MeasuredUpdatedAt);
+        Assert.Equal(7, read.CcDroppedPackets);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: a close that collided with another write counts what was written to the end once")]
+    public async Task ACloseThatCollidedCountsWhatWasWrittenToTheEndOnce()
+    {
+        Recording read = await ClosedAfterItsLastWatch(SessionStopReason.EndTimeReached, collisions: 1);
+
+        Assert.Equal(TimeSpan.FromMinutes(30), read.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: a session opened again after the last watch is counted from where it was opened to its end")]
+    public async Task ASessionOpenedAgainAfterTheLastWatchIsCountedFromWhereItWasOpened()
+    {
+        Recording read = await ClosedAfterItsLastWatch(
+            SessionStopReason.EndTimeReached,
+            openedAt: Airs.AddMinutes(30).AddSeconds(-4));
+
+        Assert.Equal(TimeSpan.FromMinutes(30) - TimeSpan.FromSeconds(5), read.Written);
+    }
+
+    [Theory(DisplayName = "BR-KD-002: a recording cut off before its end is counted no further than its last watch")]
+    [InlineData(SessionStopReason.DeviceFailed)]
+    [InlineData(SessionStopReason.RecordingFailed)]
+    [InlineData(SessionStopReason.Preempted)]
+    [InlineData(SessionStopReason.DrainCapReached)]
+    [InlineData(SessionStopReason.Unspecified)]
+    public async Task ARecordingCutOffBeforeItsEndIsCountedNoFurtherThanItsLastWatch(SessionStopReason reason)
+    {
+        Recording asked = await ClosedAfterItsLastWatch(reason, askedToStop: Airs.AddMinutes(30).AddSeconds(3));
+        Recording unasked = await ClosedAfterItsLastWatch(reason);
+
+        Assert.Equal(CountedAtTheLastWatch, asked.Written);
+        Assert.Equal(CountedAtTheLastWatch, unasked.Written);
+    }
+
+    [Fact(DisplayName = "BR-KD-002: a recording that wrote too little of its window is still cut short once it is counted to its end")]
+    public async Task ARecordingThatWroteTooLittleIsStillCutShortOnceCountedToItsEnd()
+    {
+        Recording read = await ClosedAfterItsLastWatch(
+            SessionStopReason.EndTimeReached,
+            written: TimeSpan.FromMinutes(25));
+
+        Assert.Equal(TimeSpan.FromMinutes(25) + TimeSpan.FromSeconds(9), read.Written);
+        Assert.Equal(RecordingOutcome.Truncated, read.Outcome);
+        Assert.Contains(read.OutcomeDetail, detail => detail.Fault is RecordingFault.ShortOfTheWindow);
+    }
+
+    private static async Task<Recording> ClosedAfterItsLastWatch(
+        SessionStopReason reason,
+        DateTime? askedToStop = null,
+        SessionCounters? counters = null,
+        DateTime? openedAt = null,
+        TimeSpan? written = null,
+        int collisions = 0)
+    {
+        Recording recording = InFlight();
+        recording.Wrote(written ?? CountedAtTheLastWatch);
+        recording.Measure(
+            DropCounters.Counted(0, 900),
+            DropTimeline.Unlocated,
+            null,
+            0,
+            Airs + CountedAtTheLastWatch,
+            Airs);
+
+        if (askedToStop is { } asked)
+        {
+            recording.Abort(asked);
+        }
+
+        StreamLedger ledger = new() { Collisions = collisions };
+        ledger.Hold(recording);
+        SessionSnapshot over = Over(recording, reason, endsAt: Airs.AddMinutes(30), openedAt: openedAt).Value!;
+        WatchedDriver driver = new();
+        driver.Holding[RecordingSessions.Named(recording.Id)] = DriverCall<SessionSnapshot>.Reached(
+            over with { Counters = counters ?? over.Counters });
+
+        await Supervisor(ledger, driver, new WatchClock(Airs.AddMinutes(30).AddSeconds(6)), Weighed())
+            .WatchAsync(Cancel);
+
+        return ledger.Read(recording.Id);
+    }
+
     [Theory]
     [InlineData(1750, 29, 3_300_000_000L, LogLevel.Information, "StoppedByHand")]
     [InlineData(1200, 28, 2_400_000_000L, LogLevel.Warning, "StoppedByHand, ShortOfTheWindow")]
@@ -2796,6 +2914,7 @@ public sealed class RecordingStreamSupervisorTests
         if (written > TimeSpan.Zero)
         {
             recording.Wrote(written);
+            recording.Measure(DropCounters.Unmeasured, DropTimeline.Unlocated, null, 0, Airs + written, Airs);
         }
 
         if (asked)

@@ -334,6 +334,7 @@ public sealed class OrphanRecoveryServiceTests
         Recording running = InFlight(Airs, told);
 
         running.Wrote(told - Airs);
+        running.Measure(DropCounters.Unmeasured, DropTimeline.Unlocated, null, 0, told, Airs);
         ledger.Hold(running);
 
         var driver = new WatchedDriver();
