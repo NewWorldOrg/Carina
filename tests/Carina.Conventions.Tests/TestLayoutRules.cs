@@ -132,6 +132,7 @@ public static class TestLayoutRules
         new("Recordings", "RecordingUniquenessSchema"),
         new("Reservations", "ReservationOutcomeSchema"),
         new("Segments", "CatalogSchema"),
+        new("Segments", "HeardWordsSchema"),
         new("Segments", "LearningDataSchema"),
         new("Segments", "SeekEventSchema"),
         new("Segments", "SegmentDetectionSchema"),

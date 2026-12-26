@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 
-internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, HeldLearningData data, HeldRecordingDetections detections) : IDetectionWorklist
+internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, HeldLearningData data, HeldRecordingDetections detections, HeldHeardWords words) : IDetectionWorklist
 {
     public HashSet<RecordingId> Kept { get; } = [];
 
@@ -29,7 +29,7 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
         return Task.FromResult(records.All()
             .Where(record => Kept.Contains(record.RecordingId)
                              && !passedOver.Contains(record.RecordingId)
-                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse))
+                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse, words.HearingOf(record.RecordingId)))
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .ThenBy(record => record.RecordingId.Value)
             .FirstOrDefault());
@@ -85,8 +85,8 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public SegmentDetectionHarness()
     {
-        Worklist = new HeldDetectionWorklist(Records, Data, Detections);
-        Busyness = new HeldBusyness(() => new Busyness(Recording, false, null));
+        Worklist = new HeldDetectionWorklist(Records, Data, Detections, Words);
+        Busyness = new HeldBusyness(() => new Busyness(Recording, Watching, NextReservationStartsAt));
         provider = new ServiceCollection()
             .AddSingleton<ILearningExtractionRepository>(Records)
             .AddSingleton<IBusynessReader>(Busyness)
@@ -96,8 +96,12 @@ internal sealed class SegmentDetectionHarness : IDisposable
             .AddSingleton<ICatalogRepository>(Catalog)
             .AddSingleton<ISegmentModelVersionRepository>(Versions)
             .AddSingleton<IRecordingDetectionRepository>(Detections)
+            .AddSingleton<IHeardWordsRepository>(Words)
+            .AddSingleton<IProgrammeRepository>(Guide)
+            .AddSingleton<IArchivedProgrammeRepository>(new HeldArchive(Guide))
             .AddSingleton(Lowest)
             .AddSingleton(SegmentDetectionSettings.Default)
+            .AddScoped<NextProgrammeDomainService>()
             .AddScoped<SegmentContextDomainService>()
             .AddScoped<SegmentDetecting>()
             .BuildServiceProvider();
@@ -119,6 +123,10 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public HeldRecordingDetections Detections { get; } = new();
 
+    public HeldHeardWords Words { get; } = new();
+
+    public HeldProgrammes Guide { get; } = new();
+
     public LearningRecords Store { get; }
 
     public LowestPriorityScheduler Lowest { get; } = new();
@@ -129,15 +137,21 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public bool Recording { get; set; }
 
+    public bool Watching { get; set; }
+
+    public DateTime? NextReservationStartsAt { get; set; }
+
+    public IServiceScopeFactory Scopes => provider.GetRequiredService<IServiceScopeFactory>();
+
     public static ProgrammeCopy Copy(string series, DateTime startedAt, int station = 1) => Copy(series, startedAt, station, []);
 
-    public SegmentDetectionJob Job(SegmentDetectionSettings? settings = null)
+    public SegmentDetectionJob Job(SegmentDetectionSettings? settings = null, DateTime? at = null)
         => new(
             provider.GetRequiredService<IServiceScopeFactory>(),
             Store,
             MatchedAtOnce,
             settings ?? SegmentDetectionSettings.Default,
-            new FixedClock(Now),
+            new FixedClock(at ?? Now),
             Log);
 
     public SegmentDetecting Detecting() => provider.CreateScope().ServiceProvider.GetRequiredService<SegmentDetecting>();

@@ -113,6 +113,8 @@ public sealed class CarinaDbContextTests
                 "segment_catalog_occurrence",
                 "segment_detection",
                 "segment_extraction",
+                "segment_heard_words",
+                "segment_hearing",
                 "segment_learning_data",
                 "segment_learning_round",
                 "segment_model_version",
@@ -489,6 +491,8 @@ public sealed class CarinaDbContextTests
                 "segment_catalog_occurrence",
                 "segment_detection",
                 "segment_extraction",
+                "segment_heard_words",
+                "segment_hearing",
                 "segment_learning_data",
                 "segment_learning_round",
                 "segment_model_version",
@@ -547,6 +551,8 @@ public sealed class CarinaDbContextTests
     [InlineData("segment_detection")]
     [InlineData("segment_skip_event")]
     [InlineData("segment_seek_event")]
+    [InlineData("segment_heard_words")]
+    [InlineData("segment_hearing")]
     public void TheLearningDataReachesTheRecordingByValue(string table)
     {
         using CarinaDbContext context = Context();

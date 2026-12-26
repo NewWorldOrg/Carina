@@ -215,6 +215,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISkipEventRepository, SkipEventRepository>();
         services.AddScoped<ISeekEventRepository, SeekEventRepository>();
         services.AddScoped<IDetectionWorklist, DetectionWorklist>();
+        services.AddScoped<IHeardWordsRepository, HeardWordsRepository>();
+        services.AddScoped<IHearingWorklist, HearingWorklist>();
         services.AddScoped<ISegmentSettingsRepository, SegmentSettingsRepository>();
         services.AddScoped<IDataBroadcastSettingsRepository, DataBroadcastSettingsRepository>();
         services.AddScoped<ISegmentLearningRoundRepository, SegmentLearningRoundRepository>();
@@ -291,6 +293,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<LearningExtractionRecoveryDomainService>();
         services.AddScoped<SegmentLearningRoundDomainService>();
         services.AddScoped<CatalogMatchingDomainService>();
+        services.AddScoped<NextProgrammeDomainService>();
         services.AddScoped<SegmentContextDomainService>();
         services.AddScoped<CaptionTrackMux>();
         services.AddScoped<ICaptionTrackWorklist, CaptionTrackWorklist>();

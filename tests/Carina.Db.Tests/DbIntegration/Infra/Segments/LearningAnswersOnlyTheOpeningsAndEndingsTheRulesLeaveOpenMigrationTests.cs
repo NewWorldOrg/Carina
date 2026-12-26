@@ -170,6 +170,9 @@ public sealed class LearningAnswersOnlyTheOpeningsAndEndingsTheRulesLeaveOpenMig
 
         Assert.Equal((2, null), (inUse.Number, inUse.Model));
         Assert.Equal((2, On(20), SegmentDetectionState.Marked), (left.ModelVersion, left.DetectedAt, left.State));
+
+        await migrator.MigrateAsync(cancellationToken: Cancel);
+
         Assert.Equal(byEarlierRules, (await worklist.NextAsync(inUse.Number, [], Cancel))?.RecordingId);
         Assert.Null(await worklist.NextAsync(inUse.Number, [byEarlierRules], Cancel));
         Assert.Equal(byTheRules, (await worklist.NextAsync(inUse.Number + 1, [byEarlierRules], Cancel))?.RecordingId);

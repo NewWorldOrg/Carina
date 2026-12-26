@@ -4441,6 +4441,45 @@ namespace Carina.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Carina.Domain.Segments.HeardWords", b =>
+                {
+                    b.Property<Guid>("RecordingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recording_id");
+
+                    b.Property<TimeSpan>("Starts")
+                        .HasColumnType("interval")
+                        .HasColumnName("starts");
+
+                    b.Property<TimeSpan>("Ends")
+                        .HasColumnType("interval")
+                        .HasColumnName("ends");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("model");
+
+                    b.Property<DateTime>("HeardAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("heard_at");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("text");
+
+                    b.HasKey("RecordingId", "Starts", "Ends", "Model")
+                        .HasName("pk_segment_heard_words");
+
+                    b.ToTable("segment_heard_words", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_segment_heard_words_model", "model <> ''");
+
+                            t.HasCheckConstraint("ck_segment_heard_words_place", "starts >= interval '0' AND ends > starts");
+                        });
+                });
+
             modelBuilder.Entity("Carina.Domain.Segments.LearningDataBlock", b =>
                 {
                     b.Property<Guid>("RecordingId")
@@ -4746,6 +4785,43 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_segment_detection_segments", "jsonb_typeof(segments) = 'array'\nAND jsonb_array_length(segments) >= 1\nAND (state <> 'Marked' OR jsonb_array_length(segments) >= 2)\nAND jsonb_typeof(snaps) = 'array'");
 
                             t.HasCheckConstraint("ck_segment_detection_state", "state IN ('Marked', 'NothingFound', 'Discarded')");
+                        });
+                });
+
+            modelBuilder.Entity("Carina.Domain.Segments.RecordingHearing", b =>
+                {
+                    b.Property<Guid>("RecordingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recording_id");
+
+                    b.Property<DateTime>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("model");
+
+                    b.Property<int>("RulesVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("rules_version");
+
+                    b.Property<DateTime?>("WordsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("words_at");
+
+                    b.HasKey("RecordingId")
+                        .HasName("pk_segment_hearing");
+
+                    b.ToTable("segment_hearing", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_segment_hearing_model", "model <> ''");
+
+                            t.HasCheckConstraint("ck_segment_hearing_rules_version", "rules_version >= 1");
+
+                            t.HasCheckConstraint("ck_segment_hearing_words_at", "words_at <= finished_at");
                         });
                 });
 

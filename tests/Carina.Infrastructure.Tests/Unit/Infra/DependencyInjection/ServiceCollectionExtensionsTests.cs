@@ -463,6 +463,7 @@ public sealed class ServiceCollectionExtensionsTests
             [
                 nameof(CatalogMatchingDomainService),
                 nameof(LearningExtractionRecoveryDomainService),
+                nameof(NextProgrammeDomainService),
                 nameof(SegmentContextDomainService),
                 nameof(SegmentLearningRoundDomainService),
                 nameof(ViewerActionIntakeDomainService),

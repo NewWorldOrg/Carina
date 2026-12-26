@@ -3,6 +3,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.TestSupport;
 
 namespace Carina.Domain.Tests.Unit.Segments;
 
@@ -19,7 +20,9 @@ public sealed class SegmentContextDomainServiceTests
 
     private readonly EpisodesHeld episodes = new();
 
-    private SegmentContextDomainService Service => new(catalog, episodes, episodes);
+    private readonly HeldHeardWords words = new();
+
+    private SegmentContextDomainService Service => new(catalog, episodes, episodes, words);
 
     [Fact(DisplayName = "BR-CD-007: the catalog's stretches heard in the recording are read with their entry, and a stretch whose entry is gone, or heard in another recording, is not")]
     public async Task TheStretchesHeardAreReadWithTheirEntry()
@@ -103,6 +106,23 @@ public sealed class SegmentContextDomainServiceTests
         OtherEpisode other = Assert.Single((await Service.OfAsync(recorded[0], Cancel)).Others);
 
         Assert.Equal((TimeSpan.FromMinutes(1), other.Frames.Span[^1].At), (other.Programme.Starts, other.Programme.Ends));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: what was heard in the recording comes along with the name of its programme, the latest hearing first")]
+    public async Task WhatWasHeardComesAlong()
+    {
+        LearningExtraction judged = Record();
+        PlaceToHear place = new(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615), PlaceToHearReason.InAdverts);
+
+        await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "a-model", "前の声", Now), Cancel);
+        await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "another-model", "後の声", Now.AddMinutes(1)), Cancel);
+        await words.KeepAsync(HeardWords.Of(RecordingId.New(), place, "a-model", "よその声", Now.AddMinutes(2)), Cancel);
+
+        SegmentContext context = await Service.OfAsync(judged, Cancel) with { NextProgrammeName = "次の番組" };
+
+        Assert.Equal(("架空の番組", "次の番組", "後の声"), (context.ProgrammeName, context.NextProgrammeName, context.TextAt(place)));
+        Assert.Equal(["後の声", "前の声"], context.Heard.Select(heard => heard.Text));
+        Assert.Equal((context.ProgrammeName, context.NextProgrammeName, 2), (context.WithoutOtherEpisodes().ProgrammeName, context.WithoutOtherEpisodes().NextProgrammeName, context.WithoutOtherEpisodes().Heard.Count));
     }
 
     private void Hold(LearningExtraction[] recorded)

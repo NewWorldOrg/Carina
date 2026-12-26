@@ -1,3 +1,6 @@
+using Carina.Domain.Base;
+using Carina.Domain.Channels;
+using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
@@ -26,6 +29,21 @@ public sealed class SegmentDetectingTests
         Assert.Contains(SoundLoudness.Silent, inputs.Evidence.Loudness.ToArray());
         Assert.Equal([gap], inputs.Evidence.Gaps);
         Assert.Equal(TimeSpan.Zero, inputs.Context.ProgrammeStarts);
+    }
+
+    [Fact(DisplayName = "BR-CD-034: a detection knows the name of the programme that follows on the same service")]
+    public async Task ADetectionKnowsTheNameOfTheNextProgramme()
+    {
+        using SegmentDetectionHarness harness = new();
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語");
+        ProgrammeCopy copy = harness.Records.Row(recording)!.Programme;
+        DateTime ends = copy.ProgrammeEndsAt!.Value;
+        harness.Guide.Programmes.Add(Programme.Rehydrate(
+            new ProgrammeId(copy.NetworkId, copy.ServiceId, new EventId(7)), new TransportStreamId(50_001), ends, ends.AddMinutes(30), "次の番組", string.Empty, isShadow: false, Now));
+
+        DetectionInputs inputs = await GatherAsync(harness, recording);
+
+        Assert.Equal((copy.Name, "次の番組"), (inputs.Context.ProgrammeName, inputs.Context.NextProgrammeName));
     }
 
     [Fact(DisplayName = "a detection reads the fingerprints of the sound, the differences between the channels, the outlines in the corners and the captions of a recording too, where they are kept")]
