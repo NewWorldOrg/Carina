@@ -7,21 +7,21 @@ namespace Carina.Domain.Tests.Unit.Segments;
 [Trait("Category", "Unit")]
 public sealed class CommonLetterPairsTests
 {
-    [Theory(DisplayName = "BR-CD-034: two letters are common when more than one name in two hundred holds them, and of a few names when more than two do")]
+    [Theory(DisplayName = "BR-CD-034: two letters are common when more than 75 names in ten thousand hold them, and of a few names when more than two do")]
     [InlineData(1, 1, false)]
     [InlineData(2, 2, false)]
     [InlineData(3, 3, true)]
     [InlineData(199, 2, false)]
     [InlineData(199, 3, true)]
-    [InlineData(599, 2, false)]
-    [InlineData(599, 3, true)]
-    [InlineData(600, 3, false)]
-    [InlineData(600, 4, true)]
-    [InlineData(1199, 5, false)]
-    [InlineData(1199, 6, true)]
-    [InlineData(1200, 6, false)]
-    [InlineData(1200, 7, true)]
-    public void MoreThanOneInTwoHundredIsCommon(int names, int holding, bool common)
+    [InlineData(399, 2, false)]
+    [InlineData(399, 3, true)]
+    [InlineData(400, 3, false)]
+    [InlineData(400, 4, true)]
+    [InlineData(799, 5, false)]
+    [InlineData(799, 6, true)]
+    [InlineData(800, 6, false)]
+    [InlineData(800, 7, true)]
+    public void MoreThanThreeInFourHundredIsCommon(int names, int holding, bool common)
         => Assert.Equal(common, IsCommon("食堂", [.. Enumerable.Range(0, names).Select(at => at < holding ? $"食堂{at}" : $"no {at}")]));
 
     [Fact(DisplayName = "BR-CD-034: a name counts once however often it is broadcast, two letters once however often a name holds them, and a name left blank not at all")]
@@ -31,7 +31,7 @@ public sealed class CommonLetterPairsTests
 
         Assert.False(IsCommon("食堂", guide));
         Assert.True(IsCommon("食堂", [.. guide, "川の食堂"]));
-        Assert.True(IsCommon("食堂", [.. Enumerable.Range(0, 599).Select(at => at < 3 ? $"食堂{at}" : $"no {at}"), " ", string.Empty]));
+        Assert.True(IsCommon("食堂", [.. Enumerable.Range(0, 399).Select(at => at < 3 ? $"食堂{at}" : $"no {at}"), " ", string.Empty]));
     }
 
     [Fact(DisplayName = "BR-CD-034: names are counted as they are matched, without their marks and in one spelling")]
