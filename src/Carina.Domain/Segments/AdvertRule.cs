@@ -21,4 +21,8 @@ public enum AdvertRule
     InTwoParts = 8,
 
     BreakWithoutTheLogo = 9,
+
+    AnnouncesTheNextEpisode = 10,
+
+    NamesTheNextProgramme = 11,
 }

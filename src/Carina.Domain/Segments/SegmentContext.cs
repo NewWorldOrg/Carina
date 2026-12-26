@@ -34,12 +34,33 @@ public sealed record SegmentContext
 
     public IReadOnlyList<OtherEpisode> Others { get; init; } = [];
 
+    public string ProgrammeName { get; init; } = string.Empty;
+
+    public string? NextProgrammeName { get; init; }
+
+    public IReadOnlyList<HeardPlace> Heard { get; init; } = [];
+
     public bool MayBeAnime => AnimeGenre.IsPossible(Genres);
 
     public bool IsAnime => AnimeGenre.Leads(Genres);
 
     public SegmentContext WithoutOtherEpisodes()
-        => new(ProgrammeStarts, ProgrammeEnds, Genres, [.. Catalog.Where(heard => heard.Kind is not (SegmentKind.Opening or SegmentKind.Ending))]);
+        => new(ProgrammeStarts, ProgrammeEnds, Genres, [.. Catalog.Where(heard => heard.Kind is not (SegmentKind.Opening or SegmentKind.Ending))])
+        {
+            ProgrammeName = ProgrammeName,
+            NextProgrammeName = NextProgrammeName,
+            Heard = Heard,
+        };
+
+    public string TextAt(PlaceToHear place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+
+        return Heard
+            .Where(heard => heard.Is(place))
+            .MinBy(heard => (heard.Starts - place.Starts).Duration() + (heard.Ends - place.Ends).Duration())?
+            .Text ?? string.Empty;
+    }
 
     public static SegmentContext Of(ProgrammeCopy programme, IReadOnlyList<CatalogHeard> catalog)
     {
@@ -49,6 +70,9 @@ public sealed record SegmentContext
             programme.ProgrammeStartsAt - programme.RecordingStartedAt,
             programme.ProgrammeEndsAt - programme.RecordingStartedAt,
             programme.Genres,
-            catalog);
+            catalog)
+        {
+            ProgrammeName = programme.Name,
+        };
     }
 }

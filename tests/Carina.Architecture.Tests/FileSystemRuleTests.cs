@@ -18,6 +18,7 @@ public sealed class FileSystemRuleTests
         "/Carina.Domain/Segments/CornerReader.cs .CopyTo(",
         "/Carina.Domain/Segments/LearningDataTimeline.cs .CopyTo(",
         "/Carina.Domain/Segments/PictureReader.cs .CopyTo(",
+        "/Carina.Domain/Segments/ProgrammeNames.cs .Replace(",
         "/Carina.Domain/Segments/SeriesNames.cs .Replace(",
         "/Carina.Domain/Segments/SoundSpectrum.cs .CopyTo(",
         "/Carina.Domain/Segments/SoundTrack.cs .CopyTo(",
