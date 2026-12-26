@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Carina.Infrastructure.Persistence.Repositories;
 
-public sealed class GuideNamesRepository(CarinaDbContext context) : IGuideNames
+public sealed class GuideNames(CarinaDbContext context) : IGuideNames
 {
     public async Task<IReadOnlyList<string>> StartingWithinAsync(DateTime from, DateTime to, CancellationToken cancellationToken)
         => await context.Set<Programme>()

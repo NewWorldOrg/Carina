@@ -8,7 +8,7 @@ namespace Carina.Infrastructure.Tests.DbIntegration.Domain.Programmes;
 
 [Collection(RepositoryDatabaseCollection.Name)]
 [Trait("Category", "DbIntegration")]
-public sealed class GuideNamesRepositoryTests(RepositoryDatabase database) : IAsyncLifetime
+public sealed class GuideNamesTests(RepositoryDatabase database) : IAsyncLifetime
 {
     private static readonly DateTime From = new(2031, 3, 4, 12, 0, 0, DateTimeKind.Utc);
 
