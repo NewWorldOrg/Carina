@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -24,6 +25,12 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 public sealed class FfmpegLearningFollowerMaterialTests : IDisposable
 {
     private const double Tolerance = 0.05;
+
+    private const double SameClock = 0.1;
+
+    private const int CutWindow = 160;
+
+    private const short CutQuiet = 100;
 
     private const double BreakLasts = 0.4;
 
@@ -98,6 +105,27 @@ public sealed class FfmpegLearningFollowerMaterialTests : IDisposable
         Assert.Equal(TimeSpan.Zero, head.From);
         Assert.InRange(head.Until.TotalSeconds, soundStart - carried.FormatStart - Tolerance, soundStart - carried.FormatStart + Tolerance);
         AssertBreaks(followed, carried, [(carried, 5)]);
+    }
+
+    [Fact(DisplayName = "BR-CD-032: the sound cut to be heard keeps the time the learning data keeps, also where another programme of the file begins ahead")]
+    public async Task TheSoundCutToBeHeardKeepsTheTimeOfTheLearningData()
+    {
+        SyntheticBroadcast plain = new() { WithCaptions = false, WithSuperimpose = false, Length = TimeSpan.FromSeconds(14) };
+        Part ahead = await WriteAsync("ahead", plain with { ProgramNumber = SyntheticBroadcast.SomeProgramNumber + 1, Plain = true });
+        Part behind = await WriteAsync("behind", plain with { StartsAt = At(OtherProgrammeAheadBy), QuietBreaks = [At(8)] });
+        (Part carried, _) = await CarriedTogetherAsync("together", ahead, behind);
+
+        foreach (Part part in (Part[])[behind, carried])
+        {
+            WordsToHear asked = new(part.Source, Service, At(6), At(11), false);
+            double learned = Assert.Single((await FollowAsync(part.Source)).QuietMiddles(), middle => middle > asked.From.TotalSeconds);
+            string cut = Path.Combine(room, "cut.wav");
+
+            await RunAsync("ffmpeg", FfmpegWordsInvocation.Arguments(asked, cut));
+
+            double heard = asked.From.TotalSeconds + QuietMiddleOf(await File.ReadAllBytesAsync(cut));
+            Assert.True(Math.Abs(heard - learned) <= SameClock, FormattableString.Invariant($"the quiet of {part.Source} is at {learned:0.000}s of the learning data and at {heard:0.000}s of the cut"));
+        }
     }
 
     [Fact(DisplayName = "a file still being written is read on as it grows, and gives what the whole file gives")]
@@ -255,6 +283,24 @@ public sealed class FfmpegLearningFollowerMaterialTests : IDisposable
         File.WriteAllBytes(joined, [.. parts.SelectMany(part => File.ReadAllBytes(part.Source))]);
 
         return joined;
+    }
+
+    private static double QuietMiddleOf(byte[] wav)
+    {
+        ReadOnlySpan<short> samples = MemoryMarshal.Cast<byte, short>(wav.AsSpan(wav.AsSpan().IndexOf("data"u8) + 8));
+        List<int> quiet = [];
+
+        for (int at = 0; at < samples.Length; at += CutWindow)
+        {
+            if (!samples.Slice(at, Math.Min(CutWindow, samples.Length - at)).ContainsAnyExceptInRange((short)-CutQuiet, CutQuiet))
+            {
+                quiet.Add(at);
+            }
+        }
+
+        Assert.NotEmpty(quiet);
+
+        return (quiet[0] + quiet[^1] + CutWindow) / 2.0 / FfmpegWordsInvocation.SampleRate;
     }
 
     private static async Task GrowAsync(string from, string into, FollowedRecording followed)

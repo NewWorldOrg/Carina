@@ -104,16 +104,25 @@ public static class AnotherProgramme
             : new ProgrammeStart(started, Identify(started), string.Empty);
     }
 
+    public static Task<ProgrammeSaid> SayAsync(
+        string programme,
+        IReadOnlyList<string> arguments,
+        TimeSpan longest,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+        => SayAsync(programme, arguments, ProgrammePriority.Ordinary, longest, clock, cancellationToken);
+
     public static async Task<ProgrammeSaid> SayAsync(
         string programme,
         IReadOnlyList<string> arguments,
+        ProgrammePriority priority,
         TimeSpan longest,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(clock);
 
-        ProgrammeStart start = Start(programme, arguments);
+        ProgrammeStart start = Start(programme, arguments, priority);
 
         if (start.Process is null)
         {

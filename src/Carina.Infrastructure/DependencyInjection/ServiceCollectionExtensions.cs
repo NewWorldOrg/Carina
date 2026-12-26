@@ -128,6 +128,11 @@ public static class ServiceCollectionExtensions
             .Configure(options => options.ReadFrom(configuration))
             .ValidateOnStart();
 
+        services.AddSingleton<IValidateOptions<HearingOptions>, HearingValidation>();
+        services.AddOptions<HearingOptions>()
+            .Configure(options => options.ReadFrom(configuration))
+            .ValidateOnStart();
+
         services.AddSingleton<IValidateOptions<CollectionOptions>, CollectionValidation>();
         services.AddOptions<CollectionOptions>()
             .Configure(options => options.ReadFrom(configuration))
@@ -538,6 +543,10 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(SegmentDetectionSettings.Default);
         services.TryAddSingleton<MatchedAtOnce>();
         services.AddSingleton<SegmentDetectionJob>();
+        services.TryAddSingleton<WordsHearingSettings>(provider =>
+            provider.GetRequiredService<IOptions<HearingOptions>>().Value.Read());
+        services.TryAddSingleton<IWordsListener, WhisperWordsListener>();
+        services.AddSingleton<WordsHearingJob>();
         services.TryAddSingleton(SegmentTrainingSettings.Default);
         services.AddSingleton<SegmentTrainingJob>();
         services.TryAddSingleton(ChapterRewriteSettings.Default);
@@ -590,6 +599,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(provider => provider.GetRequiredService<LearningBacklogJob>());
         services.AddHostedService(provider => provider.GetRequiredService<CatalogMatchingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentDetectionJob>());
+        services.AddHostedService(provider => provider.GetRequiredService<WordsHearingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentTrainingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<ChapterRewriteJob>());
         services.AddHostedService(provider =>

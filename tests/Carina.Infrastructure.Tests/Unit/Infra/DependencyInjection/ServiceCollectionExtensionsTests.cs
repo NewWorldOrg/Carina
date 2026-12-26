@@ -453,7 +453,7 @@ public sealed class ServiceCollectionExtensionsTests
         using ServiceProvider provider = services.BuildServiceProvider();
 
         Assert.Equal(
-            [nameof(CatalogMatchingJob), nameof(LearningBacklogJob), nameof(LearningFollowJob), nameof(LowestPriorityCheck), nameof(SegmentDetectionJob), nameof(SegmentTrainingJob)],
+            [nameof(CatalogMatchingJob), nameof(LearningBacklogJob), nameof(LearningFollowJob), nameof(LowestPriorityCheck), nameof(SegmentDetectionJob), nameof(SegmentTrainingJob), nameof(WordsHearingJob)],
             provider.GetServices<IHostedService>()
                 .Select(service => service.GetType())
                 .Where(type => type.Namespace == typeof(SegmentTrainingJob).Namespace)

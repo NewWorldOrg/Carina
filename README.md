@@ -41,6 +41,7 @@ driver とは同じボリュームのソケット(`/run/carina/driver.sock`)で�
 | `Machine__RenderNode` | VAAPI で使う GPU。既定は `/dev/dri/renderD128` |
 | `Encodings__Automatically` | 録り終えたら自動でエンコードするか。既定は `true` |
 | `Encodings__MostCores` | 1 本のエンコードが使うコアの上限。既定は 2 |
+| `Hearing__Programme` / `Hearing__Model` | CM の前後の音声を文字にする whisper.cpp とモデルのファイル。既定はイメージに入っているもの。無ければ文字にせずに CM を検出する |
 
 番組表の収集や録画のやり直しなどの細かい値は `Collection:`・`Recording:`・`RecordingRetry:`・`Auth:` にあり、既定のままで動きます。
 

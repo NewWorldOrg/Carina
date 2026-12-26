@@ -86,6 +86,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
     public SegmentDetectionHarness()
     {
         Worklist = new HeldDetectionWorklist(Records, Data, Detections, Words);
+        Hearings = new HeldHearingWorklist(Records, Detections, Words);
         Busyness = new HeldBusyness(() => new Busyness(Recording, Watching, NextReservationStartsAt));
         provider = new ServiceCollection()
             .AddSingleton<ILearningExtractionRepository>(Records)
@@ -97,6 +98,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             .AddSingleton<ISegmentModelVersionRepository>(Versions)
             .AddSingleton<IRecordingDetectionRepository>(Detections)
             .AddSingleton<IHeardWordsRepository>(Words)
+            .AddSingleton<IHearingWorklist>(Hearings)
             .AddSingleton<IProgrammeRepository>(Guide)
             .AddSingleton<IArchivedProgrammeRepository>(new HeldArchive(Guide))
             .AddSingleton(Lowest)
@@ -124,6 +126,8 @@ internal sealed class SegmentDetectionHarness : IDisposable
     public HeldRecordingDetections Detections { get; } = new();
 
     public HeldHeardWords Words { get; } = new();
+
+    public HeldHearingWorklist Hearings { get; }
 
     public HeldProgrammes Guide { get; } = new();
 
