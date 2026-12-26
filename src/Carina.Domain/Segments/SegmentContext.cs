@@ -38,6 +38,8 @@ public sealed record SegmentContext
 
     public string? NextProgrammeName { get; init; }
 
+    public CommonLetterPairs CommonPairs { get; init; } = CommonLetterPairs.None;
+
     public IReadOnlyList<HeardPlace> Heard { get; init; } = [];
 
     public bool MayBeAnime => AnimeGenre.IsPossible(Genres);
@@ -49,6 +51,7 @@ public sealed record SegmentContext
         {
             ProgrammeName = ProgrammeName,
             NextProgrammeName = NextProgrammeName,
+            CommonPairs = CommonPairs,
             Heard = Heard,
         };
 

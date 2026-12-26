@@ -1,3 +1,5 @@
+using System.Text;
+
 using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
@@ -31,19 +33,22 @@ public sealed class SegmentDetectingTests
         Assert.Equal(TimeSpan.Zero, inputs.Context.ProgrammeStarts);
     }
 
-    [Fact(DisplayName = "BR-CD-034: a detection knows the name of the programme that follows on the same service")]
+    [Fact(DisplayName = "BR-CD-034: a detection knows the name of the programme that follows on the same service, and the letters common in the guide")]
     public async Task ADetectionKnowsTheNameOfTheNextProgramme()
     {
         using SegmentDetectionHarness harness = new();
         RecordingId recording = await harness.ReadAsync(0, "架空の物語");
         ProgrammeCopy copy = harness.Records.Row(recording)!.Programme;
         DateTime ends = copy.ProgrammeEndsAt!.Value;
-        harness.Guide.Programmes.Add(Programme.Rehydrate(
-            new ProgrammeId(copy.NetworkId, copy.ServiceId, new EventId(7)), new TransportStreamId(50_001), ends, ends.AddMinutes(30), "次の番組", string.Empty, isShadow: false, Now));
+        harness.Guide.Programmes.AddRange([Following(7, "次の番組", ends), Following(8, "昼の番組", ends.AddDays(1)), Following(9, "夜の番組", ends.AddDays(2))]);
 
         DetectionInputs inputs = await GatherAsync(harness, recording);
 
         Assert.Equal((copy.Name, "次の番組"), (inputs.Context.ProgrammeName, inputs.Context.NextProgrammeName));
+        Assert.True(inputs.Context.CommonPairs.Has((new Rune('番'), new Rune('組'))));
+
+        Programme Following(int carried, string name, DateTime starts) => Programme.Rehydrate(
+            new ProgrammeId(copy.NetworkId, copy.ServiceId, new EventId(carried)), new TransportStreamId(50_001), starts, starts.AddMinutes(30), name, string.Empty, isShadow: false, Now);
     }
 
     [Fact(DisplayName = "a detection reads the fingerprints of the sound, the differences between the channels, the outlines in the corners and the captions of a recording too, where they are kept")]

@@ -364,7 +364,7 @@ public sealed class AdvertRules
             return;
         }
 
-        ProgrammeNames names = ProgrammeNames.Of(context.ProgrammeName, context.NextProgrammeName);
+        ProgrammeNames names = ProgrammeNames.Of(context.ProgrammeName, context.NextProgrammeName, context.CommonPairs);
 
         DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts && names.AnnounceTheNextEpisode(context.TextAt(pieces.Place))), AdvertRule.AnnouncesTheNextEpisode);
         DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.BesideAdverts && IsBesideAdverts(pieces) && names.NameTheNextProgramme(context.TextAt(pieces.Place))), AdvertRule.NamesTheNextProgramme);

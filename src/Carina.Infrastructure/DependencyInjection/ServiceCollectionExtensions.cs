@@ -197,6 +197,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStreamVisitRepository, StreamVisitRepository>();
         services.AddScoped<ICollectionEpochRepository, CollectionEpochRepository>();
         services.AddScoped<IArchivedProgrammeRepository, ArchivedProgrammeRepository>();
+        services.AddScoped<IGuideNames, GuideNamesRepository>();
         services.AddScoped<ICandidateChannelRepository, CandidateChannelRepository>();
         services.AddScoped<ISatelliteTransportStreamRepository, SatelliteTransportStreamRepository>();
         services.AddScoped<IScanRunRepository, ScanRunRepository>();

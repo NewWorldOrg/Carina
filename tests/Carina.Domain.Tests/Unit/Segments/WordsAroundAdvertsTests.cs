@@ -131,6 +131,16 @@ public sealed class WordsAroundAdvertsTests
         Assert.Equal([(1620, 1658)], Seconds(rules.Stretches));
     }
 
+    [Fact(DisplayName = "BR-CD-032, BR-CD-034: letters common in the guide name no next programme, and change no place to be heard")]
+    public void CommonLettersNameNoNextProgramme()
+    {
+        SegmentContext context = Context(Next, null, null, [Heard(1650, 1658, Naming)]) with { CommonPairs = CommonLetterPairs.Of([Next, $"{Next}の夏", $"{Next}の冬"]) };
+        AdvertRules rules = AdvertRules.Of(AtTheEnd, new SyntheticReadings(Length).Evidence(), context);
+
+        Assert.Equal([None, None, Run, Run, None, None, None], RulesOf(rules, AtTheEnd.Length - 1));
+        Assert.Equal(Ruled(AtTheEnd).PlacesToHear, rules.PlacesToHear);
+    }
+
     [Fact(DisplayName = "BR-CD-034: nothing is asked again beside a place the words added")]
     public void NothingIsAskedBesideWhatTheWordsAdded()
         => Assert.Equal(

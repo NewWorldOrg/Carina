@@ -21,18 +21,18 @@ public sealed partial class ProgrammeNames
 
     private readonly HashSet<(Rune, Rune)> onlyNext;
 
-    private ProgrammeNames(HashSet<(Rune, Rune)> own, HashSet<(Rune, Rune)> next)
+    private ProgrammeNames(HashSet<(Rune, Rune)> own, HashSet<(Rune, Rune)> next, CommonLetterPairs common)
     {
         this.own = own;
         onlyOwn = [.. own.Except(next)];
-        onlyNext = [.. next.Except(own)];
+        onlyNext = [.. next.Except(own).Where(pair => !common.Has(pair))];
     }
 
-    public static ProgrammeNames Of(string own, string? next)
+    public static ProgrammeNames Of(string own, string? next, CommonLetterPairs? common = null)
     {
         ArgumentNullException.ThrowIfNull(own);
 
-        return new ProgrammeNames(Pairs(own), Pairs(next ?? string.Empty));
+        return new ProgrammeNames(PairsIn(own), PairsIn(next ?? string.Empty), common ?? CommonLetterPairs.None);
     }
 
     public static string Told(string text)
@@ -44,6 +44,8 @@ public sealed partial class ProgrammeNames
 
         return string.Concat(folded.EnumerateRunes().Where(letter => Rune.IsLetter(letter) || Rune.IsNumber(letter)));
     }
+
+    public static HashSet<(Rune, Rune)> PairsIn(string name) => [.. PairsOf([.. Told(name).EnumerateRunes()]).Where(pair => !IsPlain(pair.Item1) || !IsPlain(pair.Item2))];
 
     public bool AnnounceTheNextEpisode(string heard)
     {
@@ -65,8 +67,6 @@ public sealed partial class ProgrammeNames
     private static bool Has(string told, IReadOnlyList<string> sayings) => sayings.Any(saying => told.Contains(saying, StringComparison.Ordinal));
 
     private static int Longest(string[] words) => words.Select(word => word.EnumerateRunes().Count()).DefaultIfEmpty().Max();
-
-    private static HashSet<(Rune, Rune)> Pairs(string name) => [.. PairsOf([.. Told(name).EnumerateRunes()]).Where(pair => !IsPlain(pair.Item1) || !IsPlain(pair.Item2))];
 
     private static IEnumerable<(Rune, Rune)> PairsOf(Rune[] letters) => letters.Zip(letters.Skip(1));
 

@@ -2,9 +2,11 @@ using Carina.Domain.Programmes;
 
 namespace Carina.Domain.Segments;
 
-public sealed class NextProgrammeDomainService(IProgrammeRepository guide, IArchivedProgrammeRepository archive)
+public sealed class NextProgrammeDomainService(IProgrammeRepository guide, IArchivedProgrammeRepository archive, IGuideNames names)
 {
     public static readonly TimeSpan Within = TimeSpan.FromMinutes(5);
+
+    public static readonly TimeSpan CommonWithin = TimeSpan.FromDays(3);
 
     public async Task<string?> NameAsync(ProgrammeCopy programme, CancellationToken cancellationToken)
     {
@@ -28,5 +30,14 @@ public sealed class NextProgrammeDomainService(IProgrammeRepository guide, IArch
             .FirstOrDefault();
 
         return string.IsNullOrWhiteSpace(next.Name) ? null : next.Name;
+    }
+
+    public async Task<CommonLetterPairs> CommonPairsAsync(ProgrammeCopy programme, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(programme);
+
+        return programme.ProgrammeEndsAt is { } ends
+            ? CommonLetterPairs.Of(await names.StartingWithinAsync(ends - CommonWithin, ends + CommonWithin, cancellationToken))
+            : CommonLetterPairs.None;
     }
 }

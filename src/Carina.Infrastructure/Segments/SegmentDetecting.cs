@@ -27,7 +27,8 @@ public sealed class SegmentDetecting(
 
         IReadOnlyList<LearningDataPart> parts = await worklist.PartsAsync(record.RecordingId, Readings, cancellationToken);
         string? next = await following.NameAsync(record.Programme, cancellationToken);
-        SegmentContext known = await context.OfAsync(record, cancellationToken) with { NextProgrammeName = next };
+        CommonLetterPairs common = next is null ? CommonLetterPairs.None : await following.CommonPairsAsync(record.Programme, cancellationToken);
+        SegmentContext known = await context.OfAsync(record, cancellationToken) with { NextProgrammeName = next, CommonPairs = common };
         SegmentEvidence evidence = await lowest.Run(() => SegmentEvidence.Of(parts, record.ReadThrough, record.Gaps), cancellationToken);
 
         return new DetectionInputs(evidence, known);

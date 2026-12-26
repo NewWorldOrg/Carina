@@ -1,3 +1,5 @@
+using System.Text;
+
 using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
@@ -20,6 +22,8 @@ public sealed class NextProgrammeDomainServiceTests
     private readonly HeldArchive archive;
 
     public NextProgrammeDomainServiceTests() => archive = new HeldArchive(guide);
+
+    private NextProgrammeDomainService Following => new(guide, archive, new HeldGuideNames(guide, archive));
 
     [Theory(DisplayName = "BR-CD-032: the next programme starts on the same service within five minutes of the guide's end")]
     [InlineData(-301, false)]
@@ -68,11 +72,31 @@ public sealed class NextProgrammeDomainServiceTests
     {
         guide.Programmes.Add(Announced("海辺食堂", Ends));
 
-        Assert.Null(await new NextProgrammeDomainService(guide, archive).NameAsync(Copy(null), CancellationToken.None));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => new NextProgrammeDomainService(guide, archive).NameAsync(null!, CancellationToken.None));
+        Assert.Null(await Following.NameAsync(Copy(null), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Following.NameAsync(null!, CancellationToken.None));
     }
 
-    private Task<string?> NameAsync(DateTime? ends = null) => new NextProgrammeDomainService(guide, archive).NameAsync(Copy(ends ?? Ends), CancellationToken.None);
+    [Theory(DisplayName = "BR-CD-034: the letters common in the names starting within three days of the guide's end, on any service, tell no next programme")]
+    [InlineData(-259_201, false)]
+    [InlineData(-259_200, true)]
+    [InlineData(259_200, true)]
+    [InlineData(259_201, false)]
+    public async Task TheNamesOfThreeDaysTellWhatIsCommon(int seconds, bool common)
+    {
+        guide.Programmes.AddRange([Announced("海辺食堂", Ends), Announced("山の食堂", Ends.AddDays(1), Service + 1)]);
+        archive.Programmes.Add(Kept("川の食堂", Ends.AddSeconds(seconds)));
+
+        Assert.Equal(common, (await Following.CommonPairsAsync(Copy(Ends), CancellationToken.None)).Has((new Rune('食'), new Rune('堂'))));
+    }
+
+    [Fact(DisplayName = "BR-CD-034: where the guide tells no end no letters are common")]
+    public async Task WithoutAnEndNothingIsCommon()
+    {
+        Assert.Same(CommonLetterPairs.None, await Following.CommonPairsAsync(Copy(null), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Following.CommonPairsAsync(null!, CancellationToken.None));
+    }
+
+    private Task<string?> NameAsync(DateTime? ends = null) => Following.NameAsync(Copy(ends ?? Ends), CancellationToken.None);
 
     private static ProgrammeCopy Copy(DateTime? ends)
         => new(new NetworkId(40_001), new ServiceId(Service), Starts, ends, Starts, "架空の番組", [], [], null, AudioMode.Stereo, null);
@@ -84,5 +108,5 @@ public sealed class NextProgrammeDomainServiceTests
         => ArchivedProgramme.Rehydrate(new NetworkId(40_001), new ServiceId(Service), Id(Service, starts).EventId, starts, starts.AddMinutes(30), name, string.Empty, false, [], [], starts.AddDays(1));
 
     private static ProgrammeId Id(int service, DateTime starts)
-        => new(new NetworkId(40_001), new ServiceId(service), new EventId(1000 + (int)(starts - Starts).TotalSeconds));
+        => new(new NetworkId(40_001), new ServiceId(service), new EventId((int)(Math.Abs((starts - Starts).TotalSeconds) % 60_000) + 1));
 }

@@ -118,11 +118,13 @@ public sealed class SegmentContextDomainServiceTests
         await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "another-model", "後の声", Now.AddMinutes(1)), Cancel);
         await words.KeepAsync(HeardWords.Of(RecordingId.New(), place, "a-model", "よその声", Now.AddMinutes(2)), Cancel);
 
-        SegmentContext context = await Service.OfAsync(judged, Cancel) with { NextProgrammeName = "次の番組" };
+        CommonLetterPairs common = CommonLetterPairs.Of(["次の番組"]);
+        SegmentContext context = await Service.OfAsync(judged, Cancel) with { NextProgrammeName = "次の番組", CommonPairs = common };
 
         Assert.Equal(("架空の番組", "次の番組", "後の声"), (context.ProgrammeName, context.NextProgrammeName, context.TextAt(place)));
         Assert.Equal(["後の声", "前の声"], context.Heard.Select(heard => heard.Text));
         Assert.Equal((context.ProgrammeName, context.NextProgrammeName, 2), (context.WithoutOtherEpisodes().ProgrammeName, context.WithoutOtherEpisodes().NextProgrammeName, context.WithoutOtherEpisodes().Heard.Count));
+        Assert.Same(common, context.WithoutOtherEpisodes().CommonPairs);
     }
 
     private void Hold(LearningExtraction[] recorded)
