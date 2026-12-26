@@ -128,6 +128,17 @@ public sealed class FfmpegLearningFollowerMaterialTests : IDisposable
         }
     }
 
+    [Fact(DisplayName = "BR-CD-032: a cut taken after the sound has ended is a sound file without any sound")]
+    public async Task ACutAfterTheSoundHasEndedIsWithoutSound()
+    {
+        Part part = await WriteAsync("short", new SyntheticBroadcast { WithCaptions = false, WithSuperimpose = false, Length = TimeSpan.FromSeconds(14) });
+        string cut = Path.Combine(room, "cut.wav");
+
+        await RunAsync("ffmpeg", FfmpegWordsInvocation.Arguments(new WordsToHear(part.Source, Service, At(30), At(35), false), cut));
+
+        Assert.True(WaveSound.IsEmpty(await File.ReadAllBytesAsync(cut)));
+    }
+
     [Fact(DisplayName = "a file still being written is read on as it grows, and gives what the whole file gives")]
     public async Task AFileStillBeingWrittenIsReadOnAsItGrows()
     {

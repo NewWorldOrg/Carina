@@ -73,6 +73,29 @@ public sealed class WhisperWordsListenerTests : IDisposable
         Assert.False(Directory.Exists(File.ReadAllText(stands.Named("room")).Trim()));
     }
 
+    [Fact(DisplayName = "BR-CD-032: a cut without any sound in it is heard as no words, without asking the program that would refuse it")]
+    public async Task ACutWithoutSoundHoldsNoWords()
+    {
+        string cut = stands.Named("cut.wav");
+        await File.WriteAllBytesAsync(cut, Wave([]));
+
+        Assert.Equal(WordsListened.Heard(string.Empty), await Listener($"{LastArgument}\ncp {cut} \"$last\"", "echo 'no sound' >&2; exit 11").ListenAsync(Asked, Cancel));
+
+        await File.WriteAllBytesAsync(cut, Wave([1, 0]));
+
+        Assert.Equal(" 次回の架空の物語", (await Listener($"{LastArgument}\ncp {cut} \"$last\"", Hears).ListenAsync(Asked, Cancel)).Text);
+    }
+
+    [Fact(DisplayName = "BR-CD-032: only a sound file that ends where its samples would begin is without sound")]
+    public void OnlyAFileWithoutSamplesIsWithoutSound()
+    {
+        Assert.True(WaveSound.IsEmpty(Wave([])));
+        Assert.False(WaveSound.IsEmpty(Wave([1, 0])));
+        Assert.False(WaveSound.IsEmpty(Wave([])[..^8]));
+        Assert.False(WaveSound.IsEmpty("sound"u8));
+        Assert.False(WaveSound.IsEmpty([]));
+    }
+
     [Theory(DisplayName = "a program that fails, writes nothing, or writes what cannot be read is told as what failed")]
     [InlineData("echo 'no such stream' >&2; exit 3", "exit 0", "ffmpeg", "no such stream")]
     [InlineData("exit 0", "exit 0", "ffmpeg", "wrote nothing")]
@@ -118,6 +141,15 @@ public sealed class WhisperWordsListenerTests : IDisposable
         Assert.False(Listener(settings with { Programme = stands.Named("absent") }).IsReady);
         Assert.False(Listener(settings with { Model = stands.Named("absent") }).IsReady);
     }
+
+    private static byte[] Wave(byte[] samples)
+        =>
+        [
+            .. "RIFF"u8, .. BitConverter.GetBytes(70 + samples.Length), .. "WAVE"u8,
+            .. "fmt "u8, .. BitConverter.GetBytes(16), .. new byte[16],
+            .. "LIST"u8, .. BitConverter.GetBytes(25), .. new byte[26],
+            .. "data"u8, .. BitConverter.GetBytes(samples.Length), .. samples,
+        ];
 
     private WhisperWordsListener Listener(string cutting, string hearing)
         => Listener(new WordsHearingSettings { Programme = stands.Script(hearing), Model = stands.Node() }, stands.Script(cutting));

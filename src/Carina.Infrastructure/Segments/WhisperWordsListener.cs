@@ -60,6 +60,11 @@ public sealed class WhisperWordsListener(MachineSettings machine, WordsHearingSe
             return WordsListened.Failed(uncut);
         }
 
+        if (WaveSound.IsEmpty(await File.ReadAllBytesAsync(sound, cancellationToken)))
+        {
+            return WordsListened.Heard(string.Empty);
+        }
+
         string answer = written + WhisperInvocation.Extension;
         ProgrammeSaid heard = await SayAsync(
             settings.Programme,
