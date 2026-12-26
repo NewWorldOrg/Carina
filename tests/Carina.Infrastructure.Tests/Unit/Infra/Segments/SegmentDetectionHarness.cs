@@ -206,16 +206,17 @@ internal sealed class SegmentDetectionHarness : IDisposable
         return id;
     }
 
-    public void ReadAgain(RecordingId id)
+    public void ReadAgain(RecordingId id, int minutesLater = 1)
     {
+        DateTime at = Now.AddMinutes(minutesLater);
         LearningExtraction record = Records.Row(id)!;
         ExtractionVersion newer = new(LearningData.ExtractionVersion + 1, ExtractionOrigin.RecordingFile);
 
-        record.Outdate(newer, Now.AddMinutes(1));
-        record.Read(newer, Now.AddMinutes(1));
-        record.Reached(TimeSpan.FromSeconds(Seconds), Now.AddMinutes(1));
-        record.Finish(Now.AddMinutes(1));
-        record.Matched(Now.AddMinutes(1));
+        record.Outdate(newer, at);
+        record.Read(newer, at);
+        record.Reached(TimeSpan.FromSeconds(Seconds), at);
+        record.Finish(at);
+        record.Matched(at);
         Records.Hold(record);
     }
 

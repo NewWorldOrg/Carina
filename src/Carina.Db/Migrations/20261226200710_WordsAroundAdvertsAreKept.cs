@@ -38,11 +38,14 @@ public partial class WordsAroundAdvertsAreKept : Migration
                 rules_version = table.Column<int>(type: "integer", nullable: false),
                 model = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
                 words_at = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
-                finished_at = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
+                finished_at = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                detected_at = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                failed_places = table.Column<int>(type: "integer", nullable: false)
             },
             constraints: table =>
             {
                 table.PrimaryKey("pk_segment_hearing", x => x.recording_id);
+                table.CheckConstraint("ck_segment_hearing_failed_places", "failed_places >= 0");
                 table.CheckConstraint("ck_segment_hearing_model", "model <> ''");
                 table.CheckConstraint("ck_segment_hearing_rules_version", "rules_version >= 1");
                 table.CheckConstraint("ck_segment_hearing_words_at", "words_at <= finished_at");

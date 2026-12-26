@@ -49,14 +49,16 @@ public sealed class HeardWordsRepository(CarinaDbContext context) : IHeardWordsR
 
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"""
-            INSERT INTO segment_hearing (recording_id, rules_version, model, words_at, finished_at)
-            VALUES ({hearing.RecordingId.Value}, {hearing.RulesVersion}, {hearing.Model}, {hearing.WordsAt}, {hearing.FinishedAt})
+            INSERT INTO segment_hearing (recording_id, rules_version, model, words_at, finished_at, detected_at, failed_places)
+            VALUES ({hearing.RecordingId.Value}, {hearing.RulesVersion}, {hearing.Model}, {hearing.WordsAt}, {hearing.FinishedAt}, {hearing.DetectedAt}, {hearing.FailedPlaces})
             ON CONFLICT (recording_id)
             DO UPDATE SET
                 rules_version = EXCLUDED.rules_version,
                 model = EXCLUDED.model,
                 words_at = EXCLUDED.words_at,
-                finished_at = EXCLUDED.finished_at
+                finished_at = EXCLUDED.finished_at,
+                detected_at = EXCLUDED.detected_at,
+                failed_places = EXCLUDED.failed_places
             """,
             cancellationToken);
     }

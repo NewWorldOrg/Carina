@@ -19,6 +19,7 @@ public sealed class RecordingHearingConfiguration : IEntityTypeConfiguration<Rec
             table.HasCheckConstraint("ck_segment_hearing_rules_version", "rules_version >= 1");
             table.HasCheckConstraint("ck_segment_hearing_model", "model <> ''");
             table.HasCheckConstraint("ck_segment_hearing_words_at", "words_at <= finished_at");
+            table.HasCheckConstraint("ck_segment_hearing_failed_places", "failed_places >= 0");
         });
 
         builder.HasKey(hearing => hearing.RecordingId);
@@ -32,5 +33,7 @@ public sealed class RecordingHearingConfiguration : IEntityTypeConfiguration<Rec
         builder.Property(hearing => hearing.Model).HasColumnName("model").HasMaxLength(HeardWords.ModelMaxLength).IsRequired();
         builder.Property(hearing => hearing.WordsAt).HasColumnName("words_at");
         builder.Property(hearing => hearing.FinishedAt).HasColumnName("finished_at").IsRequired();
+        builder.Property(hearing => hearing.DetectedAt).HasColumnName("detected_at").IsRequired();
+        builder.Property(hearing => hearing.FailedPlaces).HasColumnName("failed_places").IsRequired();
     }
 }

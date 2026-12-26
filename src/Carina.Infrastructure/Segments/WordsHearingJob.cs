@@ -24,6 +24,8 @@ public sealed class WordsHearingJob(
 
     private readonly HashSet<RecordingId> passedOver = [];
 
+    private readonly Dictionary<RecordingId, Failures> failures = [];
+
     public IReadOnlyCollection<RecordingId> PassedOver => [.. passedOver];
 
     public async Task<WordsHearingLook> LookAsync(CancellationToken cancellationToken)
@@ -49,24 +51,22 @@ public sealed class WordsHearingJob(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!listener.IsReady)
-        {
-            logger.LogInformation(
-                "The words around adverts are not heard, because {Programme} or its model {Model} is not on this machine; adverts are detected without them.",
-                settings.Programme,
-                settings.Model);
-
-            return;
-        }
-
         TimeSpan waiting = settings.BeforeFirstLook;
 
-        while (await WaitAsync(waiting, stoppingToken))
+        while (listener.IsReady && await WaitAsync(waiting, stoppingToken))
         {
             WordsHearingLook? look = null;
 
             await rounds.RunAsync(async () => look = await LookAsync(stoppingToken), stoppingToken);
             waiting = look?.Recording is null ? settings.BetweenLooks : settings.AfterARecording;
+        }
+
+        if (!stoppingToken.IsCancellationRequested)
+        {
+            logger.LogInformation(
+                "The words around adverts are not heard, because {Programme} or its model {Model} is not on this machine; adverts are detected without them.",
+                settings.Programme,
+                settings.Model);
         }
     }
 
@@ -85,7 +85,7 @@ public sealed class WordsHearingJob(
 
         while (true)
         {
-            IReadOnlyList<AwaitedHearing> page = await worklist.AwaitingAsync(settings.ModelName, PassedOver, looked, settings.AtMostALook, cancellationToken);
+            IReadOnlyList<AwaitedHearing> page = await worklist.AwaitingAsync(settings.ModelName, PassedOver, failures.Keys, looked, settings.AtMostALook, cancellationToken);
             Awaited? found = page.Select(Within).FirstOrDefault(next => next is not null);
 
             if (found is not null || page.Count < settings.AtMostALook)
@@ -101,7 +101,7 @@ public sealed class WordsHearingJob(
         => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(awaited.Recording.OutputRoot)) is { } mounted
            && Path.Combine(mounted.Path, awaited.Recording.FileName.Value) is { } source
            && File.Exists(source)
-            ? new Awaited(awaited.Record, source)
+            ? new Awaited(awaited.Record, awaited.DetectedAt, source)
             : null;
 
     private async Task<IReadOnlyList<PlaceToHear>?> PlacesAsync(IServiceProvider services, LearningExtraction record, CancellationToken cancellationToken)
@@ -114,7 +114,7 @@ public sealed class WordsHearingJob(
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
-            PassOver(record.RecordingId, WordsListened.Failed("the places to hear could not be chosen", failure));
+            PassOver(record.RecordingId, failure);
 
             return null;
         }
@@ -130,15 +130,20 @@ public sealed class WordsHearingJob(
         HeardWords[] kept = [.. (await words.ListAsync(id, cancellationToken)).Where(heard => heard.Model == settings.ModelName)];
         List<HeardWords> now = [];
 
-        foreach (PlaceToHear place in places.Where(place => !kept.Any(heard => heard.Place.Is(place))))
+        foreach (PlaceToHear place in places.Where(place => !kept.Any(heard => heard.Place.Is(place)) && !HasFailed(id, place)))
         {
             (SpareTimeVerdict verdict, WordsListened? listened) = await ListenWhileSpareAsync(WordsToHear.Of(next.Source, next.Record.Programme, place), cancellationToken);
 
-            if (listened?.Text is not { } text)
+            if (listened is null || (listened.Text is null && !listener.IsReady))
             {
-                PassOver(id, listened);
+                return new WordsHearingLook(verdict, null, now.Count);
+            }
 
-                return new WordsHearingLook(verdict, listened is null ? null : id, now.Count);
+            if (listened.Text is not { } text)
+            {
+                Fail(id, place, listened);
+
+                continue;
             }
 
             HeardWords heard = HeardWords.Of(id, place, settings.ModelName, text, Now());
@@ -147,14 +152,12 @@ public sealed class WordsHearingJob(
             now.Add(heard);
         }
 
+        int failed = places.Count(place => HasFailed(id, place));
+
         await words.FinishAsync(
-            RecordingHearing.Finished(id, settings.ModelName, [.. kept, .. now], now.Exists(heard => heard.Place.HasWords), Now()),
+            RecordingHearing.Finished(id, next.DetectedAt, settings.ModelName, [.. kept, .. now], now.Exists(heard => heard.Place.HasWords), failed, Now()),
             cancellationToken);
-        logger.LogInformation(
-            "The words around the adverts of recording {Recording} were heard: {Places} place(s), {Heard} of them now.",
-            id.Wire,
-            places.Count,
-            now.Count);
+        Tell(id, places.Count, now.Count, failed);
 
         return new WordsHearingLook(SpareTimeVerdict.Spare, id, now.Count, true);
     }
@@ -209,20 +212,52 @@ public sealed class WordsHearingJob(
         }
     }
 
-    private void PassOver(RecordingId id, WordsListened? listened)
+    private bool HasFailed(RecordingId id, PlaceToHear place) => failures.TryGetValue(id, out Failures? failed) && failed.Places.Exists(other => other.Is(place));
+
+    private void Fail(RecordingId id, PlaceToHear place, WordsListened listened)
     {
-        if (listened is null)
+        if (!failures.TryGetValue(id, out Failures? failed))
         {
+            failures[id] = failed = new Failures(listened);
+        }
+
+        failed.Places.Add(new HeardPlace(place.Starts, place.Ends, string.Empty));
+    }
+
+    private void Tell(RecordingId id, int places, int heard, int failed)
+    {
+        if (failures.TryGetValue(id, out Failures? untold) && !untold.IsTold)
+        {
+            untold.IsTold = true;
+            logger.Log(
+                untold.First.Cause is null ? LogLevel.Warning : LogLevel.Error,
+                untold.First.Cause,
+                "The words around the adverts of recording {Recording} were heard but for {Failed} of {Places} place(s), which are tried once more when the app has started again. The first failed because: {Reason}",
+                id.Wire,
+                failed,
+                places,
+                untold.First.Fault);
+
             return;
         }
 
+        if (heard > 0)
+        {
+            logger.LogInformation(
+                "The words around the adverts of recording {Recording} were heard: {Places} place(s), {Heard} of them now.",
+                id.Wire,
+                places,
+                heard);
+        }
+    }
+
+    private void PassOver(RecordingId id, Exception failure)
+    {
         passedOver.Add(id);
-        logger.Log(
-            listened.Cause is null ? LogLevel.Warning : LogLevel.Error,
-            listened.Cause,
-            "The words around the adverts of recording {Recording} could not be heard; it is passed over until the app starts again: {Reason}",
-            id.Wire,
-            listened.Fault);
+        logger.LogError(
+            failure,
+            "The places to hear in recording {Recording} could not be chosen; it is passed over until the app starts again.",
+            id.Wire);
     }
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
@@ -234,5 +269,14 @@ public sealed class WordsHearingJob(
         return !stoppingToken.IsCancellationRequested;
     }
 
-    private sealed record Awaited(LearningExtraction Record, string Source);
+    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source);
+
+    private sealed class Failures(WordsListened first)
+    {
+        public WordsListened First { get; } = first;
+
+        public List<HeardPlace> Places { get; } = [];
+
+        public bool IsTold { get; set; }
+    }
 }

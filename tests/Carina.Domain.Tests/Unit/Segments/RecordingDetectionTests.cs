@@ -140,7 +140,7 @@ public sealed class RecordingDetectionTests
         Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon, readThrough: TimeSpan.Zero), null, 1));
     }
 
-    private static RecordingHearing Heard(RecordingId recording, bool words, DateTime at) => RecordingHearing.Finished(recording, "a-model", [], words, at);
+    private static RecordingHearing Heard(RecordingId recording, bool words, DateTime at) => RecordingHearing.Finished(recording, at, "a-model", [], words, 0, at);
 
     private static RecordingDetection Detected(RecordingId recording, DateTime at)
         => RecordingDetection.Of(recording, 1, SegmentDetection.Judged(Tiled(1800), HalfAnHour, []), 2, at, at);

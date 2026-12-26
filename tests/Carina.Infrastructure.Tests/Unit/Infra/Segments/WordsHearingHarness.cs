@@ -20,6 +20,7 @@ internal sealed class HeldHearingWorklist(HeldLearningExtractions records, HeldR
     public Task<IReadOnlyList<AwaitedHearing>> AwaitingAsync(
         string model,
         IReadOnlyCollection<RecordingId> passedOver,
+        IReadOnlyCollection<RecordingId> triedAgain,
         int skip,
         int atMost,
         CancellationToken cancellationToken)
@@ -27,12 +28,11 @@ internal sealed class HeldHearingWorklist(HeldLearningExtractions records, HeldR
         [
             .. Recordings
                 .Where(recording => !passedOver.Contains(recording.Id)
-                                    && detections.Of(recording.Id) is { RulesVersion: >= SegmentRules.Version }
-                                    && words.HearingOf(recording.Id) is not { RulesVersion: >= SegmentRules.Version })
+                                    && RecordingHearing.IsAwaited(detections.Of(recording.Id), words.HearingOf(recording.Id), model, triedAgain.Contains(recording.Id)))
                 .OrderByDescending(recording => recording.StartedAtActual)
                 .Skip(skip)
                 .Take(atMost)
-                .Select(recording => new AwaitedHearing(recording, records.Row(recording.Id)!)),
+                .Select(recording => new AwaitedHearing(recording, records.Row(recording.Id)!, detections.Of(recording.Id)!.DetectedAt)),
         ]);
 }
 
@@ -87,6 +87,8 @@ internal sealed class WordsHearingHarness : IDisposable
         WhileHearing = TimeSpan.FromMilliseconds(5),
     };
 
+    public IntegritySettings Mounts => new() { OutputRoots = [new StorageRootPath(Root, tree.Root)] };
+
     public IReadOnlyList<(double From, double Until)> Heard
         => [.. Listener.Asked.Select(asked => (Math.Round(asked.From.TotalSeconds, 1), Math.Round(asked.Until.TotalSeconds, 1)))];
 
@@ -95,14 +97,14 @@ internal sealed class WordsHearingHarness : IDisposable
             Detection.Scopes,
             Listener,
             Detection.Lowest,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Root, tree.Root)] },
+            Mounts,
             Settings,
             new FixedClock(HeardAt),
             Log);
 
-    public async Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true)
+    public async Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true, double[]? cuts = null)
     {
-        RecordingId id = await Detection.ReadAsync(daysAgo, "架空の物語", cuts: ABreak);
+        RecordingId id = await Detection.ReadAsync(daysAgo, "架空の物語", cuts: cuts ?? ABreak);
         ProgrammeCopy copy = Detection.Records.Row(id)!.Programme;
         Recording recording = Recording.Begin(
             id,

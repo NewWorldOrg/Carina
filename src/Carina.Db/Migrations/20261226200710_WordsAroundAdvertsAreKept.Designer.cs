@@ -4797,6 +4797,14 @@ namespace Carina.Db.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("recording_id");
 
+                    b.Property<DateTime>("DetectedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("detected_at");
+
+                    b.Property<int>("FailedPlaces")
+                        .HasColumnType("integer")
+                        .HasColumnName("failed_places");
+
                     b.Property<DateTime>("FinishedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("finished_at");
@@ -4820,6 +4828,8 @@ namespace Carina.Db.Migrations
 
                     b.ToTable("segment_hearing", null, t =>
                         {
+                            t.HasCheckConstraint("ck_segment_hearing_failed_places", "failed_places >= 0");
+
                             t.HasCheckConstraint("ck_segment_hearing_model", "model <> ''");
 
                             t.HasCheckConstraint("ck_segment_hearing_rules_version", "rules_version >= 1");

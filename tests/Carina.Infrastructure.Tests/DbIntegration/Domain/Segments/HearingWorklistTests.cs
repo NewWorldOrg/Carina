@@ -48,7 +48,7 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
 
         Assert.Equal([recorded[3].Id, recorded[2].Id], await AwaitedAsync(atMost: 2));
         Assert.Equal([recorded[1].Id, recorded[0].Id], await AwaitedAsync(skip: 2));
-        Assert.Equal([recorded[3].Id, recorded[1].Id, recorded[0].Id], await AwaitedAsync(passedOver: recorded[2].Id));
+        Assert.Equal([recorded[3].Id, recorded[1].Id, recorded[0].Id], await AwaitedAsync(passedOver: [recorded[2].Id]));
     }
 
     [Fact(DisplayName = "BR-CD-032: a recording not detected, detected by earlier rules, still being read or thrown away does not wait to be heard")]
@@ -66,23 +66,31 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
         Assert.Empty(await AwaitedAsync());
     }
 
-    [Fact(DisplayName = "BR-CD-032: a recording heard to its end waits no longer, until the rules or the model change")]
-    public async Task ARecordingHeardWaitsNoLonger()
+    [Theory(DisplayName = "BR-CD-032: the store gives a recording to be heard exactly when no hearing followed its detection by the rules and with the model in use, or a place could not be heard and was not tried again")]
+    [InlineData(0, 0, Model, SegmentRules.Version, false, false)]
+    [InlineData(0, 0, "another-model", SegmentRules.Version, false, true)]
+    [InlineData(0, 0, Model, SegmentRules.Version - 1, false, true)]
+    [InlineData(1, 0, Model, SegmentRules.Version, false, true)]
+    [InlineData(-1, 0, Model, SegmentRules.Version, false, true)]
+    [InlineData(0, 1, Model, SegmentRules.Version, false, true)]
+    [InlineData(0, 1, Model, SegmentRules.Version, true, false)]
+    [InlineData(1, 1, Model, SegmentRules.Version, true, true)]
+    public async Task TheStoreGivesARecordingNoHearingFollowed(int minutesBetween, int failed, string model, int rulesVersion, bool tried, bool waits)
     {
         Recording recording = Recorded(Started);
-        await HoldAsync(recording, Record(recording), Detected(recording));
+        RecordingDetection detection = Detected(recording);
+        await HoldAsync(recording, Record(recording), detection);
         await using AsyncServiceScope scope = container.CreateAsyncScope();
 
         Assert.Equal([recording.Id], await AwaitedAsync());
 
-        await Words(scope).FinishAsync(RecordingHearing.Finished(recording.Id, Model, [], false, Started), Cancel);
+        await Words(scope).FinishAsync(RecordingHearing.Finished(recording.Id, detection.DetectedAt.AddMinutes(-minutesBetween), Model, [], false, failed, Started.AddHours(3)), Cancel);
+        await Context(scope).Database.ExecuteSqlAsync($"UPDATE segment_hearing SET rules_version = {rulesVersion}", Cancel);
 
-        Assert.Empty(await AwaitedAsync());
-        Assert.Equal([recording.Id], await AwaitedAsync("another-model"));
+        RecordingHearing hearing = (await Words(scope).FindHearingAsync(recording.Id, Cancel))!;
+        RecordingId[] awaited = await AwaitedAsync(model, tried: tried ? [recording.Id] : []);
 
-        await Context(scope).Database.ExecuteSqlAsync($"UPDATE segment_hearing SET rules_version = {SegmentRules.Version - 1}", Cancel);
-
-        Assert.Equal([recording.Id], await AwaitedAsync());
+        Assert.Equal((waits, waits), (RecordingHearing.IsAwaited(detection, hearing, model, tried), awaited.Contains(recording.Id)));
     }
 
     [Fact(DisplayName = "BR-CD-002, BR-CD-032: what was heard is kept once for each place and model, words and silence alike, and stays when the recording is thrown away")]
@@ -115,12 +123,13 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
 
         Assert.Null(await Words(scope).FindHearingAsync(id, Cancel));
 
-        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Model, [], false, Started), Cancel);
-        await Words(scope).FinishAsync(RecordingHearing.Finished(id, "another-model", [], true, Started.AddMinutes(1)), Cancel);
+        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Started, Model, [], false, 0, Started), Cancel);
+        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Started.AddSeconds(30), "another-model", [], true, 3, Started.AddMinutes(1)), Cancel);
 
         RecordingHearing kept = (await Words(scope).FindHearingAsync(id, Cancel))!;
 
         Assert.Equal((SegmentRules.Version, "another-model", (DateTime?)Started.AddMinutes(1), Started.AddMinutes(1)), (kept.RulesVersion, kept.Model, kept.WordsAt, kept.FinishedAt));
+        Assert.Equal((Started.AddSeconds(30), 3), (kept.DetectedAt, kept.FailedPlaces));
     }
 
     private async Task HoldAsync(Recording? recording, LearningExtraction record, RecordingDetection? detection)
@@ -140,12 +149,12 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
         }
     }
 
-    private async Task<RecordingId[]> AwaitedAsync(string model = Model, int skip = 0, int atMost = 10, params RecordingId[] passedOver)
+    private async Task<RecordingId[]> AwaitedAsync(string model = Model, int skip = 0, int atMost = 10, RecordingId[]? passedOver = null, RecordingId[]? tried = null)
     {
         await using AsyncServiceScope scope = container.CreateAsyncScope();
-        IReadOnlyList<AwaitedHearing> awaited = await scope.ServiceProvider.GetRequiredService<IHearingWorklist>().AwaitingAsync(model, passedOver, skip, atMost, Cancel);
+        IReadOnlyList<AwaitedHearing> awaited = await scope.ServiceProvider.GetRequiredService<IHearingWorklist>().AwaitingAsync(model, passedOver ?? [], tried ?? [], skip, atMost, Cancel);
 
-        Assert.All(awaited, one => Assert.Equal(one.Recording.Id, one.Record.RecordingId));
+        Assert.All(awaited, one => Assert.Equal((one.Recording.Id, Started.AddHours(2)), (one.Record.RecordingId, one.DetectedAt)));
 
         return [.. awaited.Select(one => one.Recording.Id)];
     }

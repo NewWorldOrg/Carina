@@ -43,10 +43,11 @@ public sealed class HeardWordsSchemaTests(MigratedScratchDatabase database)
             },
             constraint);
 
-    [Theory(DisplayName = "the table of hearings refuses rules without a number, a model without a name, and words heard after the end")]
+    [Theory(DisplayName = "the table of hearings refuses rules without a number, a model without a name, words heard after the end, and fewer than no places failed")]
     [InlineData("rules_version", "0", "ck_segment_hearing_rules_version")]
     [InlineData("model", "''", "ck_segment_hearing_model")]
     [InlineData("words_at", "now() + interval '1 second'", "ck_segment_hearing_words_at")]
+    [InlineData("failed_places", "-1", "ck_segment_hearing_failed_places")]
     public async Task TheHearingsRefuseWhatDoesNotHold(string column, string value, string constraint)
         => await RefusesAsync(
             "segment_hearing",
@@ -57,6 +58,8 @@ public sealed class HeardWordsSchemaTests(MigratedScratchDatabase database)
                 ["model"] = "'a-model'",
                 ["words_at"] = "NULL",
                 ["finished_at"] = "now()",
+                ["detected_at"] = "now()",
+                ["failed_places"] = "0",
                 [column] = value,
             },
             constraint);
