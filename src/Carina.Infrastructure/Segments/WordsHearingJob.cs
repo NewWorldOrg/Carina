@@ -22,6 +22,8 @@ public sealed class WordsHearingJob(
 {
     private readonly JobRounds rounds = new(logger, clock, "A look for the words around adverts");
 
+    private readonly SpareTimeTurn turn = new(scopes, settings.WhileHearing, clock);
+
     private readonly HashSet<RecordingId> passedOver = [];
 
     private readonly Dictionary<RecordingId, Failures> failures = [];
@@ -30,7 +32,7 @@ public sealed class WordsHearingJob(
 
     public async Task<WordsHearingLook> LookAsync(CancellationToken cancellationToken)
     {
-        SpareTimeVerdict verdict = await JudgeAsync(cancellationToken);
+        SpareTimeVerdict verdict = await turn.JudgeAsync(cancellationToken);
 
         if (verdict is not SpareTimeVerdict.Spare)
         {
@@ -68,14 +70,6 @@ public sealed class WordsHearingJob(
                 settings.Programme,
                 settings.Model);
         }
-    }
-
-    private async Task<SpareTimeVerdict> JudgeAsync(CancellationToken cancellationToken)
-    {
-        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-        DateTime now = Now();
-
-        return SpareTime.Judge(await scope.ServiceProvider.GetRequiredService<IOccupancyReader>().ReadAsync(now, cancellationToken), now);
     }
 
     private async Task<Awaited?> NextAsync(IServiceProvider services, CancellationToken cancellationToken)
@@ -132,7 +126,7 @@ public sealed class WordsHearingJob(
 
         foreach (PlaceToHear place in places.Where(place => !kept.Any(heard => heard.Place.Is(place)) && !HasFailed(id, place)))
         {
-            (SpareTimeVerdict verdict, WordsListened? listened) = await ListenWhileSpareAsync(WordsToHear.Of(next.Source, next.Record.Programme, place), cancellationToken);
+            (SpareTimeVerdict verdict, WordsListened? listened) = await turn.TakeAsync(stopping => ListenAsync(WordsToHear.Of(next.Source, next.Record.Programme, place), stopping), cancellationToken);
 
             if (listened is null || (listened.Text is null && !listener.IsReady))
             {
@@ -160,44 +154,6 @@ public sealed class WordsHearingJob(
         Tell(id, places.Count, now.Count, failed);
 
         return new WordsHearingLook(SpareTimeVerdict.Spare, id, now.Count, true);
-    }
-
-    private async Task<(SpareTimeVerdict Verdict, WordsListened? Listened)> ListenWhileSpareAsync(WordsToHear asked, CancellationToken cancellationToken)
-    {
-        SpareTimeVerdict verdict = await JudgeAsync(cancellationToken);
-
-        if (verdict is not SpareTimeVerdict.Spare)
-        {
-            return (verdict, null);
-        }
-
-        using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task<WordsListened> listening = ListenAsync(asked, stopping.Token);
-
-        try
-        {
-            return await WatchAsync(listening, cancellationToken);
-        }
-        finally
-        {
-            await stopping.CancelAsync();
-            await ((Task)listening).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
-    }
-
-    private async Task<(SpareTimeVerdict Verdict, WordsListened? Listened)> WatchAsync(Task<WordsListened> listening, CancellationToken cancellationToken)
-    {
-        while (await Task.WhenAny(listening, Task.Delay(settings.WhileHearing, clock, cancellationToken)) != listening)
-        {
-            SpareTimeVerdict verdict = await JudgeAsync(cancellationToken);
-
-            if (verdict is SpareTimeVerdict.Recording or SpareTimeVerdict.Watching)
-            {
-                return (verdict, null);
-            }
-        }
-
-        return (SpareTimeVerdict.Spare, await listening);
     }
 
     private async Task<WordsListened> ListenAsync(WordsToHear asked, CancellationToken cancellationToken)
