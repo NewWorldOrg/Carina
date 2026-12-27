@@ -223,6 +223,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDetectionWorklist, DetectionWorklist>();
         services.AddScoped<IHeardWordsRepository, HeardWordsRepository>();
         services.AddScoped<IHearingWorklist, HearingWorklist>();
+        services.AddScoped<ISponsorSightingRepository, SponsorSightingRepository>();
+        services.AddScoped<ISightingWorklist, SightingWorklist>();
         services.AddScoped<ISegmentSettingsRepository, SegmentSettingsRepository>();
         services.AddScoped<IDataBroadcastSettingsRepository, DataBroadcastSettingsRepository>();
         services.AddScoped<ISegmentLearningRoundRepository, SegmentLearningRoundRepository>();
@@ -548,6 +550,9 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<IOptions<HearingOptions>>().Value.Read());
         services.TryAddSingleton<IWordsListener, WhisperWordsListener>();
         services.AddSingleton<WordsHearingJob>();
+        services.TryAddSingleton(SponsorLettersSettings.Default);
+        services.TryAddSingleton<ISponsorLettersReader, FfmpegSponsorLettersReader>();
+        services.AddSingleton<SponsorLettersJob>();
         services.TryAddSingleton(SegmentTrainingSettings.Default);
         services.AddSingleton<SegmentTrainingJob>();
         services.TryAddSingleton(ChapterRewriteSettings.Default);
@@ -601,6 +606,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(provider => provider.GetRequiredService<CatalogMatchingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentDetectionJob>());
         services.AddHostedService(provider => provider.GetRequiredService<WordsHearingJob>());
+        services.AddHostedService(provider => provider.GetRequiredService<SponsorLettersJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentTrainingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<ChapterRewriteJob>());
         services.AddHostedService(provider =>

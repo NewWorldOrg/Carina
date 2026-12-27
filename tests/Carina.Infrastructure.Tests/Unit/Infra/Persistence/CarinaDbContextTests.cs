@@ -120,7 +120,9 @@ public sealed class CarinaDbContextTests
                 "segment_model_version",
                 "segment_seek_event",
                 "segment_settings",
+                "segment_sighting",
                 "segment_skip_event",
+                "segment_sponsor_sighting",
                 "service_reach_config",
                 "station_logo",
                 "stream_visit",
@@ -480,7 +482,7 @@ public sealed class CarinaDbContextTests
             StringComparer.Ordinal);
     }
 
-    [Fact(DisplayName = "BR-CD-002: the segment tables are the learning data, the settings, the catalog, the versions of the model, the detections, the skip events, the seeks and the rounds of learning taken, and the only keys among them are a stretch's into its entry and a detection's and a skip event's into their version")]
+    [Fact(DisplayName = "BR-CD-002: the segment tables are the learning data, the settings, the catalog, the versions of the model, the detections, the skip events, the seeks, the rounds of learning taken, the words heard and the letters of the sponsors seen, and the only keys among them are a stretch's into its entry and a detection's and a skip event's into their version")]
     public void TheSegmentTablesHoldNoKeyIntoAnotherDomain()
     {
         using CarinaDbContext context = Context();
@@ -498,7 +500,9 @@ public sealed class CarinaDbContextTests
                 "segment_model_version",
                 "segment_seek_event",
                 "segment_settings",
+                "segment_sighting",
                 "segment_skip_event",
+                "segment_sponsor_sighting",
             ],
             PersistenceBoundaryRules.TablesOf(context.Model, PersistenceFamily.Segments));
 
@@ -553,6 +557,8 @@ public sealed class CarinaDbContextTests
     [InlineData("segment_seek_event")]
     [InlineData("segment_heard_words")]
     [InlineData("segment_hearing")]
+    [InlineData("segment_sponsor_sighting")]
+    [InlineData("segment_sighting")]
     public void TheLearningDataReachesTheRecordingByValue(string table)
     {
         using CarinaDbContext context = Context();

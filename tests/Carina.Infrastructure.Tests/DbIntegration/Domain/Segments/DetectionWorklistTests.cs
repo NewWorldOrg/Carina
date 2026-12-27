@@ -52,6 +52,7 @@ public sealed class DetectionWorklistTests(MigratedRepositoryDatabase database)
         await using AsyncServiceScope scope = container.CreateAsyncScope();
         await Context(scope).Set<RecordingDetection>().ExecuteDeleteAsync(Cancel);
         await Context(scope).Set<RecordingHearing>().ExecuteDeleteAsync(Cancel);
+        await Context(scope).Set<RecordingSighting>().ExecuteDeleteAsync(Cancel);
         await Context(scope).Set<LearningExtraction>().ExecuteDeleteAsync(Cancel);
         await Context(scope).Set<Recording>().ExecuteDeleteAsync(Cancel);
         await Context(scope).Set<SegmentModelVersion>().Where(version => version.Number > Earlier).ExecuteDeleteAsync(Cancel);
@@ -140,6 +141,30 @@ public sealed class DetectionWorklistTests(MigratedRepositoryDatabase database)
         LearningExtraction? next = await Worklist(scope).NextAsync(InUse, [], Cancel);
 
         Assert.Equal((waits, waits), (RecordingDetection.IsAwaited(record, kept, InUse, hearing), recording.Id.Equals(next?.RecordingId)));
+    }
+
+    [Theory(DisplayName = "BR-CD-037: the store gives a recording to be detected again exactly when the letters of its sponsors were seen after its detection")]
+    [InlineData(null, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public async Task TheStoreGivesARecordingItsSponsorsWereSeenIn(int? minutesSinceTheMatch, bool waits)
+    {
+        Recording recording = Recorded();
+        LearningExtraction record = Record(recording, LearningExtractionState.Done);
+        RecordingDetection kept = Kept(recording.Id, InUse, Rules, 120)!;
+        DateTime at = Matched.AddMinutes(minutesSinceTheMatch ?? 9);
+        SponsorSighting seen = SponsorSighting.Of(recording.Id, new PlaceToSee(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615)), SponsorLetters.Version, minutesSinceTheMatch is not null, at);
+        RecordingSighting sighting = RecordingSighting.Finished(recording.Id, Matched, [seen], 0, at);
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        await Recordings(scope).AddAsync(recording, Cancel);
+        await Extractions(scope).AddAsync(record, Cancel);
+        await Detections(scope).KeepAsync(kept, Cancel);
+        await scope.ServiceProvider.GetRequiredService<ISponsorSightingRepository>().FinishAsync(sighting, Cancel);
+
+        LearningExtraction? next = await Worklist(scope).NextAsync(InUse, [], Cancel);
+
+        Assert.Equal((waits, waits), (RecordingDetection.IsAwaited(record, kept, InUse, null, sighting), recording.Id.Equals(next?.RecordingId)));
     }
 
     [Fact(DisplayName = "BR-CD-002, BR-CD-029: a recording thrown away is read for learning, in the order the recordings began, and is not detected again")]

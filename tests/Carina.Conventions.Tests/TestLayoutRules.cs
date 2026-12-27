@@ -140,6 +140,7 @@ public static class TestLayoutRules
         new("Segments", "SegmentLearningRoundSchema"),
         new("Segments", "SegmentSettingsSchema"),
         new("Segments", "SkipEventSchema"),
+        new("Segments", "SponsorSightingSchema"),
         new("Viewing", "PlaybackPositionSchema"),
     ];
 

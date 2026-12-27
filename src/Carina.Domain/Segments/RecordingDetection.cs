@@ -115,7 +115,7 @@ public sealed class RecordingDetection
             : throw new ArgumentException(fault);
     }
 
-    public static bool IsAwaited(LearningExtraction record, RecordingDetection? kept, int versionInUse, RecordingHearing? hearing = null)
+    public static bool IsAwaited(LearningExtraction record, RecordingDetection? kept, int versionInUse, RecordingHearing? hearing = null, RecordingSighting? sighting = null)
     {
         ArgumentNullException.ThrowIfNull(record);
 
@@ -129,12 +129,18 @@ public sealed class RecordingDetection
             throw new ArgumentException("A record is judged beside the hearing of its own recording.", nameof(hearing));
         }
 
+        if (sighting is not null && !sighting.RecordingId.Equals(record.RecordingId))
+        {
+            throw new ArgumentException("A record is judged beside the sighting of its own recording.", nameof(sighting));
+        }
+
         return record.State is LearningExtractionState.Done or LearningExtractionState.Partial
                && record.ReadThrough > TimeSpan.Zero
                && !record.AwaitsMatching
                && (kept is null
                    || kept.DetectedAt < record.MatchedAt
                    || kept.DetectedAt < hearing?.WordsAt
+                   || kept.DetectedAt < sighting?.LettersAt
                    || kept.RulesVersion < SegmentRules.Version
                    || kept.ModelVersion < versionInUse);
     }

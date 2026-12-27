@@ -4835,6 +4835,51 @@ namespace Carina.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Carina.Domain.Segments.RecordingSighting", b =>
+                {
+                    b.Property<Guid>("RecordingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recording_id");
+
+                    b.Property<DateTime>("DetectedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("detected_at");
+
+                    b.Property<int>("FailedPlaces")
+                        .HasColumnType("integer")
+                        .HasColumnName("failed_places");
+
+                    b.Property<DateTime>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<DateTime?>("LettersAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("letters_at");
+
+                    b.Property<int>("ReaderVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("reader_version");
+
+                    b.Property<int>("RulesVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("rules_version");
+
+                    b.HasKey("RecordingId")
+                        .HasName("pk_segment_sighting");
+
+                    b.ToTable("segment_sighting", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_segment_sighting_failed_places", "failed_places >= 0");
+
+                            t.HasCheckConstraint("ck_segment_sighting_letters_at", "letters_at <= finished_at");
+
+                            t.HasCheckConstraint("ck_segment_sighting_reader_version", "reader_version >= 1");
+
+                            t.HasCheckConstraint("ck_segment_sighting_rules_version", "rules_version >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Carina.Domain.Segments.SeekEvent", b =>
                 {
                     b.Property<long>("Id")
@@ -5042,6 +5087,43 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_segment_skip_event_kind", "kind IN ('Break', 'Opening', 'Ending')");
 
                             t.HasCheckConstraint("ck_segment_skip_event_moments", "from_at >= interval '0' AND to_at >= interval '0'");
+                        });
+                });
+
+            modelBuilder.Entity("Carina.Domain.Segments.SponsorSighting", b =>
+                {
+                    b.Property<Guid>("RecordingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recording_id");
+
+                    b.Property<TimeSpan>("Starts")
+                        .HasColumnType("interval")
+                        .HasColumnName("starts");
+
+                    b.Property<TimeSpan>("Ends")
+                        .HasColumnType("interval")
+                        .HasColumnName("ends");
+
+                    b.Property<int>("ReaderVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("reader_version");
+
+                    b.Property<DateTime>("SeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("seen_at");
+
+                    b.Property<bool>("ShowsSponsors")
+                        .HasColumnType("boolean")
+                        .HasColumnName("shows_sponsors");
+
+                    b.HasKey("RecordingId", "Starts", "Ends", "ReaderVersion")
+                        .HasName("pk_segment_sponsor_sighting");
+
+                    b.ToTable("segment_sponsor_sighting", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_segment_sponsor_sighting_place", "starts >= interval '0' AND ends > starts");
+
+                            t.HasCheckConstraint("ck_segment_sponsor_sighting_reader_version", "reader_version >= 1");
                         });
                 });
 

@@ -6,7 +6,8 @@ public sealed class SegmentContextDomainService(
     ICatalogRepository catalog,
     ICatalogWorklist programmes,
     IDetectionWorklist readings,
-    IHeardWordsRepository words)
+    IHeardWordsRepository words,
+    ISponsorSightingRepository sightings)
 {
     public async Task<SegmentContext> OfAsync(LearningExtraction record, CancellationToken cancellationToken)
     {
@@ -19,11 +20,13 @@ public sealed class SegmentContextDomainService(
         Dictionary<CatalogEntryId, CatalogEntry> entries = found.ToDictionary(entry => entry.Id);
         CatalogHeard[] known = [.. occurrences.Where(occurrence => entries.ContainsKey(occurrence.EntryId)).Select(occurrence => CatalogHeard.Of(occurrence, entries[occurrence.EntryId]))];
         IReadOnlyList<HeardWords> heard = await words.ListAsync(record.RecordingId, cancellationToken);
+        IReadOnlyList<SponsorSighting> seen = await sightings.ListAsync(record.RecordingId, cancellationToken);
 
         return SegmentContext.Of(record.Programme, known) with
         {
             Others = await OthersAsync(record, cancellationToken),
             Heard = [.. heard.OrderByDescending(place => place.HeardAt).Select(place => place.Place)],
+            Seen = [.. seen.OrderByDescending(place => place.SeenAt).Select(place => place.Place)],
         };
     }
 

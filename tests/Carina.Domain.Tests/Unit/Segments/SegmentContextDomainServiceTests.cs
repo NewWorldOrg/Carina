@@ -22,7 +22,9 @@ public sealed class SegmentContextDomainServiceTests
 
     private readonly HeldHeardWords words = new();
 
-    private SegmentContextDomainService Service => new(catalog, episodes, episodes, words);
+    private readonly HeldSponsorSightings sightings = new();
+
+    private SegmentContextDomainService Service => new(catalog, episodes, episodes, words, sightings);
 
     [Fact(DisplayName = "BR-CD-007: the catalog's stretches heard in the recording are read with their entry, and a stretch whose entry is gone, or heard in another recording, is not")]
     public async Task TheStretchesHeardAreReadWithTheirEntry()
@@ -125,6 +127,22 @@ public sealed class SegmentContextDomainServiceTests
         Assert.Equal(["後の声", "前の声"], context.Heard.Select(heard => heard.Text));
         Assert.Equal((context.ProgrammeName, context.NextProgrammeName, 2), (context.WithoutOtherEpisodes().ProgrammeName, context.WithoutOtherEpisodes().NextProgrammeName, context.WithoutOtherEpisodes().Heard.Count));
         Assert.Same(common, context.WithoutOtherEpisodes().CommonPairs);
+    }
+
+    [Fact(DisplayName = "BR-CD-037: where the letters of the sponsors were seen in the recording comes along, the latest look first")]
+    public async Task WhatWasSeenComesAlong()
+    {
+        LearningExtraction judged = Record();
+        PlaceToSee place = new(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615));
+
+        await sightings.KeepAsync(SponsorSighting.Of(judged.RecordingId, place, 1, false, Now), Cancel);
+        await sightings.KeepAsync(SponsorSighting.Of(judged.RecordingId, place, 2, true, Now.AddMinutes(1)), Cancel);
+        await sightings.KeepAsync(SponsorSighting.Of(RecordingId.New(), place, 3, false, Now.AddMinutes(2)), Cancel);
+
+        SegmentContext context = await Service.OfAsync(judged, Cancel);
+
+        Assert.Equal([true, false], context.Seen.Select(seen => seen.ShowsSponsors));
+        Assert.True(context.ShowsSponsorsAt(place));
     }
 
     private void Hold(LearningExtraction[] recorded)

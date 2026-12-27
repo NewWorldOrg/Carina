@@ -67,6 +67,8 @@ public sealed class FileSystemRuleTests
         "/Carina.Infrastructure/Programmes/ProgrammeSearchQuery.cs .Replace(",
         "/Carina.Infrastructure/Recordings/DriverRecordingFileEraser.cs File.Delete",
         "/Carina.Infrastructure/Scanning/TableHarvest.cs .CopyTo(",
+        "/Carina.Infrastructure/Segments/FfmpegSponsorLettersReader.cs Directory.CreateTempSubdirectory",
+        "/Carina.Infrastructure/Segments/FfmpegSponsorLettersReader.cs Directory.Delete",
         "/Carina.Infrastructure/Segments/LowestPriorityScheduler.cs DllImport",
         "/Carina.Infrastructure/Segments/WhisperWordsListener.cs Directory.CreateTempSubdirectory",
         "/Carina.Infrastructure/Segments/WhisperWordsListener.cs Directory.Delete",

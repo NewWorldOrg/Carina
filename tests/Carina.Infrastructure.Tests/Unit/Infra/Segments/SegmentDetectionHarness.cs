@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 
-internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, HeldLearningData data, HeldRecordingDetections detections, HeldHeardWords words) : IDetectionWorklist
+internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, HeldLearningData data, HeldRecordingDetections detections, HeldHeardWords words, HeldSponsorSightings sightings) : IDetectionWorklist
 {
     public HashSet<RecordingId> Kept { get; } = [];
 
@@ -29,7 +29,7 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
         return Task.FromResult(records.All()
             .Where(record => Kept.Contains(record.RecordingId)
                              && !passedOver.Contains(record.RecordingId)
-                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse, words.HearingOf(record.RecordingId)))
+                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse, words.HearingOf(record.RecordingId), sightings.FinishedOf(record.RecordingId)))
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .ThenBy(record => record.RecordingId.Value)
             .FirstOrDefault());
@@ -85,8 +85,9 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     public SegmentDetectionHarness()
     {
-        Worklist = new HeldDetectionWorklist(Records, Data, Detections, Words);
+        Worklist = new HeldDetectionWorklist(Records, Data, Detections, Words, Sightings);
         Hearings = new HeldHearingWorklist(Records, Detections, Words);
+        AwaitedSightings = new HeldSightingWorklist(Records, Detections, Sightings, Hearings.Recordings);
         Busyness = new HeldBusyness(() => new Busyness(Recording, Watching, NextReservationStartsAt));
         HeldArchive archive = new(Guide);
         provider = new ServiceCollection()
@@ -100,6 +101,8 @@ internal sealed class SegmentDetectionHarness : IDisposable
             .AddSingleton<IRecordingDetectionRepository>(Detections)
             .AddSingleton<IHeardWordsRepository>(Words)
             .AddSingleton<IHearingWorklist>(Hearings)
+            .AddSingleton<ISponsorSightingRepository>(Sightings)
+            .AddSingleton<ISightingWorklist>(AwaitedSightings)
             .AddSingleton<IProgrammeRepository>(Guide)
             .AddSingleton<IArchivedProgrammeRepository>(archive)
             .AddSingleton<IGuideNames>(new HeldGuideNames(Guide, archive))
@@ -130,6 +133,10 @@ internal sealed class SegmentDetectionHarness : IDisposable
     public HeldHeardWords Words { get; } = new();
 
     public HeldHearingWorklist Hearings { get; }
+
+    public HeldSponsorSightings Sightings { get; } = new();
+
+    public HeldSightingWorklist AwaitedSightings { get; }
 
     public HeldProgrammes Guide { get; } = new();
 
