@@ -35,8 +35,10 @@ public sealed class WordsAroundAdvertsTests
         Assert.Equal((3, 2), (ProgrammeNames.LongEnough, ProgrammeNames.EnoughWords));
         Assert.Equal(["次回の", "次回は", "次回も", "また次回", "また来週", "お楽しみに", "お話をお送り"], ProgrammeNames.NextEpisode);
         Assert.Equal(["発売", "円", "ブルーレイ", "dvd", "公開", "劇場", "検索", "cm", "配信中"], ProgrammeNames.Selling);
+        Assert.Equal((60.5, 120.5), (LongAdverts.LongerThan.TotalSeconds, LongAdverts.Longest.TotalSeconds));
         Assert.Equal("スポンサーの提供で", AdvertSayings.Sponsors);
-        Assert.Equal(["0120", "0570", "0800", "フリーダイヤル", "フリーコール"], AdvertSayings.WaysToCall);
+        Assert.Equal("[0-9千万億]円", AdvertSayings.PriceTold);
+        Assert.Equal("(?<![0-9])0(?:120|570|800)の?[0-9]{3}|フリーダイヤル|フリーコール", AdvertSayings.WayToCall);
     }
 
     [Fact(DisplayName = "BR-CD-032: heard are the adverts near the end and, where the next programme is known, one place on either side of adverts")]

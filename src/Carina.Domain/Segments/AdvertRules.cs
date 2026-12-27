@@ -93,7 +93,7 @@ public sealed class AdvertRules
 
         IReadOnlyList<PiecesToHear> around = WordsAroundAdverts.Choose(candidates, rules, IsAPreview, starts, context.ProgrammeEnds ?? evidence.Length, context.NextProgrammeName is not null);
 
-        IReadOnlyList<PiecesToHear> longOnes = LongAdvertsOnTheirOwn();
+        IReadOnlyList<PiecesToHear> longOnes = LongAdverts.Choose(candidates, starts, IsUndecided, MayBeALongAdvert);
 
         PlacesToHear = [.. around.Concat(longOnes).Select(pieces => pieces.Place).OrderBy(place => place.Starts)];
         ByTheWords(around, longOnes, context);
@@ -102,8 +102,6 @@ public sealed class AdvertRules
     }
 
     public static TimeSpan LongestAdvert => (SegmentGrid.Step * LongestWithoutTheLogoSteps) + AdvertsByLength.Tolerance;
-
-    public static TimeSpan LongestByItsSilences => (SegmentGrid.Step * AdvertsByLength.LongestSteps) + AdvertsByLength.Tolerance;
 
     public static TimeSpan LongestCutByTheEdge => (SegmentGrid.Step * LongestCutByTheEdgeSteps) + AdvertsByLength.Tolerance;
 
@@ -215,6 +213,31 @@ public sealed class AdvertRules
 
     private bool IsAnyTakenBeside(Func<int, int, bool> take)
         => Runs(IsInAPod).Any(pod => take(pod.End, 1) || (!IsAPreview(pod.First) && take(pod.First, -1)));
+
+    private void TakeOneAfterAnother(int from, int step)
+    {
+        int edge = from;
+        AdvertRule[] before = [.. rules];
+
+        while (TakeAShortOne(edge, step) || TakeOneInTwoParts(edge, step) || TakeOneWithoutTheLogo(edge, step))
+        {
+            edge = EndOfWhatWasTaken(edge, step, before);
+        }
+
+        _ = TakeAShortOneByThePicture(edge, step);
+    }
+
+    private int EndOfWhatWasTaken(int from, int step, AdvertRule[] before)
+    {
+        int at = from;
+
+        while (at + step >= 0 && at + step <= rules.Length && rules[Math.Min(at, at + step)] != before[Math.Min(at, at + step)])
+        {
+            at += step;
+        }
+
+        return at;
+    }
 
     private bool TakeAShortOne(int from, int step) => TakeTheNext(from, step, IsAnAnnouncement);
 
@@ -361,33 +384,7 @@ public sealed class AdvertRules
         }
     }
 
-    private List<PiecesToHear> LongAdvertsOnTheirOwn()
-    {
-        List<PiecesToHear> found = [];
-        int from = starts;
-
-        while (from < candidates.Count - 1)
-        {
-            int to = AdvertsByLength.MayEndAnAdvert(candidates[from]) ? EndOfALongAdvert(from) : from;
-
-            if (to > from)
-            {
-                found.Add(new PiecesToHear(from, to, new PlaceToHear(At(from), At(to), PlaceToHearReason.MayBeALongAdvert)));
-            }
-
-            from = Math.Max(to, from + 1);
-        }
-
-        return found;
-    }
-
-    private int EndOfALongAdvert(int from)
-        => CutsBeyond(from, 1)
-            .TakeWhile(to => Apart(from, to) <= LongestAdvert)
-            .FirstOrDefault(to => Apart(from, to) > LongestByItsSilences && MayBeALongAdvert(from, to), from);
-
-    private bool MayBeALongAdvert(int from, int to)
-        => SegmentGrid.IsAMultiple(Apart(from, to), Apart(from, to), AdvertsByLength.Tolerance) && IsTheLogoGone(from, to) && !HasATheme(from, to) && !IsTheProgramme(from, to);
+    private bool MayBeALongAdvert(int from, int to) => IsTheLogoGone(from, to) && !HasATheme(from, to) && !IsTheProgramme(from, to);
 
     private void ByTheWords(IReadOnlyList<PiecesToHear> around, IReadOnlyList<PiecesToHear> longOnes, SegmentContext context)
     {
@@ -400,11 +397,12 @@ public sealed class AdvertRules
 
         PiecesToHear[] sold = [.. longOnes.Where(pieces => AdvertSayings.SellByPhone(context.TextAt(pieces.Place)))];
 
-        if (sold.Length > 0)
+        DecideByTheWords(sold, AdvertRule.SellsByPhone);
+
+        foreach (PiecesToHear pieces in sold)
         {
-            DecideByTheWords(sold, AdvertRule.SellsByPhone);
-            BesideThePods();
-            BesideThePodsByThePicture();
+            TakeOneAfterAnother(pieces.End, 1);
+            TakeOneAfterAnother(pieces.First, -1);
         }
 
         DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts && AdvertSayings.ThankTheSponsors(context.TextAt(pieces.Place))), AdvertRule.ThanksItsSponsors);

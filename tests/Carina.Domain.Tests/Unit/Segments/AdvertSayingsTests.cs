@@ -24,6 +24,11 @@ public sealed class AdvertSayingsTests
     [InlineData("0120-000-000まで", false)]
     [InlineData("今だけ12,345円", false)]
     [InlineData("円い窓、0120-000-000", false)]
+    [InlineData("入館料は10,800円です", false)]
+    [InlineData("合わせて10,120円", false)]
+    [InlineData("合わせて50,570円", false)]
+    [InlineData("0800円", false)]
+    [InlineData("10,800円、0800-000-0000", true)]
     [InlineData("", false)]
     public void APriceAndAWayToCallSell(string heard, bool sells) => Assert.Equal(sells, AdvertSayings.SellByPhone(heard));
 }

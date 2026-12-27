@@ -20,6 +20,7 @@ public sealed class LongAdvertsTests
 
     [Theory(DisplayName = "BR-CD-032: what no other rule decides is heard when the logo is gone from it and it is a multiple of 15 seconds, longer than a minute and no longer than two")]
     [InlineData(60, false)]
+    [InlineData(60.4, false)]
     [InlineData(74.4, false)]
     [InlineData(74.5, true)]
     [InlineData(90, true)]
@@ -88,22 +89,53 @@ public sealed class LongAdvertsTests
         Assert.Equal(Ruled(candidates, Shows).PlacesToHear, Ruled(candidates, Shows, said: said).PlacesToHear);
     }
 
+    [Fact(DisplayName = "BR-CD-017, BR-CD-036: beside other adverts nothing is looked at again, so nothing is counted on from the 5 seconds the picture tells of")]
+    public void WhatLiesBesideOtherAdvertsIsLeft()
+    {
+        BoundaryCandidate[] afterTheFive = [Cut(600), Cut(615), Cut(630), Over(634.4, 635.3), Cut(739.9), Cut(1100), Cut(1190)];
+        BoundaryCandidate[] anotherFive = [Cut(600), Cut(615), Over(630, 630.5), Over(634.7, 635.3), Over(639.4, 639.9), Cut(1100), Cut(1190)];
+        HeardPlace said = Said(1100, 1190, Selling);
+        bool Shows(int second) => second is < 600 or (>= 725 and < 1100) or >= 1190;
+        SyntheticReadings Changing(SyntheticReadings readings) => readings.Cut(630, 1).Cut(635, 1).Cut(640, 1);
+
+        AdvertRule[] left = [None, Run, Run, Run, None, Run, Run, AdvertRule.ShortBeside, None, None, Sells, None];
+
+        Assert.Equal(left, RulesOf(afterTheFive, Shows, said, Changing));
+        Assert.Equal(left, RulesOf(anotherFive, Shows, said, Changing));
+    }
+
+    [Fact(DisplayName = "BR-CD-017, BR-CD-036: beside a long advert that sells by phone one after another is taken, and nothing beyond the 5 seconds the picture tells of")]
+    public void OneAfterAnotherIsTakenBesideIt()
+    {
+        BoundaryCandidate[] behind = [Cut(900), Cut(990), Cut(995), Cut(1000), Cut(1006.5)];
+        BoundaryCandidate[] before = [Cut(883), Cut(890), Cut(895), Cut(900), Cut(990)];
+        BoundaryCandidate[] byThePicture = [Cut(900), Cut(990), Over(994.4, 995.3), Cut(1000)];
+        SyntheticReadings Changing(SyntheticReadings readings) => readings.Cut(990, 1).Cut(995, 1);
+        HeardPlace said = Said(900, 990, Selling);
+        AdvertRule beside = AdvertRule.ShortBeside;
+
+        Assert.Equal([None, Run, Run, Run, None, Sells, beside, beside, None, None], RulesOf(behind, second => second is < 900 or >= 1000, said));
+        Assert.Equal([None, Run, Run, Run, None, None, beside, beside, Sells, None], RulesOf(before, second => second is < 890 or >= 990, said));
+        Assert.Equal([None, Run, Run, Run, None, Sells, beside, None, None], RulesOf(byThePicture, second => second is < 900 or >= 1000, said, Changing));
+    }
+
     private static bool Gone(int second) => second is < 900 or >= 990;
 
     private static (double Starts, double Ends)[] Heard(AdvertRules rules)
         => [.. rules.PlacesToHear.Where(place => place.Reason is PlaceToHearReason.MayBeALongAdvert).Select(place => (place.Starts.TotalSeconds, place.Ends.TotalSeconds))];
 
-    private static AdvertRule[] RulesOf(BoundaryCandidate[] candidates, Func<int, bool> shows, HeardPlace? said = null)
+    private static AdvertRule[] RulesOf(BoundaryCandidate[] candidates, Func<int, bool> shows, HeardPlace? said = null, Func<SyntheticReadings, SyntheticReadings>? pictures = null)
     {
-        AdvertRules rules = Ruled(candidates, shows, said: said);
+        AdvertRules rules = Ruled(candidates, shows, said: said, pictures: pictures);
 
         return [.. Enumerable.Range(0, candidates.Length + 5).Select(rules.RuleOf)];
     }
 
-    private static AdvertRules Ruled(BoundaryCandidate[] candidates, Func<int, bool> shows, byte genre = 5, IReadOnlyList<CatalogHeard>? catalog = null, double? starts = null, HeardPlace? said = null)
+    private static AdvertRules Ruled(BoundaryCandidate[] candidates, Func<int, bool> shows, byte genre = 5, IReadOnlyList<CatalogHeard>? catalog = null, double? starts = null, HeardPlace? said = null, Func<SyntheticReadings, SyntheticReadings>? pictures = null)
     {
         BoundaryCandidate[] all = [Edge(0), Cut(300), Cut(315), Cut(330), Cut(345), .. candidates, Edge(Length)];
-        SegmentEvidence evidence = new SyntheticReadings(Length).Corners(Drawn((int)Length, TopRight, second => shows(second) && second is not (>= 300 and < 345), 1)).Evidence();
+        SyntheticReadings readings = pictures?.Invoke(new(Length)) ?? new(Length);
+        SegmentEvidence evidence = readings.Corners(Drawn((int)Length, TopRight, second => shows(second) && second is not (>= 300 and < 345), 1)).Evidence();
         SegmentContext context = new(starts is { } from ? At(from) : null, null, [new ProgrammeGenre(genre, 0)], catalog ?? []) { Heard = said is null ? [] : [said] };
 
         return AdvertRules.Of(all, evidence, context);
@@ -118,6 +150,8 @@ public sealed class LongAdvertsTests
         {
             Cut = new AdvertCut(At(at), At(lasting)),
         };
+
+    private static BoundaryCandidate Over(double starts, double ends) => Cut((starts + ends) / 2, ends - starts);
 
     private static TimeSpan At(double seconds) => TimeSpan.FromTicks((long)Math.Round(seconds * TimeSpan.TicksPerSecond, MidpointRounding.AwayFromZero));
 }
