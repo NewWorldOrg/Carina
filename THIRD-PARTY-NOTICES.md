@@ -47,6 +47,16 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 The font is checked against the `SHA256SUMS` of the same release and against
 `DENPA_FONT_SHA256` in the `Dockerfile` before it is copied into the image.
 
+## Pictures of letters drawn from a font
+
+| Files | Drawn from | License | License text in the image |
+| --- | --- | --- | --- |
+| `src/Carina.Domain/Segments/letters-24.gz`, `src/Carina.Domain/Segments/letters-96.gz` | Noto Sans CJK JP Regular 2.004, © 2014-2021 Adobe (<http://www.adobe.com/>), <https://github.com/notofonts/noto-cjk> | OFL-1.1 | `/usr/share/doc/fonts-noto-cjk/copyright` |
+
+The files hold grey pictures of 3,005 kanji and kana, and no part of the font
+itself. They are compiled into `Carina.Domain.dll` and compared with the pictures
+of a recording to find the letters of a sponsor credit.
+
 The corresponding source of the FFmpeg binaries is in the image at
 `/usr/share/doc/carina/ffmpeg/source/`: the release archive as downloaded, the
 patches applied to it, and the configure options.

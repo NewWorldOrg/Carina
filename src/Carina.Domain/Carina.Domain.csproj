@@ -4,4 +4,9 @@
     <PackageReference Include="Puppis.Contracts" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Segments/letters-24.gz" LogicalName="letters-24.gz" />
+    <EmbeddedResource Include="Segments/letters-96.gz" LogicalName="letters-96.gz" />
+  </ItemGroup>
+
 </Project>
