@@ -6,6 +6,8 @@ public sealed class WordsAroundAdverts
 
     public static readonly TimeSpan Longest = TimeSpan.FromSeconds(65);
 
+    public static readonly TimeSpan AfterTheStart = TimeSpan.FromSeconds(300);
+
     public static readonly TimeSpan BeforeTheEnd = TimeSpan.FromSeconds(300);
 
     private readonly IReadOnlyList<BoundaryCandidate> candidates;
@@ -15,6 +17,8 @@ public sealed class WordsAroundAdverts
     private readonly Func<int, bool> isAPreview;
 
     private readonly int starts;
+
+    private readonly TimeSpan firstUntil;
 
     private readonly TimeSpan lastFrom;
 
@@ -27,6 +31,7 @@ public sealed class WordsAroundAdverts
         this.isAPreview = isAPreview;
         this.starts = starts;
         this.isTheNextKnown = isTheNextKnown;
+        firstUntil = candidates.Skip(starts).Select(start => start.Cut?.At ?? start.At).FirstOrDefault() + AfterTheStart;
         lastFrom = ends - BeforeTheEnd;
     }
 
@@ -67,12 +72,22 @@ public sealed class WordsAroundAdverts
 
         if (pieces.All(IsAnAdvert))
         {
-            return from > lastFrom ? PlaceToHearReason.InAdverts : null;
+            return ReasonInAdverts(from);
         }
 
         return isTheNextKnown && !pieces.Any(piece => IsAnAdvert(piece) || isAPreview(piece)) && (IsAnAdvert(first - 1) || IsAnAdvert(end))
             ? PlaceToHearReason.BesideAdverts
             : null;
+    }
+
+    private PlaceToHearReason? ReasonInAdverts(TimeSpan from)
+    {
+        if (from > lastFrom)
+        {
+            return PlaceToHearReason.InAdverts;
+        }
+
+        return from < firstUntil ? PlaceToHearReason.InAdvertsAtTheStart : null;
     }
 
     private bool IsAnAdvert(int piece) => piece >= starts && piece < rules.Count && rules[piece] is not AdvertRule.None;

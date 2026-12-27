@@ -405,7 +405,7 @@ public sealed class AdvertRules
             TakeOneAfterAnother(pieces.First, -1);
         }
 
-        DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts && AdvertSayings.ThankTheSponsors(context.TextAt(pieces.Place))), AdvertRule.ThanksItsSponsors);
+        DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts or PlaceToHearReason.InAdvertsAtTheStart && AdvertSayings.ThankTheSponsors(context.TextAt(pieces.Place))), AdvertRule.ThanksItsSponsors);
         DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts && names.AnnounceTheNextEpisode(context.TextAt(pieces.Place))), AdvertRule.AnnouncesTheNextEpisode);
         DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.BesideAdverts && IsBesideAdverts(pieces) && names.NameTheNextProgramme(context.TextAt(pieces.Place))), AdvertRule.NamesTheNextProgramme);
     }

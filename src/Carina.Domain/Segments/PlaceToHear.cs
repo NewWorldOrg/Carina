@@ -7,6 +7,8 @@ public enum PlaceToHearReason
     BesideAdverts = 2,
 
     MayBeALongAdvert = 3,
+
+    InAdvertsAtTheStart = 4,
 }
 
 public sealed record PlaceToHear(TimeSpan Starts, TimeSpan Ends, PlaceToHearReason Reason);

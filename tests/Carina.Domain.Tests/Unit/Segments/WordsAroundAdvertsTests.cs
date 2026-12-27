@@ -31,7 +31,7 @@ public sealed class WordsAroundAdvertsTests
     public void TheNumbersBelongToTheVersion()
     {
         Assert.Equal(6, SegmentRules.Version);
-        Assert.Equal([3, 65, 300, 0.1], new[] { WordsAroundAdverts.Shortest, WordsAroundAdverts.Longest, WordsAroundAdverts.BeforeTheEnd, HeardPlace.SameWithin }.Select(length => length.TotalSeconds));
+        Assert.Equal([3, 65, 300, 300, 0.1], new[] { WordsAroundAdverts.Shortest, WordsAroundAdverts.Longest, WordsAroundAdverts.AfterTheStart, WordsAroundAdverts.BeforeTheEnd, HeardPlace.SameWithin }.Select(length => length.TotalSeconds));
         Assert.Equal((3, 2), (ProgrammeNames.LongEnough, ProgrammeNames.EnoughWords));
         Assert.Equal(["次回の", "次回は", "次回も", "また次回", "また来週", "お楽しみに", "お話をお送り"], ProgrammeNames.NextEpisode);
         Assert.Equal(["発売", "円", "ブルーレイ", "dvd", "公開", "劇場", "検索", "cm", "配信中"], ProgrammeNames.Selling);
@@ -67,6 +67,31 @@ public sealed class WordsAroundAdvertsTests
     [InlineData(1935, 0)]
     public void WithoutAGuideTheRecordingsEndCounts(double length, int heard)
         => Assert.Equal(heard, Places([.. AtTheEnd[..^1], Edge(length)], next: null).Count);
+
+    [Theory(DisplayName = "BR-CD-032: an advert is heard too when it starts within 300 seconds of the programme's start, or of the recording's where the start is not known")]
+    [InlineData(299.9, null, 2)]
+    [InlineData(300, null, 1)]
+    [InlineData(315, null, 0)]
+    [InlineData(331.6, 30.0, 2)]
+    [InlineData(331.7, 30.0, 1)]
+    [InlineData(346.7, 30.0, 0)]
+    public void AnAdvertIsHeardNearTheStart(double first, double? guideStarts, int heard)
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(15), Cut(31.7), Cut(first - 15), Cut(first), Cut(first + 15), Edge(Length)];
+
+        Assert.Equal(heard, Places(candidates, next: null, starts: guideStarts).Count(place => place.Reason is InAdvertsAtTheStart && place.Starts > 100));
+    }
+
+    [Fact(DisplayName = "BR-CD-033, BR-CD-035: near the start thanks to the sponsors are given back to the programme, and a next episode announced there is not")]
+    public void OnlyThanksAreGivenBackNearTheStart()
+    {
+        BoundaryCandidate[] candidates = [Edge(0), Cut(60), Cut(75), Cut(90), Cut(105), Edge(Length)];
+
+        Assert.Equal([(60, 75, InAdvertsAtTheStart), (75, 90, InAdvertsAtTheStart), (90, 105, InAdvertsAtTheStart)], Places(candidates, next: null));
+        Assert.Equal(
+            [None, Run, AdvertRule.ThanksItsSponsors, Run, None],
+            RulesOf(candidates, heard: [Heard(60, 75, Announcing), Heard(75, 90, "ご覧のスポンサーの提供でお送りします")]));
+    }
 
     [Theory(DisplayName = "BR-CD-032: a place to hear is from 3 to 65 seconds long")]
     [InlineData(2.9, false)]
