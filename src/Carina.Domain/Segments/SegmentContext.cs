@@ -42,6 +42,8 @@ public sealed record SegmentContext
 
     public IReadOnlyList<HeardPlace> Heard { get; init; } = [];
 
+    public IReadOnlyList<SeenPlace> Seen { get; init; } = [];
+
     public bool MayBeAnime => AnimeGenre.IsPossible(Genres);
 
     public bool IsAnime => AnimeGenre.Leads(Genres);
@@ -53,6 +55,7 @@ public sealed record SegmentContext
             NextProgrammeName = NextProgrammeName,
             CommonPairs = CommonPairs,
             Heard = Heard,
+            Seen = Seen,
         };
 
     public string TextAt(PlaceToHear place)
@@ -63,6 +66,16 @@ public sealed record SegmentContext
             .Where(heard => heard.Is(place))
             .MinBy(heard => (heard.Starts - place.Starts).Duration() + (heard.Ends - place.Ends).Duration())?
             .Text ?? string.Empty;
+    }
+
+    public bool ShowsSponsorsAt(PlaceToSee place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+
+        return Seen
+            .Where(seen => seen.Is(place))
+            .MinBy(seen => (seen.Starts - place.Starts).Duration() + (seen.Ends - place.Ends).Duration())?
+            .ShowsSponsors is true;
     }
 
     public static SegmentContext Of(ProgrammeCopy programme, IReadOnlyList<CatalogHeard> catalog)

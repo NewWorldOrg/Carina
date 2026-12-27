@@ -29,4 +29,6 @@ public enum AdvertRule
     ThanksItsSponsors = 12,
 
     SellsByPhone = 13,
+
+    ShowsItsSponsors = 14,
 }
