@@ -25,4 +25,8 @@ public enum AdvertRule
     AnnouncesTheNextEpisode = 10,
 
     NamesTheNextProgramme = 11,
+
+    ThanksItsSponsors = 12,
+
+    SellsByPhone = 13,
 }

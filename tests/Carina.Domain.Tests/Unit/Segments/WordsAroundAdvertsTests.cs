@@ -35,6 +35,8 @@ public sealed class WordsAroundAdvertsTests
         Assert.Equal((3, 2), (ProgrammeNames.LongEnough, ProgrammeNames.EnoughWords));
         Assert.Equal(["次回の", "次回は", "次回も", "また次回", "また来週", "お楽しみに", "お話をお送り"], ProgrammeNames.NextEpisode);
         Assert.Equal(["発売", "円", "ブルーレイ", "dvd", "公開", "劇場", "検索", "cm", "配信中"], ProgrammeNames.Selling);
+        Assert.Equal("スポンサーの提供で", AdvertSayings.Sponsors);
+        Assert.Equal(["0120", "0570", "0800", "フリーダイヤル", "フリーコール"], AdvertSayings.WaysToCall);
     }
 
     [Fact(DisplayName = "BR-CD-032: heard are the adverts near the end and, where the next programme is known, one place on either side of adverts")]
@@ -114,6 +116,16 @@ public sealed class WordsAroundAdvertsTests
         Assert.Equal([None, None, Run, Announces, None, None, None], RulesOf(rules, AtTheEnd.Length - 1));
         Assert.Equal([(1620, 1635)], Seconds(rules.Stretches));
         Assert.Equal([(1620, 1635)], Seconds(rules.Adverts));
+    }
+
+    [Fact(DisplayName = "BR-CD-035: a place in adverts where the programme thanks its sponsors is given back to it, and the adverts beside it stay")]
+    public void ThanksToTheSponsorsAreGivenBack()
+    {
+        AdvertRules rules = Ruled(AtTheEnd, heard: [Heard(1620, 1635, "この番組はご覧のスポンサーの提供でお送りしました"), Heard(1650, 1658, "ご覧のスポンサーの提供で")]);
+
+        Assert.Equal([None, None, AdvertRule.ThanksItsSponsors, Run, None, None, None], RulesOf(rules, AtTheEnd.Length - 1));
+        Assert.Equal([(1635, 1650)], Seconds(rules.Stretches));
+        Assert.Equal([(1635, 1650)], Seconds(rules.Adverts));
     }
 
     [Fact(DisplayName = "BR-CD-033: adverts long before the end stay adverts, whatever was heard in them")]
