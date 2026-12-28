@@ -12,6 +12,8 @@ public sealed record ThemePlace(SegmentKind Kind, TimeSpan Starts, TimeSpan Ends
 
     public double Chance { get; init; } = 1;
 
+    public bool IsByCaption { get; init; }
+
     public IReadOnlyList<SoundSpan> Voices { get; init; } = [];
 
     public TimeSpan EndsOff(TimeSpan at) => new[] { Ends, SlotEnds }.Min(end => (end - at).Duration());

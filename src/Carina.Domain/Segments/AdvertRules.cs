@@ -105,6 +105,7 @@ public sealed class AdvertRules
         ByTheWords(around, context);
         Stretches = StretchesOf(IsSkipped);
         Adverts = StretchesOf(piece => IsSkipped(piece) && rules[piece] is not AdvertRule.BeforeTheProgramme);
+        Announcements = StretchesOf(piece => IsAPreview(piece) || IsAnnouncedByTheProgramme(piece));
     }
 
     public static TimeSpan LongestAdvert => (SegmentGrid.Step * LongestWithoutTheLogoSteps) + AdvertsByLength.Tolerance;
@@ -124,6 +125,8 @@ public sealed class AdvertRules
     public IReadOnlyList<AdvertStretch> Stretches { get; }
 
     public IReadOnlyList<AdvertStretch> Adverts { get; }
+
+    public IReadOnlyList<AdvertStretch> Announcements { get; }
 
     public IReadOnlyList<PlaceToHear> PlacesToHear { get; }
 
@@ -440,7 +443,9 @@ public sealed class AdvertRules
     private bool IsBesideAdverts(PiecesToHear pieces)
         => (pieces.First > starts && IsSkipped(pieces.First - 1)) || (pieces.End < rules.Length && IsSkipped(pieces.End));
 
-    private bool IsSkipped(int piece) => rules[piece] is not (AdvertRule.None or AdvertRule.AnnouncesTheNextEpisode or AdvertRule.ThanksItsSponsors or AdvertRule.ShowsItsSponsors);
+    private bool IsSkipped(int piece) => rules[piece] is not AdvertRule.None && !IsAnnouncedByTheProgramme(piece);
+
+    private bool IsAnnouncedByTheProgramme(int piece) => rules[piece] is AdvertRule.AnnouncesTheNextEpisode or AdvertRule.ThanksItsSponsors or AdvertRule.ShowsItsSponsors;
 
     private bool IsTheLogoGone(int one, int other, double share = LogoSeconds.GoneShare) => Logo?.IsGone(At(Math.Min(one, other)), At(Math.Max(one, other)), share) is true;
 

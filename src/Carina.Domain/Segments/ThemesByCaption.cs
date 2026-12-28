@@ -1,0 +1,69 @@
+namespace Carina.Domain.Segments;
+
+public static class ThemesByCaption
+{
+    public const double LeastReadable = 0.92;
+
+    public const int FewestSecondsInTheMiddle = 60;
+
+    public static readonly TimeSpan Shortest = TimeSpan.FromSeconds(11.5);
+
+    public static readonly TimeSpan AwayFromAdverts = TimeSpan.FromSeconds(1);
+
+    public static TimeSpan Longest => CatalogKinds.ThemeLongest;
+
+    public static IReadOnlyList<ThemePlace> Find(SegmentEvidence evidence, ThemeSurroundings around)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(around);
+
+        if (evidence.CaptionLines.IsEmpty || around.Logo is not { } logo || !IsReadable(logo, around))
+        {
+            return [];
+        }
+
+        return [.. CaptionedSongs.Of(evidence, logo, around).Select(song => FilmOf(song, evidence, around)).Select(film => AsATheme(film, logo, around)).OfType<ThemePlace>()];
+    }
+
+    private static bool IsReadable(LogoSeconds logo, ThemeSurroundings around)
+    {
+        TimeSpan from = around.Programme.Starts + ProgrammeSpan.ThemesWithin;
+        TimeSpan to = around.Programme.Ends - ProgrammeSpan.ThemesWithin;
+        bool[] middle = [.. logo.Shown.Where((_, second) => IsInTheMiddle(TimeSpan.FromSeconds(second)))];
+
+        return middle.Length >= FewestSecondsInTheMiddle && middle.Count(shown => shown) / (double)middle.Length >= LeastReadable;
+
+        bool IsInTheMiddle(TimeSpan at)
+            => at >= from && at <= to && !around.Stretches.Any(advert => at >= advert.Starts - AwayFromAdverts && at <= advert.Ends + AwayFromAdverts);
+    }
+
+    private static ThemePlace FilmOf(CaptionedSong song, SegmentEvidence evidence, ThemeSurroundings around)
+    {
+        ThemePlace film = new(SegmentKind.Programme, song.Starts, song.Ends) { IsByCaption = true };
+        ThemePlace bare = SponsorPictures.TakenOff(evidence, film);
+        ThemePlace fitted = around.UpToTheEdgesBeside(bare with
+        {
+            Starts = bare.Starts > film.Starts ? bare.Starts : film.Starts,
+            Ends = bare.Ends < film.Ends ? bare.Ends : film.Ends,
+        });
+
+        return fitted with
+        {
+            Starts = fitted.Starts < film.Starts && song.WordsBefore > fitted.Starts ? film.Starts : fitted.Starts,
+            Ends = BeforeTheWords(fitted.Ends),
+            SlotEnds = BeforeTheWords(fitted.SlotEnds),
+        };
+
+        TimeSpan BeforeTheWords(TimeSpan ends) => ends > film.Ends && song.WordsAfter < ends ? film.Ends : ends;
+    }
+
+    private static ThemePlace? AsATheme(ThemePlace film, LogoSeconds logo, ThemeSurroundings around)
+        => film.Ends - film.Starts >= Shortest
+            && film.Ends - film.Starts <= Longest
+            && logo.IsGone(film.Starts, film.Ends, SongEdges.LeastGone)
+            && !around.ReachesIntoAdverts(film)
+            && !around.ReachesIntoAnnouncements(film)
+            && around.ThemeAt(film.Starts, film.Ends) is { } kind
+                ? film with { Kind = kind }
+                : null;
+}

@@ -126,7 +126,7 @@ public sealed class SegmentEvidence
         PlacedFrame[] frames = FramesOf(held);
         byte[] captions = Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray());
 
-        CaptionLineStart[] captionLines = IsWithoutAGap(held, LearningDataKind.CaptionLines)
+        CaptionLineStart[] captionLines = IsWithoutAGap(held, LearningDataKind.CaptionLines) && LearningData.ChunkStarts(held.Count(part => part.Kind is LearningDataKind.CaptionLines)) >= length
             ? [.. held.SelectMany(part => part.CaptionLines.ToArray()).Where(line => line.At < length)]
             : [];
 

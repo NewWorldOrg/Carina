@@ -59,6 +59,26 @@ public sealed class ThemeQuestionsTests
         Assert.Empty(asked.Candidates);
     }
 
+    [Fact(DisplayName = "BR-CD-038: what the captions decided teaches nothing: the questions are those of a recording without caption lines")]
+    public void WhatTheCaptionsDecidedTeachesNothing()
+    {
+        SyntheticReadings readings = Readings.Seen(1600, 1700).Changing(60, 90).Changing(100, 90).WithoutTheLogo(second => second is >= 60 and < 100);
+        IReadOnlyList<ThemeQuestion> without = Asked(readings, Context());
+        IReadOnlyList<ThemeQuestion> with = Asked(readings.Singing((60, 100)), Context());
+
+        Assert.Equal([(SegmentKind.Opening, 60d, 100d)], Told(RuledRecording.Of(readings.Evidence(), Context()).Themes));
+        Assert.All(with, question => Assert.Equal((null, false), (question.Decided, question.IsDecidedByOtherEpisodes)));
+        Assert.Equal(without.Select(question => question.Candidates.Select(candidate => candidate.Place)), with.Select(question => question.Candidates.Select(candidate => candidate.Place)));
+    }
+
+    [Fact(DisplayName = "BR-CD-038, BR-CD-029: a theme other episodes decide counts as theirs though the captions alone would decide it")]
+    public void AThemeOfOtherEpisodesStaysTheirs()
+    {
+        ThemeQuestion asked = Asked(CaptionScenes.Sung((60, 100)), Context().ShownElsewhere((60, 100)))[0];
+
+        Assert.Equal((false, true), (asked.Decided?.IsByCaption, asked.IsDecidedByOtherEpisodes));
+    }
+
     [Theory(DisplayName = "BR-CD-024: only a recording whose first genre is anime asks")]
     [InlineData(new[] { 7 }, true)]
     [InlineData(new[] { 7, 3 }, true)]

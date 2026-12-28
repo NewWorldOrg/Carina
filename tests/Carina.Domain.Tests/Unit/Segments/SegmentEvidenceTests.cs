@@ -78,6 +78,16 @@ public sealed class SegmentEvidenceTests
         Assert.Equal(0, SegmentEvidence.Of([], TimeSpan.FromSeconds(1230), []).CaptionLines.Length);
     }
 
+    [Theory(DisplayName = "BR-CD-038: caption lines that do not reach the end of the recording are not read at all")]
+    [InlineData(1200, 1)]
+    [InlineData(1200.1, 0)]
+    public void CaptionLinesReachTheEnd(double length, int read)
+    {
+        LearningDataPart[] parts = [LearningDataPart.OfCaptionLines(0, [Line(10, CaptionLineKind.SongMark)]), LearningDataPart.OfCaptionLines(1, [])];
+
+        Assert.Equal(read, SegmentEvidence.Of(parts, TimeSpan.FromSeconds(length), []).CaptionLines.Length);
+    }
+
     [Fact(DisplayName = "readings of no length, frames out of order, broken corners, captions that are neither shown nor hidden and caption lines out of order are refused")]
     public void BrokenReadingsAreRefused()
     {

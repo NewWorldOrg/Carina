@@ -17,7 +17,7 @@ public static class ThemeRules
         ThemePlace? opening = Decided(SegmentKind.Opening);
         ThemePlace? ending = Decided(SegmentKind.Ending);
 
-        return ending?.Starts < opening?.Ends ? [] : [.. new[] { opening, ending }.OfType<ThemePlace>().Select(around.UpToTheEdgesBeside)];
+        return WithThoseByCaption(ending?.Starts < opening?.Ends ? [] : [.. new[] { opening, ending }.OfType<ThemePlace>().Select(around.UpToTheEdgesBeside)], evidence, around);
 
         ThemePlace? Decided(SegmentKind kind)
         {
@@ -37,6 +37,21 @@ public static class ThemeRules
 
             ThemePlace? AsMeasured(ThemePlace? place) => place is null ? null : lasting.First(place.IsTheSamePlaceAs);
         }
+    }
+
+    private static IReadOnlyList<ThemePlace> WithThoseByCaption(IReadOnlyList<ThemePlace> decided, SegmentEvidence evidence, ThemeSurroundings around)
+    {
+        SegmentKind[] undecided = [.. LearnedThemes.Kinds.Where(kind => decided.All(place => place.Kind != kind))];
+
+        if (undecided.Length is 0)
+        {
+            return decided;
+        }
+
+        ILookup<SegmentKind, ThemePlace> captioned = ThemesByCaption.Find(evidence, around).ToLookup(place => place.Kind);
+        ThemePlace[] all = [.. decided.Concat(undecided.Select(kind => TheOnlyOne([.. captioned[kind]])).OfType<ThemePlace>()).OrderBy(place => place.Kind)];
+
+        return all is [{ } opening, { } ending] && ending.Starts < opening.Ends ? decided : all;
     }
 
     private static IReadOnlyList<ThemePlace> BetweenDigitalSilences(IReadOnlyList<ThemePlace> slots, IReadOnlyList<CatalogHeard> catalog, ThemeSurroundings around)

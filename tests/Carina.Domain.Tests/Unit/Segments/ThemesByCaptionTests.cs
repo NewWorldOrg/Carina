@@ -1,0 +1,148 @@
+using Carina.Domain.Segments;
+
+using static Carina.Domain.Tests.Unit.Segments.CaptionScenes;
+using static Carina.Domain.Tests.Unit.Segments.ThemeScenes;
+
+namespace Carina.Domain.Tests.Unit.Segments;
+
+[Trait("Category", "Unit")]
+public sealed class ThemesByCaptionTests
+{
+    private const SegmentKind Opening = SegmentKind.Opening;
+
+    private const SegmentKind Ending = SegmentKind.Ending;
+
+    [Fact(DisplayName = "BR-CD-038: a film with nothing but a song in its captions and without the logo is the opening near the start and the ending near the end, and is marked as found by its captions")]
+    public void ASongWithoutTheLogoIsATheme()
+    {
+        IReadOnlyList<ThemePlace> found = Find(Sung((60, 100), (1700, 1740)));
+
+        Assert.Equal([(Opening, 60d, 100d), (Ending, 1700d, 1740d)], Told(found));
+        Assert.All(found, place => Assert.True(place.IsByCaption));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: a song under the logo is none, nor is one in a recording without a logo or without caption lines")]
+    public void WithoutTheLogoOrTheLinesNothingIsFound()
+    {
+        Assert.Empty(Find(Readings.Filmed((400, 410)).Singing((60, 100))));
+        Assert.Empty(Find(Readings.Singing((60, 100))));
+        Assert.Empty(Find(Readings.Filmed((60, 100))));
+    }
+
+    [Theory(DisplayName = "BR-CD-038: a recording is used when the logo is shown in at least 92% of the seconds of the middle of its programme, from six minutes after its start to six minutes before its end")]
+    [InlineData(400, 84, true)]
+    [InlineData(400, 85, false)]
+    [InlineData(300, 154, true)]
+    [InlineData(300, 155, false)]
+    [InlineData(1347, 200, true)]
+    [InlineData(1346, 200, false)]
+    public void TheLogoIsReadableInTheMiddle(int from, int seconds, bool found)
+        => Assert.Equal(found, Find(Readings.Changing(100, 90).WithoutTheLogo(second => second is >= 60 and < 100 || (second >= from && second < from + seconds)).Singing((60, 100))).Count is 1);
+
+    [Theory(DisplayName = "BR-CD-038: adverts and the second on either side of them are not counted in the middle")]
+    [InlineData(81, true)]
+    [InlineData(82, false)]
+    public void AdvertsAreNotCountedInTheMiddle(int seconds, bool found)
+        => Assert.Equal(found, Find(Readings.Silent(800, 815, 830, 845).WithoutTheLogo(second => second is >= 60 and < 100 or >= 799 and < 847 || (second >= 400 && second < 400 + seconds)).Singing((60, 100))).Count is 1);
+
+    [Theory(DisplayName = "BR-CD-038: a recording with less than sixty seconds in the middle of its programme is not used")]
+    [InlineData(789, true)]
+    [InlineData(788, false)]
+    public void TheMiddleIsAMinuteLong(double programmeEnds, bool found)
+        => Assert.Equal(found, Find(Sung((60, 100)), Documentary(ends: programmeEnds)).Count is 1);
+
+    [Theory(DisplayName = "BR-CD-038: an opening or an ending lasts from eleven and a half seconds to three minutes")]
+    [InlineData(60, 71.5, true)]
+    [InlineData(60, 71.45, false)]
+    [InlineData(60, 240, true)]
+    [InlineData(60, 240.05, false)]
+    public void AThemeIsOfALength(double from, double to, bool found)
+        => Assert.Equal(found, Find(Sung((from, to))).Count is 1);
+
+    [Theory(DisplayName = "BR-CD-038: the logo is gone from at least 60% of an opening or an ending, read 0.6 of a second away from its edges")]
+    [InlineData(15, true)]
+    [InlineData(16, false)]
+    public void TheLogoIsGoneFromMostOfIt(int shown, bool found)
+    {
+        int[] again = [.. Enumerable.Range(0, shown).Select(at => 64 + (at * 2))];
+
+        Assert.Equal(found, Find(Readings.WithoutTheLogo(second => second is >= 60 and < 100 && !again.Contains(second)).Singing((60, 100))).Count is 1);
+    }
+
+    [Theory(DisplayName = "BR-CD-038: an opening starts from 15 seconds before the guide's start to six minutes after it, and an ending ends from six minutes before the guide's end to 15 seconds after it")]
+    [InlineData(460, 500, 100, 1790, Opening)]
+    [InlineData(461, 500, 100, 1790, null)]
+    [InlineData(85, 125, 100, 1790, Opening)]
+    [InlineData(84, 125, 100, 1790, null)]
+    [InlineData(1400, 1430, 10, 1790, Ending)]
+    [InlineData(1400, 1429, 10, 1790, null)]
+    [InlineData(1680, 1715, 10, 1700, Ending)]
+    [InlineData(1680, 1716, 10, 1700, null)]
+    public void AThemeLiesNearTheEdgesOfItsProgramme(double from, double to, double starts, double ends, SegmentKind? kind)
+        => Assert.Equal(kind is { } theme ? [(theme, from, to)] : [], Told(Find(Sung((from, to)), Documentary(starts, ends))));
+
+    [Theory(DisplayName = "BR-CD-038: a song is no theme when more than a second of it lies in adverts, as one ending in a silence of theirs")]
+    [InlineData(102.5, 60.0, 101.6)]
+    [InlineData(103.5, null, null)]
+    public void AThemeDoesNotReachIntoAdverts(double silence, double? starts, double? ends)
+        => Assert.Equal(
+            starts is { } from && ends is { } to ? [(Opening, from, to)] : [],
+            Told(Find(Readings.QuietAround(101.6, 0.44).Silent(116.6, 131.6).QuietAround(silence, 0.6).WithoutTheLogo(second => second is >= 60 and < 132).Singing((60, 100)))));
+
+    [Fact(DisplayName = "BR-CD-038: a song is no theme when more than a second of it lies in what the programme says about its next episode")]
+    public void APreviewIsNoTheme()
+    {
+        Assert.Empty(Find(Sung((1700, 1745)).QuietAround(1702, 2.6).QuietAround(1717, 1.4)));
+        Assert.Equal([(Ending, 1700d, 1745d)], Told(Find(Sung((1700, 1745)).QuietAround(1702, 2.6).QuietAround(1716, 1.4))));
+    }
+
+    [Fact(DisplayName = "BR-CD-038, BR-CD-022: the sponsors' screens are taken off both ends")]
+    public void TheSponsorsAreTakenOff()
+    {
+        ThemePlace found = Assert.Single(Find(Sung((60, 130)).Sponsored(60).Sponsored(120)));
+
+        Assert.Equal([(Opening, 70d, 120d)], Told([found]));
+        Assert.Equal(130, found.SlotEnds.TotalSeconds);
+    }
+
+    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film within two seconds of the recording's edge reaches it, unless words are shown between them")]
+    [InlineData(false, 0)]
+    [InlineData(true, 2)]
+    public void AFilmReachesTheRecordingsEdge(bool words, double starts)
+        => Assert.Equal(
+            [(Opening, starts, 40d)],
+            Told(Find(Readings.Changing(40, 90).WithoutTheLogo(second => second < 40).Saying((0, words ? Words : Nothing), (words ? 1.4 : 1, Nothing), (1.5, Marks), (40, Nothing)))));
+
+    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film ending within a second of adverts reaches them, unless words are shown between them")]
+    [InlineData(null, 101.4)]
+    [InlineData(101.0, 100.5)]
+    [InlineData(101.5, 101.4)]
+    public void AFilmReachesTheAdvertsBesideIt(double? words, double ends)
+    {
+        SyntheticReadings readings = Readings.QuietAround(100.5, 0.6).QuietAround(101.4, 0.44).Silent(116.4, 131.4).WithoutTheLogo(second => second is >= 60 and < 132);
+
+        ThemePlace found = Assert.Single(Find(words is { } at ? readings.Saying((0, Nothing), (60, Marks), (100, Nothing), (at, Words)) : readings.Singing((60, 100))));
+
+        Assert.Equal([(Opening, 60d, ends)], Told([found]));
+        Assert.Equal(found.Ends, found.SlotEnds);
+    }
+
+    [Theory(DisplayName = "BR-CD-038: whatever is spoken stays: no line of words lies in an opening or an ending, and none starts within a second and a half after one that ends as the logo returns")]
+    [InlineData(CaptionLineKind.Words)]
+    [InlineData(CaptionLineKind.SongMarkAndWords)]
+    public void WhateverIsSpokenStays(CaptionLineKind words)
+        => Assert.Equal(
+            [(Opening, 80.5, 120.5)],
+            Told(Find(Readings.Filmed((60, 140)).Saying((0, Nothing), (60, Marks), (70, words), (80, Marks), (122, words), (130, Marks)))));
+
+    [Fact(DisplayName = "nothing is found without readings and what lies around")]
+    public void NothingIsFoundWithoutWhatItReads()
+    {
+        SegmentEvidence evidence = Sung((60, 100)).Evidence();
+
+        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(null!, Surroundings(evidence, Documentary())));
+        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(evidence, null!));
+    }
+
+    private static IReadOnlyList<ThemePlace> Find(SyntheticReadings readings, SegmentContext? context = null) => Around(readings, context ?? Documentary(), ThemesByCaption.Find);
+}

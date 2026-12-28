@@ -18,7 +18,7 @@ public sealed class SponsorScreensTests
     [Fact(DisplayName = "BR-CD-020, BR-CD-037: the numbers a sponsor screen is chosen and read by belong to the version of the rules")]
     public void TheNumbersBelongToTheVersion()
     {
-        Assert.Equal((6, 1), (SegmentRules.Version, SponsorLetters.Version));
+        Assert.Equal((7, 1), (SegmentRules.Version, SponsorLetters.Version));
         Assert.Equal((3, 20.5), (SponsorScreens.Shortest.TotalSeconds, SponsorScreens.Longest.TotalSeconds));
         Assert.Equal((2, 0.5f, 3), (SponsorLetters.LowestRank, SponsorLettersSearch.LeastLikeness, SponsorLettersPlace.SameWithin));
         Assert.Equal(14, (int)Shows);
@@ -64,6 +64,7 @@ public sealed class SponsorScreensTests
         Assert.Equal([None, Run, Shows, Run, None, None], RulesOf(rules));
         Assert.Equal([(900, 915), (930, 945)], rules.Stretches.Select(stretch => (stretch.Starts.TotalSeconds, stretch.Ends.TotalSeconds)));
         Assert.Equal(rules.Stretches, rules.Adverts);
+        Assert.Equal([(915, 930)], rules.Announcements.Select(stretch => (stretch.Starts.TotalSeconds, stretch.Ends.TotalSeconds)));
     }
 
     [Fact(DisplayName = "BR-CD-037: the letters of the sponsors outside the adverts, or in another place, make nothing an advert and give nothing back")]

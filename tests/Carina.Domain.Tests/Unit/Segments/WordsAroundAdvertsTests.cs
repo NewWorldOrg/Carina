@@ -30,7 +30,7 @@ public sealed class WordsAroundAdvertsTests
     [Fact(DisplayName = "BR-CD-020, BR-CD-032: the numbers a place to hear is chosen by belong to the version of the rules")]
     public void TheNumbersBelongToTheVersion()
     {
-        Assert.Equal(6, SegmentRules.Version);
+        Assert.Equal(7, SegmentRules.Version);
         Assert.Equal([3, 65, 300, 300, 0.1], new[] { WordsAroundAdverts.Shortest, WordsAroundAdverts.Longest, WordsAroundAdverts.AfterTheStart, WordsAroundAdverts.BeforeTheEnd, HeardPlace.SameWithin }.Select(length => length.TotalSeconds));
         Assert.Equal((3, 2), (ProgrammeNames.LongEnough, ProgrammeNames.EnoughWords));
         Assert.Equal(["次回の", "次回は", "次回も", "また次回", "また来週", "お楽しみに", "お話をお送り"], ProgrammeNames.NextEpisode);
@@ -143,6 +143,15 @@ public sealed class WordsAroundAdvertsTests
         Assert.Equal([None, None, Run, Announces, None, None, None], RulesOf(rules, AtTheEnd.Length - 1));
         Assert.Equal([(1620, 1635)], Seconds(rules.Stretches));
         Assert.Equal([(1620, 1635)], Seconds(rules.Adverts));
+    }
+
+    [Theory(DisplayName = "BR-CD-038: a next episode announced in words, and thanks to the sponsors, are told as what the programme announces")]
+    [InlineData(Announcing)]
+    [InlineData("ご覧のスポンサーの提供でお送りしました")]
+    public void WhatTheWordsGiveBackIsAnnounced(string text)
+    {
+        Assert.Equal([(1635, 1650)], Seconds(Ruled(AtTheEnd, heard: [Heard(1635, 1650, text)]).Announcements));
+        Assert.Empty(Ruled(AtTheEnd).Announcements);
     }
 
     [Fact(DisplayName = "BR-CD-035: a place in adverts where the programme thanks its sponsors is given back to it, and the adverts beside it stay")]
