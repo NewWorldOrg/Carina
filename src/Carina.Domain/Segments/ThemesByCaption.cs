@@ -12,9 +12,10 @@ public static class ThemesByCaption
 
     public static TimeSpan Longest => CatalogKinds.ThemeLongest;
 
-    public static IReadOnlyList<ThemePlace> Find(SegmentEvidence evidence, ThemeSurroundings around)
+    public static IReadOnlyList<ThemePlace> Find(SegmentEvidence evidence, IReadOnlyList<OtherEpisode> others, ThemeSurroundings around)
     {
         ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(others);
         ArgumentNullException.ThrowIfNull(around);
 
         if (evidence.CaptionLines.IsEmpty || around.Logo is not { } logo || !IsReadable(logo, around))
@@ -25,9 +26,16 @@ public static class ThemesByCaption
         return
         [
             .. CaptionedSongs.Of(evidence, logo, around)
-                .Select(song => AsATheme(FilmOf(song, evidence, around), logo, around) is { } theme ? theme with { Voices = song.Unsung } : null)
+                .Select(song => AsATheme(FilmOf(song, evidence, around), logo, around) is { } theme ? theme with { Voices = [.. song.Unsung, .. VoicesOver(theme, song.Sung)] } : null)
                 .OfType<ThemePlace>(),
         ];
+
+        IReadOnlyList<SoundSpan> VoicesOver(ThemePlace theme, SoundSpan sung)
+        {
+            ThemePlace song = theme with { Ends = theme.Ends < sung.Ends ? theme.Ends : sung.Ends };
+
+            return EpisodeVoice.In(evidence, song, SongsElsewhere.Of(evidence, song, others));
+        }
     }
 
     private static bool IsReadable(LogoSeconds logo, ThemeSurroundings around)

@@ -208,17 +208,21 @@ public sealed class SegmentDetectorTests
         }
     }
 
-    [Fact(DisplayName = "BR-CD-038: over a song told by its captions, what lies between two of its lines stays the programme")]
+    [Fact(DisplayName = "BR-CD-038, BR-CD-030: over a song told by its captions, what lies between two of its lines stays the programme, and so does what is said in this episode alone when another one plays the song")]
     public void WhatMayBeSaidOverACaptionedSongStaysTheProgramme()
     {
         SegmentEvidence evidence = ThemeScenes.Readings
             .Filmed((60, 140))
+            .Talking(120, 124, 20)
             .Saying((0, CaptionLineKind.Nothing), (60, CaptionLineKind.SongMark), (80, CaptionLineKind.Nothing), (83, CaptionLineKind.SongMark), (140, CaptionLineKind.Nothing))
             .Evidence();
+        OtherEpisode another = ThemeScenes.Recorded(ThemeScenes.Readings.Showing(0, ThemeScenes.Length, ThemeScenes.AnotherFilm).Sounding(105, 185, 0, 60));
 
-        Assert.Equal(
-            [(83.5, 140d)],
-            ByTheRules(evidence, CaptionScenes.Documentary()).Segments.Where(segment => segment.Kind is SegmentKind.Opening).Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds)));
+        Assert.Equal([(83.5, 140d)], Openings([]));
+        Assert.Equal([(83.5, 119.5)], Openings([another]));
+
+        (double, double)[] Openings(IReadOnlyList<OtherEpisode> others)
+            => [.. ByTheRules(evidence, CaptionScenes.Documentary() with { Others = others }).Segments.Where(segment => segment.Kind is SegmentKind.Opening).Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds))];
     }
 
     [Fact(DisplayName = "BR-CD-021, BR-CD-030: an opening told by its length of 90 seconds is shown whole, whatever sounds in it")]
