@@ -71,6 +71,22 @@ public sealed class ThemeQuestionsTests
         Assert.Equal(without.Select(question => question.Candidates.Select(candidate => candidate.Place)), with.Select(question => question.Candidates.Select(candidate => candidate.Place)));
     }
 
+    [Theory(DisplayName = "BR-CD-038, BR-CD-027: what the viewers did to a theme the captions decided teaches nothing, as with a theme of the other rules, and what they did to the other theme still does")]
+    [InlineData(ViewerActionKind.Skipped, ViewedThemes.SkippedWeight)]
+    [InlineData(ViewerActionKind.Dismissed, ViewedThemes.DismissedWeight)]
+    public void WhatWasDoneToAThemeOfTheCaptionsTeachesNothing(ViewerActionKind action, double weight)
+    {
+        SyntheticReadings readings = Readings.Seen(1600, 1700).WithoutTheLogo(second => second is >= 1600 and < 1700);
+        ViewerAction press = new(Midnight, action, SegmentKind.Ending, TimeSpan.FromSeconds(1603), TimeSpan.FromSeconds(1700), 1);
+
+        Assert.Equal([weight], Taught(readings));
+        Assert.Empty(Taught(readings.Singing((1600, 1700))));
+        Assert.Equal([weight], Taught(readings.Changing(60, 90).Changing(100, 90).WithoutTheLogo(second => second is >= 60 and < 100).Singing((60, 100))));
+
+        double[] Taught(SyntheticReadings seen)
+            => [.. ThemeQuestions.Of(Recording, seen.Evidence(), Context(), [press], []).SelectMany(ThemeExamples.Of).Select(example => example.Weight)];
+    }
+
     [Fact(DisplayName = "BR-CD-038, BR-CD-029: a theme other episodes decide counts as theirs though the captions alone would decide it")]
     public void AThemeOfOtherEpisodesStaysTheirs()
     {

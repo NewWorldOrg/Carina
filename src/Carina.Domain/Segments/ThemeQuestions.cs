@@ -20,7 +20,8 @@ public static class ThemeQuestions
             return [];
         }
 
-        ThemePlace[] decided = [.. RuledRecording.Of(evidence, context).Themes.Where(place => !place.IsByCaption)];
+        ILookup<bool, ThemePlace> themes = RuledRecording.Of(evidence, context).Themes.ToLookup(place => place.IsByCaption);
+        ThemePlace[] decided = [.. themes[false]];
         RuledRecording alone = RuledRecording.Of(evidence, context.WithoutOtherEpisodes());
         ILookup<SegmentKind, ThemeCandidate> candidates = ThemeCandidates.Find(evidence, alone.Around).ToLookup(candidate => candidate.Place.Kind);
 
@@ -30,7 +31,7 @@ public static class ThemeQuestions
             {
                 Decided = decided.FirstOrDefault(place => place.Kind == kind),
                 IsDecidedByOtherEpisodes = decided.Any(place => place.Kind == kind) && !alone.Themes.Any(place => place.Kind == kind && !place.IsByCaption),
-                Viewed = ViewedThemes.Of(kind, [.. candidates[kind]], actions, seeks),
+                Viewed = themes[true].Any(place => place.Kind == kind) ? [] : ViewedThemes.Of(kind, [.. candidates[kind]], actions, seeks),
             }),
         ];
     }
