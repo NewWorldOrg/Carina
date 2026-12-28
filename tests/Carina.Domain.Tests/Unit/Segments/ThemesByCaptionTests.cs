@@ -87,7 +87,7 @@ public sealed class ThemesByCaptionTests
     public void AThemeDoesNotReachIntoAdverts(double silence, double? starts, double? ends)
         => Assert.Equal(
             starts is { } from && ends is { } to ? [(Opening, from, to)] : [],
-            Told(Find(Readings.QuietAround(101.6, 0.44).Silent(116.6, 131.6).QuietAround(silence, 0.6).WithoutTheLogo(second => second is >= 60 and < 132).Singing((60, 100)))));
+            Told(Find(Readings.Changing(60, 90).Quiet(100, 110, SyntheticReadings.DiedAway).QuietAround(101.6, 0.44).Silent(116.6, 131.6).QuietAround(silence, 0.6).WithoutTheLogo(second => second is >= 60 and < 132).Singing((60, 100)))));
 
     [Fact(DisplayName = "BR-CD-038: a song is no theme when more than a second of it lies in what the programme says about its next episode")]
     public void APreviewIsNoTheme()
@@ -105,21 +105,33 @@ public sealed class ThemesByCaptionTests
         Assert.Equal(130, found.SlotEnds.TotalSeconds);
     }
 
-    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film within two seconds of the recording's edge reaches it, unless words are shown between them")]
-    [InlineData(false, 0)]
-    [InlineData(true, 2)]
-    public void AFilmReachesTheRecordingsEdge(bool words, double starts)
+    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film reaches the start of the recording when its line starts within 0.3 of a second of it, and not when words are shown between them")]
+    [InlineData(0.3, null, 0)]
+    [InlineData(0.35, null, 0.85)]
+    [InlineData(0.3, 0.1, 0.8)]
+    public void AFilmReachesTheRecordingsStart(double line, double? wordsEnd, double starts)
         => Assert.Equal(
             [(Opening, starts, 40d)],
-            Told(Find(Readings.Changing(40, 90).WithoutTheLogo(second => second < 40).Saying((0, words ? Words : Nothing), (words ? 1.4 : 1, Nothing), (1.5, Marks), (40, Nothing)))));
+            Told(Find(Readings.Changing(40, 90).WithoutTheLogo(second => second < 40).Saying((0, wordsEnd is null ? Nothing : Words), (wordsEnd ?? 0.1, Nothing), (line, Marks), (40, Nothing)))));
 
-    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film ending within a second of adverts reaches them, unless words are shown between them")]
-    [InlineData(null, 101.4)]
-    [InlineData(101.0, 100.5)]
-    [InlineData(101.5, 101.4)]
-    public void AFilmReachesTheAdvertsBesideIt(double? words, double ends)
+    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film reaches the end of the recording two seconds after it when nothing but the dying song is heard until there")]
+    [InlineData(1800, 1800)]
+    [InlineData(1799.5, 1799)]
+    [InlineData(1798.2, 1798)]
+    public void AFilmReachesTheRecordingsEnd(double sound, double ends)
+        => Assert.Equal(
+            [(Ending, 1700d, ends)],
+            Told(Find(Readings.Quiet(1798, sound, SyntheticReadings.DiedAway).QuietAround(1799, 0.6).Changing(1700, 90).WithoutTheLogo(second => second >= 1700).Singing((1700, 1798)))));
+
+    [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film ending within a second of adverts reaches them, unless words are shown or another sound is heard between them")]
+    [InlineData(null, 110, 101.4)]
+    [InlineData(103.0, 110, 101.4)]
+    [InlineData(101.0, 110, 99.5)]
+    [InlineData(null, 101.1, 100.5)]
+    [InlineData(null, 100.1, 100)]
+    public void AFilmReachesTheAdvertsBesideIt(double? words, double sound, double ends)
     {
-        SyntheticReadings readings = Readings.QuietAround(100.5, 0.6).QuietAround(101.4, 0.44).Silent(116.4, 131.4).WithoutTheLogo(second => second is >= 60 and < 132);
+        SyntheticReadings readings = Readings.Changing(60, 90).Quiet(100, sound, SyntheticReadings.DiedAway).QuietAround(100.5, 0.6).QuietAround(101.4, 0.44).Silent(116.4, 131.4).WithoutTheLogo(second => second is >= 60 and < 132);
 
         ThemePlace found = Assert.Single(Find(words is { } at ? readings.Saying((0, Nothing), (60, Marks), (100, Nothing), (at, Words)) : readings.Singing((60, 100))));
 
@@ -135,6 +147,16 @@ public sealed class ThemesByCaptionTests
             [(Opening, 80.5, 120.5)],
             Told(Find(Readings.Filmed((60, 140)).Saying((0, Nothing), (60, Marks), (70, words), (80, Marks), (122, words), (130, Marks)))));
 
+    [Fact(DisplayName = "BR-CD-038: what lies between two lines of a song is told as a voice, so that only the longest part of the film whose lines all mark a song is left")]
+    public void WhatNoLineVouchesForIsToldAsAVoice()
+    {
+        ThemePlace found = Assert.Single(Find(Readings.Filmed((60, 140)).Saying((0, Nothing), (60, Marks), (80, Nothing), (83, Marks), (140, Nothing))));
+
+        Assert.Equal((60, 140), (found.Starts.TotalSeconds, found.Ends.TotalSeconds));
+        Assert.Equal([(80, 83)], Voices(found));
+        Assert.Equal((83.5, 140), (found.WithoutVoices()?.Starts.TotalSeconds, found.WithoutVoices()?.Ends.TotalSeconds));
+    }
+
     [Fact(DisplayName = "nothing is found without readings and what lies around")]
     public void NothingIsFoundWithoutWhatItReads()
     {
@@ -143,6 +165,8 @@ public sealed class ThemesByCaptionTests
         Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(null!, Surroundings(evidence, Documentary())));
         Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(evidence, null!));
     }
+
+    private static (double From, double To)[] Voices(ThemePlace place) => [.. place.Voices.Select(voice => (voice.Starts.TotalSeconds, voice.Ends.TotalSeconds))];
 
     private static IReadOnlyList<ThemePlace> Find(SyntheticReadings readings, SegmentContext? context = null) => Around(readings, context ?? Documentary(), ThemesByCaption.Find);
 }

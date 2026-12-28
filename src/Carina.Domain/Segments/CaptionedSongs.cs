@@ -1,6 +1,6 @@
 namespace Carina.Domain.Segments;
 
-public sealed record CaptionedSong(TimeSpan Starts, TimeSpan Ends, TimeSpan? WordsBefore, TimeSpan? WordsAfter);
+public sealed record CaptionedSong(TimeSpan Starts, TimeSpan Ends, SoundSpan Unspoken, IReadOnlyList<SoundSpan> Unsung);
 
 public sealed class CaptionedSongs
 {
@@ -53,6 +53,7 @@ public sealed class CaptionedSongs
     {
         TimeSpan starts = lines[first].Starts;
         TimeSpan? wordsBefore = lines[..first].Where(line => line.HoldsWords).Select(line => (TimeSpan?)line.Ends).Max();
+        List<SoundSpan> unsung = [];
         int last = first;
 
         while (true)
@@ -64,9 +65,15 @@ public sealed class CaptionedSongs
 
             if ((songAfter <= ends ? null : edges.EndOf(starts, ends, wordsAfter, songAfter)) is { } end)
             {
-                CaptionedSong song = new(edges.StartOf(starts, ends, wordsBefore).At, end.At, wordsBefore, wordsAfter);
+                SoundSpan unspoken = new(SongEdges.UnspokenFrom(starts, wordsBefore), edges.UnspokenUntil(starts, ends, wordsAfter));
+                CaptionedSong song = new(edges.StartOf(starts, ends, wordsBefore).At, end.At, unspoken, unsung);
 
                 return (song, end.At < ends && end.Cue is SongEdgeCue.Logo ? NextFrom(first + 1, end.At - SongEdges.BesideTheLine) : last + 1);
+            }
+
+            if (songAfter - ends > SongEdges.BesideTheLine)
+            {
+                unsung.Add(new SoundSpan(ends, lines[shown].Starts));
             }
 
             last = shown;

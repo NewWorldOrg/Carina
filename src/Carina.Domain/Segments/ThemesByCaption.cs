@@ -22,7 +22,12 @@ public static class ThemesByCaption
             return [];
         }
 
-        return [.. CaptionedSongs.Of(evidence, logo, around).Select(song => FilmOf(song, evidence, around)).Select(film => AsATheme(film, logo, around)).OfType<ThemePlace>()];
+        return
+        [
+            .. CaptionedSongs.Of(evidence, logo, around)
+                .Select(song => AsATheme(FilmOf(song, evidence, around), logo, around) is { } theme ? theme with { Voices = song.Unsung } : null)
+                .OfType<ThemePlace>(),
+        ];
     }
 
     private static bool IsReadable(LogoSeconds logo, ThemeSurroundings around)
@@ -49,12 +54,12 @@ public static class ThemesByCaption
 
         return fitted with
         {
-            Starts = fitted.Starts < film.Starts && song.WordsBefore > fitted.Starts ? film.Starts : fitted.Starts,
-            Ends = BeforeTheWords(fitted.Ends),
-            SlotEnds = BeforeTheWords(fitted.SlotEnds),
+            Starts = fitted.Starts < film.Starts && fitted.Starts < song.Unspoken.Starts ? film.Starts : fitted.Starts,
+            Ends = WhileNobodySpeaks(fitted.Ends),
+            SlotEnds = WhileNobodySpeaks(fitted.SlotEnds),
         };
 
-        TimeSpan BeforeTheWords(TimeSpan ends) => ends > film.Ends && song.WordsAfter < ends ? film.Ends : ends;
+        TimeSpan WhileNobodySpeaks(TimeSpan ends) => ends > film.Ends && ends > song.Unspoken.Ends ? film.Ends : ends;
     }
 
     private static ThemePlace? AsATheme(ThemePlace film, LogoSeconds logo, ThemeSurroundings around)

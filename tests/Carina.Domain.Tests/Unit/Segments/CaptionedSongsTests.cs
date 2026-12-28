@@ -19,10 +19,9 @@ public sealed class CaptionedSongsTests
     [Fact(DisplayName = "BR-CD-038: a line lasts until the next one, and the last one until the recording ends")]
     public void ALineLastsUntilTheNext()
     {
-        CaptionedSong last = Assert.Single(Of(ThemeScenes.Readings.WithoutTheLogo(second => second >= 1700).Saying((0, Words), (1650, Nothing), (1700, Marks))));
+        CaptionedSong last = Assert.Single(Of(ThemeScenes.Readings.WithoutTheLogo(second => second >= 1700).Changing(1700, 90).Saying((0, Words), (1650, Nothing), (1700, Marks))));
 
         Assert.Equal((1700, 1800), (last.Starts.TotalSeconds, last.Ends.TotalSeconds));
-        Assert.Equal((Seconds(1650), null), (last.WordsBefore, last.WordsAfter));
     }
 
     [Theory(DisplayName = "BR-CD-038: a line starting in adverts is no song, and one starting no more than 0.3 of a second before they end is")]
@@ -45,7 +44,7 @@ public sealed class CaptionedSongsTests
 
     [Fact(DisplayName = "BR-CD-038: a line adverts start in ends where they do")]
     public void ALineEndsWhereAdvertsStart()
-        => Assert.Equal([(60, 100)], Edges(ThemeScenes.Readings.Silent(100, 115, 130, 145).WithoutTheLogo(second => second is >= 60 and < 145).Singing((60, 120))));
+        => Assert.Equal([(60, 100)], Edges(ThemeScenes.Readings.Changing(60, 90).Silent(100, 115, 130, 145).WithoutTheLogo(second => second is >= 60 and < 145).Singing((60, 120))));
 
     [Fact(DisplayName = "BR-CD-038: a film goes on from one line of a song to the next, over nothing shown for up to four seconds, as often as they follow one another")]
     public void AFilmGoesOnToTheNextLine()
@@ -53,7 +52,7 @@ public sealed class CaptionedSongsTests
         SyntheticReadings readings = ThemeScenes.Readings.Filmed((60, 140));
 
         Assert.Equal([(60, 140)], Edges(readings.Saying((0, Nothing), (60, Marks), (80, CaptionLineKind.Lyrics), (100, Nothing), (104, Marks), (140, Nothing))));
-        Assert.Equal([(60, 100), (104.1, 140)], Edges(readings.Saying((0, Nothing), (60, Marks), (100, Nothing), (104.1, Marks), (140, Nothing))));
+        Assert.Equal([(60, 100), (104.6, 140)], Edges(readings.Saying((0, Nothing), (60, Marks), (100, Nothing), (104.1, Marks), (140, Nothing))));
     }
 
     [Fact(DisplayName = "BR-CD-038: a silence as one line of a song follows another at once is the song's own")]
@@ -68,8 +67,31 @@ public sealed class CaptionedSongsTests
         CaptionedSong[] songs = Of(ThemeScenes.Readings.Filmed((60, 140)).Saying((0, Nothing), (60, Marks), (100, words), (102, Marks), (140, Nothing)));
 
         Assert.Equal([(60d, 98.5), (102.5, 140d)], songs.Select(song => (song.Starts.TotalSeconds, song.Ends.TotalSeconds)));
-        Assert.Equal([Seconds(100), null], songs.Select(song => song.WordsAfter));
-        Assert.Equal([null, Seconds(102)], songs.Select(song => song.WordsBefore));
+    }
+
+    [Theory(DisplayName = "BR-CD-038: nobody speaks from 0.3 of a second before a song's line, or from the end of the words before it, until another sound comes after the line or words do")]
+    [InlineData(20, 130, 59.7, 110)]
+    [InlineData(59.7, 130, 59.7, 110)]
+    [InlineData(59.8, 105, 59.8, 105)]
+    [InlineData(60, 100, 60, 100)]
+    public void NobodySpeaksAroundASong(double before, double after, double from, double until)
+    {
+        SyntheticReadings readings = ThemeScenes.Readings.Quiet(100, 110, SyntheticReadings.DiedAway).Filmed((60, 100));
+        (double, CaptionLineKind)[] gap = after > 100 ? [(100, Nothing), (after, Words)] : [(100, Words)];
+
+        Assert.Equal(Span(from, until), Assert.Single(Of(readings.Saying([(0, Words), .. before < 60 ? new[] { (before, Nothing) } : [], (60, Marks), .. gap]))).Unspoken);
+    }
+
+    [Fact(DisplayName = "BR-CD-038: what lies between two lines of one film is told, as nothing says that nobody speaks there, and what lies there for 0.3 of a second or less is not")]
+    public void WhatLiesBetweenTwoLinesIsTold()
+    {
+        SyntheticReadings readings = ThemeScenes.Readings.Filmed((60, 140));
+
+        Assert.Equal(
+            [Span(80, 83), Span(100, 100.4)],
+            Assert.Single(Of(readings.Saying((0, Nothing), (60, Marks), (80, Nothing), (83, Marks), (100, Nothing), (100.4, Marks), (120, Nothing), (120.3, Marks), (140, Nothing)))).Unsung);
+        Assert.Empty(Assert.Single(Of(readings.Saying((0, Nothing), (60, Marks), (80, CaptionLineKind.Lyrics), (140, Nothing)))).Unsung);
+        Assert.All(Of(readings.Saying((0, Nothing), (60, Marks), (100, Nothing), (104.1, Marks), (140, Nothing))), song => Assert.Empty(song.Unsung));
     }
 
     [Fact(DisplayName = "BR-CD-038: a film whose song plays on over the next scene ends as the logo returns, and a line after it is a song of its own")]
@@ -102,5 +124,5 @@ public sealed class CaptionedSongsTests
     private static (double From, double To)[] Edges(SyntheticReadings readings, SegmentContext? context = null)
         => [.. Of(readings, context).Select(song => (Math.Round(song.Starts.TotalSeconds, 3), Math.Round(song.Ends.TotalSeconds, 3)))];
 
-    private static TimeSpan? Seconds(double seconds) => TimeSpan.FromSeconds(seconds);
+    private static SoundSpan Span(double from, double to) => new(TimeSpan.FromSeconds(from), TimeSpan.FromSeconds(to));
 }

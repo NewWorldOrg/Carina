@@ -46,11 +46,17 @@ public sealed record ThemePlace(SegmentKind Kind, TimeSpan Starts, TimeSpan Ends
 
     public ThemePlace? WithoutVoices()
     {
-        TimeSpan[] edges = [Starts, .. Voices.SelectMany(voice => new[] { voice.Starts - BesideAVoice, voice.Ends + BesideAVoice }), Ends];
-        TimeSpan[] longest = edges.Chunk(2).MaxBy(part => part[1] - part[0])!;
+        (TimeSpan starts, TimeSpan ends) = Voices
+            .Select(voice => voice.Ends + BesideAVoice)
+            .Where(at => at > Starts)
+            .Prepend(Starts)
+            .Select(at => (Starts: at, Ends: NextVoiceAfter(at)))
+            .MaxBy(part => part.Ends - part.Starts);
 
-        return longest[1] - longest[0] >= ShortestWithoutVoices ? this with { Starts = longest[0], Ends = longest[1] } : null;
+        return ends - starts >= ShortestWithoutVoices ? this with { Starts = starts, Ends = ends } : null;
     }
+
+    private TimeSpan NextVoiceAfter(TimeSpan at) => Voices.Where(voice => voice.Ends + BesideAVoice > at).Select(voice => voice.Starts - BesideAVoice).Append(Ends).Min();
 
     private static bool IsWithin(TimeSpan one, TimeSpan other) => (one - other).Duration() <= SameWithin;
 }

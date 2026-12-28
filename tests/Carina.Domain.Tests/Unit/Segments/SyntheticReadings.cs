@@ -15,6 +15,8 @@ internal sealed class SyntheticReadings
 
     public const byte BetweenWords = 80;
 
+    public const byte DiedAway = 100;
+
     public const int FramesASecond = 10;
 
     private const int ReadingsOfAWord = 5;

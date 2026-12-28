@@ -81,6 +81,17 @@ public sealed class ThemePlaceTests
         AssertLeft(60, 129.5, (130, 150));
     }
 
+    [Fact(DisplayName = "BR-CD-030, BR-CD-038: voices told twice, in any order, over one another or beside the theme leave what none of them is in")]
+    public void VoicesMayLieOverOneAnother()
+    {
+        AssertLeft(100.5, 150, (70, 100), (75, 80));
+        AssertLeft(100.5, 150, (75, 80), (70, 100));
+        AssertLeft(110.5, 150, (70, 100), (90, 110));
+        AssertLeft(60, 109.5, (110, 140), (120, 125));
+        AssertLeft(60, 150, (20, 30), (160, 170));
+        AssertLeft(70.5, 129.5, (40, 70), (130, 170));
+    }
+
     [Fact(DisplayName = "BR-CD-030: less than ten seconds without the voice are not left")]
     public void LessThanTenSecondsAreNotLeft()
     {

@@ -51,8 +51,6 @@ public sealed class SongEdges
 
     public static readonly TimeSpan OneEdgeWithin = TimeSpan.FromSeconds(0.6);
 
-    public static readonly TimeSpan BeforeTheStart = TimeSpan.FromSeconds(2);
-
     public static readonly TimeSpan ShortestSilenceAtTheStart = TimeSpan.FromSeconds(0.8);
 
     public static readonly TimeSpan SilenceAfterTheStart = TimeSpan.FromSeconds(0.5);
@@ -64,6 +62,8 @@ public sealed class SongEdges
     public static readonly TimeSpan VoiceAfterItsWords = TimeSpan.FromSeconds(0.5);
 
     public static readonly TimeSpan VoiceBeforeItsWords = TimeSpan.FromSeconds(1.5);
+
+    private readonly SegmentEvidence evidence;
 
     private readonly LogoSeconds logo;
 
@@ -83,6 +83,7 @@ public sealed class SongEdges
         ArgumentNullException.ThrowIfNull(logo);
         ArgumentNullException.ThrowIfNull(around);
 
+        this.evidence = evidence;
         this.logo = logo;
         shown = logo.Shown;
         changes = evidence.Changes(ChangeInASilence);
@@ -90,6 +91,8 @@ public sealed class SongEdges
         adverts = around.Stretches;
         length = evidence.Length;
     }
+
+    public static TimeSpan UnspokenFrom(TimeSpan starts, TimeSpan? wordsBefore) => wordsBefore > starts - BesideTheLine ? wordsBefore.Value : starts - BesideTheLine;
 
     public SongEdge? EndOf(TimeSpan starts, TimeSpan ends, TimeSpan? wordsAfter, TimeSpan? songAfter)
     {
@@ -110,18 +113,25 @@ public sealed class SongEdges
 
         if (found.Length is 0)
         {
-            return BeforeTheWords(new SongEdge(ends, SongEdgeCue.Caption), wordsAfter);
+            return BeforeTheWords(new FoundEdge(ends, SongEdgeCue.Caption, ends), wordsAfter);
         }
 
         TimeSpan first = found.Min(edge => edge.At);
         FoundEdge taken = found.Where(edge => edge.At - first < OneEdgeWithin).MinBy(edge => edge.Cue)!;
 
-        return BeforeTheWords(new SongEdge(taken.At, taken.Cue), wordsAfter);
+        return BeforeTheWords(BeforeTheNextSound(taken, starts, ends), wordsAfter);
+    }
+
+    public TimeSpan UnspokenUntil(TimeSpan starts, TimeSpan ends, TimeSpan? wordsAfter)
+    {
+        TimeSpan until = DyingSound.Until(evidence, starts, ends);
+
+        return wordsAfter < until ? wordsAfter.Value : until;
     }
 
     public SongEdge StartOf(TimeSpan starts, TimeSpan ends, TimeSpan? wordsBefore)
     {
-        TimeSpan earliest = starts - BeforeTheStart > wordsBefore.GetValueOrDefault() ? starts - BeforeTheStart : wordsBefore.GetValueOrDefault();
+        TimeSpan earliest = UnspokenFrom(starts, wordsBefore);
         SongEdge? left = AsTheLogoLeaves(starts, ends, earliest);
 
         if (left?.At > starts + BesideTheLine)
@@ -133,7 +143,7 @@ public sealed class SongEdges
         [
             .. new[] { left }.OfType<SongEdge>(),
             .. silences
-                .Where(silence => silence.Length >= ShortestSilenceAtTheStart && silence.At >= earliest && silence.At <= starts + SilenceAfterTheStart)
+                .Where(silence => silence.Length >= ShortestSilenceAtTheStart && silence.Ends >= earliest && silence.At >= wordsBefore.GetValueOrDefault() && silence.At <= starts + SilenceAfterTheStart)
                 .Select(silence => new SongEdge(CutIn(silence) ?? silence.At, SongEdgeCue.Silence)),
             .. adverts
                 .Where(advert => advert.Ends >= earliest && advert.Ends <= starts + BesideTheLine)
@@ -142,7 +152,7 @@ public sealed class SongEdges
 
         if (found.Length is 0)
         {
-            return new SongEdge(starts - wordsBefore < VoiceAfterItsWords ? starts + VoiceAfterItsWords : starts, SongEdgeCue.Caption);
+            return new SongEdge(starts + VoiceAfterItsWords, SongEdgeCue.Caption);
         }
 
         TimeSpan last = found.Max(edge => edge.At);
@@ -150,13 +160,26 @@ public sealed class SongEdges
         return AfterTheWords(found.Where(edge => last - edge.At < OneEdgeWithin).OrderBy(edge => edge.Cue).ThenByDescending(edge => edge.At).First(), wordsBefore);
     }
 
-    private static SongEdge BeforeTheWords(SongEdge edge, TimeSpan? words)
-        => edge.Cue is SongEdgeCue.Logo or SongEdgeCue.Caption && words - VoiceBeforeItsWords is { } voice && voice < edge.At ? edge with { At = voice } : edge;
+    private static SongEdge BeforeTheWords(FoundEdge edge, TimeSpan? words)
+    {
+        TimeSpan? voice = words - VoiceBeforeItsWords;
+        bool startsAfterTheEdge = edge.Cue is SongEdgeCue.Adverts || (edge.Cue is SongEdgeCue.Silence && edge.From <= voice);
+
+        return new SongEdge(voice < edge.At && !startsAfterTheEdge ? voice.Value : edge.At, edge.Cue);
+    }
 
     private static SongEdge AfterTheWords(SongEdge edge, TimeSpan? words)
         => edge.Cue is SongEdgeCue.Logo && words + VoiceAfterItsWords is { } silent && silent > edge.At ? edge with { At = silent } : edge;
 
     private static FoundEdge? AtTheReturn(LogoReturn? back) => back?.Cut is { } cut ? new FoundEdge(cut, SongEdgeCue.Logo, cut) : null;
+
+    private FoundEdge BeforeTheNextSound(FoundEdge edge, TimeSpan starts, TimeSpan ends)
+    {
+        TimeSpan until = DyingSound.Until(evidence, starts, ends);
+        TimeSpan last = until - BesideTheLine > ends ? until - BesideTheLine : ends;
+
+        return edge.At <= last || (edge.Cue is SongEdgeCue.Adverts && edge.At <= until) ? edge : edge with { At = last };
+    }
 
     private FoundEdge? AtASilence(TimeSpan ends, TimeSpan returns)
         => silences.FirstOrDefault(silence => silence.Length >= ShortestSilenceAtTheEnd
@@ -194,7 +217,7 @@ public sealed class SongEdges
     {
         int around = (int)starts.TotalSeconds;
         bool isStillShown = Shown(around - 1, 3) >= FewestSecondsShownAtTheStart;
-        int first = Math.Max(1, (int)(starts - BeforeTheStart).TotalSeconds - 1);
+        int first = Math.Max(1, (int)(starts - BesideTheLine).TotalSeconds - 1);
         int end = (int)(ends - LogoStaysGoneFor).TotalSeconds;
         int last = Enumerable.Range(first, Math.Max(0, end - first))
             .TakeWhile(second => isStillShown || TimeSpan.FromSeconds(second) <= starts)

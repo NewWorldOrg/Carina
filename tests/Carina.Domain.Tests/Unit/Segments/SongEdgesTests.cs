@@ -16,13 +16,13 @@ public sealed class SongEdgesTests
 
     private const SongEdgeCue Caption = SongEdgeCue.Caption;
 
-    [Fact(DisplayName = "BR-CD-038: with nothing around it a film starts and ends where its line of a song does")]
+    [Fact(DisplayName = "BR-CD-038: with nothing around it a film starts half a second after its line of a song, as somebody may still be speaking when the line appears, and ends where the line does")]
     public void AFilmIsAsLongAsItsLine()
     {
         SyntheticReadings readings = Gone(60, 110);
 
         Assert.Equal((100, Caption), End(readings));
-        Assert.Equal((60, Caption), Start(readings));
+        Assert.Equal((60.5, Caption), Start(readings));
     }
 
     [Theory(DisplayName = "BR-CD-038: a film ends at the strongest change of at least 50 from 1.6 seconds before the second the logo returns in, no more than three seconds after its line")]
@@ -122,11 +122,33 @@ public sealed class SongEdgesTests
     public void AFilmEndsBeforeTheNextWords(double words, double ends, SongEdgeCue cue)
         => Assert.Equal((ends, cue), End(Gone(60, 102).Changing(102, 90), words));
 
-    [Theory(DisplayName = "BR-CD-038: a film ends in a silence before the next line of words, however soon after it they are shown, and in none after they are")]
-    [InlineData(102, 102, Silence)]
+    [Theory(DisplayName = "BR-CD-038: a film ends in a silence that began 1.5 seconds before the next line of words, and in a later one it ends those 1.5 seconds before the words")]
+    [InlineData(103, 102, Silence)]
+    [InlineData(102.95, 101.45, Silence)]
+    [InlineData(102, 100.5, Silence)]
     [InlineData(101.9, 100, Caption)]
     public void NobodySpeaksInASilence(double words, double ends, SongEdgeCue cue)
         => Assert.Equal((ends, cue), End(Gone(60, 130).QuietAround(102, 1), words));
+
+    [Theory(DisplayName = "BR-CD-038: a film goes on after its line only while the sound dies away: it ends 0.3 of a second before the next sound, and at its line's end when that comes at once")]
+    [InlineData(102.3, 102, Logo)]
+    [InlineData(102.2, 101.9, Logo)]
+    [InlineData(101, 100.7, Logo)]
+    [InlineData(100.2, 100, Logo)]
+    [InlineData(100, 100, Logo)]
+    public void AFilmEndsBeforeTheNextSound(double sound, double ends, SongEdgeCue cue)
+        => Assert.Equal((ends, cue), End(Gone(60, 102).Changing(102, 90).Quiet(sound, 110, SyntheticReadings.Loud)));
+
+    [Fact(DisplayName = "BR-CD-038: a sound between its line and the silence or the adverts a film would end at is left out of the film")]
+    public void ASoundBeforeTheEndIsLeftOut()
+    {
+        Assert.Equal((100.1, Silence), End(Gone(60, 130).Quiet(100.4, 101, SyntheticReadings.Loud).QuietAround(102, 1)));
+        Assert.Equal((100.1, Adverts), End(WithAdverts(Gone(60, 200).Quiet(100.4, 101, SyntheticReadings.Loud), 101.4)));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: a film ends where adverts start however soon their sound does")]
+    public void TheSoundOfAdvertsIsTheirOwn()
+        => Assert.Equal((101.4, Adverts), End(WithAdverts(Gone(60, 200).Quiet(101.4, 110, SyntheticReadings.Loud), 101.4)));
 
     [Theory(DisplayName = "BR-CD-038: a line of a song starting within four seconds, with no end found before it, belongs to the same film")]
     [InlineData(104, true)]
@@ -146,11 +168,11 @@ public sealed class SongEdgesTests
         Assert.Equal(Seconds(101), Edges(WithAdverts(Gone(60, 200), 101)).EndOf(Seconds(60), Seconds(100), null, Seconds(101.5))?.At);
     }
 
-    [Theory(DisplayName = "BR-CD-038: a film starts at the change of at least 35 the logo left with, up to two seconds before its line")]
-    [InlineData(60, 59.5, 35, 59.5, Logo)]
-    [InlineData(60, 59.5, 34, 60, Caption)]
-    [InlineData(58, 58, 35, 58, Logo)]
-    [InlineData(58, 57.95, 35, 60, Caption)]
+    [Theory(DisplayName = "BR-CD-038: a film starts at the change of at least 35 the logo left with, up to 0.3 of a second before its line")]
+    [InlineData(60, 59.7, 35, 59.7, Logo)]
+    [InlineData(60, 59.7, 34, 60.5, Caption)]
+    [InlineData(60, 59.65, 35, 60.5, Caption)]
+    [InlineData(58, 58, 35, 60.5, Caption)]
     public void AFilmStartsAsTheLogoLeaves(int leaves, double changes, byte change, double starts, SongEdgeCue cue)
         => Assert.Equal((starts, cue), Start(Gone(leaves, 110).Changing(changes, change)));
 
@@ -163,71 +185,71 @@ public sealed class SongEdgesTests
 
     [Fact(DisplayName = "BR-CD-038: once the logo is off as the line starts, it is not waited for though it leaves again later")]
     public void ALogoThatIsOffIsNotWaitedFor()
-        => Assert.Equal((60, Caption), Start(Logoed(second => second is >= 60 and < 70 or >= 75 and < 110).Changing(75, 90)));
+        => Assert.Equal((60.5, Caption), Start(Logoed(second => second is >= 60 and < 70 or >= 75 and < 110).Changing(75, 90)));
 
     [Theory(DisplayName = "BR-CD-038: the logo leaves when three of four seconds show it and no more than one of the next four does")]
     [InlineData(new[] { 72 }, new int[0], 70)]
-    [InlineData(new[] { 72, 73 }, new int[0], 60)]
+    [InlineData(new[] { 72, 73 }, new int[0], 60.5)]
     [InlineData(new int[0], new[] { 67 }, 70)]
-    [InlineData(new int[0], new[] { 66, 67 }, 60)]
+    [InlineData(new int[0], new[] { 66, 67 }, 60.5)]
     public void TheLogoLeavesForThreeOfFourSeconds(int[] shownAgain, int[] goneBefore, double starts)
         => Assert.Equal(starts, Start(Logoed(second => (second is >= 70 and < 110 && !shownAgain.Contains(second)) || goneBefore.Contains(second)).Changing(70, 90)).At);
 
-    [Theory(DisplayName = "BR-CD-038: a film starts in the silence of at least 0.8 of a second whose middle lies from two seconds before its line to half a second after it")]
-    [InlineData(59, 0.8, 59, Silence)]
-    [InlineData(59, 0.76, 60, Caption)]
-    [InlineData(58, 0.8, 58, Silence)]
-    [InlineData(57.98, 0.8, 60, Caption)]
+    [Theory(DisplayName = "BR-CD-038: a film starts in the silence of at least 0.8 of a second that lasts until 0.3 of a second before its line, and whose middle lies no more than half a second after it")]
+    [InlineData(59.3, 0.8, 59.3, Silence)]
+    [InlineData(59.4, 0.76, 60.5, Caption)]
+    [InlineData(59.28, 0.8, 60.5, Caption)]
+    [InlineData(58.2, 3, 58.2, Silence)]
     [InlineData(60.5, 0.8, 60.5, Silence)]
-    [InlineData(60.52, 0.8, 60, Caption)]
+    [InlineData(60.52, 0.8, 60.5, Caption)]
     public void AFilmStartsInASilence(double at, double lasting, double starts, SongEdgeCue cue)
         => Assert.Equal((starts, cue), Start(Gone(60, 110).QuietAround(at, lasting)));
 
     [Fact(DisplayName = "BR-CD-038: of two silences a film could start in the later one is its start, however near their changes are")]
     public void TheLaterSilenceIsTheStart()
-        => Assert.Equal((59.1, Silence), Start(Gone(50, 110).QuietAround(58.6, 0.8).QuietAround(59.52, 0.8).Changing(59, 90).Changing(59.1, 30)));
+        => Assert.Equal((59.85, Silence), Start(Gone(50, 110).QuietAround(59.4, 0.8).QuietAround(60.3, 0.8).Changing(59.75, 90).Changing(59.85, 30)));
 
     [Fact(DisplayName = "BR-CD-038: in the silence a film starts at the change of the picture")]
     public void AFilmStartsAtTheChangeInTheSilence()
-        => Assert.Equal((59.2, Silence), Start(Gone(60, 110).QuietAround(59, 0.8).Changing(59.2, 20)));
+        => Assert.Equal((59.2, Silence), Start(Gone(60, 110).QuietAround(59.4, 0.8).Changing(59.2, 20)));
 
-    [Theory(DisplayName = "BR-CD-038: a film starts where adverts end from two seconds before its line to 0.3 of a second after it")]
+    [Theory(DisplayName = "BR-CD-038: a film starts where adverts end from 0.3 of a second before its line to 0.3 of a second after it")]
     [InlineData(60.3, 60.3, Adverts)]
-    [InlineData(60.32, 60, Caption)]
-    [InlineData(58, 58, Adverts)]
-    [InlineData(57.98, 60, Caption)]
+    [InlineData(60.32, 60.5, Caption)]
+    [InlineData(59.7, 59.7, Adverts)]
+    [InlineData(59.68, 60.5, Caption)]
     public void AFilmStartsWhereAdvertsEnd(double at, double starts, SongEdgeCue cue)
         => Assert.Equal((starts, cue), Start(WithAdverts(Gone(20, 110), at - 30)));
 
     [Theory(DisplayName = "BR-CD-038: the latest start is taken, and of those less than 0.6 of a second before it the logo's before the silence's")]
-    [InlineData(59.4, 58.85, 58.85, Logo)]
-    [InlineData(59.4, 58.8, 59.4, Silence)]
-    [InlineData(58.4, 59.4, 59.4, Logo)]
+    [InlineData(60.3, 59.75, 59.75, Logo)]
+    [InlineData(60.36, 59.75, 60.36, Silence)]
+    [InlineData(59.4, 60, 60, Logo)]
     public void TheLatestStartIsTaken(double silence, double cut, double starts, SongEdgeCue cue)
         => Assert.Equal((starts, cue), Start(Gone((int)Math.Ceiling(cut), 110).QuietAround(silence, 0.8).Changing(cut, 90)));
 
-    [Theory(DisplayName = "BR-CD-038: nobody speaks in a film: after words that lasted until less than half a second before its line it starts half a second later than the line")]
-    [InlineData(59.5, 60)]
-    [InlineData(59.55, 60.5)]
+    [Theory(DisplayName = "BR-CD-038: nobody speaks in a film: it starts half a second after its line whenever the words before it ended")]
+    [InlineData(20, 60.5)]
+    [InlineData(59.5, 60.5)]
     [InlineData(60, 60.5)]
     public void AFilmStartsAfterTheWordsBefore(double words, double starts)
         => Assert.Equal((starts, Caption), Start(Gone(60, 110), words));
 
     [Theory(DisplayName = "BR-CD-038: a film starting as the logo leaves starts half a second after the words before it at the earliest, and is not looked for before they end")]
-    [InlineData(59, 59.5)]
     [InlineData(59.2, 59.7)]
-    [InlineData(59.5, 60)]
-    [InlineData(59.55, 60.5)]
+    [InlineData(59.4, 59.9)]
+    [InlineData(59.7, 60.2)]
+    [InlineData(59.75, 60.5)]
     public void AFilmStartingAsTheLogoLeavesFollowsTheWords(double words, double starts)
-        => Assert.Equal(starts, Start(Gone(60, 110).Changing(59.5, 90), words).At);
+        => Assert.Equal(starts, Start(Gone(60, 110).Changing(59.7, 90), words).At);
 
     [Fact(DisplayName = "BR-CD-038: a film starts in a silence after the words before it, however soon after them")]
     public void AFilmStartsInASilenceAfterTheWords()
     {
-        SyntheticReadings readings = Gone(60, 110).QuietAround(59, 0.8);
+        SyntheticReadings readings = Gone(60, 110).QuietAround(59.4, 0.8);
 
-        Assert.Equal((59, Silence), Start(readings, 59));
-        Assert.Equal((60, Caption), Start(readings, 59.05));
+        Assert.Equal((59.4, Silence), Start(readings, 59.4));
+        Assert.Equal((60.5, Caption), Start(readings, 59.45));
     }
 
     [Fact(DisplayName = "nothing is found without readings, the logo and what lies around")]
@@ -243,7 +265,7 @@ public sealed class SongEdgesTests
 
     private static SegmentContext Documentary { get; } = Context(genres: [new ProgrammeGenre(8, 0)]);
 
-    private static SyntheticReadings Logoed(Func<int, bool> gone) => Readings.Corners(SyntheticCorners.Drawn((int)Length, SyntheticCorners.TopRight, second => !gone(second), 1));
+    private static SyntheticReadings Logoed(Func<int, bool> gone) => Readings.Corners(SyntheticCorners.Drawn((int)Length, SyntheticCorners.TopRight, second => !gone(second), 1)).Quiet(100, 110, SyntheticReadings.DiedAway);
 
     private static SyntheticReadings Gone(int from, int to) => Logoed(second => second >= from && second < to);
 
