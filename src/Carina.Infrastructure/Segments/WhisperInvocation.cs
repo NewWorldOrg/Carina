@@ -6,7 +6,11 @@ public static class WhisperInvocation
 {
     public const string Extension = ".json";
 
-    public static IReadOnlyList<string> Arguments(string model, string sound, string written, int threads)
+    private const string ShortWindow = "1200";
+
+    private static readonly TimeSpan LongestInTheShortWindow = TimeSpan.FromSeconds(21);
+
+    public static IReadOnlyList<string> Arguments(string model, string sound, string written, int threads, TimeSpan length)
     {
         ArgumentException.ThrowIfNullOrEmpty(model);
         ArgumentException.ThrowIfNullOrEmpty(sound);
@@ -27,10 +31,13 @@ public static class WhisperInvocation
             "5",
             "-bo",
             "5",
+            .. Window(length),
             "-np",
             "-oj",
             "-of",
             written,
         ];
     }
+
+    private static string[] Window(TimeSpan length) => length <= LongestInTheShortWindow ? ["-ac", ShortWindow] : [];
 }
