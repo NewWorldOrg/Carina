@@ -42,7 +42,7 @@ public sealed class WhisperWordsListenerTests : IDisposable
             FfmpegWordsInvocation.Arguments(Asked, "/room/sound.wav"));
         Assert.Contains("pan=mono|c0=c0,asetpts=PTS-STARTPTS,aresample=16000:async=1:first_pts=0", FfmpegWordsInvocation.Arguments(Asked with { CarriesTwoSounds = true }, "/room/sound.wav"));
         Assert.Equal(
-            ["-m", "/srv/a-model.bin", "-f", "/room/sound.wav", "-l", "ja", "-t", "3", "-nf", "-bs", "1", "-bo", "1", "-np", "-oj", "-of", "/room/heard"],
+            ["-m", "/srv/a-model.bin", "-f", "/room/sound.wav", "-l", "ja", "-t", "3", "-bs", "5", "-bo", "5", "-np", "-oj", "-of", "/room/heard"],
             WhisperInvocation.Arguments("/srv/a-model.bin", "/room/sound.wav", "/room/heard", 3));
     }
 
