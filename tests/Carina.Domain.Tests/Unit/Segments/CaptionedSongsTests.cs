@@ -109,6 +109,10 @@ public sealed class CaptionedSongsTests
     public void ASongPlayingOnOverTheNextSceneEndsBeforeIt(byte change, double ends)
         => Assert.Equal([(60, ends)], Edges(ThemeScenes.Readings.Changing(60, 90).Changing(110, change).WithoutTheLogo(second => second is >= 60 and < 110).Singing((60, 130))));
 
+    [Fact(DisplayName = "BR-CD-038: a line of a song the logo is back in before its film could start has no film")]
+    public void ALineTheLogoIsBackInAtOnceHasNoFilm()
+        => Assert.Empty(Edges(ThemeScenes.Readings.WithoutTheLogo(second => second is 59 or 60 or 61 or >= 73 and < 110).Singing((60, 110))));
+
     [Fact(DisplayName = "BR-CD-038: a line of a song under the logo has no film, and the one after it is still read")]
     public void ALineUnderTheLogoHasNoFilm()
         => Assert.Equal([(150, 190)], Edges(ThemeScenes.Readings.Filmed((150, 190)).Singing((60, 100), (150, 190))));

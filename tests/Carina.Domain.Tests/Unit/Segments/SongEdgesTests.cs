@@ -100,7 +100,7 @@ public sealed class SongEdgesTests
 
     [Fact(DisplayName = "BR-CD-038: a logo still on as the line starts and missed for a second has not returned")]
     public void ALogoMissedForASecondHasNotReturned()
-        => Assert.Equal((100, Caption), End(Logoed(second => second is 66 or >= 70 and < 130)));
+        => Assert.Equal((100, Caption), End(Logoed(second => second is 61 or >= 70 and < 130)));
 
     [Theory(DisplayName = "BR-CD-038: a film ends in the silence of at least half a second that starts within four seconds of its line's end, its middle no more than 0.2 of a second before it")]
     [InlineData(102, 0.52, 102, Silence)]
