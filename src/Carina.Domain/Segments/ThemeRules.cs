@@ -17,7 +17,7 @@ public static class ThemeRules
         ThemePlace? opening = Decided(SegmentKind.Opening);
         ThemePlace? ending = Decided(SegmentKind.Ending);
 
-        return WithThoseByCaption(ending?.Starts < opening?.Ends ? [] : [.. new[] { opening, ending }.OfType<ThemePlace>().Select(around.UpToTheEdgesBeside)], evidence, context.Others, around);
+        return WithThoseByCaption(ending?.Starts < opening?.Ends ? [] : [.. new[] { opening, ending }.OfType<ThemePlace>().Select(around.UpToTheEdgesBeside)], evidence, around);
 
         ThemePlace? Decided(SegmentKind kind)
         {
@@ -39,7 +39,7 @@ public static class ThemeRules
         }
     }
 
-    private static IReadOnlyList<ThemePlace> WithThoseByCaption(IReadOnlyList<ThemePlace> decided, SegmentEvidence evidence, IReadOnlyList<OtherEpisode> others, ThemeSurroundings around)
+    private static IReadOnlyList<ThemePlace> WithThoseByCaption(IReadOnlyList<ThemePlace> decided, SegmentEvidence evidence, ThemeSurroundings around)
     {
         SegmentKind[] undecided = [.. LearnedThemes.Kinds.Where(kind => decided.All(place => place.Kind != kind))];
 
@@ -48,7 +48,7 @@ public static class ThemeRules
             return decided;
         }
 
-        ILookup<SegmentKind, ThemePlace> captioned = ThemesByCaption.Find(evidence, others, around).ToLookup(place => place.Kind);
+        ILookup<SegmentKind, ThemePlace> captioned = ThemesByCaption.Find(evidence, around).ToLookup(place => place.Kind);
         ThemePlace[] all = [.. decided.Concat(undecided.Select(kind => TheOnlyOne([.. captioned[kind]])).OfType<ThemePlace>()).OrderBy(place => place.Kind)];
 
         return all is [{ } opening, { } ending] && ending.Starts < opening.Ends ? decided : all;

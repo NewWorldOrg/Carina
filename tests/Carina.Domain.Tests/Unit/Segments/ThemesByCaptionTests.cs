@@ -12,8 +12,6 @@ public sealed class ThemesByCaptionTests
 
     private const SegmentKind Ending = SegmentKind.Ending;
 
-    private const int Narrator = 20;
-
     [Fact(DisplayName = "BR-CD-038: a film with nothing but a song in its captions and without the logo is the opening near the start and the ending near the end, and is marked as found by its captions")]
     public void ASongWithoutTheLogoIsATheme()
     {
@@ -159,47 +157,16 @@ public sealed class ThemesByCaptionTests
         Assert.Equal((83.5, 140), (found.WithoutVoices()?.Starts.TotalSeconds, found.WithoutVoices()?.Ends.TotalSeconds));
     }
 
-    [Fact(DisplayName = "BR-CD-038, BR-CD-030: what is said over the song in this episode alone is told by another episode playing the song, over other pictures, and by none without the song")]
-    public void AVoiceOfThisEpisodeIsTold()
-    {
-        SyntheticReadings here = Sung((60, 100)).Talking(70, 74, Narrator);
-
-        Assert.Equal([(70, 74)], Voices(Assert.Single(Find(here, Documentary() with { Others = [Playing(45)] }))));
-        Assert.Empty(Voices(Assert.Single(Find(Sung((60, 100)), Documentary() with { Others = [Playing(45)] }))));
-        Assert.Empty(Voices(Assert.Single(Find(here, Documentary() with { Others = [Recorded(Another)] }))));
-        Assert.Empty(Voices(Assert.Single(Find(here))));
-    }
-
-    [Fact(DisplayName = "BR-CD-038, BR-CD-030: the dying sound after the line is no voice, though the other episode goes on with another scene there")]
-    public void TheDyingSoundIsNoVoice()
-    {
-        SyntheticReadings here = Readings.Filmed((60, 103)).Moving(100, 103, SyntheticReadings.DiedAway, SyntheticReadings.DiedAway + 10).Sounding(100, 103, Narrator).Singing((60, 100));
-        ThemePlace found = Assert.Single(Find(here, Documentary() with { Others = [Playing(45)] }));
-
-        Assert.Equal((60, 102.7), (found.Starts.TotalSeconds, found.Ends.TotalSeconds));
-        Assert.Empty(Voices(found));
-    }
-
-    [Fact(DisplayName = "nothing is found without readings, episodes and what lies around")]
+    [Fact(DisplayName = "nothing is found without readings and what lies around")]
     public void NothingIsFoundWithoutWhatItReads()
     {
         SegmentEvidence evidence = Sung((60, 100)).Evidence();
 
-        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(null!, [], Surroundings(evidence, Documentary())));
-        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(evidence, null!, Surroundings(evidence, Documentary())));
-        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(evidence, [], null!));
+        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(null!, Surroundings(evidence, Documentary())));
+        Assert.Throws<ArgumentNullException>(() => ThemesByCaption.Find(evidence, null!));
     }
-
-    private static SyntheticReadings Another => Readings.Showing(0, Length, AnotherFilm);
-
-    private static OtherEpisode Playing(double later) => Recorded(Another.Sounding(60 + later, 100 + later, 0, 60));
 
     private static (double From, double To)[] Voices(ThemePlace place) => [.. place.Voices.Select(voice => (voice.Starts.TotalSeconds, voice.Ends.TotalSeconds))];
 
-    private static IReadOnlyList<ThemePlace> Find(SyntheticReadings readings, SegmentContext? context = null)
-    {
-        SegmentContext given = context ?? Documentary();
-
-        return Around(readings, given, (evidence, around) => ThemesByCaption.Find(evidence, given.Others, around));
-    }
+    private static IReadOnlyList<ThemePlace> Find(SyntheticReadings readings, SegmentContext? context = null) => Around(readings, context ?? Documentary(), ThemesByCaption.Find);
 }

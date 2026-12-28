@@ -22,7 +22,6 @@ public sealed class CaptionedSongsTests
         CaptionedSong last = Assert.Single(Of(ThemeScenes.Readings.WithoutTheLogo(second => second >= 1700).Changing(1700, 90).Saying((0, Words), (1650, Nothing), (1700, Marks))));
 
         Assert.Equal((1700, 1800), (last.Starts.TotalSeconds, last.Ends.TotalSeconds));
-        Assert.Equal(Span(1700, 1800), last.Sung);
     }
 
     [Theory(DisplayName = "BR-CD-038: a line starting in adverts is no song, and one starting no more than 0.3 of a second before they end is")]
@@ -53,7 +52,6 @@ public sealed class CaptionedSongsTests
         SyntheticReadings readings = ThemeScenes.Readings.Filmed((60, 140));
 
         Assert.Equal([(60, 140)], Edges(readings.Saying((0, Nothing), (60, Marks), (80, CaptionLineKind.Lyrics), (100, Nothing), (104, Marks), (140, Nothing))));
-        Assert.Equal(Span(60, 140), Assert.Single(Of(readings)).Sung);
         Assert.Equal([(60, 100), (104.6, 140)], Edges(readings.Saying((0, Nothing), (60, Marks), (100, Nothing), (104.1, Marks), (140, Nothing))));
     }
 
@@ -69,7 +67,6 @@ public sealed class CaptionedSongsTests
         CaptionedSong[] songs = Of(ThemeScenes.Readings.Filmed((60, 140)).Saying((0, Nothing), (60, Marks), (100, words), (102, Marks), (140, Nothing)));
 
         Assert.Equal([(60d, 98.5), (102.5, 140d)], songs.Select(song => (song.Starts.TotalSeconds, song.Ends.TotalSeconds)));
-        Assert.Equal([Span(60, 100), Span(102, 140)], songs.Select(song => song.Sung));
     }
 
     [Theory(DisplayName = "BR-CD-038: nobody speaks from 0.3 of a second before a song's line, or from the end of the words before it, until another sound comes after the line or words do")]

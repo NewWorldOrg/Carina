@@ -24,7 +24,7 @@ public static class EpisodeVoice
         ArgumentNullException.ThrowIfNull(theme);
         ArgumentNullException.ThrowIfNull(episodes);
 
-        TimeSpan[] seconds = SecondsOf(theme);
+        TimeSpan[] seconds = [.. Enumerable.Range(0, (int)((theme.Ends - theme.Starts) / Second)).Select(second => theme.Starts + (Second * second))];
         double?[][] unlike = [.. episodes.Select(showing => Unlike(evidence, showing, seconds))];
 
         return
@@ -36,20 +36,6 @@ public static class EpisodeVoice
 
         bool IsSpoken(int second) => unlike.Select(episode => episode[second]).Min() > MostUnlike && Moves(evidence.Loudness, seconds[second]);
     }
-
-    public static bool IsTheSameSound(SegmentEvidence evidence, ThemePlace theme, EpisodeShowing showing)
-    {
-        ArgumentNullException.ThrowIfNull(evidence);
-        ArgumentNullException.ThrowIfNull(theme);
-        ArgumentNullException.ThrowIfNull(showing);
-
-        double?[] unlike = Unlike(evidence, showing, SecondsOf(theme));
-
-        return unlike.Count(share => share <= MostUnlike) * 2 >= unlike.Length;
-    }
-
-    private static TimeSpan[] SecondsOf(ThemePlace theme)
-        => [.. Enumerable.Range(0, (int)((theme.Ends - theme.Starts) / Second)).Select(second => theme.Starts + (Second * second))];
 
     private static List<List<int>> Talks(int[] spoken)
     {
