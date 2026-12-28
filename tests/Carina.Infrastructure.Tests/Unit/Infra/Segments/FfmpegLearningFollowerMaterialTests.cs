@@ -357,7 +357,7 @@ public sealed class FfmpegLearningFollowerMaterialTests : IDisposable
         FfmpegLearningFollower follower = new(
             new MachineSettings(),
             new LearningFollowSettings { WhileCaughtUp = recorded ? Patience : TimeSpan.FromMilliseconds(20) },
-            new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>()),
+            new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System),
             TimeProvider.System,
             NullLogger<FfmpegLearningFollower>.Instance);
 

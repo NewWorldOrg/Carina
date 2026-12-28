@@ -142,13 +142,12 @@ public sealed class LearningBacklogJob(
 
         while (true)
         {
-            DateTime asked = Now();
             IReadOnlyList<UncaptionedRecording> page = await backlog.UncaptionedAsync(passedOver, settings.AtMostALook, cancellationToken);
             UncaptionedRecording[] fresh = [.. page.Where(next => seen.Add(next.Record.RecordingId))];
 
             foreach (UncaptionedRecording next in fresh)
             {
-                bool kept = await CaptionAsync(next, next.HasCaptions ? Now() : asked, cancellationToken);
+                bool kept = await CaptionAsync(next, cancellationToken);
 
                 captioned += kept ? 1 : 0;
                 passedOver += kept ? 0 : 1;
@@ -161,14 +160,16 @@ public sealed class LearningBacklogJob(
         }
     }
 
-    private async Task<bool> CaptionAsync(UncaptionedRecording next, DateTime at, CancellationToken cancellationToken)
+    private async Task<bool> CaptionAsync(UncaptionedRecording next, CancellationToken cancellationToken)
     {
+        DateTime readAt = Now();
+
         if (await PartsUnlessBrokenAsync(next, cancellationToken) is not { } parts)
         {
             return false;
         }
 
-        await records.KeepPartsAsync(next.Record.RecordingId, parts, ExtractionVersion.Current, at, cancellationToken);
+        await records.KeepPartsAsync(next.Record.RecordingId, parts, ExtractionVersion.Current, readAt, cancellationToken);
         toldBroken.Remove(next.Record.RecordingId);
 
         return true;

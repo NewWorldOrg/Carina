@@ -563,8 +563,8 @@ public sealed class LearningBacklogJobTests : IDisposable
         }
     }
 
-    [Fact(DisplayName = "BR-CD-038: caption lines are kept at the time their own captions are read, not at the time the page of recordings was asked for, so that a recording detected in between is detected again")]
-    public async Task CaptionLinesAreKeptAtTheTimeTheyAreRead()
+    [Fact(DisplayName = "BR-CD-038: caption lines are kept at the time they are written, so that a recording detected while its captions were being read is detected again, and whether captions are shown at the time the reading began")]
+    public async Task CaptionLinesAreKeptAtTheTimeTheyAreWritten()
     {
         Recording first = Captioned(harness.Ended(40, 7647));
         Recording second = Captioned(harness.Ended(50, 7648));
@@ -575,7 +575,39 @@ public sealed class LearningBacklogJobTests : IDisposable
         LearningBacklogLook look = await job.LookAsync(Cancel);
 
         Assert.Equal(2, look.Captioned);
-        Assert.Equal([Now, Now.AddMinutes(1)], new[] { first, second }.Select(recording => Assert.Single(harness.Data.Of(recording.Id), block => block.Kind is LearningDataKind.CaptionLines).WrittenAt).Order());
+        Assert.Equal([Now.AddMinutes(1), Now.AddMinutes(2)], WrittenAt(LearningDataKind.CaptionLines));
+        Assert.Equal([Now, Now.AddMinutes(1)], WrittenAt(LearningDataKind.CaptionPresence));
+
+        IEnumerable<DateTime> WrittenAt(LearningDataKind kind)
+            => new[] { first, second }.Select(recording => Assert.Single(harness.Data.Of(recording.Id), block => block.Kind == kind).WrittenAt).Order();
+    }
+
+    [Fact(DisplayName = "BR-CD-038: captions taken after a recording was found to have none, and before its chunk without lines is written, are read at the next look")]
+    public async Task CaptionsTakenAfterNoneWereFoundAreRead()
+    {
+        Recording late = harness.Ended(40, 7649);
+        late.Caption(CaptionState.Absent, null, Now.AddMinutes(-30));
+        harness.Records.Hold(Read(late, TimeSpan.FromSeconds(60)));
+        Recording before = Captioned(harness.Ended(30, 7650));
+        HandTurnedClock clock = new(new DateTimeOffset(Now, TimeSpan.Zero));
+        LearningBacklogJob job = harness.Job(clock: clock);
+        harness.Captions.OnceRead = TakenMeanwhile;
+
+        await job.LookAsync(Cancel);
+
+        Assert.Equal((0, 1), (Assert.Single(Lines(late)).Count, Assert.Single(Lines(before)).Count));
+        Assert.Equal(1, (await job.LookAsync(Cancel)).Captioned);
+        Assert.Equal(1, Assert.Single(Lines(late)).Count);
+        Assert.Equal(0, (await job.LookAsync(Cancel)).Captioned);
+
+        void TakenMeanwhile(RecordingId id)
+        {
+            harness.Captions.OnceRead = null;
+            clock.Turn(TimeSpan.FromSeconds(1));
+            harness.Captions.Kept[late.Id] = new CaptionRecord(1440, 1080, TimeSpan.Zero, [Cue(2, shown: true)], [Line(2, "♬〜")]);
+            late.Caption(CaptionState.Ready, 2, clock.GetUtcNow().UtcDateTime);
+            clock.Turn(TimeSpan.FromSeconds(1));
+        }
     }
 
     [Fact(DisplayName = "whether captions are shown is not written outside spare time, nor for captions not kept")]

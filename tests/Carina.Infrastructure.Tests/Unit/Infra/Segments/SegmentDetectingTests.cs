@@ -160,7 +160,12 @@ public sealed class SegmentDetectingTests
         => await harness.Detecting().GatherAsync(harness.Records.Row(recording)!, CancellationToken.None);
 
     private static async Task<RecordingDetection> DetectAsync(SegmentDetectionHarness harness, RecordingId recording, SegmentModelVersion version)
-        => await harness.Detecting().DetectAsync(harness.Records.Row(recording)!, version, Now, CancellationToken.None);
+    {
+        SegmentDetecting detecting = harness.Detecting();
+        LearningExtraction record = harness.Records.Row(recording)!;
+
+        return await detecting.DetectAsync(record, await detecting.PartsAsync(record, CancellationToken.None), version, Now, CancellationToken.None);
+    }
 
     private static double? Chance(SegmentSpan segment) => segment.Probability is double chance ? Math.Round(chance, 3) : null;
 

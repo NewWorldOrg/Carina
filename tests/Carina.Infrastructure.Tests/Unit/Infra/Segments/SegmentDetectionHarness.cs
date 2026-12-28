@@ -22,6 +22,10 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
 
     public List<RecordingId> ComparedWith { get; } = [];
 
+    public List<DateTime?> CaptionLinesRead { get; } = [];
+
+    public Action? OnceRead { get; set; }
+
     public Task<LearningExtraction?> NextAsync(int versionInUse, IReadOnlyCollection<RecordingId> passedOver, CancellationToken cancellationToken)
     {
         Asked++;
@@ -53,7 +57,7 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
 
         (kinds.Contains(LearningDataKind.Loudness) ? Read : ComparedWith).Add(recording);
 
-        return Task.FromResult<IReadOnlyList<LearningDataPart>>(
+        IReadOnlyList<LearningDataPart> parts =
         [
             .. data.Of(recording)
                 .Where(block => kinds.Contains(block.Kind))
@@ -61,7 +65,16 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
                 .ThenBy(block => block.Chunk)
                 .Select(Part)
                 .OfType<LearningDataPart>(),
-        ]);
+        ];
+
+        if (kinds.Contains(LearningDataKind.CaptionLines))
+        {
+            CaptionLinesRead.Add(CaptionLinesAt(recording));
+        }
+
+        OnceRead?.Invoke();
+
+        return Task.FromResult(parts);
     }
 
     private DateTime? CaptionLinesAt(RecordingId recording) => data.Of(recording).FirstOrDefault(block => block is { Kind: LearningDataKind.CaptionLines, Chunk: 0 })?.WrittenAt;
@@ -85,8 +98,11 @@ internal sealed class SegmentDetectionHarness : IDisposable
 
     private readonly List<string> films = [];
 
-    public SegmentDetectionHarness()
+    private readonly TimeProvider? clock;
+
+    public SegmentDetectionHarness(TimeProvider? clock = null)
     {
+        this.clock = clock;
         Worklist = new HeldDetectionWorklist(Records, Data, Detections, Words, Sightings);
         Hearings = new HeldHearingWorklist(Records, Detections, Words);
         AwaitedSightings = new HeldSightingWorklist(Records, Detections, Sightings, Hearings.Recordings);
@@ -95,6 +111,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
         provider = new ServiceCollection()
             .AddSingleton<ILearningExtractionRepository>(Records)
             .AddSingleton<ILearningDataRepository>(Data)
+            .AddScoped<IAtomicWrite, UnguardedWrites>()
             .AddSingleton<IBusynessReader>(Busyness)
             .AddScoped<IOccupancyReader, OccupancyReader>()
             .AddSingleton<IDetectionWorklist>(Worklist)
@@ -116,7 +133,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             .AddScoped<SegmentDetecting>()
             .BuildServiceProvider();
 
-        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>());
+        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), clock ?? new FixedClock(Now));
     }
 
     public HeldLearningExtractions Records { get; } = new();
@@ -167,7 +184,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
             Store,
             MatchedAtOnce,
             settings ?? SegmentDetectionSettings.Default,
-            new FixedClock(at ?? Now),
+            at is null && clock is not null ? clock : new FixedClock(at ?? Now),
             Log);
 
     public SegmentDetecting Detecting() => provider.CreateScope().ServiceProvider.GetRequiredService<SegmentDetecting>();

@@ -406,7 +406,7 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
             .AddScoped<IAtomicWrite, UnguardedWrites>()
             .BuildServiceProvider();
 
-        return (new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>()), extractions, data, provider);
+        return (new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System), extractions, data, provider);
     }
 
     private static async Task<string> ProbeAsync(string source)

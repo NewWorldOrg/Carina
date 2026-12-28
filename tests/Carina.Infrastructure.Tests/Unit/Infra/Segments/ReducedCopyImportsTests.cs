@@ -140,5 +140,5 @@ public sealed class ReducedCopyImportsTests : IDisposable
             heard,
             reader);
 
-    private LearningRecords Records() => new(provider.GetRequiredService<IServiceScopeFactory>());
+    private LearningRecords Records() => new(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
 }

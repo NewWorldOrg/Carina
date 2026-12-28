@@ -88,7 +88,7 @@ public sealed class FfmpegReducedCopyImporterTests : IDisposable
         LearningExtraction record = LearningExtraction.Waiting(recording.Id, programme, Now);
         FfmpegReducedCopyImporter importer = new(
             new MachineSettings { Programme = Path.Combine(room.Root, "no-such-programme") },
-            new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>()),
+            new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System),
             TimeProvider.System,
             heard);
 

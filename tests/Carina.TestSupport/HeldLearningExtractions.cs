@@ -161,6 +161,8 @@ public sealed class HeldLearningData : ILearningDataRepository
 
     public int Writes { get; private set; }
 
+    public Task Kept { get; set; } = Task.CompletedTask;
+
     public IReadOnlyList<LearningDataBlock> Of(RecordingId recordingId)
     {
         lock (gate)
@@ -169,17 +171,17 @@ public sealed class HeldLearningData : ILearningDataRepository
         }
     }
 
-    public Task KeepAsync(LearningDataBlock block, CancellationToken cancellationToken)
+    public async Task KeepAsync(LearningDataBlock block, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(block);
+
+        await Kept.WaitAsync(cancellationToken);
 
         lock (gate)
         {
             blocks[(block.RecordingId, block.Kind, block.Chunk)] = block;
             Writes++;
         }
-
-        return Task.CompletedTask;
     }
 
     public Task<LearningDataBlock?> FindAsync(

@@ -122,6 +122,7 @@ public sealed class LearningRecordsTests(RepositoryDatabase database) : IAsyncLi
     {
         LearningRecords records = container.GetRequiredService<LearningRecords>();
         await records.KeepPartsAsync(recording, [Lines(0, CaptionLineKind.Words), Lines(1, CaptionLineKind.Words)], ExtractionVersion.Current, Noon, Cancel);
+        (CaptionLineKind Kind, DateTime At)[] before = await KeptAsync(0, 1);
 
         await Assert.ThrowsAnyAsync<ArgumentException>(() => records.KeepPartsAsync(
             recording,
@@ -130,7 +131,8 @@ public sealed class LearningRecordsTests(RepositoryDatabase database) : IAsyncLi
             Noon.AddMinutes(5),
             Cancel));
 
-        Assert.Equal([(CaptionLineKind.Words, Noon), (CaptionLineKind.Words, Noon)], await KeptAsync(0, 1));
+        Assert.Equal([CaptionLineKind.Words, CaptionLineKind.Words], before.Select(line => line.Kind));
+        Assert.Equal(before, await KeptAsync(0, 1));
     }
 
     [Fact(DisplayName = "BR-CD-038: of two that keep the parts of one recording at once each keeps all of them or none, and what is left is never a mixture")]

@@ -107,7 +107,12 @@ public sealed class SegmentDetectionJob(
 
         try
         {
-            detection = await services.GetRequiredService<SegmentDetecting>().DetectAsync(record, version, Now(), cancellationToken);
+            SegmentDetecting detecting = services.GetRequiredService<SegmentDetecting>();
+            (DateTime at, IReadOnlyList<LearningDataPart> parts) = await records.WhileNoCaptionLineIsWrittenAsync(
+                async () => (Now(), await detecting.PartsAsync(record, cancellationToken)),
+                cancellationToken);
+
+            detection = await detecting.DetectAsync(record, parts, version, at, cancellationToken);
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {

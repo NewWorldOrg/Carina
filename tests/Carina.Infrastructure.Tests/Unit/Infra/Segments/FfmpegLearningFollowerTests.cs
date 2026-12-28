@@ -95,7 +95,7 @@ public sealed class FfmpegLearningFollowerTests : IDisposable
         FfmpegLearningFollower follower = new(
             new MachineSettings(),
             new LearningFollowSettings(),
-            new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>()),
+            new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System),
             TimeProvider.System,
             heard);
 

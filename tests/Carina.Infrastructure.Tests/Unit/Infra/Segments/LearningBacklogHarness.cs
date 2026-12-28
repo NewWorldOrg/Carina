@@ -274,7 +274,7 @@ internal sealed class LearningBacklogHarness : IDisposable
             .AddScoped<IOccupancyReader, OccupancyReader>()
             .BuildServiceProvider();
 
-        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>());
+        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), new StillClock(Now));
         Reader = new HeldReader(Store, Now);
         Importer = new HeldImporter(Store, Now);
     }
@@ -317,7 +317,7 @@ internal sealed class LearningBacklogHarness : IDisposable
                 Store,
                 new StillClock(Now),
                 NullLogger<ReducedCopyImports>.Instance),
-            Store,
+            clock is null ? Store : new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), clock),
             Captions,
             Mounts,
             settings ?? LearningBacklogSettings.Default,
