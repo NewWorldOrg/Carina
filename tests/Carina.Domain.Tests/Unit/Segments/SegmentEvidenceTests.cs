@@ -59,7 +59,26 @@ public sealed class SegmentEvidenceTests
         Assert.Equal(CaptionPresence.Shown, evidence.Captions[600]);
     }
 
-    [Fact(DisplayName = "readings of no length, frames out of order, broken corners and captions that are neither shown nor hidden are refused")]
+    [Fact(DisplayName = "BR-CD-038: the caption lines of the parts follow one another across the chunks, as far as the recording was read")]
+    public void TheCaptionLinesFollowOneAnother()
+    {
+        CaptionLineStart[] lines = [Line(10, CaptionLineKind.SongMark), Line(1210, CaptionLineKind.Nothing), Line(1220, CaptionLineKind.Words)];
+        LearningDataPart[] parts = [LearningDataPart.OfCaptionLines(2, lines[1..]), LearningDataPart.OfCaptionLines(0, lines[..1]), LearningDataPart.OfCaptionLines(1, [])];
+
+        Assert.Equal(lines, SegmentEvidence.Of(parts, TimeSpan.FromSeconds(1230), []).CaptionLines.ToArray());
+        Assert.Equal(lines[..2], SegmentEvidence.Of(parts, TimeSpan.FromSeconds(1220), []).CaptionLines.ToArray());
+    }
+
+    [Fact(DisplayName = "BR-CD-038: caption lines missing a chunk are not read at all, as nothing says how long the line before it stayed on screen")]
+    public void CaptionLinesMissingAChunkAreNotRead()
+    {
+        LearningDataPart[] parts = [LearningDataPart.OfCaptionLines(0, [Line(10, CaptionLineKind.SongMark)]), LearningDataPart.OfCaptionLines(2, [Line(1210, CaptionLineKind.Nothing)])];
+
+        Assert.Equal(0, SegmentEvidence.Of(parts, TimeSpan.FromSeconds(1230), []).CaptionLines.Length);
+        Assert.Equal(0, SegmentEvidence.Of([], TimeSpan.FromSeconds(1230), []).CaptionLines.Length);
+    }
+
+    [Fact(DisplayName = "readings of no length, frames out of order, broken corners, captions that are neither shown nor hidden and caption lines out of order are refused")]
     public void BrokenReadingsAreRefused()
     {
         PlacedFrame frame = new(TimeSpan.FromSeconds(1), new FrameLight(0, 0));
@@ -68,7 +87,10 @@ public sealed class SegmentEvidenceTests
         Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [frame, frame], [], [], []));
         Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], new byte[3], [], []));
         Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [], [2], []));
+        Assert.Throws<ArgumentException>(() => SegmentEvidence.Of(TimeSpan.FromSeconds(10), [], [], [], [], [], [], [], [Line(1, CaptionLineKind.Words), Line(1, CaptionLineKind.Nothing)]));
     }
+
+    private static CaptionLineStart Line(double seconds, CaptionLineKind kind) => new(TimeSpan.FromSeconds(seconds), kind);
 
     private static LearningDataChunk Chunk(int index, int seconds, byte loudness, byte correlation)
     {

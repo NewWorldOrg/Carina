@@ -19,6 +19,7 @@ public sealed class SegmentDetecting(
         LearningDataKind.FrameLights,
         LearningDataKind.CornerOutlines,
         LearningDataKind.CaptionPresence,
+        LearningDataKind.CaptionLines,
     ];
 
     public async Task<DetectionInputs> GatherAsync(LearningExtraction record, CancellationToken cancellationToken)

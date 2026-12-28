@@ -4527,7 +4527,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_segment_learning_data_chunk", "chunk BETWEEN 0 AND 3579139");
 
-                            t.HasCheckConstraint("ck_segment_learning_data_kind", "kind IN (1, 2, 3, 4, 5, 6)");
+                            t.HasCheckConstraint("ck_segment_learning_data_kind", "kind IN (1, 2, 3, 4, 5, 6, 7)");
 
                             t.HasCheckConstraint("ck_segment_learning_data_version", "version_number >= 1 AND version_origin IN ('RecordingFile', 'ReducedCopy')");
                         });

@@ -15,6 +15,8 @@ public static class LearningDataFormat
 
     private const int ReadingsHeaderBytes = 2 * sizeof(int);
 
+    private const int CaptionLineBytes = sizeof(int) + 1;
+
     private const int Quality = 9;
 
     private const int WindowBits = 22;
@@ -71,7 +73,7 @@ public static class LearningDataFormat
 
         if (!TryReadReadings(ref rest, Most(kind, clock), BytesEach(kind), out byte[] readings)
             || !rest.IsEmpty
-            || (kind is LearningDataKind.CaptionPresence && LearningDataPart.CaptionsFault(index, readings) is not null))
+            || Fault(kind, index, readings) is not null)
         {
             return false;
         }
@@ -119,6 +121,30 @@ public static class LearningDataFormat
         return frames;
     }
 
+    internal static CaptionLineStart[] CaptionLines(int index, byte[] bytes)
+    {
+        int count = bytes.Length / CaptionLineBytes;
+        CaptionLineStart[] lines = new CaptionLineStart[count];
+
+        for (int at = 0; at < count; at++)
+        {
+            int milliseconds = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(at * sizeof(int)));
+
+            lines[at] = new CaptionLineStart(
+                LearningData.ChunkStarts(index) + TimeSpan.FromMilliseconds(milliseconds),
+                (CaptionLineKind)bytes[(count * sizeof(int)) + at]);
+        }
+
+        return lines;
+    }
+
+    private static string? Fault(LearningDataKind kind, int index, byte[] readings) => kind switch
+    {
+        LearningDataKind.CaptionPresence => LearningDataPart.CaptionsFault(index, readings),
+        LearningDataKind.CaptionLines => LearningDataPart.CaptionLinesFault(index, CaptionLines(index, readings)),
+        _ => null,
+    };
+
     private static byte[] Readings(LearningDataPart part) => part.Kind switch
     {
         LearningDataKind.SoundFingerprints => FingerprintBytes(part.Fingerprints),
@@ -126,7 +152,9 @@ public static class LearningDataFormat
         LearningDataKind.ChannelDifferences => ChannelBytes(part.Channels),
         LearningDataKind.FrameLights => FrameBytes(part.Frames),
         LearningDataKind.CornerOutlines => part.CornerOutlines.ToArray(),
-        _ => part.Captions.ToArray(),
+        LearningDataKind.CaptionPresence => part.Captions.ToArray(),
+        LearningDataKind.CaptionLines => CaptionLineReadings(part.CaptionLines, part.Starts),
+        _ => throw LearningDataPart.Unknown(part.Kind),
     };
 
     private static int Most(LearningDataKind kind, FrameClock? clock) => kind switch
@@ -136,7 +164,9 @@ public static class LearningDataFormat
         LearningDataKind.ChannelDifferences => ChannelDifference.PerChunk,
         LearningDataKind.FrameLights => clock?.MostFramesIn(LearningData.ChunkSeconds) ?? 0,
         LearningDataKind.CornerOutlines => CornerOutline.PerChunk,
-        _ => CaptionPresence.PerChunk,
+        LearningDataKind.CaptionPresence => CaptionPresence.PerChunk,
+        LearningDataKind.CaptionLines => CaptionLineStarts.PerChunk,
+        _ => throw LearningDataPart.Unknown(kind),
     };
 
     private static int BytesEach(LearningDataKind kind) => kind switch
@@ -144,7 +174,9 @@ public static class LearningDataFormat
         LearningDataKind.SoundFingerprints => sizeof(uint),
         LearningDataKind.Loudness or LearningDataKind.CaptionPresence => 1,
         LearningDataKind.ChannelDifferences or LearningDataKind.FrameLights => 2,
-        _ => CornerOutline.Bytes,
+        LearningDataKind.CornerOutlines => CornerOutline.Bytes,
+        LearningDataKind.CaptionLines => CaptionLineBytes,
+        _ => throw LearningDataPart.Unknown(kind),
     };
 
     private static void WriteReadings(ArrayBufferWriter<byte> written, int count, ReadOnlySpan<byte> readings)
@@ -251,6 +283,21 @@ public static class LearningDataFormat
         {
             bytes[at] = frames[at].Brightness;
             bytes[frames.Length + at] = frames[at].Change;
+        }
+
+        return bytes;
+    }
+
+    private static byte[] CaptionLineReadings(ReadOnlySpan<CaptionLineStart> lines, TimeSpan chunkStarts)
+    {
+        byte[] bytes = new byte[lines.Length * CaptionLineBytes];
+
+        for (int at = 0; at < lines.Length; at++)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(
+                bytes.AsSpan(at * sizeof(int)),
+                (int)((lines[at].At - chunkStarts).Ticks / TimeSpan.TicksPerMillisecond));
+            bytes[(lines.Length * sizeof(int)) + at] = (byte)lines[at].Kind;
         }
 
         return bytes;

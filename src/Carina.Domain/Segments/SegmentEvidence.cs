@@ -20,7 +20,9 @@ public sealed class SegmentEvidence
 
     private readonly byte[] captions;
 
-    private SegmentEvidence(TimeSpan length, byte[] loudness, uint[] fingerprints, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[] captions, LearningDataGap[] gaps)
+    private readonly CaptionLineStart[] captionLines;
+
+    private SegmentEvidence(TimeSpan length, byte[] loudness, uint[] fingerprints, ChannelDifference[] channels, PlacedFrame[] frames, byte[] outlines, byte[] captions, LearningDataGap[] gaps, CaptionLineStart[] captionLines)
     {
         Length = length;
         this.loudness = loudness;
@@ -29,6 +31,7 @@ public sealed class SegmentEvidence
         this.frames = frames;
         this.outlines = outlines;
         this.captions = captions;
+        this.captionLines = captionLines;
         Gaps = Array.AsReadOnly(gaps);
     }
 
@@ -45,6 +48,8 @@ public sealed class SegmentEvidence
     public ReadOnlySpan<byte> Outlines => outlines;
 
     public ReadOnlySpan<byte> Captions => captions;
+
+    public ReadOnlySpan<CaptionLineStart> CaptionLines => captionLines;
 
     public IReadOnlyList<LearningDataGap> Gaps { get; }
 
@@ -67,7 +72,8 @@ public sealed class SegmentEvidence
         IReadOnlyList<PlacedFrame> frames,
         ReadOnlySpan<byte> outlines,
         IReadOnlyList<byte> captions,
-        IReadOnlyList<LearningDataGap> gaps)
+        IReadOnlyList<LearningDataGap> gaps,
+        IReadOnlyList<CaptionLineStart>? captionLines = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(length, TimeSpan.Zero);
         ArgumentNullException.ThrowIfNull(frames);
@@ -92,7 +98,14 @@ public sealed class SegmentEvidence
             throw new ArgumentException("A second either shows captions or does not.", nameof(captions));
         }
 
-        return new SegmentEvidence(length, loudness.ToArray(), fingerprints.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), [.. captions], [.. gaps]);
+        CaptionLineStart[] lines = [.. captionLines ?? []];
+
+        if (lines.Zip(lines.Skip(1)).Any(pair => pair.Second.At <= pair.First.At))
+        {
+            throw new ArgumentException("Caption lines follow one another in time.", nameof(captionLines));
+        }
+
+        return new SegmentEvidence(length, loudness.ToArray(), fingerprints.ToArray(), channels.ToArray(), [.. frames], outlines.ToArray(), [.. captions], [.. gaps], lines);
     }
 
     public static SegmentEvidence Of(IEnumerable<LearningDataPart> parts, TimeSpan length, IReadOnlyList<LearningDataGap> gaps)
@@ -113,7 +126,11 @@ public sealed class SegmentEvidence
         PlacedFrame[] frames = FramesOf(held);
         byte[] captions = Filled(held, LearningDataKind.CaptionPresence, CaptionPresence.PerChunk, CaptionPresence.Hidden, part => part.Captions.ToArray());
 
-        return Of(length, loudness, FingerprintsOf(held), channels, frames, outlines, captions, gaps);
+        CaptionLineStart[] captionLines = IsWithoutAGap(held, LearningDataKind.CaptionLines)
+            ? [.. held.SelectMany(part => part.CaptionLines.ToArray()).Where(line => line.At < length)]
+            : [];
+
+        return Of(length, loudness, FingerprintsOf(held), channels, frames, outlines, captions, gaps, captionLines);
     }
 
     public static PlacedFrame[] FramesOf(IEnumerable<LearningDataPart> parts)
