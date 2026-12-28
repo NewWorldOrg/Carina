@@ -234,7 +234,7 @@ public sealed class FfmpegReducedCopyImporter(
         {
             logger.LogWarning(
                 read.Cause,
-                "The captions in the reduced copy of recording {Recording} {Why}, so whether captions are shown is left out.",
+                "The captions in the reduced copy of recording {Recording} {Why}, so whether captions are shown is left out, and so is when each line of them starts.",
                 copy.Id.Wire,
                 read.Why);
 
@@ -243,7 +243,7 @@ public sealed class FfmpegReducedCopyImporter(
 
         await records.KeepPartsAsync(
             copy.Id,
-            [.. CaptionPresence.Parts(captions, through).OrderByDescending(part => part.Index)],
+            [.. CaptionPresence.Parts(captions, through), .. CaptionLineStarts.Parts(captions, through)],
             Reduced,
             at,
             cancellationToken);

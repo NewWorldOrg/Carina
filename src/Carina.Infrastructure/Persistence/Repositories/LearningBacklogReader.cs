@@ -56,27 +56,46 @@ public sealed class LearningBacklogReader(CarinaDbContext context) : ILearningBa
         return [.. recordings.Select(recording => new BackloggedRecording(recording, records.GetValueOrDefault(recording.Id)))];
     }
 
-    public async Task<IReadOnlyList<LearningExtraction>> UncaptionedAsync(int skip, int atMost, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<UncaptionedRecording>> UncaptionedAsync(int skip, int atMost, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(skip);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(atMost);
 
-        return await (
-                from record in context.Set<LearningExtraction>().AsNoTracking()
-                join recording in context.Set<Recording>().AsNoTracking() on record.RecordingId equals recording.Id
-                where (record.State == LearningExtractionState.Done || record.State == LearningExtractionState.Partial)
-                      && record.ReadThrough > TimeSpan.Zero
-                      && recording.CaptionState == CaptionState.Ready
-                      && recording.CaptionsMadeAt != null
-                      && !context.Set<LearningDataBlock>().Any(block => block.RecordingId == record.RecordingId
-                                                                        && block.Kind == LearningDataKind.CaptionPresence
-                                                                        && block.Chunk == 0
-                                                                        && block.WrittenAt >= recording.CaptionsMadeAt
-                                                                        && block.WrittenAt >= record.UpdatedAt)
-                orderby recording.StartedAtActual descending, record.RecordingId
-                select record)
+        IQueryable<LearningDataBlock> blocks = context.Set<LearningDataBlock>().AsNoTracking();
+
+        var read =
+            from record in context.Set<LearningExtraction>().AsNoTracking()
+            join recording in context.Set<Recording>().AsNoTracking() on record.RecordingId equals recording.Id
+            where (record.State == LearningExtractionState.Done || record.State == LearningExtractionState.Partial)
+                  && record.ReadThrough > TimeSpan.Zero
+            select new
+            {
+                Record = record,
+                recording.StartedAtActual,
+                HasCaptions = recording.CaptionState == CaptionState.Ready && recording.CaptionsMadeAt != null,
+                HasNone = recording.CaptionState == CaptionState.Absent,
+                HoldsPresence = blocks.Any(block => block.RecordingId == record.RecordingId
+                                                    && block.Kind == LearningDataKind.CaptionPresence
+                                                    && block.Chunk == 0
+                                                    && block.WrittenAt >= recording.CaptionsMadeAt
+                                                    && block.WrittenAt >= record.UpdatedAt),
+                HoldsLines = blocks.Any(block => block.RecordingId == record.RecordingId
+                                                 && block.Kind == LearningDataKind.CaptionLines
+                                                 && block.Chunk == 0
+                                                 && block.WrittenAt >= recording.CaptionsMadeAt
+                                                 && block.WrittenAt >= record.UpdatedAt),
+                HeldLinesOnce = blocks.Any(block => block.RecordingId == record.RecordingId
+                                                    && block.Kind == LearningDataKind.CaptionLines),
+            };
+
+        return await read
+            .Where(found => (found.HasCaptions && (!found.HoldsPresence || !found.HoldsLines))
+                            || (found.HasNone && !found.HeldLinesOnce))
+            .OrderByDescending(found => found.StartedAtActual)
+            .ThenBy(found => found.Record.RecordingId)
             .Skip(skip)
             .Take(atMost)
+            .Select(found => new UncaptionedRecording(found.Record, found.HasCaptions, found.HasCaptions && !found.HoldsPresence))
             .ToListAsync(cancellationToken);
     }
 }

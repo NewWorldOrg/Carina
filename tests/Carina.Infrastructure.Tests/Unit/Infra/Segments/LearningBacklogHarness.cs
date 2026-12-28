@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 
+using Carina.Domain.Base;
 using Carina.Domain.Captions;
 using Carina.Domain.Integrity;
 using Carina.Domain.Programmes;
@@ -40,21 +41,37 @@ internal sealed class HeldLearningBacklog(
                 .Take(atMost),
         ]);
 
-    public Task<IReadOnlyList<LearningExtraction>> UncaptionedAsync(int skip, int atMost, CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<LearningExtraction>>(
+    public Task<IReadOnlyList<UncaptionedRecording>> UncaptionedAsync(int skip, int atMost, CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<UncaptionedRecording>>(
         [
-            .. records.All()
-                .Where(record => record.State is LearningExtractionState.Done or LearningExtractionState.Partial && record.ReadThrough > TimeSpan.Zero)
-                .Select(record => (Record: record, Recording: worklist.Recordings.FirstOrDefault(recording => recording.Id.Equals(record.RecordingId))))
-                .Where(pair => pair.Recording is { CaptionState: CaptionState.Ready, CaptionsMadeAt: { } made } && !Captioned(pair.Record, made))
-                .OrderByDescending(pair => pair.Recording!.StartedAtActual)
+            .. worklist.Recordings
+                .OrderByDescending(recording => recording.StartedAtActual)
+                .Select(recording => Uncaptioned(recording, records.Row(recording.Id)))
+                .OfType<UncaptionedRecording>()
                 .Skip(skip)
-                .Take(atMost)
-                .Select(pair => pair.Record),
+                .Take(atMost),
         ]);
 
-    private bool Captioned(LearningExtraction record, DateTime made)
-        => data.Of(record.RecordingId).Any(block => block is { Kind: LearningDataKind.CaptionPresence, Chunk: 0 }
+    private UncaptionedRecording? Uncaptioned(Recording recording, LearningExtraction? record)
+    {
+        if (record is not { State: LearningExtractionState.Done or LearningExtractionState.Partial } || record.ReadThrough <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        bool lacksPresence = !Holds(record, LearningDataKind.CaptionPresence, recording.CaptionsMadeAt);
+
+        return recording.CaptionState switch
+        {
+            CaptionState.Ready when lacksPresence || !Holds(record, LearningDataKind.CaptionLines, recording.CaptionsMadeAt) => new(record, true, lacksPresence),
+            CaptionState.Absent when data.Of(record.RecordingId).All(block => block.Kind is not LearningDataKind.CaptionLines) => new(record, false, false),
+            _ => null,
+        };
+    }
+
+    private bool Holds(LearningExtraction record, LearningDataKind kind, DateTime? made)
+        => data.Of(record.RecordingId).Any(block => block.Kind == kind
+                                                    && block.Chunk is 0
                                                     && block.WrittenAt >= made
                                                     && block.WrittenAt >= record.UpdatedAt);
 }
@@ -185,8 +202,19 @@ internal sealed class HeldCaptionRecords : ICaptionRecords
 {
     public Dictionary<RecordingId, CaptionRecord> Kept { get; } = [];
 
+    public List<RecordingId> Asked { get; } = [];
+
+    public Action<RecordingId>? OnceRead { get; set; }
+
     public Task<CaptionRecord?> ReadAsync(RecordingId id, CancellationToken cancellationToken)
-        => Task.FromResult(Kept.GetValueOrDefault(id));
+    {
+        CaptionRecord? read = Kept.GetValueOrDefault(id);
+
+        Asked.Add(id);
+        OnceRead?.Invoke(id);
+
+        return Task.FromResult(read);
+    }
 
     public Task<TimeSpan?> StartsAtAsync(RecordingId id, CancellationToken cancellationToken)
         => Task.FromResult(Kept.TryGetValue(id, out CaptionRecord? record) ? record.StartsAt : (TimeSpan?)null);
@@ -234,6 +262,7 @@ internal sealed class LearningBacklogHarness : IDisposable
         provider = new ServiceCollection()
             .AddSingleton<ILearningExtractionRepository>(Records)
             .AddSingleton<ILearningDataRepository>(Data)
+            .AddScoped<IAtomicWrite, UnguardedWrites>()
             .AddSingleton<ILearningWorklist>(Worklist)
             .AddSingleton<ILearningBacklog>(Backlog)
             .AddSingleton<IRecordingRepository>(new WorklistRecordings(Worklist))
@@ -276,7 +305,7 @@ internal sealed class LearningBacklogHarness : IDisposable
 
     public IntegritySettings Mounts => new() { OutputRoots = [new StorageRootPath(Mounted, tree.Root)] };
 
-    public LearningBacklogJob Job(LearningBacklogSettings? settings = null, LearningImportSettings? import = null)
+    public LearningBacklogJob Job(LearningBacklogSettings? settings = null, LearningImportSettings? import = null, TimeProvider? clock = null)
         => new(
             provider.GetRequiredService<IServiceScopeFactory>(),
             Reader,
@@ -290,7 +319,7 @@ internal sealed class LearningBacklogHarness : IDisposable
             Captions,
             Mounts,
             settings ?? LearningBacklogSettings.Default,
-            new StillClock(Now),
+            clock ?? new StillClock(Now),
             NullLogger<LearningBacklogJob>.Instance);
 
     public Recording Ended(int startedMinutesAgo, int eventId, bool withAFile = true, OutputRoot? root = null, bool failed = false)

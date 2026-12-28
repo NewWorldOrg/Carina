@@ -1,3 +1,4 @@
+using Carina.Domain.Base;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 
@@ -111,9 +112,16 @@ public sealed class LearningRecords(IServiceScopeFactory scopes)
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         ILearningDataRepository data = scope.ServiceProvider.GetRequiredService<ILearningDataRepository>();
 
-        foreach (LearningDataPart part in parts)
+        await scope.ServiceProvider.GetRequiredService<IAtomicWrite>().AllOrNothingAsync(KeepEachAsync, cancellationToken);
+
+        async Task<int> KeepEachAsync(CancellationToken writing)
         {
-            await data.KeepAsync(LearningDataBlock.Of(id, part, version, at), cancellationToken);
+            foreach (LearningDataPart part in parts)
+            {
+                await data.KeepAsync(LearningDataBlock.Of(id, part, version, at), writing);
+            }
+
+            return parts.Count;
         }
     }
 

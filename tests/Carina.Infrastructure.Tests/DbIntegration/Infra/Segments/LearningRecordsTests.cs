@@ -117,6 +117,61 @@ public sealed class LearningRecordsTests(RepositoryDatabase database) : IAsyncLi
         Assert.Equal(2 * LearningDataChunk.Kinds.Count, rows);
     }
 
+    [Fact(DisplayName = "BR-CD-038: parts that break off halfway leave everything as it was kept before")]
+    public async Task PartsThatBreakOffHalfwayLeaveWhatWasKept()
+    {
+        LearningRecords records = container.GetRequiredService<LearningRecords>();
+        await records.KeepPartsAsync(recording, [Lines(0, CaptionLineKind.Words), Lines(1, CaptionLineKind.Words)], ExtractionVersion.Current, Noon, Cancel);
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => records.KeepPartsAsync(
+            recording,
+            [Lines(0, CaptionLineKind.SongMark), null!],
+            ExtractionVersion.Current,
+            Noon.AddMinutes(5),
+            Cancel));
+
+        Assert.Equal([(CaptionLineKind.Words, Noon), (CaptionLineKind.Words, Noon)], await KeptAsync(0, 1));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: of two that keep the parts of one recording at once each keeps all of them or none, and what is left is never a mixture")]
+    public async Task TwoThatKeepAtOnceLeaveNoMixture()
+    {
+        LearningRecords records = container.GetRequiredService<LearningRecords>();
+        int[] chunks = [.. Enumerable.Range(0, 12)];
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(writer => records.KeepPartsAsync(
+            recording,
+            [.. chunks.Select(chunk => Lines(chunk, writer % 2 is 0 ? CaptionLineKind.Words : CaptionLineKind.SongMark))],
+            ExtractionVersion.Current,
+            Noon.AddMinutes(writer),
+            Cancel)));
+
+        (CaptionLineKind Kind, DateTime At)[] kept = await KeptAsync(chunks);
+        Assert.Equal(chunks.Length, kept.Length);
+        Assert.Single(kept.Distinct());
+    }
+
+    private static LearningDataPart Lines(int chunk, CaptionLineKind kind)
+        => LearningDataPart.OfCaptionLines(chunk, [new CaptionLineStart(LearningData.ChunkStarts(chunk), kind)]);
+
+    private async Task<(CaptionLineKind Kind, DateTime At)[]> KeptAsync(params int[] chunks)
+    {
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        ILearningDataRepository data = scope.ServiceProvider.GetRequiredService<ILearningDataRepository>();
+        List<(CaptionLineKind Kind, DateTime At)> kept = [];
+
+        foreach (int chunk in chunks)
+        {
+            LearningDataBlock? block = await data.FindAsync(recording, LearningDataKind.CaptionLines, chunk, Cancel);
+
+            Assert.NotNull(block);
+            Assert.True(block.TryRead(out LearningDataPart? part));
+            kept.Add((part.CaptionLines[0].Kind, block.WrittenAt));
+        }
+
+        return [.. kept];
+    }
+
     private void MovedElsewhere(RecordingId recording, LearningDataGap gap)
     {
         using IServiceScope scope = container.CreateScope();
