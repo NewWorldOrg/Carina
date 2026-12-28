@@ -37,6 +37,8 @@ public sealed class LearningBacklogJob(
 
     public const string LeftUnsettled = "the reading ended without settling its record";
 
+    private readonly HashSet<RecordingId> toldBroken = [];
+
     private Run? run;
 
     public RecordingId? Reading => run?.Id;
@@ -161,14 +163,29 @@ public sealed class LearningBacklogJob(
 
     private async Task<bool> CaptionAsync(UncaptionedRecording next, DateTime asked, CancellationToken cancellationToken)
     {
-        if (await PartsAsync(next, cancellationToken) is not { } parts)
+        if (await PartsUnlessBrokenAsync(next, cancellationToken) is not { } parts)
         {
             return false;
         }
 
         await records.KeepPartsAsync(next.Record.RecordingId, parts, ExtractionVersion.Current, asked, cancellationToken);
+        toldBroken.Remove(next.Record.RecordingId);
 
         return true;
+    }
+
+    private async Task<IReadOnlyList<LearningDataPart>?> PartsUnlessBrokenAsync(UncaptionedRecording next, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PartsAsync(next, cancellationToken);
+        }
+        catch (Exception broken) when (broken is not OperationCanceledException)
+        {
+            ToldOnce(next.Record.RecordingId, broken);
+
+            return null;
+        }
     }
 
     private async Task<IReadOnlyList<LearningDataPart>?> PartsAsync(UncaptionedRecording next, CancellationToken cancellationToken)
@@ -373,6 +390,20 @@ public sealed class LearningBacklogJob(
         {
             logger.LogWarning("Reading recording {Recording} ended and left its record reading, so it is taken as failed.", ended.Id.Wire);
         }
+    }
+
+    private void ToldOnce(RecordingId id, Exception broken)
+    {
+        if (!toldBroken.Add(id))
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            broken,
+            "The record of the captions of recording {Recording} could not be read for its learning data, so the recording is passed over; "
+            + "it is tried again at every look, and this is not written down again until it can be read.",
+            id.Wire);
     }
 
     private void Told(LearningBacklogLook look)

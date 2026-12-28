@@ -6,6 +6,8 @@ using Carina.Infrastructure.Segments;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
+
 using static Carina.Infrastructure.Tests.Unit.Infra.Segments.LearningFollowHarness;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
@@ -477,6 +479,40 @@ public sealed class LearningBacklogJobTests : IDisposable
         Assert.Equal(1, Assert.Single(Lines(captioned)).Count);
     }
 
+    [Theory(DisplayName = "BR-CD-038: a record of captions that cannot be read, or places its lines nowhere, is passed over with one line in the log, the recordings after it are still given theirs and read, and it is given its own once it can be")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordOfCaptionsThatBreaksIsPassedOver(bool placedNowhere)
+    {
+        Recording broken = Captioned(harness.Ended(40, 7642));
+        Recording after = Captioned(harness.Ended(50, 7643));
+        Recording waiting = harness.Ended(60, 7644);
+        CaptionRecord whole = harness.Captions.Kept[broken.Id];
+        harness.Captions.Kept[broken.Id] = new CaptionRecord(1440, 1080, placedNowhere ? TimeSpan.MinValue : TimeSpan.Zero, whole.Cues, whole.Lines);
+        harness.Captions.OnceRead = placedNowhere ? null : id => RefuseToRead(id, broken);
+        LearningBacklogJob job = harness.Job();
+
+        LearningBacklogLook look = await job.LookAsync(Cancel);
+        await job.LookAsync(Cancel);
+        harness.Reader.Release(waiting.Id);
+        await LetGoAsync(job, waiting);
+        await job.LookAsync(Cancel);
+
+        Assert.Equal((1, waiting.Id), (look.Captioned, look.Began));
+        Assert.Equal((0, 1), (Lines(broken).Length, Lines(after).Length));
+        Assert.True(harness.Captions.Asked.Count(id => id.Equals(broken.Id)) > 1);
+        (LogLevel level, string line, Exception? failure) = Assert.Single(harness.Log.Lines, line => line.Failure is not null);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains(broken.Id.Wire, line, StringComparison.Ordinal);
+        Assert.Equal(placedNowhere ? typeof(OverflowException) : typeof(IOException), failure?.GetType());
+
+        harness.Captions.Kept[broken.Id] = whole;
+        harness.Captions.OnceRead = null;
+
+        Assert.Equal(1, (await job.LookAsync(Cancel)).Captioned);
+        Assert.Equal(1, Assert.Single(Lines(broken)).Count);
+    }
+
     [Fact(DisplayName = "BR-CD-038: captions taken again while the record before them is being read are read again at the next look")]
     public async Task CaptionsTakenAgainWhileTheyAreReadAreReadAgain()
     {
@@ -610,6 +646,23 @@ public sealed class LearningBacklogJobTests : IDisposable
             ProgrammeCopy.Of(recording, null),
             Now.AddMinutes(-5),
             Now.AddMinutes(-1));
+
+    private Recording Captioned(Recording recording)
+    {
+        recording.Caption(CaptionState.Ready, 2, Now.AddMinutes(-30));
+        harness.Records.Hold(Read(recording, TimeSpan.FromSeconds(60)));
+        harness.Captions.Kept[recording.Id] = new CaptionRecord(1440, 1080, TimeSpan.Zero, [Cue(2, shown: true)], [Line(2, "♬〜")]);
+
+        return recording;
+    }
+
+    private static void RefuseToRead(RecordingId asked, Recording broken)
+    {
+        if (asked.Equals(broken.Id))
+        {
+            throw new IOException("The record could not be read.");
+        }
+    }
 
     private LearningDataPart[] Lines(Recording recording)
         => [.. harness.Data.Of(recording.Id).Where(block => block.Kind is LearningDataKind.CaptionLines).Select(block => block.TryRead(out LearningDataPart? part) ? part : null).OfType<LearningDataPart>()];

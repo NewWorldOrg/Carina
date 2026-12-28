@@ -16,7 +16,6 @@ namespace Carina.Db.Migrations
     [Migration("20261228125828_TheLearningDataKeepsTheLinesOfTheCaptions")]
     partial class TheLearningDataKeepsTheLinesOfTheCaptions
     {
-        /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618

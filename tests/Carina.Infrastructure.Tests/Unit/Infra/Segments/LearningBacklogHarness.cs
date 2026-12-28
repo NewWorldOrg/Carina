@@ -295,6 +295,8 @@ internal sealed class LearningBacklogHarness : IDisposable
 
     public HeldCaptionRecords Captions { get; } = new();
 
+    public KeptLines<LearningBacklogJob> Log { get; } = new();
+
     public LearningRecords Store { get; }
 
     public HeldReader Reader { get; }
@@ -320,7 +322,7 @@ internal sealed class LearningBacklogHarness : IDisposable
             Mounts,
             settings ?? LearningBacklogSettings.Default,
             clock ?? new StillClock(Now),
-            NullLogger<LearningBacklogJob>.Instance);
+            Log);
 
     public Recording Ended(int startedMinutesAgo, int eventId, bool withAFile = true, OutputRoot? root = null, bool failed = false)
     {
