@@ -28,9 +28,9 @@ public sealed class CaptionedSongs
         return new CaptionedSongs(evidence, new SongEdges(evidence, logo, around), around.Stretches).All();
     }
 
-    private List<CaptionedSong> All()
+    private CaptionedSong[] All()
     {
-        List<CaptionedSong> songs = [];
+        List<CaptionedSong?> songs = [];
         int next = 0;
 
         while (next < lines.Length)
@@ -41,15 +41,15 @@ public sealed class CaptionedSongs
 
             if (IsASong(first))
             {
-                (CaptionedSong song, next) = Followed(first);
+                (CaptionedSong? song, next) = Followed(first);
                 songs.Add(song);
             }
         }
 
-        return songs;
+        return [.. songs.OfType<CaptionedSong>()];
     }
 
-    private (CaptionedSong Song, int Next) Followed(int first)
+    private (CaptionedSong? Song, int Next) Followed(int first)
     {
         TimeSpan starts = lines[first].Starts;
         TimeSpan? wordsBefore = lines[..first].Where(line => line.HoldsWords).Select(line => (TimeSpan?)line.Ends).Max();
@@ -66,7 +66,7 @@ public sealed class CaptionedSongs
             if ((songAfter <= ends ? null : edges.EndOf(starts, ends, wordsAfter, songAfter)) is { } end)
             {
                 SoundSpan unspoken = new(SongEdges.UnspokenFrom(starts, wordsBefore), edges.UnspokenUntil(starts, ends, wordsAfter));
-                CaptionedSong song = new(edges.StartOf(starts, ends, wordsBefore).At, end.At, unspoken, unsung);
+                CaptionedSong? song = edges.StartOf(starts, ends, wordsBefore) is { } start && start.At < end.At ? new(start.At, end.At, unspoken, unsung) : null;
 
                 return (song, end.At < ends && end.Cue is SongEdgeCue.Logo ? NextFrom(first + 1, end.At - SongEdges.BesideTheLine) : last + 1);
             }

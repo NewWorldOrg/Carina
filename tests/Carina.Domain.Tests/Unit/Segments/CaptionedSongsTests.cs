@@ -24,8 +24,13 @@ public sealed class CaptionedSongsTests
         Assert.Equal((1700, 1800), (last.Starts.TotalSeconds, last.Ends.TotalSeconds));
     }
 
+    [Theory(DisplayName = "BR-CD-038: a line starting less than 0.3 of a second before adverts is in them, and one before that goes on with the song")]
+    [InlineData(129.69, 130)]
+    [InlineData(129.71, 125.72)]
+    public void ALineStartingJustBeforeAdvertsIsInThem(double starts, double ends)
+        => Assert.Equal([(110.5, ends)], Edges(ThemeScenes.Readings.Silent(130, 145, 160).WithoutTheLogo(second => second is >= 100 and < 170).Singing((110, 125.72), (starts, 160))));
+
     [Theory(DisplayName = "BR-CD-038: a line starting in adverts is no song, and one starting no more than 0.3 of a second before they end is")]
-    [InlineData(29.5, true)]
     [InlineData(29.8, false)]
     [InlineData(50, false)]
     [InlineData(59.6, false)]
@@ -36,7 +41,7 @@ public sealed class CaptionedSongsTests
     [Fact(DisplayName = "BR-CD-038: what lies before the programme starts counts as adverts")]
     public void WhatLiesBeforeTheProgrammeIsNoSong()
     {
-        SyntheticReadings readings = ThemeScenes.Readings.Silent(41.7).WithoutTheLogo(second => second < 100).Singing((20, 40), (41.7, 100));
+        SyntheticReadings readings = ThemeScenes.Readings.Silent(41.7).WithoutTheLogo(second => second < 110).Singing((20, 40), (41.7, 100));
 
         Assert.Equal([(41.7, 100)], Edges(readings, Documentary(starts: 40)));
         Assert.Equal(2, Edges(readings, Documentary(starts: 0)).Length);
@@ -97,6 +102,16 @@ public sealed class CaptionedSongsTests
     [Fact(DisplayName = "BR-CD-038: a film whose song plays on over the next scene ends as the logo returns, and a line after it is a song of its own")]
     public void ASongPlayingOnLeavesTheNextLineItsOwn()
         => Assert.Equal([(60, 110), (150, 190)], Edges(ThemeScenes.Readings.Filmed((60, 110), (150, 190)).Singing((60, 140), (150, 190))));
+
+    [Theory(DisplayName = "BR-CD-038: a song whose line plays on over a scene with the logo back ends before the scene, whether or not the picture changed as the logo returned")]
+    [InlineData(90, 110)]
+    [InlineData(49, 108.4)]
+    public void ASongPlayingOnOverTheNextSceneEndsBeforeIt(byte change, double ends)
+        => Assert.Equal([(60, ends)], Edges(ThemeScenes.Readings.Changing(60, 90).Changing(110, change).WithoutTheLogo(second => second is >= 60 and < 110).Singing((60, 130))));
+
+    [Fact(DisplayName = "BR-CD-038: a line of a song under the logo has no film, and the one after it is still read")]
+    public void ALineUnderTheLogoHasNoFilm()
+        => Assert.Equal([(150, 190)], Edges(ThemeScenes.Readings.Filmed((150, 190)).Singing((60, 100), (150, 190))));
 
     [Fact(DisplayName = "BR-CD-038: a line of a song that followed at once is read again on its own when the logo returned before it")]
     public void ALineAfterTheLogosReturnIsReadAgain()

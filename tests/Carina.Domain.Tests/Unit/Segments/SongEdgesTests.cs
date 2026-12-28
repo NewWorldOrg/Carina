@@ -25,9 +25,10 @@ public sealed class SongEdgesTests
         Assert.Equal((60.5, Caption), Start(readings));
     }
 
-    [Theory(DisplayName = "BR-CD-038: a film ends at the strongest change of at least 50 from 1.6 seconds before the second the logo returns in, no more than three seconds after its line")]
+    [Theory(DisplayName = "BR-CD-038: a film ends at the strongest change of at least 50 from 1.6 seconds before the second the logo returns in, no more than three seconds after its line, and without one where its line does, but no later than 1.6 seconds before that second")]
     [InlineData(101, 101, 50, 101, Logo)]
-    [InlineData(101, 101, 49, 100, Caption)]
+    [InlineData(101, 101, 49, 99.4, Caption)]
+    [InlineData(102, 102, 49, 100, Caption)]
     [InlineData(102, 100.4, 50, 100.4, Logo)]
     [InlineData(102, 100.35, 50, 100, Caption)]
     [InlineData(102, 102.1, 50, 102.1, Logo)]
@@ -51,7 +52,7 @@ public sealed class SongEdgesTests
     [InlineData(true, 102.3, 102.3, Silence)]
     [InlineData(true, 102.34, 100, Caption)]
     [InlineData(false, 101.3, 101.3, Adverts)]
-    [InlineData(false, 101.34, 100, Caption)]
+    [InlineData(false, 101.34, 99.4, Caption)]
     public void AFilmEndsBeforeTheLogoIsBack(bool silent, double at, double ends, SongEdgeCue cue)
         => Assert.Equal((ends, cue), End(silent ? Gone(60, 102).QuietAround(at, 0.6) : WithAdverts(Logoed(second => second is >= 60 and < 101 or >= 104 and < 200), at)));
 
@@ -61,19 +62,45 @@ public sealed class SongEdgesTests
     public void TheLogoReturnsForThreeOfFourSeconds(int[] goneAgain, double ends)
         => Assert.Equal(ends, End(Logoed(second => second is >= 60 and < 101 || goneAgain.Contains(second)).Changing(101, 90)).At);
 
-    [Theory(DisplayName = "BR-CD-038: a film ends inside its line when the logo returns there, as a song may play on over the next scene, but not in the first three seconds of the line")]
-    [InlineData(64, 90, 64, Logo)]
-    [InlineData(63, 90, 100, Caption)]
-    [InlineData(90, 90, 90, Logo)]
-    [InlineData(90, 40, 100, Caption)]
-    public void AFilmEndsInsideItsLine(int returns, byte change, double ends, SongEdgeCue cue)
-        => Assert.Equal((ends, cue), End(Logoed(second => second is >= 60 and < 100 && (second < returns || second >= returns + 3)).Changing(returns, change)));
+    [Theory(DisplayName = "BR-CD-038: a film ends inside its line when the logo returns there and stays, as a song may play on over the next scene: it stays when six of seven seconds show it, and one shown for five seconds has not returned however hard the picture changed")]
+    [InlineData(new[] { 80, 81, 82, 83, 84, 85 }, 80, Logo)]
+    [InlineData(new[] { 80, 81, 82, 84, 85, 86 }, 80, Logo)]
+    [InlineData(new[] { 80, 81, 82, 83, 84 }, 100, Caption)]
+    [InlineData(new[] { 80, 81, 82 }, 100, Caption)]
+    [InlineData(new[] { 80, 81, 83, 85, 86, 88 }, 100, Caption)]
+    public void AFilmEndsInsideItsLine(int[] shown, double ends, SongEdgeCue cue)
+        => Assert.Equal((ends, cue), End(Logoed(second => second is >= 60 and < 130 && !shown.Contains(second)).Changing(80, 90)));
 
-    [Theory(DisplayName = "BR-CD-038: the logo's return is looked for when it was gone from at least 60% of the seconds of the line, read 0.6 of a second away from its edges")]
-    [InlineData(85, 85, Logo)]
-    [InlineData(84, 100, Caption)]
-    public void TheLogoIsLookedForWhenItWasGone(int returns, double ends, SongEdgeCue cue)
-        => Assert.Equal((ends, cue), End(Gone(60, returns).Changing(returns, 90)));
+    [Theory(DisplayName = "BR-CD-038: a logo that returns inside the line without a change of at least 50 ends the film at the last such change of the ten seconds before it, and without one 1.6 seconds before it")]
+    [InlineData(90, 50, 90)]
+    [InlineData(90, 49, 88.4)]
+    [InlineData(88.4, 50, 88.4)]
+    [InlineData(85, 50, 85)]
+    [InlineData(80, 50, 80)]
+    [InlineData(79.9, 90, 88.4)]
+    public void AFilmEndsBeforeTheLogoThatStays(double changes, byte change, double ends)
+        => Assert.Equal((ends, Logo), End(Gone(60, 90).Changing(changes, change)));
+
+    [Fact(DisplayName = "BR-CD-038: of the changes long before the logo returned the last is the end, however hard the ones before it")]
+    public void TheLastChangeBeforeTheReturnIsTheEnd()
+        => Assert.Equal((85, Logo), End(Gone(60, 90).Changing(82, 200).Changing(85, 50)));
+
+    [Theory(DisplayName = "BR-CD-038: a logo that is lost again for up to three seconds before it stays had returned when it was first shown")]
+    [InlineData(new[] { 92, 93, 94 }, 88.4)]
+    [InlineData(new[] { 91, 93, 94, 96 }, 88.4)]
+    [InlineData(new[] { 92, 93, 94, 95 }, 94.4)]
+    public void ALogoLostAgainHadReturned(int[] lost, double ends)
+        => Assert.Equal((ends, Logo), End(Logoed(second => second is >= 60 and < 90 || lost.Contains(second))));
+
+    [Theory(DisplayName = "BR-CD-038: a logo that stays from soon after the line starts ends the film there")]
+    [InlineData(61, 59.4)]
+    [InlineData(63, 61.4)]
+    public void ALogoBackAtOnceEndsTheFilm(int returns, double ends)
+        => Assert.Equal((ends, Logo), End(Logoed(second => (second >= 50 && second < returns) || second is >= 72 and < 130)));
+
+    [Fact(DisplayName = "BR-CD-038: a logo still on as the line starts and missed for a second has not returned")]
+    public void ALogoMissedForASecondHasNotReturned()
+        => Assert.Equal((100, Caption), End(Logoed(second => second is 66 or >= 70 and < 130)));
 
     [Theory(DisplayName = "BR-CD-038: a film ends in the silence of at least half a second that starts within four seconds of its line's end, its middle no more than 0.2 of a second before it")]
     [InlineData(102, 0.52, 102, Silence)]
@@ -166,6 +193,7 @@ public sealed class SongEdgesTests
         Assert.Equal(Seconds(102), Edges(Gone(60, 102).Changing(102, 90)).EndOf(Seconds(60), Seconds(100), null, Seconds(102.5))?.At);
         Assert.Equal(Seconds(100), Edges(Gone(60, 102)).EndOf(Seconds(60), Seconds(100), null, Seconds(102.5))?.At);
         Assert.Equal(Seconds(101), Edges(WithAdverts(Gone(60, 200), 101)).EndOf(Seconds(60), Seconds(100), null, Seconds(101.5))?.At);
+        Assert.Equal(Seconds(88.4), Edges(Gone(60, 90)).EndOf(Seconds(60), Seconds(100), null, Seconds(100.5))?.At);
     }
 
     [Theory(DisplayName = "BR-CD-038: a film starts at the change of at least 35 the logo left with, up to 0.3 of a second before its line")]
@@ -185,15 +213,39 @@ public sealed class SongEdgesTests
 
     [Fact(DisplayName = "BR-CD-038: once the logo is off as the line starts, it is not waited for though it leaves again later")]
     public void ALogoThatIsOffIsNotWaitedFor()
-        => Assert.Equal((60.5, Caption), Start(Logoed(second => second is >= 60 and < 70 or >= 75 and < 110).Changing(75, 90)));
+        => Assert.Equal((60.5, Caption), Start(Logoed(second => second is >= 40 and < 70 or >= 75 and < 110).Changing(75, 90)));
 
-    [Theory(DisplayName = "BR-CD-038: the logo leaves when three of four seconds show it and no more than one of the next four does")]
-    [InlineData(new[] { 72 }, new int[0], 70)]
-    [InlineData(new[] { 72, 73 }, new int[0], 60.5)]
+    [Theory(DisplayName = "BR-CD-038: a logo still on as the line starts has left when four seconds in a row are without it, however often it was missed before, and no film starts earlier")]
+    [InlineData(new[] { 72 }, new int[0], 74)]
+    [InlineData(new[] { 74 }, new int[0], 70)]
+    [InlineData(new[] { 72, 73 }, new int[0], 75)]
     [InlineData(new int[0], new[] { 67 }, 70)]
-    [InlineData(new int[0], new[] { 66, 67 }, 60.5)]
-    public void TheLogoLeavesForThreeOfFourSeconds(int[] shownAgain, int[] goneBefore, double starts)
-        => Assert.Equal(starts, Start(Logoed(second => (second is >= 70 and < 110 && !shownAgain.Contains(second)) || goneBefore.Contains(second)).Changing(70, 90)).At);
+    [InlineData(new int[0], new[] { 66, 67 }, 70)]
+    [InlineData(new int[0], new[] { 60, 62, 64, 66, 68 }, 70)]
+    public void AFilmDoesNotStartBeforeTheLogoHasLeft(int[] shownAgain, int[] missedBefore, double starts)
+        => Assert.Equal((starts, Logo), Start(Logoed(second => (second is >= 70 and < 110 && !shownAgain.Contains(second)) || missedBefore.Contains(second)).Changing(70, 90)));
+
+    [Theory(DisplayName = "BR-CD-038: a logo that was off for a moment before the line starts leaves only when three of the four seconds before showed it")]
+    [InlineData(new[] { 57 }, 59.8, Logo)]
+    [InlineData(new[] { 57, 58 }, 60.6, Caption)]
+    public void ALogoSeenForAMomentDoesNotLeave(int[] missed, double starts, SongEdgeCue cue)
+        => Assert.Equal((starts, cue), Start(Logoed(second => second is >= 60 and < 110 || missed.Contains(second)).Changing(59.8, 90), from: 60.1));
+
+    [Fact(DisplayName = "BR-CD-038: a logo still on as the line starts that never leaves, or leaves in the last three seconds of the line, leaves no film")]
+    public void ALogoThatNeverLeavesLeavesNoFilm()
+    {
+        Assert.Null(Found(Logoed(second => second is >= 60 and < 110 && second % 2 is 0)));
+        Assert.Null(Found(Gone(98, 130)));
+        Assert.Equal((98, Logo), Start(Gone(97, 130)));
+    }
+
+    [Theory(DisplayName = "BR-CD-038: a line has a film when the logo is gone from at least 60% of its seconds from where it left, read 0.6 of a second away from both ends")]
+    [InlineData(60, 85, true)]
+    [InlineData(60, 84, false)]
+    [InlineData(80, 93, true)]
+    [InlineData(80, 92, false)]
+    public void TheLogoIsGoneFromMostOfTheLine(int leaves, int returns, bool film)
+        => Assert.Equal(film, Found(Gone(leaves, returns)) is not null);
 
     [Theory(DisplayName = "BR-CD-038: a film starts in the silence of at least 0.8 of a second that lasts until 0.3 of a second before its line, and whose middle lies no more than half a second after it")]
     [InlineData(59.3, 0.8, 59.3, Silence)]
@@ -283,8 +335,10 @@ public sealed class SongEdgesTests
     private static (double At, SongEdgeCue Cue) End(SyntheticReadings readings, double? words = null)
         => Told(Edges(readings).EndOf(Seconds(60), Seconds(100), words is { } at ? Seconds(at) : null, null)!);
 
-    private static (double At, SongEdgeCue Cue) Start(SyntheticReadings readings, double? words = null)
-        => Told(Edges(readings).StartOf(Seconds(60), Seconds(100), words is { } at ? Seconds(at) : null));
+    private static (double At, SongEdgeCue Cue) Start(SyntheticReadings readings, double? words = null, double from = 60) => Told(Found(readings, words, from)!);
+
+    private static SongEdge? Found(SyntheticReadings readings, double? words = null, double from = 60)
+        => Edges(readings).StartOf(Seconds(from), Seconds(100), words is { } at ? Seconds(at) : null);
 
     private static (double At, SongEdgeCue Cue) Told(SongEdge edge) => (Math.Round(edge.At.TotalSeconds, 3), edge.Cue);
 

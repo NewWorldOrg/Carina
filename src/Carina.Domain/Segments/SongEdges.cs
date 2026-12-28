@@ -25,6 +25,12 @@ public sealed class SongEdges
 
     public const int FewestSecondsShownAtTheStart = 2;
 
+    public const int SecondsTheLogoStays = 7;
+
+    public const int FewestSecondsShownAsItStays = 6;
+
+    public const int MostSecondsLostAsItReturns = 3;
+
     public const byte ChangeAsTheLogoReturns = 50;
 
     public const byte ChangeAsTheLogoLeaves = 35;
@@ -34,6 +40,8 @@ public sealed class SongEdges
     public static readonly TimeSpan BeforeTheLogoReturns = TimeSpan.FromSeconds(1.6);
 
     public static readonly TimeSpan LogoStaysGoneFor = TimeSpan.FromSeconds(3);
+
+    public static readonly TimeSpan LastChangeBeforeTheLogoStays = TimeSpan.FromSeconds(10);
 
     public static readonly TimeSpan LogoReturnsWithin = TimeSpan.FromSeconds(3);
 
@@ -98,7 +106,7 @@ public sealed class SongEdges
     {
         LogoReturn? back = ReturnOfTheLogo(starts, ends);
         TimeSpan words = wordsAfter ?? length;
-        TimeSpan returns = back?.Cut ?? back?.At ?? length;
+        TimeSpan returns = back?.Ends ?? back?.At ?? length;
         FoundEdge[] found =
         [
             .. new[] { AtTheReturn(back), AtASilence(ends, returns), AtAdverts(ends, returns) }
@@ -113,7 +121,7 @@ public sealed class SongEdges
 
         if (found.Length is 0)
         {
-            return BeforeTheWords(new FoundEdge(ends, SongEdgeCue.Caption, ends), wordsAfter);
+            return BeforeTheWords(new FoundEdge(back?.At - BeforeTheLogoReturns is { } last && last < ends ? last : ends, SongEdgeCue.Caption, ends), wordsAfter);
         }
 
         TimeSpan first = found.Min(edge => edge.At);
@@ -129,10 +137,15 @@ public sealed class SongEdges
         return wordsAfter < until ? wordsAfter.Value : until;
     }
 
-    public SongEdge StartOf(TimeSpan starts, TimeSpan ends, TimeSpan? wordsBefore)
+    public SongEdge? StartOf(TimeSpan starts, TimeSpan ends, TimeSpan? wordsBefore)
     {
+        if (GoneFrom(starts, ends) is not { } gone)
+        {
+            return null;
+        }
+
         TimeSpan earliest = UnspokenFrom(starts, wordsBefore);
-        SongEdge? left = AsTheLogoLeaves(starts, ends, earliest);
+        SongEdge? left = gone > starts ? AsTheLogoLeaves(starts, gone, earliest) : AsTheLogoLeftBefore(starts, earliest);
 
         if (left?.At > starts + BesideTheLine)
         {
@@ -171,7 +184,7 @@ public sealed class SongEdges
     private static SongEdge AfterTheWords(SongEdge edge, TimeSpan? words)
         => edge.Cue is SongEdgeCue.Logo && words + VoiceAfterItsWords is { } silent && silent > edge.At ? edge with { At = silent } : edge;
 
-    private static FoundEdge? AtTheReturn(LogoReturn? back) => back?.Cut is { } cut ? new FoundEdge(cut, SongEdgeCue.Logo, cut) : null;
+    private static FoundEdge? AtTheReturn(LogoReturn? back) => back?.Ends is { } ends ? new FoundEdge(ends, SongEdgeCue.Logo, ends) : null;
 
     private FoundEdge BeforeTheNextSound(FoundEdge edge, TimeSpan starts, TimeSpan ends)
     {
@@ -196,47 +209,82 @@ public sealed class SongEdges
             .Select(at => new FoundEdge(at, SongEdgeCue.Adverts, at))
             .FirstOrDefault();
 
-    private LogoReturn? ReturnOfTheLogo(TimeSpan starts, TimeSpan ends)
-    {
-        if (!logo.IsGone(starts, ends, LeastGone))
-        {
-            return null;
-        }
-
-        int first = (int)Math.Ceiling((starts + LogoStaysGoneFor).TotalSeconds);
-        int end = (int)(ends + LogoLookedForWithin).TotalSeconds;
-
-        return Enumerable.Range(first, Math.Max(0, end - first))
-            .Where(DoesTheLogoReturn)
-            .Select(second => TimeSpan.FromSeconds(second))
-            .Select(at => new LogoReturn(at, CutIn(at - BeforeTheLogoReturns, at + BesideAFrame, ChangeAsTheLogoReturns) is { } cut && cut > starts + LogoStaysGoneFor && cut <= ends + LogoReturnsWithin ? cut : null))
-            .FirstOrDefault(back => back.Cut is not null || back.At > ends);
-    }
-
-    private SongEdge? AsTheLogoLeaves(TimeSpan starts, TimeSpan ends, TimeSpan earliest)
+    private TimeSpan? GoneFrom(TimeSpan starts, TimeSpan ends)
     {
         int around = (int)starts.TotalSeconds;
         bool isStillShown = Shown(around - 1, 3) >= FewestSecondsShownAtTheStart;
-        int first = Math.Max(1, (int)(starts - BesideTheLine).TotalSeconds - 1);
-        int end = (int)(ends - LogoStaysGoneFor).TotalSeconds;
-        int last = Enumerable.Range(first, Math.Max(0, end - first))
-            .TakeWhile(second => isStillShown || TimeSpan.FromSeconds(second) <= starts)
-            .FirstOrDefault(DoesTheLogoLeave, -1);
+        int last = (int)(ends - LogoStaysGoneFor).TotalSeconds;
+        TimeSpan? gone = isStillShown
+            ? Enumerable.Range(around, Math.Max(0, last - around + 1)).Where(HasTheLogoGone).Select(second => (TimeSpan?)TimeSpan.FromSeconds(second)).FirstOrDefault()
+            : starts;
 
-        if (last < 0)
+        return gone is { } from && logo.IsGone(from, ends, LeastGone) ? from : null;
+    }
+
+    private LogoReturn? ReturnOfTheLogo(TimeSpan starts, TimeSpan ends)
+        => GoneFrom(starts, ends) is { } gone ? ReturnInTheLine(gone, ends) ?? ReturnAfterTheLine(ends) : null;
+
+    private LogoReturn? ReturnInTheLine(TimeSpan gone, TimeSpan ends)
+    {
+        int first = (int)gone.TotalSeconds;
+        int stays = Enumerable.Range(first, Math.Max(0, (int)ends.TotalSeconds - first + 1)).FirstOrDefault(DoesTheLogoStay, -1);
+
+        if (stays < 0)
         {
             return null;
         }
 
-        TimeSpan gone = TimeSpan.FromSeconds(last + 1);
+        TimeSpan at = TimeSpan.FromSeconds(FirstShownBefore(stays));
 
-        if (CutIn(TimeSpan.FromSeconds(last), gone + BesideAFrame, ChangeAsTheLogoLeaves) is { } cut)
+        return new LogoReturn(at, CutBefore(at) ?? LastCutBefore(at) ?? at - BeforeTheLogoReturns);
+    }
+
+    private LogoReturn? ReturnAfterTheLine(TimeSpan ends)
+    {
+        int first = (int)ends.TotalSeconds + 1;
+        int end = (int)(ends + LogoLookedForWithin).TotalSeconds;
+
+        return Enumerable.Range(first, end - first)
+            .Where(DoesTheLogoReturn)
+            .Select(second => TimeSpan.FromSeconds(second))
+            .Select(at => new LogoReturn(at, CutBefore(at) is { } cut && cut <= ends + LogoReturnsWithin ? cut : null))
+            .FirstOrDefault();
+    }
+
+    private int FirstShownBefore(int second)
+    {
+        int first = second;
+
+        while (Enumerable.Range(first - MostSecondsLostAsItReturns - 1, MostSecondsLostAsItReturns + 1).Any(before => before >= 0 && shown[before]))
+        {
+            first = Array.LastIndexOf(shown, true, first - 1);
+        }
+
+        return first;
+    }
+
+    private SongEdge? AsTheLogoLeftBefore(TimeSpan starts, TimeSpan earliest)
+    {
+        int first = Math.Max(1, (int)(starts - BesideTheLine).TotalSeconds - 1);
+        int last = Enumerable.Range(first, (int)starts.TotalSeconds - first + 1).FirstOrDefault(DoesTheLogoLeave, -1);
+
+        return last < 0 ? null : AsTheLogoLeaves(starts, TimeSpan.FromSeconds(last + 1), earliest);
+    }
+
+    private SongEdge? AsTheLogoLeaves(TimeSpan starts, TimeSpan gone, TimeSpan earliest)
+    {
+        if (CutIn(gone - TimeSpan.FromSeconds(1), gone + BesideAFrame, ChangeAsTheLogoLeaves) is { } cut)
         {
             return cut >= earliest ? new SongEdge(cut, SongEdgeCue.Logo) : null;
         }
 
         return gone > starts ? new SongEdge(gone + TimeSpan.FromSeconds(1), SongEdgeCue.Logo) : null;
     }
+
+    private bool HasTheLogoGone(int second) => second + SecondsOfTheLogo <= shown.Length && Shown(second, SecondsOfTheLogo) is 0;
+
+    private bool DoesTheLogoStay(int second)
+        => second > 0 && second + SecondsTheLogoStays <= shown.Length && !shown[second - 1] && shown[second] && Shown(second, SecondsTheLogoStays) >= FewestSecondsShownAsItStays;
 
     private bool DoesTheLogoReturn(int second)
         => second > 0 && second + SecondsOfTheLogo <= shown.Length && !shown[second - 1] && shown[second] && Shown(second, SecondsOfTheLogo) >= FewestSecondsShown;
@@ -250,6 +298,14 @@ public sealed class SongEdges
 
     private int Shown(int first, int seconds) => Enumerable.Range(first, seconds).Count(second => second >= 0 && second < shown.Length && shown[second]);
 
+    private TimeSpan? CutBefore(TimeSpan theLogo) => CutIn(theLogo - BeforeTheLogoReturns, theLogo + BesideAFrame, ChangeAsTheLogoReturns);
+
+    private TimeSpan? LastCutBefore(TimeSpan theLogo)
+        => changes
+            .Where(change => change.At >= theLogo - LastChangeBeforeTheLogoStays && change.At <= theLogo && change.Light.Change >= ChangeAsTheLogoReturns)
+            .Select(change => (TimeSpan?)change.At)
+            .LastOrDefault();
+
     private TimeSpan? CutIn(AdvertCut silence) => CutIn(silence.Starts - BesideAFrame, silence.Ends + BesideAFrame, ChangeInASilence);
 
     private TimeSpan? CutIn(TimeSpan from, TimeSpan to, byte least)
@@ -259,7 +315,7 @@ public sealed class SongEdges
             .Select(change => (TimeSpan?)change.At)
             .FirstOrDefault();
 
-    private sealed record LogoReturn(TimeSpan At, TimeSpan? Cut);
+    private sealed record LogoReturn(TimeSpan At, TimeSpan? Ends);
 
     private sealed record FoundEdge(TimeSpan At, SongEdgeCue Cue, TimeSpan From);
 }

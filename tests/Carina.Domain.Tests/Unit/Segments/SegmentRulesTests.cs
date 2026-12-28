@@ -43,7 +43,7 @@ public sealed class SegmentRulesTests
         TimeSpan[] byCaption = [ThemesByCaption.Shortest, ThemesByCaption.Longest, ThemesByCaption.AwayFromAdverts];
         TimeSpan[] songsEnd =
         [
-            SongEdges.BeforeTheLogoReturns, SongEdges.LogoStaysGoneFor, SongEdges.LogoReturnsWithin, SongEdges.LogoLookedForWithin, SongEdges.ShortestSilenceAtTheEnd,
+            SongEdges.BeforeTheLogoReturns, SongEdges.LastChangeBeforeTheLogoStays, SongEdges.LogoStaysGoneFor, SongEdges.LogoReturnsWithin, SongEdges.LogoLookedForWithin, SongEdges.ShortestSilenceAtTheEnd,
             SongEdges.SilenceBeforeTheEnd, SongEdges.SilenceAfterTheEnd, SongEdges.AdvertsAfterTheEnd, SongEdges.JoinedWithin, SongEdges.VoiceBeforeItsWords,
         ];
         TimeSpan[] songsStart = [SongEdges.ShortestSilenceAtTheStart, SongEdges.SilenceAfterTheStart, SongEdges.VoiceAfterItsWords];
@@ -66,10 +66,11 @@ public sealed class SegmentRulesTests
         Assert.Equal([5, 0.25, 0.5], sponsors.Select(length => length.TotalSeconds));
         Assert.Equal([11.5, 180, 1], byCaption.Select(length => length.TotalSeconds));
         Assert.Equal((0.92, 60), (ThemesByCaption.LeastReadable, ThemesByCaption.FewestSecondsInTheMiddle));
-        Assert.Equal([1.6, 3, 3, 6, 0.5, 0.2, 4, 1.5, 4, 1.5], songsEnd.Select(length => length.TotalSeconds));
+        Assert.Equal([1.6, 10, 3, 3, 6, 0.5, 0.2, 4, 1.5, 4, 1.5], songsEnd.Select(length => length.TotalSeconds));
         Assert.Equal([0.8, 0.5, 0.5], songsStart.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1], songsEither.Select(length => length.TotalSeconds));
         Assert.Equal((0.6, 4, 3, 1, 2), (SongEdges.LeastGone, SongEdges.SecondsOfTheLogo, SongEdges.FewestSecondsShown, SongEdges.MostSecondsShownOnceGone, SongEdges.FewestSecondsShownAtTheStart));
+        Assert.Equal((7, 6, 3), (SongEdges.SecondsTheLogoStays, SongEdges.FewestSecondsShownAsItStays, SongEdges.MostSecondsLostAsItReturns));
         Assert.Equal((10d, 6d, 0.1), (DyingSound.LeastFallen, DyingSound.MostRisen, DyingSound.Step.TotalSeconds));
         Assert.Equal((50, 35, 20), (SongEdges.ChangeAsTheLogoReturns, SongEdges.ChangeAsTheLogoLeaves, SongEdges.ChangeInASilence));
         Assert.Equal((20, 2, 0.25, 0.1, 4), (SponsorPictures.HardChange, SponsorPictures.Moving, SponsorPictures.MostMoving, SponsorPictures.MostMovingInAll, SponsorPictures.MostInARow));

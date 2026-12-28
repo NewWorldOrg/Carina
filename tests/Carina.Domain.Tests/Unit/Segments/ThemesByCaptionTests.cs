@@ -66,8 +66,21 @@ public sealed class ThemesByCaptionTests
     {
         int[] again = [.. Enumerable.Range(0, shown).Select(at => 64 + (at * 2))];
 
-        Assert.Equal(found, Find(Readings.WithoutTheLogo(second => second is >= 60 and < 100 && !again.Contains(second)).Singing((60, 100))).Count is 1);
+        Assert.Equal(found, Find(Readings.WithoutTheLogo(second => second is >= 60 and < 110 && !again.Contains(second)).Singing((60, 100))).Count is 1);
     }
+
+    [Theory(DisplayName = "BR-CD-038: no scene with the logo on is in an opening, before it or after it, though the line of the song starts early or lasts longer and no picture changes with the logo")]
+    [InlineData(60, 100, 61d, 98.4)]
+    [InlineData(75, 110, 76d, 108.4)]
+    [InlineData(60, 90, null, null)]
+    public void NoSceneWithTheLogoIsInATheme(int leaves, int returns, double? starts, double? ends)
+        => Assert.Equal(
+            starts is { } from && ends is { } to ? [(Opening, from, to)] : [],
+            Told(Find(Readings.WithoutTheLogo(second => second >= leaves && second < returns).Singing((50, 120)))));
+
+    [Fact(DisplayName = "BR-CD-038: a scene with the logo on just after the line of a song started is in no opening")]
+    public void ASceneSoonAfterTheLineStartsIsInNoTheme()
+        => Assert.Empty(Find(Readings.WithoutTheLogo(second => second is 59 or 60 or 61 or >= 73 and < 110).Singing((60, 110))));
 
     [Theory(DisplayName = "BR-CD-038: an opening starts from 15 seconds before the guide's start to six minutes after it, and an ending ends from six minutes before the guide's end to 15 seconds after it")]
     [InlineData(460, 500, 100, 1790, Opening)]
