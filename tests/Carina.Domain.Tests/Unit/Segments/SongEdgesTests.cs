@@ -62,14 +62,41 @@ public sealed class SongEdgesTests
     public void TheLogoReturnsForThreeOfFourSeconds(int[] goneAgain, double ends)
         => Assert.Equal(ends, End(Logoed(second => second is >= 60 and < 101 || goneAgain.Contains(second)).Changing(101, 90)).At);
 
-    [Theory(DisplayName = "BR-CD-038: a film ends inside its line when the logo returns there and stays, as a song may play on over the next scene: it stays when six of seven seconds show it, and one shown for five seconds has not returned however hard the picture changed")]
-    [InlineData(new[] { 80, 81, 82, 83, 84, 85 }, 80, Logo)]
-    [InlineData(new[] { 80, 81, 82, 84, 85, 86 }, 80, Logo)]
-    [InlineData(new[] { 80, 81, 82, 83, 84 }, 100, Caption)]
-    [InlineData(new[] { 80, 81, 82 }, 100, Caption)]
-    [InlineData(new[] { 80, 81, 83, 85, 86, 88 }, 100, Caption)]
-    public void AFilmEndsInsideItsLine(int[] shown, double ends, SongEdgeCue cue)
-        => Assert.Equal((ends, cue), End(Logoed(second => second is >= 60 and < 130 && !shown.Contains(second)).Changing(80, 90)));
+    [Theory(DisplayName = "BR-CD-038: a film ends inside its line when the logo returns there, as a song may play on over the next scene: with a change of at least 50 three of four seconds that show it are enough, and without one it has to stay for six of seven")]
+    [InlineData(new[] { 80, 81, 82, 83, 84, 85 }, 50, 80, Logo)]
+    [InlineData(new[] { 80, 81, 82, 84, 85, 86 }, 50, 80, Logo)]
+    [InlineData(new[] { 80, 81, 82 }, 50, 80, Logo)]
+    [InlineData(new[] { 80, 81, 83 }, 50, 80, Logo)]
+    [InlineData(new[] { 80, 81 }, 50, 100, Caption)]
+    [InlineData(new[] { 80, 81, 82, 83, 84, 85 }, 49, 78.4, Logo)]
+    [InlineData(new[] { 80, 81, 82, 84, 85, 86 }, 49, 78.4, Logo)]
+    [InlineData(new[] { 80, 81, 82, 83, 84 }, 49, 100, Caption)]
+    [InlineData(new[] { 80, 81, 83, 85, 86, 88 }, 49, 100, Caption)]
+    public void AFilmEndsInsideItsLine(int[] shown, byte change, double ends, SongEdgeCue cue)
+        => Assert.Equal((ends, cue), End(Logoed(second => second is >= 60 and < 130 && !shown.Contains(second)).Changing(80, change)));
+
+    [Theory(DisplayName = "BR-CD-038: a logo shown for a moment in the first three seconds after it left has not returned, however hard the picture changed")]
+    [InlineData(62, false)]
+    [InlineData(63, true)]
+    public void ALogoSeenAgainAtOnceHasNotReturned(int again, bool returned)
+        => Assert.Equal(returned, End(Logoed(second => second is >= 60 and < 130 && (second < again || second >= again + 3)).Changing(again, 90)).At <= again);
+
+    [Theory(DisplayName = "BR-CD-038: before adverts that leave no seven seconds, the logo has returned when it is shown until they start, for at least three seconds and with no more than one missing")]
+    [InlineData(new[] { 96, 97, 98, 99 }, 94.4, Logo)]
+    [InlineData(new[] { 96, 97, 99 }, 94.4, Logo)]
+    [InlineData(new[] { 97, 98, 99 }, 95.4, Logo)]
+    [InlineData(new[] { 97, 99 }, 100, Adverts)]
+    [InlineData(new[] { 98, 99 }, 100, Adverts)]
+    public void ALogoShownUntilTheAdvertsHasReturned(int[] shown, double ends, SongEdgeCue cue)
+        => Assert.Equal((ends, cue), End(WithAdverts(Logoed(second => second is >= 60 and < 200 && !shown.Contains(second)), 100)));
+
+    [Theory(DisplayName = "BR-CD-038: a logo that returns in the last second of the line has returned, with a change of the picture and without one")]
+    [InlineData(new[] { 100, 101, 102, 103 }, 50, 99.6)]
+    [InlineData(new[] { 100, 101, 103 }, 50, 99.6)]
+    [InlineData(new[] { 100, 101, 102, 103 }, 49, 98.4)]
+    [InlineData(new[] { 100, 101, 103 }, 49, 98.4)]
+    public void ALogoBackInTheLastSecondHasReturned(int[] shown, byte change, double ends)
+        => Assert.Equal(ends, Told(Edges(Logoed(second => second is >= 60 and < 130 && !shown.Contains(second)).Changing(99.6, change)).EndOf(Seconds(60), Seconds(100.9), null, null)!).At);
 
     [Theory(DisplayName = "BR-CD-038: a logo that returns inside the line without a change of at least 50 ends the film at the last such change of the ten seconds before it, and without one 1.6 seconds before it")]
     [InlineData(90, 50, 90)]
@@ -84,6 +111,13 @@ public sealed class SongEdgesTests
     [Fact(DisplayName = "BR-CD-038: of the changes long before the logo returned the last is the end, however hard the ones before it")]
     public void TheLastChangeBeforeTheReturnIsTheEnd()
         => Assert.Equal((85, Logo), End(Gone(60, 90).Changing(82, 200).Changing(85, 50)));
+
+    [Fact(DisplayName = "BR-CD-038: of the changes just before the logo returned the strongest is the end, and one after it is none")]
+    public void NoChangeAfterTheReturnIsTheEnd()
+    {
+        Assert.Equal((88.6, Logo), End(Gone(60, 90).Changing(88.6, 200).Changing(89.9, 50)));
+        Assert.Equal((88.4, Logo), End(Gone(60, 90).Changing(93, 90)));
+    }
 
     [Theory(DisplayName = "BR-CD-038: a logo that is lost again for up to three seconds before it stays had returned when it was first shown")]
     [InlineData(new[] { 92, 93, 94 }, 88.4)]

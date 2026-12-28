@@ -306,6 +306,37 @@ public sealed class SegmentDetectionJobTests
         }
     }
 
+    [Fact(DisplayName = "BR-CD-038: caption lines that wait behind two detections are kept at the time they are written, and the recording is detected again")]
+    public async Task CaptionLinesWaitingBehindDetectionsMakeItAgain()
+    {
+        HandTurnedClock clock = new(new DateTimeOffset(Now, TimeSpan.Zero));
+        using SegmentDetectionHarness harness = new(clock);
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語");
+        List<Task> waiting = [];
+        harness.Worklist.OnceRead = DetectedAndWrittenMeanwhile;
+
+        await harness.Job().DetectMatchedAsync(recording, CancellationToken.None);
+        await Task.WhenAll(waiting);
+
+        Assert.NotNull((await harness.Job().LookAsync(CancellationToken.None)).Detected);
+        Assert.Null((await harness.Job().LookAsync(CancellationToken.None)).Detected);
+
+        void DetectedAndWrittenMeanwhile()
+        {
+            harness.Worklist.OnceRead = AfterTheSecond;
+            waiting.Add(harness.Job().DetectMatchedAsync(recording, CancellationToken.None));
+            clock.Turn(TimeSpan.FromSeconds(1));
+            waiting.Add(KeepLinesAsync(harness, recording));
+            clock.Turn(TimeSpan.FromSeconds(1));
+        }
+
+        void AfterTheSecond()
+        {
+            harness.Worklist.OnceRead = null;
+            clock.Turn(TimeSpan.FromSeconds(1));
+        }
+    }
+
     [Fact(DisplayName = "a recording matched again after it was detected is detected again, the detection taking the place of the one kept")]
     public async Task ARecordingMatchedAgainIsDetectedAgain()
     {

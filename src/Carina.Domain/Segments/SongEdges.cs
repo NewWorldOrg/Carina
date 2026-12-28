@@ -227,7 +227,7 @@ public sealed class SongEdges
     private LogoReturn? ReturnInTheLine(TimeSpan gone, TimeSpan ends)
     {
         int first = (int)gone.TotalSeconds;
-        int stays = Enumerable.Range(first, Math.Max(0, (int)ends.TotalSeconds - first + 1)).FirstOrDefault(DoesTheLogoStay, -1);
+        int stays = Enumerable.Range(first, Math.Max(0, (int)ends.TotalSeconds - first + 1)).FirstOrDefault(second => IsTheLogoBack(first, second), -1);
 
         if (stays < 0)
         {
@@ -241,7 +241,7 @@ public sealed class SongEdges
 
     private LogoReturn? ReturnAfterTheLine(TimeSpan ends)
     {
-        int first = (int)ends.TotalSeconds + 1;
+        int first = (int)ends.TotalSeconds;
         int end = (int)(ends + LogoLookedForWithin).TotalSeconds;
 
         return Enumerable.Range(first, end - first)
@@ -282,6 +282,22 @@ public sealed class SongEdges
     }
 
     private bool HasTheLogoGone(int second) => second + SecondsOfTheLogo <= shown.Length && Shown(second, SecondsOfTheLogo) is 0;
+
+    private bool IsTheLogoBack(int gone, int second)
+        => DoesTheLogoStay(second)
+           || DoesTheLogoStayUntilAdverts(second)
+           || (second >= gone + LogoStaysGoneFor.TotalSeconds && DoesTheLogoReturn(second) && CutBefore(TimeSpan.FromSeconds(second)) is not null);
+
+    private bool DoesTheLogoStayUntilAdverts(int second)
+    {
+        int left = adverts.Select(advert => (int)advert.Starts.TotalSeconds - second).Where(seconds => seconds > 0).DefaultIfEmpty(int.MaxValue).Min();
+
+        return second > 0
+               && left is >= FewestSecondsShown and < SecondsTheLogoStays
+               && !shown[second - 1]
+               && shown[second]
+               && Shown(second, left) >= Math.Max(FewestSecondsShown, left - 1);
+    }
 
     private bool DoesTheLogoStay(int second)
         => second > 0 && second + SecondsTheLogoStays <= shown.Length && !shown[second - 1] && shown[second] && Shown(second, SecondsTheLogoStays) >= FewestSecondsShownAsItStays;
