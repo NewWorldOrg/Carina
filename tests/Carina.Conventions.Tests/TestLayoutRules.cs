@@ -101,6 +101,7 @@ public static class TestLayoutRules
         new("Segments", "src/Carina.Db/Migrations/20261107141136_TheSkipThresholdReachesNinetyNineHundredths.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261222085121_ADetectionSaysWhichRulesDecidedItAndWhereItsProgrammeStarted.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261223031844_LearningAnswersOnlyTheOpeningsAndEndingsTheRulesLeaveOpen.cs"),
+        new("Segments", "src/Carina.Infrastructure/Configuration/HearingOptions.cs"),
         new("Segments", "src/Carina.Infrastructure/Configuration/LearningOptions.cs"),
         new("Streaming", "src/Carina.Api/Live/LiveHlsDelivery.cs"),
         new("Streaming", "src/Carina.Api/Live/LiveHlsPlaylists.cs"),
@@ -132,12 +133,14 @@ public static class TestLayoutRules
         new("Recordings", "RecordingUniquenessSchema"),
         new("Reservations", "ReservationOutcomeSchema"),
         new("Segments", "CatalogSchema"),
+        new("Segments", "HeardWordsSchema"),
         new("Segments", "LearningDataSchema"),
         new("Segments", "SeekEventSchema"),
         new("Segments", "SegmentDetectionSchema"),
         new("Segments", "SegmentLearningRoundSchema"),
         new("Segments", "SegmentSettingsSchema"),
         new("Segments", "SkipEventSchema"),
+        new("Segments", "SponsorSightingSchema"),
         new("Viewing", "PlaybackPositionSchema"),
     ];
 

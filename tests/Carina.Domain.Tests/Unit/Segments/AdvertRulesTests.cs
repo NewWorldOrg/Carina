@@ -54,7 +54,7 @@ public sealed class AdvertRulesTests
             CornerLogo.LeastLeftOfTheProgramme, AdvertRules.LeastGoneFromABreak, AdvertRules.LeastGoneFromAPartOfABreak,
         ];
 
-        Assert.Equal(5, SegmentRules.Version);
+        Assert.Equal(6, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10, 0.06, 0.2, 0.2, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3, 300.5, 104.5], besides.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1, 0.5, 0.7, 0.5], logo);

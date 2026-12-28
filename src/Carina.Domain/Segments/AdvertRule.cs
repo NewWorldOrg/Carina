@@ -21,4 +21,14 @@ public enum AdvertRule
     InTwoParts = 8,
 
     BreakWithoutTheLogo = 9,
+
+    AnnouncesTheNextEpisode = 10,
+
+    NamesTheNextProgramme = 11,
+
+    ThanksItsSponsors = 12,
+
+    SellsByPhone = 13,
+
+    ShowsItsSponsors = 14,
 }

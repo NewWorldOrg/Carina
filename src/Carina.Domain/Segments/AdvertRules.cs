@@ -90,8 +90,21 @@ public sealed class AdvertRules
 
         BesideThePodsByThePicture();
         CutByTheEdge();
-        Stretches = StretchesOf(piece => rules[piece] is not AdvertRule.None);
-        Adverts = StretchesOf(piece => rules[piece] is not (AdvertRule.None or AdvertRule.BeforeTheProgramme));
+
+        IReadOnlyList<PiecesToHear> around = WordsAroundAdverts.Choose(candidates, rules, IsAPreview, starts, context.ProgrammeEnds ?? evidence.Length, context.NextProgrammeName is not null);
+
+        IReadOnlyList<PiecesToHear> longOnes = LongAdverts.Choose(candidates, starts, IsUndecided, MayBeALongAdvert);
+
+        PlacesToHear = [.. around.Concat(longOnes).Select(pieces => pieces.Place).OrderBy(place => place.Starts)];
+
+        IReadOnlyList<PiecesToSee> screens = SponsorScreens.Choose(candidates, rules, starts);
+
+        PlacesToSee = [.. screens.Select(pieces => pieces.Place)];
+        SoldByPhone(longOnes, context);
+        ByTheSponsorLetters(screens, context);
+        ByTheWords(around, context);
+        Stretches = StretchesOf(IsSkipped);
+        Adverts = StretchesOf(piece => IsSkipped(piece) && rules[piece] is not AdvertRule.BeforeTheProgramme);
     }
 
     public static TimeSpan LongestAdvert => (SegmentGrid.Step * LongestWithoutTheLogoSteps) + AdvertsByLength.Tolerance;
@@ -111,6 +124,10 @@ public sealed class AdvertRules
     public IReadOnlyList<AdvertStretch> Stretches { get; }
 
     public IReadOnlyList<AdvertStretch> Adverts { get; }
+
+    public IReadOnlyList<PlaceToHear> PlacesToHear { get; }
+
+    public IReadOnlyList<PlaceToSee> PlacesToSee { get; }
 
     public static AdvertRules Of(IReadOnlyList<BoundaryCandidate> candidates, SegmentEvidence evidence, SegmentContext context)
     {
@@ -204,6 +221,31 @@ public sealed class AdvertRules
 
     private bool IsAnyTakenBeside(Func<int, int, bool> take)
         => Runs(IsInAPod).Any(pod => take(pod.End, 1) || (!IsAPreview(pod.First) && take(pod.First, -1)));
+
+    private void TakeOneAfterAnother(int from, int step)
+    {
+        int edge = from;
+        AdvertRule[] before = [.. rules];
+
+        while (TakeAShortOne(edge, step) || TakeOneInTwoParts(edge, step) || TakeOneWithoutTheLogo(edge, step))
+        {
+            edge = EndOfWhatWasTaken(edge, step, before);
+        }
+
+        _ = TakeAShortOneByThePicture(edge, step);
+    }
+
+    private int EndOfWhatWasTaken(int from, int step, AdvertRule[] before)
+    {
+        int at = from;
+
+        while (at + step >= 0 && at + step <= rules.Length && rules[Math.Min(at, at + step)] != before[Math.Min(at, at + step)])
+        {
+            at += step;
+        }
+
+        return at;
+    }
 
     private bool TakeAShortOne(int from, int step) => TakeTheNext(from, step, IsAnAnnouncement);
 
@@ -349,6 +391,56 @@ public sealed class AdvertRules
             Decide(first, end, AdvertRule.CutByTheEdge);
         }
     }
+
+    private bool MayBeALongAdvert(int from, int to) => IsTheLogoGone(from, to) && !HasATheme(from, to) && !IsTheProgramme(from, to);
+
+    private void SoldByPhone(IReadOnlyList<PiecesToHear> longOnes, SegmentContext context)
+    {
+        PiecesToHear[] sold = [.. longOnes.Where(pieces => AdvertSayings.SellByPhone(context.TextAt(pieces.Place)))];
+
+        DecideByTheWords(sold, AdvertRule.SellsByPhone);
+
+        foreach (PiecesToHear pieces in sold)
+        {
+            TakeOneAfterAnother(pieces.End, 1);
+            TakeOneAfterAnother(pieces.First, -1);
+        }
+    }
+
+    private void ByTheSponsorLetters(IReadOnlyList<PiecesToSee> screens, SegmentContext context)
+    {
+        foreach (PiecesToSee pieces in screens.Where(pieces => context.ShowsSponsorsAt(pieces.Place)))
+        {
+            Array.Fill(rules, AdvertRule.ShowsItsSponsors, pieces.First, pieces.End - pieces.First);
+        }
+    }
+
+    private void ByTheWords(IReadOnlyList<PiecesToHear> around, SegmentContext context)
+    {
+        if (context.Heard.Count is 0)
+        {
+            return;
+        }
+
+        ProgrammeNames names = ProgrammeNames.Of(context.ProgrammeName, context.NextProgrammeName, context.CommonPairs);
+
+        DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts or PlaceToHearReason.InAdvertsAtTheStart && AdvertSayings.ThankTheSponsors(context.TextAt(pieces.Place))), AdvertRule.ThanksItsSponsors);
+        DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.InAdverts && names.AnnounceTheNextEpisode(context.TextAt(pieces.Place))), AdvertRule.AnnouncesTheNextEpisode);
+        DecideByTheWords(around.Where(pieces => pieces.Place.Reason is PlaceToHearReason.BesideAdverts && IsBesideAdverts(pieces) && names.NameTheNextProgramme(context.TextAt(pieces.Place))), AdvertRule.NamesTheNextProgramme);
+    }
+
+    private void DecideByTheWords(IEnumerable<PiecesToHear> told, AdvertRule rule)
+    {
+        foreach (PiecesToHear pieces in told.ToArray())
+        {
+            Array.Fill(rules, rule, pieces.First, pieces.End - pieces.First);
+        }
+    }
+
+    private bool IsBesideAdverts(PiecesToHear pieces)
+        => (pieces.First > starts && IsSkipped(pieces.First - 1)) || (pieces.End < rules.Length && IsSkipped(pieces.End));
+
+    private bool IsSkipped(int piece) => rules[piece] is not (AdvertRule.None or AdvertRule.AnnouncesTheNextEpisode or AdvertRule.ThanksItsSponsors or AdvertRule.ShowsItsSponsors);
 
     private bool IsTheLogoGone(int one, int other, double share = LogoSeconds.GoneShare) => Logo?.IsGone(At(Math.Min(one, other)), At(Math.Max(one, other)), share) is true;
 

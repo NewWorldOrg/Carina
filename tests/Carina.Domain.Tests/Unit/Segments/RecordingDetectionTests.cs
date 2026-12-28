@@ -101,6 +101,30 @@ public sealed class RecordingDetectionTests
         Assert.Throws<ArgumentException>(() => RecordingDetection.IsAwaited(record, Detected(RecordingId.New(), Noon), 1));
     }
 
+    [Fact(DisplayName = "BR-CD-032: a recording waits to be detected again once words were heard in it after its detection, and not when none were heard")]
+    public void WordsHeardSinceTheDetectionMakeItAgain()
+    {
+        LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
+        RecordingDetection kept = Detected(record.RecordingId, Noon.AddMinutes(1));
+
+        Assert.True(RecordingDetection.IsAwaited(record, kept, 1, Heard(record.RecordingId, true, Noon.AddMinutes(2))));
+        Assert.False(RecordingDetection.IsAwaited(record, kept, 1, Heard(record.RecordingId, false, Noon.AddMinutes(2))));
+        Assert.False(RecordingDetection.IsAwaited(record, kept, 1, Heard(record.RecordingId, true, Noon.AddMinutes(1))));
+        Assert.Throws<ArgumentException>(() => RecordingDetection.IsAwaited(record, kept, 1, Heard(RecordingId.New(), true, Noon)));
+    }
+
+    [Fact(DisplayName = "BR-CD-037: a recording waits to be detected again once the letters of its sponsors were seen after its detection, and not when none were seen")]
+    public void SponsorLettersSeenSinceTheDetectionMakeItAgain()
+    {
+        LearningExtraction record = Record(LearningExtractionState.Done, matchedAt: Noon);
+        RecordingDetection kept = Detected(record.RecordingId, Noon.AddMinutes(1));
+
+        Assert.True(RecordingDetection.IsAwaited(record, kept, 1, null, Seen(record.RecordingId, true, Noon.AddMinutes(2))));
+        Assert.False(RecordingDetection.IsAwaited(record, kept, 1, null, Seen(record.RecordingId, false, Noon.AddMinutes(2))));
+        Assert.False(RecordingDetection.IsAwaited(record, kept, 1, null, Seen(record.RecordingId, true, Noon.AddMinutes(1))));
+        Assert.Throws<ArgumentException>(() => RecordingDetection.IsAwaited(record, kept, 1, null, Seen(RecordingId.New(), true, Noon)));
+    }
+
     [Fact(DisplayName = "BR-CD-020: a recording detected by earlier rules waits to be detected again, and one detected by the rules in use or by later ones does not")]
     public void ADetectionByEarlierRulesIsMadeAgain()
     {
@@ -127,6 +151,11 @@ public sealed class RecordingDetectionTests
     {
         Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon, readThrough: TimeSpan.Zero), null, 1));
     }
+
+    private static RecordingHearing Heard(RecordingId recording, bool words, DateTime at) => RecordingHearing.Finished(recording, at, "a-model", [], words, 0, at);
+
+    private static RecordingSighting Seen(RecordingId recording, bool shows, DateTime at)
+        => RecordingSighting.Finished(recording, at.AddMinutes(-1), [SponsorSighting.Of(recording, new PlaceToSee(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615)), SponsorLetters.Version, shows, at)], 0, at);
 
     private static RecordingDetection Detected(RecordingId recording, DateTime at)
         => RecordingDetection.Of(recording, 1, SegmentDetection.Judged(Tiled(1800), HalfAnHour, []), 2, at, at);

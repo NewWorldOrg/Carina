@@ -18,7 +18,11 @@ public sealed class DetectionWorklist(CarinaDbContext context) : IDetectionWorkl
                              && !context.Set<RecordingDetection>().Any(detection => detection.RecordingId == record.RecordingId
                                                                                    && detection.ModelVersion >= versionInUse
                                                                                    && detection.RulesVersion >= SegmentRules.Version
-                                                                                   && detection.DetectedAt >= record.MatchedAt));
+                                                                                   && detection.DetectedAt >= record.MatchedAt
+                                                                                   && !context.Set<RecordingHearing>().Any(hearing => hearing.RecordingId == record.RecordingId
+                                                                                                                                      && hearing.WordsAt > detection.DetectedAt)
+                                                                                   && !context.Set<RecordingSighting>().Any(sighting => sighting.RecordingId == record.RecordingId
+                                                                                                                                        && sighting.LettersAt > detection.DetectedAt)));
     }
 
     public async Task<LearningExtraction?> NextAsync(

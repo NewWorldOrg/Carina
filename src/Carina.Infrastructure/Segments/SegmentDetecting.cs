@@ -8,6 +8,7 @@ public sealed record DetectionInputs(SegmentEvidence Evidence, SegmentContext Co
 public sealed class SegmentDetecting(
     IDetectionWorklist worklist,
     SegmentContextDomainService context,
+    NextProgrammeDomainService following,
     LowestPriorityScheduler lowest)
 {
     public static readonly IReadOnlyList<LearningDataKind> Readings =
@@ -25,7 +26,9 @@ public sealed class SegmentDetecting(
         ArgumentNullException.ThrowIfNull(record);
 
         IReadOnlyList<LearningDataPart> parts = await worklist.PartsAsync(record.RecordingId, Readings, cancellationToken);
-        SegmentContext known = await context.OfAsync(record, cancellationToken);
+        string? next = await following.NameAsync(record.Programme, cancellationToken);
+        CommonLetterPairs common = next is null ? CommonLetterPairs.None : await following.CommonPairsAsync(record.Programme, cancellationToken);
+        SegmentContext known = await context.OfAsync(record, cancellationToken) with { NextProgrammeName = next, CommonPairs = common };
         SegmentEvidence evidence = await lowest.Run(() => SegmentEvidence.Of(parts, record.ReadThrough, record.Gaps), cancellationToken);
 
         return new DetectionInputs(evidence, known);

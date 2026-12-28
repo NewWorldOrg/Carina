@@ -128,6 +128,11 @@ public static class ServiceCollectionExtensions
             .Configure(options => options.ReadFrom(configuration))
             .ValidateOnStart();
 
+        services.AddSingleton<IValidateOptions<HearingOptions>, HearingValidation>();
+        services.AddOptions<HearingOptions>()
+            .Configure(options => options.ReadFrom(configuration))
+            .ValidateOnStart();
+
         services.AddSingleton<IValidateOptions<CollectionOptions>, CollectionValidation>();
         services.AddOptions<CollectionOptions>()
             .Configure(options => options.ReadFrom(configuration))
@@ -192,6 +197,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IStreamVisitRepository, StreamVisitRepository>();
         services.AddScoped<ICollectionEpochRepository, CollectionEpochRepository>();
         services.AddScoped<IArchivedProgrammeRepository, ArchivedProgrammeRepository>();
+        services.AddScoped<IGuideNames, GuideNames>();
         services.AddScoped<ICandidateChannelRepository, CandidateChannelRepository>();
         services.AddScoped<ISatelliteTransportStreamRepository, SatelliteTransportStreamRepository>();
         services.AddScoped<IScanRunRepository, ScanRunRepository>();
@@ -215,6 +221,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISkipEventRepository, SkipEventRepository>();
         services.AddScoped<ISeekEventRepository, SeekEventRepository>();
         services.AddScoped<IDetectionWorklist, DetectionWorklist>();
+        services.AddScoped<IHeardWordsRepository, HeardWordsRepository>();
+        services.AddScoped<IHearingWorklist, HearingWorklist>();
+        services.AddScoped<ISponsorSightingRepository, SponsorSightingRepository>();
+        services.AddScoped<ISightingWorklist, SightingWorklist>();
         services.AddScoped<ISegmentSettingsRepository, SegmentSettingsRepository>();
         services.AddScoped<IDataBroadcastSettingsRepository, DataBroadcastSettingsRepository>();
         services.AddScoped<ISegmentLearningRoundRepository, SegmentLearningRoundRepository>();
@@ -291,6 +301,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<LearningExtractionRecoveryDomainService>();
         services.AddScoped<SegmentLearningRoundDomainService>();
         services.AddScoped<CatalogMatchingDomainService>();
+        services.AddScoped<NextProgrammeDomainService>();
         services.AddScoped<SegmentContextDomainService>();
         services.AddScoped<CaptionTrackMux>();
         services.AddScoped<ICaptionTrackWorklist, CaptionTrackWorklist>();
@@ -535,6 +546,13 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(SegmentDetectionSettings.Default);
         services.TryAddSingleton<MatchedAtOnce>();
         services.AddSingleton<SegmentDetectionJob>();
+        services.TryAddSingleton<WordsHearingSettings>(provider =>
+            provider.GetRequiredService<IOptions<HearingOptions>>().Value.Read());
+        services.TryAddSingleton<IWordsListener, WhisperWordsListener>();
+        services.AddSingleton<WordsHearingJob>();
+        services.TryAddSingleton(SponsorLettersSettings.Default);
+        services.TryAddSingleton<ISponsorLettersReader, FfmpegSponsorLettersReader>();
+        services.AddSingleton<SponsorLettersJob>();
         services.TryAddSingleton(SegmentTrainingSettings.Default);
         services.AddSingleton<SegmentTrainingJob>();
         services.TryAddSingleton(ChapterRewriteSettings.Default);
@@ -587,6 +605,8 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(provider => provider.GetRequiredService<LearningBacklogJob>());
         services.AddHostedService(provider => provider.GetRequiredService<CatalogMatchingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentDetectionJob>());
+        services.AddHostedService(provider => provider.GetRequiredService<WordsHearingJob>());
+        services.AddHostedService(provider => provider.GetRequiredService<SponsorLettersJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentTrainingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<ChapterRewriteJob>());
         services.AddHostedService(provider =>
