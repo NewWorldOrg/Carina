@@ -6,6 +6,8 @@ public static class WhisperInvocation
 {
     public const string Extension = ".json";
 
+    public const string Way = "2";
+
     private const string ShortWindow = "1200";
 
     private static readonly TimeSpan LongestInTheShortWindow = TimeSpan.FromSeconds(21);
