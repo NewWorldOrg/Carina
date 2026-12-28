@@ -197,6 +197,8 @@ public sealed class LearningBacklogJob(
 
         if (await captions.ReadAsync(next.Record.RecordingId, cancellationToken) is not { } taken)
         {
+            ToldOnce(next.Record.RecordingId, null);
+
             return null;
         }
 
@@ -392,7 +394,7 @@ public sealed class LearningBacklogJob(
         }
     }
 
-    private void ToldOnce(RecordingId id, Exception broken)
+    private void ToldOnce(RecordingId id, Exception? broken)
     {
         if (!toldBroken.Add(id))
         {

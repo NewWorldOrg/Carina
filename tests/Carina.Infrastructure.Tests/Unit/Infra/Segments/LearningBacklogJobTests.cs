@@ -513,6 +513,28 @@ public sealed class LearningBacklogJobTests : IDisposable
         Assert.Equal(1, Assert.Single(Lines(broken)).Count);
     }
 
+    [Fact(DisplayName = "BR-CD-038: a recording whose record of captions is gone or damaged is passed over, and the log says so once")]
+    public async Task ARecordOfCaptionsThatIsNotThereIsToldOnce()
+    {
+        Recording gone = Captioned(harness.Ended(40, 7645));
+        Recording after = Captioned(harness.Ended(50, 7646));
+        CaptionRecord whole = harness.Captions.Kept[gone.Id];
+        harness.Captions.Kept.Remove(gone.Id);
+        LearningBacklogJob job = harness.Job();
+
+        LearningBacklogLook look = await job.LookAsync(Cancel);
+        await job.LookAsync(Cancel);
+
+        Assert.Equal((1, 0, 1), (look.Captioned, Lines(gone).Length, Lines(after).Length));
+        (LogLevel level, string line, Exception? failure) = Assert.Single(harness.Log.Lines, line => line.Level is LogLevel.Warning);
+        Assert.Equal((LogLevel.Warning, null), (level, failure));
+        Assert.Contains(gone.Id.Wire, line, StringComparison.Ordinal);
+
+        harness.Captions.Kept[gone.Id] = whole;
+
+        Assert.Equal(1, (await job.LookAsync(Cancel)).Captioned);
+    }
+
     [Fact(DisplayName = "BR-CD-038: captions taken again while the record before them is being read are read again at the next look")]
     public async Task CaptionsTakenAgainWhileTheyAreReadAreReadAgain()
     {
