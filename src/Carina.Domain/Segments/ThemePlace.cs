@@ -53,7 +53,7 @@ public sealed record ThemePlace(SegmentKind Kind, TimeSpan Starts, TimeSpan Ends
             .Select(at => (Starts: at, Ends: NextVoiceAfter(at)))
             .MaxBy(part => part.Ends - part.Starts);
 
-        return ends - starts >= ShortestWithoutVoices ? this with { Starts = starts, Ends = ends } : null;
+        return ends - starts >= (IsByCaption ? ThemesByCaption.Shortest : ShortestWithoutVoices) ? this with { Starts = starts, Ends = ends } : null;
     }
 
     private TimeSpan NextVoiceAfter(TimeSpan at) => Voices.Where(voice => voice.Ends + BesideAVoice > at).Select(voice => voice.Starts - BesideAVoice).Append(Ends).Min();

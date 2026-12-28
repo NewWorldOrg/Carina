@@ -170,6 +170,17 @@ public sealed class ThemesByCaptionTests
         Assert.Equal((83.5, 140), (found.WithoutVoices()?.Starts.TotalSeconds, found.WithoutVoices()?.Ends.TotalSeconds));
     }
 
+    [Theory(DisplayName = "BR-CD-038: a theme whose longest part between the voices is shorter than 11.5 seconds is not told")]
+    [InlineData(75, 0)]
+    [InlineData(76, 1)]
+    public void APartShorterThanAThemeIsNotTold(double ends, int told)
+    {
+        SyntheticReadings readings = Readings.Filmed((60, ends)).Saying((0, Nothing), (60, Marks), (62, Nothing), (64, Marks), (ends, Nothing));
+
+        Assert.Single(Find(readings));
+        Assert.Equal(told, SegmentDetector.Detect(readings.Evidence(), CaptionScenes.Documentary(), null).Segments.Count(segment => segment.Kind is Opening));
+    }
+
     [Fact(DisplayName = "nothing is found without readings and what lies around")]
     public void NothingIsFoundWithoutWhatItReads()
     {

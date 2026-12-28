@@ -100,6 +100,13 @@ public sealed class ThemePlaceTests
         Assert.Null((Place(60, 150) with { Voices = [Voice(60, 150)] }).WithoutVoices());
     }
 
+    [Theory(DisplayName = "BR-CD-038: of a theme placed by the captions no part is left without the voices that is shorter than the shortest such theme")]
+    [InlineData(138, true)]
+    [InlineData(138.01, false)]
+    [InlineData(139.5, false)]
+    public void OfAThemeByCaptionNoShorterPartIsLeft(double voiceEnds, bool left)
+        => Assert.Equal(left, (Place(60, 150) with { IsByCaption = true, Voices = [Voice(60, voiceEnds)] }).WithoutVoices() is not null);
+
     [Fact(DisplayName = "BR-CD-030: a theme that was found with a voice in it is still the whole place, its sponsors' screen included")]
     public void AThemeWithAVoiceIsStillTheWholePlace()
     {
