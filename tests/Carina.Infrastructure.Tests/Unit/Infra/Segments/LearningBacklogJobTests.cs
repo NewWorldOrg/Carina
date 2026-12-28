@@ -563,6 +563,21 @@ public sealed class LearningBacklogJobTests : IDisposable
         }
     }
 
+    [Fact(DisplayName = "BR-CD-038: caption lines are kept at the time their own captions are read, not at the time the page of recordings was asked for, so that a recording detected in between is detected again")]
+    public async Task CaptionLinesAreKeptAtTheTimeTheyAreRead()
+    {
+        Recording first = Captioned(harness.Ended(40, 7647));
+        Recording second = Captioned(harness.Ended(50, 7648));
+        HandTurnedClock clock = new(new DateTimeOffset(Now, TimeSpan.Zero));
+        LearningBacklogJob job = harness.Job(clock: clock);
+        harness.Captions.OnceRead = _ => clock.Turn(TimeSpan.FromMinutes(1));
+
+        LearningBacklogLook look = await job.LookAsync(Cancel);
+
+        Assert.Equal(2, look.Captioned);
+        Assert.Equal([Now, Now.AddMinutes(1)], new[] { first, second }.Select(recording => Assert.Single(harness.Data.Of(recording.Id), block => block.Kind is LearningDataKind.CaptionLines).WrittenAt).Order());
+    }
+
     [Fact(DisplayName = "whether captions are shown is not written outside spare time, nor for captions not kept")]
     public async Task WhetherCaptionsAreShownIsNotWrittenOutsideSpareTime()
     {

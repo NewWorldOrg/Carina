@@ -29,7 +29,7 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
         return Task.FromResult(records.All()
             .Where(record => Kept.Contains(record.RecordingId)
                              && !passedOver.Contains(record.RecordingId)
-                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse, words.HearingOf(record.RecordingId), sightings.FinishedOf(record.RecordingId)))
+                             && RecordingDetection.IsAwaited(record, detections.Of(record.RecordingId), versionInUse, words.HearingOf(record.RecordingId), sightings.FinishedOf(record.RecordingId), CaptionLinesAt(record.RecordingId)))
             .OrderByDescending(record => record.Programme.RecordingStartedAt)
             .ThenBy(record => record.RecordingId.Value)
             .FirstOrDefault());
@@ -64,6 +64,8 @@ internal sealed class HeldDetectionWorklist(HeldLearningExtractions records, Hel
         ]);
     }
 
+    private DateTime? CaptionLinesAt(RecordingId recording) => data.Of(recording).FirstOrDefault(block => block is { Kind: LearningDataKind.CaptionLines, Chunk: 0 })?.WrittenAt;
+
     private static LearningDataPart? Part(LearningDataBlock block) => block.TryRead(out LearningDataPart? part) ? part : null;
 }
 
@@ -92,6 +94,7 @@ internal sealed class SegmentDetectionHarness : IDisposable
         HeldArchive archive = new(Guide);
         provider = new ServiceCollection()
             .AddSingleton<ILearningExtractionRepository>(Records)
+            .AddSingleton<ILearningDataRepository>(Data)
             .AddSingleton<IBusynessReader>(Busyness)
             .AddScoped<IOccupancyReader, OccupancyReader>()
             .AddSingleton<IDetectionWorklist>(Worklist)

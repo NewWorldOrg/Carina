@@ -148,7 +148,7 @@ public sealed class LearningBacklogJob(
 
             foreach (UncaptionedRecording next in fresh)
             {
-                bool kept = await CaptionAsync(next, asked, cancellationToken);
+                bool kept = await CaptionAsync(next, next.HasCaptions ? Now() : asked, cancellationToken);
 
                 captioned += kept ? 1 : 0;
                 passedOver += kept ? 0 : 1;
@@ -161,14 +161,14 @@ public sealed class LearningBacklogJob(
         }
     }
 
-    private async Task<bool> CaptionAsync(UncaptionedRecording next, DateTime asked, CancellationToken cancellationToken)
+    private async Task<bool> CaptionAsync(UncaptionedRecording next, DateTime at, CancellationToken cancellationToken)
     {
         if (await PartsUnlessBrokenAsync(next, cancellationToken) is not { } parts)
         {
             return false;
         }
 
-        await records.KeepPartsAsync(next.Record.RecordingId, parts, ExtractionVersion.Current, asked, cancellationToken);
+        await records.KeepPartsAsync(next.Record.RecordingId, parts, ExtractionVersion.Current, at, cancellationToken);
         toldBroken.Remove(next.Record.RecordingId);
 
         return true;

@@ -230,6 +230,31 @@ public sealed class SegmentDetectionJobTests
         Assert.Equal(0, opened.CmShare);
     }
 
+    [Theory(DisplayName = "BR-CD-038: a recording whose caption lines were kept after it was detected is detected again, once, on either path, and its breaks stay as they were")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaptionLinesKeptAfterTheDetectionMakeItAgainOnce(bool matchedAtOnce)
+    {
+        using SegmentDetectionHarness harness = new();
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: ABreak);
+        await harness.Job().LookAsync(CancellationToken.None);
+        RecordingDetection before = harness.Detections.Of(recording)!;
+
+        await harness.Data.KeepAsync(LearningDataBlock.Of(recording, LearningDataPart.OfCaptionLines(0, []), ExtractionVersion.Current, Now.AddMinutes(1)), CancellationToken.None);
+        RecordingDetection? again = await DetectedAsync(2);
+        RecordingDetection? once = await DetectedAsync(3);
+
+        Assert.Equal((Now.AddMinutes(2), null), (again?.DetectedAt, once?.DetectedAt));
+        Assert.Equal(before.Segments, again?.Segments);
+
+        async Task<RecordingDetection?> DetectedAsync(int minutes)
+        {
+            SegmentDetectionJob job = harness.Job(at: Now.AddMinutes(minutes));
+
+            return (matchedAtOnce ? await job.DetectMatchedAsync(recording, CancellationToken.None) : await job.LookAsync(CancellationToken.None)).Detected;
+        }
+    }
+
     [Fact(DisplayName = "a recording matched again after it was detected is detected again, the detection taking the place of the one kept")]
     public async Task ARecordingMatchedAgainIsDetectedAgain()
     {

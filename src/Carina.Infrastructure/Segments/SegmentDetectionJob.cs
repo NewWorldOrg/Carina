@@ -51,8 +51,9 @@ public sealed class SegmentDetectionJob(
         RecordingDetection? kept = await services.GetRequiredService<IRecordingDetectionRepository>().FindAsync(id, cancellationToken);
         RecordingHearing? hearing = await services.GetRequiredService<IHeardWordsRepository>().FindHearingAsync(id, cancellationToken);
         RecordingSighting? sighting = await services.GetRequiredService<ISponsorSightingRepository>().FindFinishedAsync(id, cancellationToken);
+        LearningDataBlock? captionLines = await services.GetRequiredService<ILearningDataRepository>().FindAsync(id, LearningDataKind.CaptionLines, 0, cancellationToken);
 
-        return RecordingDetection.IsAwaited(record, kept, version.Number, hearing, sighting)
+        return RecordingDetection.IsAwaited(record, kept, version.Number, hearing, sighting, captionLines?.WrittenAt)
             ? await DetectAsync(services, record, version, null, cancellationToken)
             : new SegmentDetectionLook(null, null);
     }

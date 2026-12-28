@@ -115,7 +115,7 @@ public sealed class RecordingDetection
             : throw new ArgumentException(fault);
     }
 
-    public static bool IsAwaited(LearningExtraction record, RecordingDetection? kept, int versionInUse, RecordingHearing? hearing = null, RecordingSighting? sighting = null)
+    public static bool IsAwaited(LearningExtraction record, RecordingDetection? kept, int versionInUse, RecordingHearing? hearing = null, RecordingSighting? sighting = null, DateTime? captionLinesAt = null)
     {
         ArgumentNullException.ThrowIfNull(record);
 
@@ -141,6 +141,7 @@ public sealed class RecordingDetection
                    || kept.DetectedAt < record.MatchedAt
                    || kept.DetectedAt < hearing?.WordsAt
                    || kept.DetectedAt < sighting?.LettersAt
+                   || kept.DetectedAt < captionLinesAt
                    || kept.RulesVersion < SegmentRules.Version
                    || kept.ModelVersion < versionInUse);
     }
