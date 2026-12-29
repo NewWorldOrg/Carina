@@ -1,3 +1,4 @@
+using Carina.Domain.Programmes;
 using Carina.Domain.Segments;
 
 using static Carina.Domain.Tests.Unit.Segments.CaptionScenes;
@@ -118,6 +119,16 @@ public sealed class ThemesByCaptionTests
         Assert.Equal(130, found.SlotEnds.TotalSeconds);
     }
 
+    [Fact(DisplayName = "BR-CD-038, BR-CD-037: a sponsors' screen given back to the programme by its letters is taken off, and the ending before it stays")]
+    public void TheSponsorsGivenBackAreTakenOff()
+    {
+        SyntheticReadings readings = Sung((1700, 1760)).Sponsored(1750).QuietAround(1750, 0.44).QuietAround(1760, 0.44);
+        SegmentContext sold = Context([Advert(1750, 1760)], genres: [new ProgrammeGenre(8, 0)]);
+
+        Assert.Equal([(Ending, 1700d, 1750d)], Told(Find(readings, sold)));
+        Assert.Equal([(Ending, 1700d, 1750d)], Told(Find(readings, sold with { Seen = [new SeenPlace(TimeSpan.FromSeconds(1750), TimeSpan.FromSeconds(1760), true)] })));
+    }
+
     [Theory(DisplayName = "BR-CD-038, BR-CD-023: a film reaches the start of the recording when its line starts within 0.3 of a second of it, and not when words are shown between them")]
     [InlineData(0.3, null, 0)]
     [InlineData(0.35, null, 0.85)]
@@ -170,14 +181,14 @@ public sealed class ThemesByCaptionTests
         Assert.Equal((83.5, 140), (found.WithoutVoices()?.Starts.TotalSeconds, found.WithoutVoices()?.Ends.TotalSeconds));
     }
 
-    [Theory(DisplayName = "BR-CD-038: a theme whose longest part between the voices is shorter than 11.5 seconds is not told")]
+    [Theory(DisplayName = "BR-CD-038: a song whose longest part between the voices is shorter than 11.5 seconds is no theme")]
     [InlineData(75, 0)]
     [InlineData(76, 1)]
-    public void APartShorterThanAThemeIsNotTold(double ends, int told)
+    public void APartShorterThanAThemeIsNone(double ends, int told)
     {
         SyntheticReadings readings = Readings.Filmed((60, ends)).Saying((0, Nothing), (60, Marks), (62, Nothing), (64, Marks), (ends, Nothing));
 
-        Assert.Single(Find(readings));
+        Assert.Equal(told, Find(readings).Count);
         Assert.Equal(told, SegmentDetector.Detect(readings.Evidence(), CaptionScenes.Documentary(), null).Segments.Count(segment => segment.Kind is Opening));
     }
 

@@ -74,7 +74,7 @@ public sealed class ThemeSurroundings
     {
         ArgumentNullException.ThrowIfNull(place);
 
-        return Inside(Announcements, place) > MostInAdverts;
+        return Inside(Announcements, place with { SlotEnds = place.Ends }) > MostInAdverts;
     }
 
     public bool MayBeAPartBetweenAdverts(ThemePlace place)

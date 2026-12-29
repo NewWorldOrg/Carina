@@ -70,6 +70,17 @@ public sealed class LearnedThemesTests
         Assert.Equal([(Ending, 1600d, 1700.8, 0.937)], Learned(Readings.Seen(1600, 1700).Silent(1700.8, 1715.8, 1730.8), Likely(2)));
     }
 
+    [Fact(DisplayName = "BR-CD-038: the model is not asked for a theme the captions decided, and is asked when what they found is too short between its voices")]
+    public void AThemeOfTheCaptionsIsNotLearned()
+    {
+        SyntheticReadings readings = Readings.Seen(1600, 1700).Filmed((1730, 1770));
+
+        Assert.Empty(Learned(readings.Singing((1730, 1770)), Likely(2)));
+        Assert.Equal(
+            [(Ending, 1600d, 1700d, 0.881)],
+            Learned(readings.Saying((0, CaptionScenes.Nothing), (1730, CaptionScenes.Marks), (1738, CaptionScenes.Nothing), (1741, CaptionScenes.Marks), (1749, CaptionScenes.Nothing)), Likely(2)));
+    }
+
     [Fact(DisplayName = "nothing is learned without readings, a context, what the rules decided and a model")]
     public void NothingIsLearnedWithoutWhatItReads()
     {

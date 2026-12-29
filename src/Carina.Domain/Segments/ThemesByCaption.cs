@@ -26,7 +26,8 @@ public static class ThemesByCaption
         [
             .. CaptionedSongs.Of(evidence, logo, around)
                 .Select(song => AsATheme(FilmOf(song, evidence, around), logo, around) is { } theme ? theme with { Voices = song.Unsung } : null)
-                .OfType<ThemePlace>(),
+                .OfType<ThemePlace>()
+                .Where(theme => theme.WithoutVoices() is not null),
         ];
     }
 

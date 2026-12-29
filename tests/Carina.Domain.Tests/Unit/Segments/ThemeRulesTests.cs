@@ -302,6 +302,22 @@ public sealed class ThemeRulesTests
     public void TwoSongsDecideNoOpening()
         => Assert.Equal([(Ending, 1700d, 1740d)], Decided(CaptionScenes.Sung((60, 100), (200, 240), (1700, 1740))));
 
+    [Fact(DisplayName = "BR-CD-038: a song too short between its voices does not keep another from being the opening")]
+    public void ASongTooShortLeavesTheOther()
+        => Assert.Equal(
+            [(Opening, 200d, 240d)],
+            Decided(Readings.Filmed((60, 75), (200, 240)).Saying((0, Nothing), (60, Marks), (62, Nothing), (64, Marks), (75, Nothing), (200, Marks), (240, Nothing))));
+
+    [Fact(DisplayName = "BR-CD-038: an opening by the captions that would end after the ending another rule decided has started is dropped, and the ending stays")]
+    public void AnOpeningReachingIntoTheEndingIsDropped()
+    {
+        SegmentContext context = Context(ends: 900, genres: [new ProgrammeGenre(8, 0)]);
+        SyntheticReadings readings = CaptionScenes.Sung((360, 382));
+
+        Assert.Equal([(Opening, 360d, 382d)], Decided(readings, context));
+        AssertDecided([(Ending, 376, 550)], Decided(readings, context with { Others = [Recorded(Readings.Showing(0, Length, AnotherFilm).ShowingAsHere(376, 550), ends: 900)] }));
+    }
+
     [Fact(DisplayName = "BR-CD-038: an ending by the captions that would start before the opening another rule decided has ended is dropped, and the opening stays")]
     public void AnEndingInsideTheOpeningIsDropped()
     {
