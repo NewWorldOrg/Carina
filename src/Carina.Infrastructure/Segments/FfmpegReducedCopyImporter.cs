@@ -228,9 +228,9 @@ public sealed class FfmpegReducedCopyImporter(
             return;
         }
 
-        KeptCaptions read = await ReadCaptionsAsync(kept, cancellationToken);
+        KeptCaptions read = await ReadCaptionsAsync(kept, through, cancellationToken);
 
-        if (read.Record is not { } captions)
+        if (read.Parts is not { } parts)
         {
             logger.LogWarning(
                 read.Cause,
@@ -241,24 +241,25 @@ public sealed class FfmpegReducedCopyImporter(
             return;
         }
 
-        await records.KeepPartsAsync(
-            copy.Id,
-            [.. CaptionPresence.Parts(captions, through), .. CaptionLineStarts.Parts(captions, through)],
-            Reduced,
-            at,
-            cancellationToken);
+        await records.KeepPartsAsync(copy.Id, parts, Reduced, at, cancellationToken);
     }
 
-    private static async Task<KeptCaptions> ReadCaptionsAsync(string kept, CancellationToken cancellationToken)
+    private static async Task<KeptCaptions> ReadCaptionsAsync(string kept, TimeSpan through, CancellationToken cancellationToken)
     {
         try
         {
-            return new FileInfo(kept).Length > LargestCaptions
-                ? new KeptCaptions(null, $"are larger than the {LargestCaptions} bytes that are read", null)
-                : new KeptCaptions(
-                    CaptionRecordFormat.Read(await File.ReadAllBytesAsync(kept, cancellationToken)),
-                    "are not in the shape captions are kept in",
-                    null);
+            if (new FileInfo(kept).Length > LargestCaptions)
+            {
+                return new KeptCaptions(null, $"are larger than the {LargestCaptions} bytes that are read", null);
+            }
+
+            return CaptionRecordFormat.Read(await File.ReadAllBytesAsync(kept, cancellationToken)) is { } captions
+                ? new KeptCaptions([.. CaptionPresence.Parts(captions, through), .. CaptionLineStarts.Parts(captions, through)], string.Empty, null)
+                : new KeptCaptions(null, "are not in the shape captions are kept in", null);
+        }
+        catch (OverflowException unplaceable)
+        {
+            return new KeptCaptions(null, "could not be placed on the recording", unplaceable);
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -347,7 +348,7 @@ public sealed class FfmpegReducedCopyImporter(
 
     private sealed record Decoded(bool Whole, Exception? Refused, int ExitCode, string Complained);
 
-    private sealed record KeptCaptions(CaptionRecord? Record, string Why, Exception? Cause);
+    private sealed record KeptCaptions(IReadOnlyList<LearningDataPart>? Parts, string Why, Exception? Cause);
 
     private sealed class TakenOverException : Exception
     {

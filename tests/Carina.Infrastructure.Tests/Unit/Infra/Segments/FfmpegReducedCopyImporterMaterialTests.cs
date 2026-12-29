@@ -167,15 +167,22 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
 
         Taken misshapen = await ImportAsync(copy with { Captions = copy.PathOf(ReducedCopy.CaptionsFile) }, heard);
         Taken unread = await ImportAsync(copy with { Captions = copy.PathOf("no-such-captions") }, heard);
+        var beyond = new CaptionRecord(1440, 1080, TimeSpan.FromSeconds(-1), [], [new CaptionLine((long)((Int128)long.MaxValue * CaptionCue.Hertz / TimeSpan.TicksPerSecond), "♬〜")]);
+        await File.WriteAllBytesAsync(copy.PathOf(ReducedCopy.CaptionsFile), CaptionRecordFormat.Written(beyond));
+        Taken unplaced = await ImportAsync(copy with { Captions = copy.PathOf(ReducedCopy.CaptionsFile) }, heard);
 
-        Assert.Equal((LearningExtractionState.Done, LearningExtractionState.Done), (misshapen.Record.State, unread.Record.State));
-        Assert.DoesNotContain(misshapen.Blocks.Concat(unread.Blocks), block => block.Kind is LearningDataKind.CaptionPresence or LearningDataKind.CaptionLines);
+        Assert.Equal(
+            (LearningExtractionState.Done, LearningExtractionState.Done, LearningExtractionState.Done),
+            (misshapen.Record.State, unread.Record.State, unplaced.Record.State));
+        Assert.DoesNotContain(misshapen.Blocks.Concat(unread.Blocks).Concat(unplaced.Blocks), block => block.Kind is LearningDataKind.CaptionPresence or LearningDataKind.CaptionLines);
         IReadOnlyList<HeardLine> lines = heard.Saying("so whether captions are shown is left out");
-        Assert.Equal([LogLevel.Warning, LogLevel.Warning], lines.Select(line => line.Level));
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Warning], lines.Select(line => line.Level));
         Assert.Equal((copy.Id.Wire, "are not in the shape captions are kept in"), (lines[0].Value("Recording"), lines[0].Value("Why")));
         Assert.Null(lines[0].Thrown);
         Assert.Equal("could not be read", lines[1].Value("Why"));
         Assert.IsType<FileNotFoundException>(lines[1].Thrown);
+        Assert.Equal("could not be placed on the recording", lines[2].Value("Why"));
+        Assert.IsType<OverflowException>(lines[2].Thrown);
     }
 
     [Fact(DisplayName = "a reduced copy whose tiles of the corners are not the shape of a copy fails, saying so, and keeps no outline")]
