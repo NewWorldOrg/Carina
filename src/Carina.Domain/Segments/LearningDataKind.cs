@@ -8,4 +8,5 @@ public enum LearningDataKind : byte
     FrameLights = 4,
     CornerOutlines = 5,
     CaptionPresence = 6,
+    CaptionLines = 7,
 }

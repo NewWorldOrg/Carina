@@ -81,6 +81,17 @@ public sealed class ThemePlaceTests
         AssertLeft(60, 129.5, (130, 150));
     }
 
+    [Fact(DisplayName = "BR-CD-030, BR-CD-038: voices told twice, in any order, over one another or beside the theme leave what none of them is in")]
+    public void VoicesMayLieOverOneAnother()
+    {
+        AssertLeft(100.5, 150, (70, 100), (75, 80));
+        AssertLeft(100.5, 150, (75, 80), (70, 100));
+        AssertLeft(110.5, 150, (70, 100), (90, 110));
+        AssertLeft(60, 109.5, (110, 140), (120, 125));
+        AssertLeft(60, 150, (20, 30), (160, 170));
+        AssertLeft(70.5, 129.5, (40, 70), (130, 170));
+    }
+
     [Fact(DisplayName = "BR-CD-030: less than ten seconds without the voice are not left")]
     public void LessThanTenSecondsAreNotLeft()
     {
@@ -88,6 +99,13 @@ public sealed class ThemePlaceTests
         Assert.Null((Place(60, 150) with { Voices = [Voice(60, 139.6)] }).WithoutVoices());
         Assert.Null((Place(60, 150) with { Voices = [Voice(60, 150)] }).WithoutVoices());
     }
+
+    [Theory(DisplayName = "BR-CD-038: of a theme placed by the captions no part is left without the voices that is shorter than the shortest such theme")]
+    [InlineData(138, true)]
+    [InlineData(138.01, false)]
+    [InlineData(139.5, false)]
+    public void OfAThemeByCaptionNoShorterPartIsLeft(double voiceEnds, bool left)
+        => Assert.Equal(left, (Place(60, 150) with { IsByCaption = true, Voices = [Voice(60, voiceEnds)] }).WithoutVoices() is not null);
 
     [Fact(DisplayName = "BR-CD-030: a theme that was found with a voice in it is still the whole place, its sponsors' screen included")]
     public void AThemeWithAVoiceIsStillTheWholePlace()

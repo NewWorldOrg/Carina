@@ -16,6 +16,8 @@ public sealed class ThemeSurroundings
     {
         Cuts = cuts;
         Stretches = rules.Stretches;
+        Announcements = rules.Announcements;
+        Logo = rules.Logo;
         adverts = rules.Adverts;
         genreIsKnown = context.Genres.Count > 0;
         length = evidence.Length;
@@ -28,6 +30,10 @@ public sealed class ThemeSurroundings
     public IReadOnlyList<AdvertCut> Cuts { get; }
 
     public IReadOnlyList<AdvertStretch> Stretches { get; }
+
+    public IReadOnlyList<AdvertStretch> Announcements { get; }
+
+    public LogoSeconds? Logo { get; }
 
     public ProgrammeSpan Programme { get; }
 
@@ -61,7 +67,14 @@ public sealed class ThemeSurroundings
     {
         ArgumentNullException.ThrowIfNull(place);
 
-        return InAdverts(place.Starts, place.SlotEnds) > MostInAdverts;
+        return Inside(Stretches, place) > MostInAdverts;
+    }
+
+    public bool ReachesIntoAnnouncements(ThemePlace place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+
+        return Inside(Announcements, place with { SlotEnds = place.Ends }) > MostInAdverts;
     }
 
     public bool MayBeAPartBetweenAdverts(ThemePlace place)
@@ -112,8 +125,8 @@ public sealed class ThemeSurroundings
 
     private bool IsAtADigitalSilence(TimeSpan edge) => Cuts.Any(cut => ThemesByLength.IsIn(edge, cut));
 
-    private TimeSpan InAdverts(TimeSpan starts, TimeSpan ends)
-        => Stretches
-            .Where(stretch => stretch.Starts < ends && stretch.Ends > starts && !AreInOneSilence(stretch.Ends, starts) && !AreInOneSilence(stretch.Starts, ends))
-            .Aggregate(TimeSpan.Zero, (total, stretch) => total + (stretch.Ends < ends ? stretch.Ends : ends) - (stretch.Starts > starts ? stretch.Starts : starts));
+    private TimeSpan Inside(IReadOnlyList<AdvertStretch> stretches, ThemePlace place)
+        => stretches
+            .Where(stretch => stretch.Starts < place.SlotEnds && stretch.Ends > place.Starts && !AreInOneSilence(stretch.Ends, place.Starts) && !AreInOneSilence(stretch.Starts, place.SlotEnds))
+            .Aggregate(TimeSpan.Zero, (total, stretch) => total + (stretch.Ends < place.SlotEnds ? stretch.Ends : place.SlotEnds) - (stretch.Starts > place.Starts ? stretch.Starts : place.Starts));
 }

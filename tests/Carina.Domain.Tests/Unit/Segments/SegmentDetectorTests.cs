@@ -208,6 +208,19 @@ public sealed class SegmentDetectorTests
         }
     }
 
+    [Fact(DisplayName = "BR-CD-038: over a song told by its captions, what lies between two of its lines stays the programme")]
+    public void WhatMayBeSaidOverACaptionedSongStaysTheProgramme()
+    {
+        SegmentEvidence evidence = ThemeScenes.Readings
+            .Filmed((60, 140))
+            .Saying((0, CaptionLineKind.Nothing), (60, CaptionLineKind.SongMark), (80, CaptionLineKind.Nothing), (83, CaptionLineKind.SongMark), (140, CaptionLineKind.Nothing))
+            .Evidence();
+
+        Assert.Equal(
+            [(83.5, 140d)],
+            ByTheRules(evidence, CaptionScenes.Documentary()).Segments.Where(segment => segment.Kind is SegmentKind.Opening).Select(segment => (segment.Starts.TotalSeconds, segment.Ends.TotalSeconds)));
+    }
+
     [Fact(DisplayName = "BR-CD-021, BR-CD-030: an opening told by its length of 90 seconds is shown whole, whatever sounds in it")]
     public void AnOpeningToldByItsLengthIsShownWhole()
     {

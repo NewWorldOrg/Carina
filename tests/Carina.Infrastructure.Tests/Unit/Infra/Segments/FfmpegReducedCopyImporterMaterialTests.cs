@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 using Carina.BroadcastTestSupport;
+using Carina.Domain.Base;
 using Carina.Domain.Captions;
 using Carina.Domain.Channels;
 using Carina.Domain.Machines;
@@ -116,7 +117,7 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
         AssertAt(imported.DarkMiddles(), [.. Breaks.Select(at => pictureBegins - fileBegins + Middle(at, PictureFrame))], "dark");
     }
 
-    [Fact(DisplayName = "a reduced copy carrying captions gives whether captions are shown in each second, placed as the recording's own captions are")]
+    [Fact(DisplayName = "a reduced copy carrying captions gives whether captions are shown in each second, and when each caption line starts and its kind, placed as the recording's own captions are")]
     public async Task ACopyCarryingCaptionsGivesWhetherTheyAreShown()
     {
         string source = await WriteAsync(
@@ -132,6 +133,10 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
             [
                 new CaptionCue((long)((starts.TotalSeconds + 2.5) * CaptionCue.Hertz), new CaptionPlacement(10, 10, 100, 40, new byte[] { 1, 2, 3 })),
                 new CaptionCue((long)((starts.TotalSeconds + 4.25) * CaptionCue.Hertz), null),
+            ],
+            [
+                new CaptionLine((long)Math.Ceiling((starts.TotalSeconds + 2.5) * CaptionCue.Hertz), "♬〜"),
+                new CaptionLine((long)Math.Ceiling((starts.TotalSeconds + 4.25) * CaptionCue.Hertz), null),
             ]);
         await File.WriteAllBytesAsync(copy.PathOf(ReducedCopy.CaptionsFile), CaptionRecordFormat.Written(captions));
 
@@ -141,7 +146,12 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
         Assert.True(shown.TryRead(out LearningDataPart? part));
         Assert.Equal([0, 0, 1, 1, 1, 0], part.Captions[..6].ToArray());
         Assert.DoesNotContain(CaptionPresence.Shown, part.Captions[6..].ToArray());
-        Assert.Equal(ExtractionVersion.CurrentFromReducedCopy, shown.Version);
+        LearningDataBlock lines = Assert.Single(imported.Blocks, block => block.Kind is LearningDataKind.CaptionLines);
+        Assert.True(lines.TryRead(out LearningDataPart? starting));
+        Assert.Equal(
+            [new CaptionLineStart(TimeSpan.FromSeconds(2.5), CaptionLineKind.SongMark), new CaptionLineStart(TimeSpan.FromSeconds(4.25), CaptionLineKind.Nothing)],
+            starting.CaptionLines.ToArray());
+        Assert.Equal((ExtractionVersion.CurrentFromReducedCopy, ExtractionVersion.CurrentFromReducedCopy), (shown.Version, lines.Version));
         Assert.Equal(LearningExtractionState.Done, imported.Record.State);
     }
 
@@ -157,15 +167,22 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
 
         Taken misshapen = await ImportAsync(copy with { Captions = copy.PathOf(ReducedCopy.CaptionsFile) }, heard);
         Taken unread = await ImportAsync(copy with { Captions = copy.PathOf("no-such-captions") }, heard);
+        var beyond = new CaptionRecord(1440, 1080, TimeSpan.FromSeconds(-1), [], [new CaptionLine((long)((Int128)long.MaxValue * CaptionCue.Hertz / TimeSpan.TicksPerSecond), "♬〜")]);
+        await File.WriteAllBytesAsync(copy.PathOf(ReducedCopy.CaptionsFile), CaptionRecordFormat.Written(beyond));
+        Taken unplaced = await ImportAsync(copy with { Captions = copy.PathOf(ReducedCopy.CaptionsFile) }, heard);
 
-        Assert.Equal((LearningExtractionState.Done, LearningExtractionState.Done), (misshapen.Record.State, unread.Record.State));
-        Assert.DoesNotContain(misshapen.Blocks.Concat(unread.Blocks), block => block.Kind is LearningDataKind.CaptionPresence);
+        Assert.Equal(
+            (LearningExtractionState.Done, LearningExtractionState.Done, LearningExtractionState.Done),
+            (misshapen.Record.State, unread.Record.State, unplaced.Record.State));
+        Assert.DoesNotContain(misshapen.Blocks.Concat(unread.Blocks).Concat(unplaced.Blocks), block => block.Kind is LearningDataKind.CaptionPresence or LearningDataKind.CaptionLines);
         IReadOnlyList<HeardLine> lines = heard.Saying("so whether captions are shown is left out");
-        Assert.Equal([LogLevel.Warning, LogLevel.Warning], lines.Select(line => line.Level));
+        Assert.Equal([LogLevel.Warning, LogLevel.Warning, LogLevel.Warning], lines.Select(line => line.Level));
         Assert.Equal((copy.Id.Wire, "are not in the shape captions are kept in"), (lines[0].Value("Recording"), lines[0].Value("Why")));
         Assert.Null(lines[0].Thrown);
         Assert.Equal("could not be read", lines[1].Value("Why"));
         Assert.IsType<FileNotFoundException>(lines[1].Thrown);
+        Assert.Equal("could not be placed on the recording", lines[2].Value("Why"));
+        Assert.IsType<OverflowException>(lines[2].Thrown);
     }
 
     [Fact(DisplayName = "a reduced copy whose tiles of the corners are not the shape of a copy fails, saying so, and keeps no outline")]
@@ -393,9 +410,10 @@ public sealed class FfmpegReducedCopyImporterMaterialTests : IDisposable
         ServiceProvider provider = new ServiceCollection()
             .AddSingleton<ILearningExtractionRepository>(extractions)
             .AddSingleton<ILearningDataRepository>(data)
+            .AddScoped<IAtomicWrite, UnguardedWrites>()
             .BuildServiceProvider();
 
-        return (new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>()), extractions, data, provider);
+        return (new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System), extractions, data, provider);
     }
 
     private static async Task<string> ProbeAsync(string source)

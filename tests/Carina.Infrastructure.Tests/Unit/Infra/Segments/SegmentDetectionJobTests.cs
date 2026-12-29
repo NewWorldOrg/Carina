@@ -230,6 +230,113 @@ public sealed class SegmentDetectionJobTests
         Assert.Equal(0, opened.CmShare);
     }
 
+    [Theory(DisplayName = "BR-CD-038: a recording whose caption lines were kept after it was detected is detected again, once, on either path, and its breaks stay as they were")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaptionLinesKeptAfterTheDetectionMakeItAgainOnce(bool matchedAtOnce)
+    {
+        using SegmentDetectionHarness harness = new();
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: ABreak);
+        await harness.Job().LookAsync(CancellationToken.None);
+        RecordingDetection before = harness.Detections.Of(recording)!;
+
+        await harness.Data.KeepAsync(LearningDataBlock.Of(recording, LearningDataPart.OfCaptionLines(0, []), ExtractionVersion.Current, Now.AddMinutes(1)), CancellationToken.None);
+        RecordingDetection? again = await DetectedAsync(2);
+        RecordingDetection? once = await DetectedAsync(3);
+
+        Assert.Equal((Now.AddMinutes(2), null), (again?.DetectedAt, once?.DetectedAt));
+        Assert.Equal(before.Segments, again?.Segments);
+
+        async Task<RecordingDetection?> DetectedAsync(int minutes)
+        {
+            SegmentDetectionJob job = harness.Job(at: Now.AddMinutes(minutes));
+
+            return (matchedAtOnce ? await job.DetectMatchedAsync(recording, CancellationToken.None) : await job.LookAsync(CancellationToken.None)).Detected;
+        }
+    }
+
+    [Fact(DisplayName = "BR-CD-038: a recording detected while its caption lines are being written is detected with them")]
+    public async Task CaptionLinesBeingWrittenAreWaitedFor()
+    {
+        HandTurnedClock clock = new(new DateTimeOffset(Now, TimeSpan.Zero));
+        using SegmentDetectionHarness harness = new(clock);
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語");
+        TaskCompletionSource written = new();
+        harness.Data.Kept = written.Task;
+
+        Task writing = KeepLinesAsync(harness, recording);
+        clock.Turn(TimeSpan.FromSeconds(1));
+        Task<SegmentDetectionLook> detecting = harness.Job().LookAsync(CancellationToken.None);
+        written.SetResult();
+        await writing;
+
+        Assert.NotNull((await detecting).Detected);
+        Assert.Equal([Now], harness.Worklist.CaptionLinesRead);
+        Assert.Null((await harness.Job().LookAsync(CancellationToken.None)).Detected);
+    }
+
+    [Theory(DisplayName = "BR-CD-038: a recording whose caption lines come to be written while it is being detected is detected again, on either path")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaptionLinesWrittenDuringTheDetectionMakeItAgain(bool matchedAtOnce)
+    {
+        HandTurnedClock clock = new(new DateTimeOffset(Now, TimeSpan.Zero));
+        using SegmentDetectionHarness harness = new(clock);
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語");
+        Task writing = Task.CompletedTask;
+        harness.Worklist.OnceRead = WrittenMeanwhile;
+
+        RecordingDetection? first = await DetectedAsync();
+        await writing;
+        clock.Turn(TimeSpan.FromSeconds(1));
+        RecordingDetection? again = await DetectedAsync();
+
+        Assert.Equal([null, Now.AddSeconds(1)], harness.Worklist.CaptionLinesRead);
+        Assert.Equal((Now, Now.AddSeconds(2)), (first?.DetectedAt, again?.DetectedAt));
+        Assert.Null(await DetectedAsync());
+
+        async Task<RecordingDetection?> DetectedAsync()
+            => (matchedAtOnce ? await harness.Job().DetectMatchedAsync(recording, CancellationToken.None) : await harness.Job().LookAsync(CancellationToken.None)).Detected;
+
+        void WrittenMeanwhile()
+        {
+            harness.Worklist.OnceRead = null;
+            clock.Turn(TimeSpan.FromSeconds(1));
+            writing = KeepLinesAsync(harness, recording);
+        }
+    }
+
+    [Fact(DisplayName = "BR-CD-038: caption lines that wait behind two detections are kept at the time they are written, and the recording is detected again")]
+    public async Task CaptionLinesWaitingBehindDetectionsMakeItAgain()
+    {
+        HandTurnedClock clock = new(new DateTimeOffset(Now, TimeSpan.Zero));
+        using SegmentDetectionHarness harness = new(clock);
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語");
+        List<Task> waiting = [];
+        harness.Worklist.OnceRead = DetectedAndWrittenMeanwhile;
+
+        await harness.Job().DetectMatchedAsync(recording, CancellationToken.None);
+        await Task.WhenAll(waiting);
+
+        Assert.NotNull((await harness.Job().LookAsync(CancellationToken.None)).Detected);
+        Assert.Null((await harness.Job().LookAsync(CancellationToken.None)).Detected);
+
+        void DetectedAndWrittenMeanwhile()
+        {
+            harness.Worklist.OnceRead = AfterTheSecond;
+            waiting.Add(harness.Job().DetectMatchedAsync(recording, CancellationToken.None));
+            clock.Turn(TimeSpan.FromSeconds(1));
+            waiting.Add(KeepLinesAsync(harness, recording));
+            clock.Turn(TimeSpan.FromSeconds(1));
+        }
+
+        void AfterTheSecond()
+        {
+            harness.Worklist.OnceRead = null;
+            clock.Turn(TimeSpan.FromSeconds(1));
+        }
+    }
+
     [Fact(DisplayName = "a recording matched again after it was detected is detected again, the detection taking the place of the one kept")]
     public async Task ARecordingMatchedAgainIsDetectedAgain()
     {
@@ -377,4 +484,7 @@ public sealed class SegmentDetectionJobTests
                 Now,
                 SegmentRules.Version - 1),
             CancellationToken.None);
+
+    private static Task KeepLinesAsync(SegmentDetectionHarness harness, RecordingId recording)
+        => harness.Store.KeepPartsAsync(recording, [LearningDataPart.OfCaptionLines(0, [])], ExtractionVersion.Current, Now, CancellationToken.None);
 }

@@ -6,7 +6,13 @@ public static class WhisperInvocation
 {
     public const string Extension = ".json";
 
-    public static IReadOnlyList<string> Arguments(string model, string sound, string written, int threads)
+    public const string Way = "2";
+
+    private const string ShortWindow = "1200";
+
+    private static readonly TimeSpan LongestInTheShortWindow = TimeSpan.FromSeconds(21);
+
+    public static IReadOnlyList<string> Arguments(string model, string sound, string written, int threads, TimeSpan length)
     {
         ArgumentException.ThrowIfNullOrEmpty(model);
         ArgumentException.ThrowIfNullOrEmpty(sound);
@@ -23,15 +29,17 @@ public static class WhisperInvocation
             "ja",
             "-t",
             threads.ToString(CultureInfo.InvariantCulture),
-            "-nf",
             "-bs",
-            "1",
+            "5",
             "-bo",
-            "1",
+            "5",
+            .. Window(length),
             "-np",
             "-oj",
             "-of",
             written,
         ];
     }
+
+    private static string[] Window(TimeSpan length) => length <= LongestInTheShortWindow ? ["-ac", ShortWindow] : [];
 }

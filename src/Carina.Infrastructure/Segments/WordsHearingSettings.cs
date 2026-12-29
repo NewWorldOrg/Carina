@@ -30,7 +30,7 @@ public sealed record WordsHearingSettings
 
     public int AtMostALook { get; init; } = 50;
 
-    public string ModelName => Path.GetFileNameWithoutExtension(Model);
+    public string ModelName => Path.GetFileNameWithoutExtension(Model) is { Length: > 0 } name ? $"{name}+{WhisperInvocation.Way}" : string.Empty;
 
     public static int ThreadsOn(int processors) => Math.Clamp(processors / 2, 1, MostThreads);
 }

@@ -178,7 +178,7 @@ internal sealed class CatalogMatchingHarness : IDisposable
             .AddScoped<CatalogMatching>()
             .BuildServiceProvider();
 
-        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>());
+        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), new FixedClock(Now));
     }
 
     public HeldLearningExtractions Records { get; } = new();

@@ -1,3 +1,4 @@
+using Carina.Domain.Base;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 
@@ -18,9 +19,11 @@ public enum ExtractionChange
     AnotherIsReading = 5,
 }
 
-public sealed class LearningRecords(IServiceScopeFactory scopes)
+public sealed class LearningRecords(IServiceScopeFactory scopes, TimeProvider clock) : IDisposable
 {
     public const int Attempts = 5;
+
+    private readonly SemaphoreSlim captionLines = new(1, 1);
 
     public async Task<LearningExtraction?> FindAsync(RecordingId id, CancellationToken cancellationToken)
     {
@@ -103,19 +106,49 @@ public sealed class LearningRecords(IServiceScopeFactory scopes)
         RecordingId id,
         IReadOnlyList<LearningDataPart> parts,
         ExtractionVersion version,
-        DateTime at,
+        DateTime readAt,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(parts);
 
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         ILearningDataRepository data = scope.ServiceProvider.GetRequiredService<ILearningDataRepository>();
+        IAtomicWrite atomic = scope.ServiceProvider.GetRequiredService<IAtomicWrite>();
 
-        foreach (LearningDataPart part in parts)
+        await WhileNoCaptionLineIsWrittenAsync(() => atomic.AllOrNothingAsync(KeepEachAsync, cancellationToken), cancellationToken);
+
+        async Task<int> KeepEachAsync(CancellationToken writing)
         {
-            await data.KeepAsync(LearningDataBlock.Of(id, part, version, at), cancellationToken);
+            DateTime writtenAt = clock.GetUtcNow().UtcDateTime;
+
+            foreach (LearningDataPart part in parts)
+            {
+                ArgumentNullException.ThrowIfNull(part);
+
+                await data.KeepAsync(LearningDataBlock.Of(id, part, version, part.Kind is LearningDataKind.CaptionLines ? writtenAt : readAt), writing);
+            }
+
+            return parts.Count;
         }
     }
+
+    public async Task<T> WhileNoCaptionLineIsWrittenAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+
+        await captionLines.WaitAsync(cancellationToken);
+
+        try
+        {
+            return await work();
+        }
+        finally
+        {
+            captionLines.Release();
+        }
+    }
+
+    public void Dispose() => captionLines.Dispose();
 
     private static async Task<ExtractionChange?> SavedAsync(
         ILearningExtractionRepository records,

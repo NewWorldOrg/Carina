@@ -42,8 +42,22 @@ public sealed class WhisperWordsListenerTests : IDisposable
             FfmpegWordsInvocation.Arguments(Asked, "/room/sound.wav"));
         Assert.Contains("pan=mono|c0=c0,asetpts=PTS-STARTPTS,aresample=16000:async=1:first_pts=0", FfmpegWordsInvocation.Arguments(Asked with { CarriesTwoSounds = true }, "/room/sound.wav"));
         Assert.Equal(
-            ["-m", "/srv/a-model.bin", "-f", "/room/sound.wav", "-l", "ja", "-t", "3", "-nf", "-bs", "1", "-bo", "1", "-np", "-oj", "-of", "/room/heard"],
-            WhisperInvocation.Arguments("/srv/a-model.bin", "/room/sound.wav", "/room/heard", 3));
+            ["-m", "/srv/a-model.bin", "-f", "/room/sound.wav", "-l", "ja", "-t", "3", "-bs", "5", "-bo", "5", "-np", "-oj", "-of", "/room/heard"],
+            WhisperInvocation.Arguments("/srv/a-model.bin", "/room/sound.wav", "/room/heard", 3, Asked.Until - Asked.From));
+    }
+
+    [Theory(DisplayName = "BR-CD-032: the model looks at 24 seconds instead of 30 when the sound is 21 seconds or shorter")]
+    [InlineData(15.6, true)]
+    [InlineData(21, true)]
+    [InlineData(21.001, false)]
+    [InlineData(30.6, false)]
+    public void AShortSoundIsHeardThroughAShorterWindow(double seconds, bool shorter)
+    {
+        IReadOnlyList<string> arguments = WhisperInvocation.Arguments("/srv/a-model.bin", "/room/sound.wav", "/room/heard", 3, TimeSpan.FromSeconds(seconds));
+        string[] window = [.. arguments.SkipWhile(argument => argument is not "-ac").Take(2)];
+
+        Assert.Equal(shorter ? ["-ac", "1200"] : [], window);
+        Assert.Equal(["-of", "/room/heard"], arguments.TakeLast(2));
     }
 
     [Theory(DisplayName = "BR-CD-032: 0.3 seconds are added on either side, never reaching before the recording, and only the first of two sounds is heard")]

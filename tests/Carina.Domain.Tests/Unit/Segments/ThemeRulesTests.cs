@@ -1,6 +1,7 @@
 using Carina.Domain.Programmes;
 using Carina.Domain.Segments;
 
+using static Carina.Domain.Tests.Unit.Segments.CaptionScenes;
 using static Carina.Domain.Tests.Unit.Segments.ThemeScenes;
 
 namespace Carina.Domain.Tests.Unit.Segments;
@@ -280,6 +281,51 @@ public sealed class ThemeRulesTests
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(evidence, null!, candidates, adverts));
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(evidence, Context(), null!, adverts));
         Assert.Throws<ArgumentNullException>(() => ThemeRules.Of(evidence, Context(), candidates, null!));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: the kind no other rule decided is decided by the captions, and what the others decided stays as it was")]
+    public void TheCaptionsDecideWhatIsLeft()
+    {
+        SyntheticReadings readings = Readings.Seen(60, 150).Changing(1700, 90).Changing(1740, 90).WithoutTheLogo(second => second is >= 200 and < 240 or >= 1700 and < 1740);
+
+        Assert.Equal([(Opening, 60d, 150d)], Decided(readings));
+        Assert.Equal([(Opening, 60d, 150d), (Ending, 1700d, 1740d)], Decided(readings.Singing((200, 240), (1700, 1740))));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: the captions decide in a programme of any genre, without another episode")]
+    public void TheCaptionsDecideInAnyGenre()
+        => Assert.All(
+            new[] { 0, 3, 5, 7, 8 },
+            genre => Assert.Equal([(Opening, 60d, 100d), (Ending, 1700d, 1740d)], Decided(CaptionScenes.Sung((60, 100), (1700, 1740)), Context(genres: [new ProgrammeGenre(genre, 0)]))));
+
+    [Fact(DisplayName = "BR-CD-038: of two songs that could both be the opening neither is, and the ending stays")]
+    public void TwoSongsDecideNoOpening()
+        => Assert.Equal([(Ending, 1700d, 1740d)], Decided(CaptionScenes.Sung((60, 100), (200, 240), (1700, 1740))));
+
+    [Fact(DisplayName = "BR-CD-038: a song too short between its voices does not keep another from being the opening")]
+    public void ASongTooShortLeavesTheOther()
+        => Assert.Equal(
+            [(Opening, 200d, 240d)],
+            Decided(Readings.Filmed((60, 75), (200, 240)).Saying((0, Nothing), (60, Marks), (62, Nothing), (64, Marks), (75, Nothing), (200, Marks), (240, Nothing))));
+
+    [Fact(DisplayName = "BR-CD-038: an opening by the captions that would end after the ending another rule decided has started is dropped, and the ending stays")]
+    public void AnOpeningReachingIntoTheEndingIsDropped()
+    {
+        SegmentContext context = Context(ends: 900, genres: [new ProgrammeGenre(8, 0)]);
+        SyntheticReadings readings = CaptionScenes.Sung((360, 382));
+
+        Assert.Equal([(Opening, 360d, 382d)], Decided(readings, context));
+        AssertDecided([(Ending, 376, 550)], Decided(readings, context with { Others = [Recorded(Readings.Showing(0, Length, AnotherFilm).ShowingAsHere(376, 550), ends: 900)] }));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: an ending by the captions that would start before the opening another rule decided has ended is dropped, and the opening stays")]
+    public void AnEndingInsideTheOpeningIsDropped()
+    {
+        SegmentContext context = Context(ends: 900, genres: [new ProgrammeGenre(8, 0)]);
+        SyntheticReadings readings = CaptionScenes.Sung((528, 545));
+
+        Assert.Equal([(Ending, 528d, 545d)], Decided(readings, context));
+        AssertDecided([(Opening, 360, 535)], Decided(readings, context.ShownElsewhere((360, 535))));
     }
 
     private static void AssertDecided((SegmentKind Kind, double Starts, double Ends)[] told, (SegmentKind Kind, double Starts, double Ends)[] decided)

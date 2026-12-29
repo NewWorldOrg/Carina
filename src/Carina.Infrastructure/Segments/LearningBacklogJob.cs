@@ -37,6 +37,8 @@ public sealed class LearningBacklogJob(
 
     public const string LeftUnsettled = "the reading ended without settling its record";
 
+    private readonly HashSet<RecordingId> toldBroken = [];
+
     private Run? run;
 
     public RecordingId? Reading => run?.Id;
@@ -140,12 +142,12 @@ public sealed class LearningBacklogJob(
 
         while (true)
         {
-            IReadOnlyList<LearningExtraction> page = await backlog.UncaptionedAsync(passedOver, settings.AtMostALook, cancellationToken);
-            LearningExtraction[] fresh = [.. page.Where(record => seen.Add(record.RecordingId))];
+            IReadOnlyList<UncaptionedRecording> page = await backlog.UncaptionedAsync(passedOver, settings.AtMostALook, cancellationToken);
+            UncaptionedRecording[] fresh = [.. page.Where(next => seen.Add(next.Record.RecordingId))];
 
-            foreach (LearningExtraction record in fresh)
+            foreach (UncaptionedRecording next in fresh)
             {
-                bool kept = await CaptionAsync(record, cancellationToken);
+                bool kept = await CaptionAsync(next, cancellationToken);
 
                 captioned += kept ? 1 : 0;
                 passedOver += kept ? 0 : 1;
@@ -158,21 +160,52 @@ public sealed class LearningBacklogJob(
         }
     }
 
-    private async Task<bool> CaptionAsync(LearningExtraction record, CancellationToken cancellationToken)
+    private async Task<bool> CaptionAsync(UncaptionedRecording next, CancellationToken cancellationToken)
     {
-        if (await captions.ReadAsync(record.RecordingId, cancellationToken) is not { } taken)
+        DateTime readAt = Now();
+
+        if (await PartsUnlessBrokenAsync(next, cancellationToken) is not { } parts)
         {
             return false;
         }
 
-        await records.KeepPartsAsync(
-            record.RecordingId,
-            [.. CaptionPresence.Parts(taken, record.ReadThrough).OrderByDescending(part => part.Index)],
-            ExtractionVersion.Current,
-            Now(),
-            cancellationToken);
+        await records.KeepPartsAsync(next.Record.RecordingId, parts, ExtractionVersion.Current, readAt, cancellationToken);
+        toldBroken.Remove(next.Record.RecordingId);
 
         return true;
+    }
+
+    private async Task<IReadOnlyList<LearningDataPart>?> PartsUnlessBrokenAsync(UncaptionedRecording next, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PartsAsync(next, cancellationToken);
+        }
+        catch (Exception broken) when (broken is not OperationCanceledException)
+        {
+            ToldOnce(next.Record.RecordingId, broken);
+
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<LearningDataPart>?> PartsAsync(UncaptionedRecording next, CancellationToken cancellationToken)
+    {
+        if (!next.HasCaptions)
+        {
+            return [LearningDataPart.OfCaptionLines(0, [])];
+        }
+
+        if (await captions.ReadAsync(next.Record.RecordingId, cancellationToken) is not { } taken)
+        {
+            ToldOnce(next.Record.RecordingId, null);
+
+            return null;
+        }
+
+        IReadOnlyList<LearningDataPart> lines = CaptionLineStarts.Parts(taken, next.Record.ReadThrough);
+
+        return next.LacksPresence ? [.. CaptionPresence.Parts(taken, next.Record.ReadThrough), .. lines] : lines;
     }
 
     private async Task<RecordingId?> BeginImportAsync(CancellationToken cancellationToken)
@@ -362,6 +395,20 @@ public sealed class LearningBacklogJob(
         }
     }
 
+    private void ToldOnce(RecordingId id, Exception? broken)
+    {
+        if (!toldBroken.Add(id))
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            broken,
+            "The record of the captions of recording {Recording} could not be read for its learning data, so the recording is passed over; "
+            + "it is tried again at every look, and this is not written down again until it can be read.",
+            id.Wire);
+    }
+
     private void Told(LearningBacklogLook look)
     {
         if (!look.SaysAnything)
@@ -371,7 +418,7 @@ public sealed class LearningBacklogJob(
 
         logger.LogInformation(
             "A look for recordings to read for their learning data put back {Recovered} record(s) left reading, gave {Captioned} "
-            + "recording(s) whether captions are shown, began importing {Importing}, began reading {Began}, "
+            + "recording(s) whether captions are shown and when each line of them starts, began importing {Importing}, began reading {Began}, "
             + "passed over {OutOfReach} recording(s) out of reach, and leaves {Reading} being read.",
             look.Recovered,
             look.Captioned,

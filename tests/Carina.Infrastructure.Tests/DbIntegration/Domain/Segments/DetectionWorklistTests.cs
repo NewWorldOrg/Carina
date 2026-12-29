@@ -131,7 +131,14 @@ public sealed class DetectionWorklistTests(MigratedRepositoryDatabase database)
         Recording recording = Recorded();
         LearningExtraction record = Record(recording, LearningExtractionState.Done);
         RecordingDetection kept = Kept(recording.Id, InUse, Rules, 120)!;
-        RecordingHearing hearing = RecordingHearing.Finished(recording.Id, Matched, "a-model", [], minutesSinceTheMatch is not null, 0, Matched.AddMinutes(minutesSinceTheMatch ?? 9));
+        DateTime heardAt = Matched.AddMinutes(minutesSinceTheMatch ?? 9);
+        HeardWords words = HeardWords.Of(
+            recording.Id,
+            new PlaceToHear(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615), PlaceToHearReason.InAdverts),
+            "a-model",
+            minutesSinceTheMatch is null ? string.Empty : "声",
+            heardAt);
+        RecordingHearing hearing = RecordingHearing.Finished(recording.Id, Matched, "a-model", [words], 0, heardAt);
         await using AsyncServiceScope scope = container.CreateAsyncScope();
         await Recordings(scope).AddAsync(recording, Cancel);
         await Extractions(scope).AddAsync(record, Cancel);
@@ -165,6 +172,29 @@ public sealed class DetectionWorklistTests(MigratedRepositoryDatabase database)
         LearningExtraction? next = await Worklist(scope).NextAsync(InUse, [], Cancel);
 
         Assert.Equal((waits, waits), (RecordingDetection.IsAwaited(record, kept, InUse, null, sighting), recording.Id.Equals(next?.RecordingId)));
+    }
+
+    [Theory(DisplayName = "BR-CD-038: the store gives a recording to be detected again exactly when its caption lines were kept after its detection")]
+    [InlineData(null, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public async Task TheStoreGivesARecordingItsCaptionLinesWereKeptFor(int? minutesSinceTheMatch, bool waits)
+    {
+        Recording recording = Recorded();
+        LearningExtraction record = Record(recording, LearningExtractionState.Done);
+        RecordingDetection kept = Kept(recording.Id, InUse, Rules, 120)!;
+        LearningDataPart part = minutesSinceTheMatch is null ? LearningDataPart.OfCaptions(0, [CaptionPresence.Hidden]) : LearningDataPart.OfCaptionLines(0, []);
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        await Recordings(scope).AddAsync(recording, Cancel);
+        await Extractions(scope).AddAsync(record, Cancel);
+        await Detections(scope).KeepAsync(kept, Cancel);
+        await Data(scope).KeepAsync(LearningDataBlock.Of(recording.Id, part, ExtractionVersion.Current, Matched.AddMinutes(minutesSinceTheMatch ?? 9)), Cancel);
+
+        LearningExtraction? next = await Worklist(scope).NextAsync(InUse, [], Cancel);
+        DateTime? keptAt = (await Data(scope).FindAsync(recording.Id, LearningDataKind.CaptionLines, 0, Cancel))?.WrittenAt;
+
+        Assert.Equal((waits, waits), (RecordingDetection.IsAwaited(record, kept, InUse, captionLinesAt: keptAt), recording.Id.Equals(next?.RecordingId)));
     }
 
     [Fact(DisplayName = "BR-CD-002, BR-CD-029: a recording thrown away is read for learning, in the order the recordings began, and is not detected again")]
@@ -245,6 +275,8 @@ public sealed class DetectionWorklistTests(MigratedRepositoryDatabase database)
 
     private static CarinaDbContext Context(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<CarinaDbContext>();
+
+    private static ILearningDataRepository Data(AsyncServiceScope scope) => scope.ServiceProvider.GetRequiredService<ILearningDataRepository>();
 
     private static IRecordingDetectionRepository Detections(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<IRecordingDetectionRepository>();

@@ -2,6 +2,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Programmes;
 using Carina.Infrastructure.Collection;
 using Carina.Infrastructure.Tests.Fixtures;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -140,17 +141,18 @@ public sealed class CollectionBoostTests
     {
         var held = new HoldingStreams([Stream()]);
         var lines = new WrittenLines();
-        var settings = new CollectionSettings { LongestBoost = TimeSpan.FromMilliseconds(50) };
+        var settings = new CollectionSettings { LongestBoost = TimeSpan.FromMinutes(5) };
+        var clock = new HandTurnedClock();
         await using ServiceProvider provider = Provider(held, services => services.AddScoped<CollectionRound>(_ =>
         {
-            Thread.Sleep(TimeSpan.FromMilliseconds(400));
+            clock.Turn(settings.LongestBoost);
 
             throw new OperationCanceledException();
         }));
         using var boost = new CollectionBoost(
             provider.GetRequiredService<IServiceScopeFactory>(),
             settings,
-            TimeProvider.System,
+            clock,
             lines.For<CollectionBoost>());
 
         held.Release();

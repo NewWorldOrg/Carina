@@ -2,7 +2,7 @@ namespace Carina.Domain.Segments;
 
 public static class SegmentRules
 {
-    public const int Version = 6;
+    public const int Version = 7;
 
     public static IReadOnlyList<SegmentSpan> Spans(IReadOnlyList<AdvertStretch> adverts, IReadOnlyList<ThemePlace> themes, TimeSpan length)
     {

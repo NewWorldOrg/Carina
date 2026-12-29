@@ -123,7 +123,7 @@ internal sealed class LearningFollowHarness : IDisposable
             .AddScoped<LearningExtractionRecoveryDomainService>()
             .BuildServiceProvider();
 
-        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>());
+        Store = new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), new StillClock(Now));
         Follower = new HeldFollower(Store, Now);
     }
 

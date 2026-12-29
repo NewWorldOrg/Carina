@@ -84,7 +84,7 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
 
         Assert.Equal([recording.Id], await AwaitedAsync());
 
-        await Words(scope).FinishAsync(RecordingHearing.Finished(recording.Id, detection.DetectedAt.AddMinutes(-minutesBetween), Model, [], false, failed, Started.AddHours(3)), Cancel);
+        await Words(scope).FinishAsync(RecordingHearing.Finished(recording.Id, detection.DetectedAt.AddMinutes(-minutesBetween), Model, [], failed, Started.AddHours(3)), Cancel);
         await Context(scope).Database.ExecuteSqlAsync($"UPDATE segment_hearing SET rules_version = {rulesVersion}", Cancel);
 
         RecordingHearing hearing = (await Words(scope).FindHearingAsync(recording.Id, Cancel))!;
@@ -123,8 +123,9 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
 
         Assert.Null(await Words(scope).FindHearingAsync(id, Cancel));
 
-        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Started, Model, [], false, 0, Started), Cancel);
-        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Started.AddSeconds(30), "another-model", [], true, 3, Started.AddMinutes(1)), Cancel);
+        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Started, Model, [], 0, Started), Cancel);
+        HeardWords words = HeardWords.Of(id, new PlaceToHear(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615), PlaceToHearReason.InAdverts), "another-model", "声", Started.AddSeconds(45));
+        await Words(scope).FinishAsync(RecordingHearing.Finished(id, Started.AddSeconds(30), "another-model", [words], 3, Started.AddMinutes(1)), Cancel);
 
         RecordingHearing kept = (await Words(scope).FindHearingAsync(id, Cancel))!;
 

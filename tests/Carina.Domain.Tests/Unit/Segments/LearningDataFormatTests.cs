@@ -45,7 +45,8 @@ public sealed class LearningDataFormatTests
         Assert.Equal(4, (byte)LearningDataKind.FrameLights);
         Assert.Equal(5, (byte)LearningDataKind.CornerOutlines);
         Assert.Equal(6, (byte)LearningDataKind.CaptionPresence);
-        Assert.Equal(Enum.GetValues<LearningDataKind>(), [.. LearningDataChunk.Kinds, LearningDataKind.CaptionPresence]);
+        Assert.Equal(7, (byte)LearningDataKind.CaptionLines);
+        Assert.Equal(Enum.GetValues<LearningDataKind>(), [.. LearningDataChunk.Kinds, LearningDataKind.CaptionPresence, LearningDataKind.CaptionLines]);
     }
 
     [Theory(DisplayName = "one kind of a chunk written and read back holds that kind of the chunk and nothing else")]
@@ -193,6 +194,67 @@ public sealed class LearningDataFormatTests
         Assert.False(LearningDataFormat.TryRead(Captions(new byte[LearningData.ChunkSeconds + 1]), LearningDataKind.CaptionPresence, out _));
     }
 
+    [Fact(DisplayName = "BR-CD-038: when each caption line starts and its kind are written and read back, and are no kind a chunk is cut into")]
+    public void TheCaptionLinesReadBackAsWritten()
+    {
+        LearningDataPart written = LearningDataPart.OfCaptionLines(3, Lines(3, 240));
+
+        byte[] bytes = LearningDataFormat.Write(written);
+
+        Assert.True(LearningDataFormat.TryRead(bytes, LearningDataKind.CaptionLines, out LearningDataPart? read));
+        AssertHolds(written, read);
+        Assert.Equal((240, Lines(3, 240)[239]), (read.Count, read.CaptionLines[239]));
+        Assert.Equal((byte)LearningDataKind.CaptionLines, bytes[KindAt]);
+        Assert.Equal(3, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(IndexAt)));
+        Assert.All(
+            Enum.GetValues<LearningDataKind>().Where(kind => kind is not LearningDataKind.CaptionLines),
+            kind => Assert.False(LearningDataFormat.TryRead(bytes, kind, out _)));
+        Assert.False(LearningDataFormat.TryRead(LearningDataFormat.Write(LearningDataPart.OfCaptions(3, [0, 1])), LearningDataKind.CaptionLines, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LearningDataPart.Of(ThreeSeconds.Value, LearningDataKind.CaptionLines));
+        Assert.True(bytes.Length < 240 * 5);
+    }
+
+    [Fact(DisplayName = "BR-CD-038: a chunk no caption line starts in is written and read back with nothing in it")]
+    public void AChunkWithoutCaptionLinesReadsBack()
+    {
+        byte[] bytes = LearningDataFormat.Write(LearningDataPart.OfCaptionLines(2, []));
+
+        Assert.NotEmpty(bytes);
+        Assert.True(LearningDataFormat.TryRead(bytes, LearningDataKind.CaptionLines, out LearningDataPart? read));
+        Assert.Equal((LearningDataKind.CaptionLines, 2, 0), (read.Kind, read.Index, read.Count));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: caption lines of a kind not known, going back in time, past the end of their chunk or before it are not read")]
+    public void CaptionLinesOutOfShapeAreNotRead()
+    {
+        Assert.True(LearningDataFormat.TryRead(CaptionLines([(0, 1), (1, 2), (599_999, 5)]), LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(CaptionLines([(0, 0)]), LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(CaptionLines([(0, 6)]), LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(CaptionLines([(2, 1), (1, 2)]), LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(CaptionLines([(1, 1), (1, 2)]), LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(CaptionLines([(600_000, 1)]), LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(CaptionLines([(-1, 1)]), LearningDataKind.CaptionLines, out _));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: caption lines cut short anywhere, with anything after the end or claiming more than a chunk holds are not read, and damage never throws")]
+    public void DamagedCaptionLinesAreNotRead()
+    {
+        byte[] bytes = LearningDataFormat.Write(LearningDataPart.OfCaptionLines(0, Lines(0, 40)));
+        byte[] overfull = [.. bytes];
+        BinaryPrimitives.WriteInt32LittleEndian(overfull.AsSpan(IndexAt + sizeof(int)), CaptionLineStarts.PerChunk + 1);
+
+        Assert.All(Enumerable.Range(0, bytes.Length), length => Assert.False(LearningDataFormat.TryRead(bytes.AsSpan(0, length), LearningDataKind.CaptionLines, out _)));
+        Assert.False(LearningDataFormat.TryRead([.. bytes, 0], LearningDataKind.CaptionLines, out _));
+        Assert.False(LearningDataFormat.TryRead(overfull, LearningDataKind.CaptionLines, out _));
+
+        for (int at = 0; at < bytes.Length; at++)
+        {
+            byte[] damaged = [.. bytes];
+            damaged[at] ^= 0x5A;
+            LearningDataFormat.TryRead(damaged, LearningDataKind.CaptionLines, out _);
+        }
+    }
+
     [Fact(DisplayName = "a quiet, dark, plain chunk is kept in a small share of the bytes its readings take")]
     public void AQuietChunkIsKeptSmall()
     {
@@ -240,15 +302,38 @@ public sealed class LearningDataFormatTests
         return Assert.Single(collector.Finish());
     }
 
-    private static byte[] Captions(byte[] seconds)
+    private static CaptionLineStart[] Lines(int chunk, int count)
+        =>
+        [
+            .. Enumerable.Range(0, count).Select(line => new CaptionLineStart(
+                LearningData.ChunkStarts(chunk) + TimeSpan.FromMilliseconds((line * 2499) + (line * line % 97)),
+                (CaptionLineKind)(1 + (line % 5)))),
+        ];
+
+    private static byte[] Captions(byte[] seconds) => Block(LearningDataKind.CaptionPresence, seconds.Length, seconds);
+
+    private static byte[] CaptionLines((int Milliseconds, byte Kind)[] lines)
     {
-        byte[] compressed = new byte[BrotliEncoder.GetMaxCompressedLength(seconds.Length)];
-        Assert.True(BrotliEncoder.TryCompress(seconds, compressed, out int length));
+        byte[] readings = new byte[lines.Length * 5];
+
+        for (int at = 0; at < lines.Length; at++)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(readings.AsSpan(at * sizeof(int)), lines[at].Milliseconds);
+            readings[(lines.Length * sizeof(int)) + at] = lines[at].Kind;
+        }
+
+        return Block(LearningDataKind.CaptionLines, lines.Length, readings);
+    }
+
+    private static byte[] Block(LearningDataKind kind, int count, byte[] readings)
+    {
+        byte[] compressed = new byte[BrotliEncoder.GetMaxCompressedLength(readings.Length)];
+        Assert.True(BrotliEncoder.TryCompress(readings, compressed, out int length));
         byte[] bytes = new byte[IndexAt + sizeof(int) + (2 * sizeof(int)) + length];
 
         BinaryPrimitives.WriteUInt16LittleEndian(bytes, LearningDataFormat.Version);
-        bytes[KindAt] = (byte)LearningDataKind.CaptionPresence;
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(IndexAt + sizeof(int)), seconds.Length);
+        bytes[KindAt] = (byte)kind;
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(IndexAt + sizeof(int)), count);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(IndexAt + (2 * sizeof(int))), length);
         compressed.AsSpan(0, length).CopyTo(bytes.AsSpan(IndexAt + (3 * sizeof(int))));
 
@@ -268,5 +353,6 @@ public sealed class LearningDataFormatTests
         Assert.Equal(expected.Frames.ToArray(), actual.Frames.ToArray());
         Assert.Equal(expected.CornerOutlines.ToArray(), actual.CornerOutlines.ToArray());
         Assert.Equal(expected.Captions.ToArray(), actual.Captions.ToArray());
+        Assert.Equal(expected.CaptionLines.ToArray(), actual.CaptionLines.ToArray());
     }
 }

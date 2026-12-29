@@ -8,12 +8,12 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 [Trait("Category", "Unit")]
 public sealed class HearingOptionsTests
 {
-    [Fact(DisplayName = "BR-CD-032: nothing configured means the program and the model of the image")]
+    [Fact(DisplayName = "BR-CD-032: nothing configured means the program and the model of the image, and the name kept says how the model was asked")]
     public void NothingConfiguredMeansTheImage()
     {
         WordsHearingSettings settings = Options(("Hearing:Model", " ")).Read();
 
-        Assert.Equal(("/opt/whisper/whisper-cli", "/opt/whisper/ggml-large-v3-turbo-q5_0.bin", "ggml-large-v3-turbo-q5_0"), (settings.Programme, settings.Model, settings.ModelName));
+        Assert.Equal(("/opt/whisper/whisper-cli", "/opt/whisper/ggml-large-v3-turbo-q5_0.bin", "ggml-large-v3-turbo-q5_0+2"), (settings.Programme, settings.Model, settings.ModelName));
     }
 
     [Fact(DisplayName = "BR-CD-032: the program and the model configured reach the hearing")]
@@ -21,7 +21,7 @@ public sealed class HearingOptionsTests
     {
         WordsHearingSettings settings = Options(("Hearing:Programme", "/srv/whisper"), ("Hearing:Model", "/srv/a-model.bin")).Read();
 
-        Assert.Equal(("/srv/whisper", "/srv/a-model.bin", "a-model"), (settings.Programme, settings.Model, settings.ModelName));
+        Assert.Equal(("/srv/whisper", "/srv/a-model.bin", "a-model+2"), (settings.Programme, settings.Model, settings.ModelName));
     }
 
     [Theory(DisplayName = "a program or a model that is not absolute, or a model without a name, stops the process naming the setting")]

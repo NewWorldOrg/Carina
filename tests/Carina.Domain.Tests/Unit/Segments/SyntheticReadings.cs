@@ -15,6 +15,8 @@ internal sealed class SyntheticReadings
 
     public const byte BetweenWords = 80;
 
+    public const byte DiedAway = 100;
+
     public const int FramesASecond = 10;
 
     private const int ReadingsOfAWord = 5;
@@ -42,6 +44,8 @@ internal sealed class SyntheticReadings
     private byte[] outlines = [];
 
     private byte[] captions = [];
+
+    private CaptionLineStart[] captionLines = [];
 
     public SyntheticReadings(double lengthSeconds, double? reachSeconds = null, int framesASecond = FramesASecond)
     {
@@ -154,6 +158,15 @@ internal sealed class SyntheticReadings
         return this;
     }
 
+    public SyntheticReadings Changing(double at, byte change)
+    {
+        long frame = Reading(at, frameStep);
+
+        frames[frame] = frames[frame] with { Change = change };
+
+        return this;
+    }
+
     public SyntheticReadings Still(double from, double to)
     {
         for (long frame = Reading(from, frameStep); frame < Math.Min(frames.Length, Reading(to, frameStep)); frame++)
@@ -203,6 +216,13 @@ internal sealed class SyntheticReadings
         return this;
     }
 
+    public SyntheticReadings Saying(params (double At, CaptionLineKind Kind)[] lines)
+    {
+        captionLines = [.. lines.Select(line => new CaptionLineStart(TimeSpan.FromSeconds(line.At), line.Kind))];
+
+        return this;
+    }
+
     public SegmentEvidence Evidence()
         => SegmentEvidence.Of(
             length,
@@ -212,7 +232,8 @@ internal sealed class SyntheticReadings
             [.. frames.Select((light, at) => new PlacedFrame(frameStep * at, light))],
             outlines,
             captions,
-            gaps);
+            gaps,
+            captionLines);
 
     private static long Reading(double at, TimeSpan step) => (long)Math.Round(at / step.TotalSeconds, MidpointRounding.AwayFromZero);
 }

@@ -51,7 +51,7 @@ public sealed class SegmentDetectingTests
             new ProgrammeId(copy.NetworkId, copy.ServiceId, new EventId(carried)), new TransportStreamId(50_001), starts, starts.AddMinutes(30), name, string.Empty, isShadow: false, Now);
     }
 
-    [Fact(DisplayName = "a detection reads the fingerprints of the sound, the differences between the channels, the outlines in the corners and the captions of a recording too, where they are kept")]
+    [Fact(DisplayName = "a detection reads the fingerprints of the sound, the differences between the channels, the outlines in the corners, the captions and the lines of the captions of a recording too, where they are kept")]
     public async Task ADetectionReadsTheRestOfTheReadings()
     {
         using SegmentDetectionHarness harness = new();
@@ -59,6 +59,7 @@ public sealed class SegmentDetectingTests
         ChannelDifference[] channels = [new(80, 30), new(20, 40)];
         byte[] outlines = [.. Enumerable.Range(0, CornerOutline.Bytes).Select(at => (byte)(at % 2))];
         byte[] captions = [CaptionPresence.Hidden, CaptionPresence.Shown];
+        CaptionLineStart[] lines = [new(TimeSpan.FromSeconds(1.5), CaptionLineKind.SongMark)];
         LearningDataChunk chunk = LearningDataChunk.Of(0, FrameClock.Of(FramesASecond, 1, TimeSpan.Zero), Fifteen, [], channels, [], outlines);
         LearningDataPart[] parts =
         [
@@ -66,6 +67,7 @@ public sealed class SegmentDetectingTests
             LearningDataPart.Of(chunk, LearningDataKind.ChannelDifferences),
             LearningDataPart.Of(chunk, LearningDataKind.CornerOutlines),
             LearningDataPart.OfCaptions(0, captions),
+            LearningDataPart.OfCaptionLines(0, lines),
         ];
 
         foreach (LearningDataPart part in parts)
@@ -79,6 +81,24 @@ public sealed class SegmentDetectingTests
         Assert.Equal(channels, evidence.Channels.ToArray());
         Assert.Equal(outlines, evidence.Outlines.ToArray());
         Assert.Equal(captions, evidence.Captions.ToArray());
+        Assert.Equal(lines, evidence.CaptionLines.ToArray());
+    }
+
+    [Fact(DisplayName = "BR-CD-038: the caption lines kept for a recording change nothing in what its detection answers")]
+    public async Task TheCaptionLinesChangeNothingInTheDetection()
+    {
+        using SegmentDetectionHarness harness = new();
+        RecordingId recording = await harness.ReadAsync(0, "架空の物語", cuts: AnOpening, anime: true);
+        SegmentModelVersion learned = harness.Versions.Keep(2, HandMadeModels.ForBothThemes);
+        CaptionLineStart[] lines = [new(TimeSpan.FromSeconds(60), CaptionLineKind.SongMark), new(TimeSpan.FromSeconds(130), CaptionLineKind.Words)];
+
+        RecordingDetection without = await DetectAsync(harness, recording, learned);
+        await harness.Data.KeepAsync(LearningDataBlock.Of(recording, LearningDataPart.OfCaptionLines(0, lines), ExtractionVersion.Current, Now), CancellationToken.None);
+        RecordingDetection with = await DetectAsync(harness, recording, learned);
+
+        Assert.Equal(SegmentDetectionState.Marked, without.State);
+        Assert.Equal((without.State, without.RulesVersion), (with.State, with.RulesVersion));
+        Assert.Equal(without.Segments, with.Segments);
     }
 
     [Fact(DisplayName = "the catalog's stretches heard in the recording are read with their entry's kind, or the kind the stretch alone is taken for")]
@@ -140,7 +160,12 @@ public sealed class SegmentDetectingTests
         => await harness.Detecting().GatherAsync(harness.Records.Row(recording)!, CancellationToken.None);
 
     private static async Task<RecordingDetection> DetectAsync(SegmentDetectionHarness harness, RecordingId recording, SegmentModelVersion version)
-        => await harness.Detecting().DetectAsync(harness.Records.Row(recording)!, version, Now, CancellationToken.None);
+    {
+        SegmentDetecting detecting = harness.Detecting();
+        LearningExtraction record = harness.Records.Row(recording)!;
+
+        return await detecting.DetectAsync(record, await detecting.PartsAsync(record, CancellationToken.None), version, Now, CancellationToken.None);
+    }
 
     private static double? Chance(SegmentSpan segment) => segment.Probability is double chance ? Math.Round(chance, 3) : null;
 

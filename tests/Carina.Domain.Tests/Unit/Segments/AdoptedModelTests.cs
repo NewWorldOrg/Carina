@@ -65,12 +65,12 @@ public sealed class AdoptedModelTests
         Assert.False(Weighing(1).AnswersLike(Weighing(-1), [asked]));
     }
 
-    [Fact(DisplayName = "BR-CD-029: questions the rules decided, and those of a kind the models are not for, are not asked of them")]
+    [Fact(DisplayName = "BR-CD-029: questions the rules or the captions decided, and those of a kind the models are not for, are not asked of them")]
     public void OnlyOpenQuestionsAreAsked()
     {
         ThemeQuestion open = Asked(At(60, 130, 2));
 
-        Assert.True(Weighing(1).AnswersLike(Weighing(-1), [open with { Decided = open.Candidates[0].Place }, open with { Kind = SegmentKind.Ending }]));
+        Assert.True(Weighing(1).AnswersLike(Weighing(-1), [open with { Decided = open.Candidates[0].Place }, open with { IsDecidedByCaptions = true }, open with { Kind = SegmentKind.Ending }]));
         Assert.Throws<ArgumentNullException>(() => Weighing(1).AnswersLike(null!, []));
         Assert.Throws<ArgumentNullException>(() => Weighing(1).AnswersLike(Weighing(1), null!));
     }

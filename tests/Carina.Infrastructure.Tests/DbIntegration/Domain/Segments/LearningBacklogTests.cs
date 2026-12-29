@@ -120,16 +120,81 @@ public sealed class LearningBacklogTests(MigratedRepositoryDatabase database)
 
         foreach (Recording shown in new[] { given, retaken, reread })
         {
-            await KeepAsync(LearningDataBlock.Of(shown.Id, LearningDataPart.OfCaptions(0, [0, 1, 1, 0]), ExtractionVersion.Current, captioned.AddHours(1)));
+            await KeepAsync(Presence(shown, captioned.AddHours(1)));
+            await KeepAsync(Lines(shown, captioned.AddHours(1)));
         }
 
-        IReadOnlyList<LearningExtraction> uncaptioned = await UncaptionedAsync(100);
+        IReadOnlyList<UncaptionedRecording> uncaptioned = await UncaptionedAsync(root, 100);
 
         Assert.Equal(
-            [ready.Id, partway.Id, retaken.Id, reread.Id],
-            uncaptioned.Select(record => record.RecordingId).Where(id => new[] { ready, partway, given, retaken, reread, without, pending, nothingRead, waiting }.Any(recording => recording.Id.Equals(id))));
-        Assert.Equal([retaken.Id, reread.Id], (await UncaptionedAsync(2, skip: 2)).Select(record => record.RecordingId));
+            [(ready.Id, true, true), (partway.Id, true, true), (retaken.Id, true, true), (reread.Id, true, true), (without.Id, false, false)],
+            uncaptioned.Select(next => (next.Record.RecordingId, next.HasCaptions, next.LacksPresence)));
+        Assert.Equal([retaken.Id, reread.Id], (await UncaptionedAsync(root, 2, skip: 2)).Select(next => next.Record.RecordingId));
     }
+
+    [Fact(DisplayName = "BR-CD-038: a record given whether captions are shown before is given its caption lines alone, and is not handed over again once it holds them")]
+    public async Task ARecordGivenBeforeIsGivenItsCaptionLinesAlone()
+    {
+        OutputRoot root = new($"lines-{Guid.NewGuid():N}");
+        DateTime captioned = Noon.AddHours(1);
+        Recording before = await CaptionedAsync(root, Noon, CaptionState.Ready, captioned);
+        await AddAsync(Read(before, LearningExtractionState.Done, TimeSpan.FromSeconds(600), captioned.AddMinutes(-30)));
+        await KeepAsync(Presence(before, captioned.AddMinutes(1)));
+
+        UncaptionedRecording next = Assert.Single(await UncaptionedAsync(root, 100));
+        Assert.Equal((before.Id, true, false), (next.Record.RecordingId, next.HasCaptions, next.LacksPresence));
+
+        await KeepAsync(Lines(before, captioned.AddMinutes(-1)));
+        Assert.False(Assert.Single(await UncaptionedAsync(root, 100)).LacksPresence);
+
+        await KeepAsync(Lines(before, captioned.AddMinutes(1)));
+        Assert.Empty(await UncaptionedAsync(root, 100));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: a recording without captions is handed over once, until it holds a chunk of caption lines, however old, and one whose captions failed never is")]
+    public async Task ARecordingWithoutCaptionsIsHandedOverOnce()
+    {
+        OutputRoot root = new($"absent-{Guid.NewGuid():N}");
+        DateTime captioned = Noon.AddHours(1);
+        Recording without = await CaptionedAsync(root, Noon, CaptionState.Absent, captioned);
+        Recording failed = await CaptionedAsync(root, Noon.AddMinutes(-60), CaptionState.Failed, captioned);
+        await AddAsync(Read(without, LearningExtractionState.Done, TimeSpan.FromSeconds(600), captioned.AddMinutes(-30)));
+        await AddAsync(Read(failed, LearningExtractionState.Done, TimeSpan.FromSeconds(600), captioned.AddMinutes(-30)));
+
+        UncaptionedRecording next = Assert.Single(await UncaptionedAsync(root, 100));
+        Assert.Equal((without.Id, false, false), (next.Record.RecordingId, next.HasCaptions, next.LacksPresence));
+
+        await KeepAsync(Lines(without, captioned.AddMinutes(-1)));
+        Assert.Empty(await UncaptionedAsync(root, 100));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: a recording thrown away is handed over no more, and the caption lines it was given stay")]
+    public async Task ARecordingThrownAwayLeavesItsLines()
+    {
+        OutputRoot root = new($"thrown-{Guid.NewGuid():N}");
+        DateTime captioned = Noon.AddHours(1);
+        Recording thrown = await CaptionedAsync(root, Noon, CaptionState.Ready, captioned);
+        await AddAsync(Read(thrown, LearningExtractionState.Done, TimeSpan.FromSeconds(600), captioned.AddMinutes(-30)));
+        await KeepAsync(Lines(thrown, captioned.AddMinutes(1)));
+        Assert.Single(await UncaptionedAsync(root, 100));
+
+        await ThrowAwayAsync(thrown.Id);
+
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        LearningDataBlock? kept = await Data(scope).FindAsync(thrown.Id, LearningDataKind.CaptionLines, 0, Cancel);
+        Assert.Empty(await UncaptionedAsync(root, 100));
+        Assert.True(kept?.TryRead(out LearningDataPart? part) is true && part.Count is 1);
+    }
+
+    private static LearningDataBlock Presence(Recording recording, DateTime at)
+        => LearningDataBlock.Of(recording.Id, LearningDataPart.OfCaptions(0, [0, 1, 1, 0]), ExtractionVersion.Current, at);
+
+    private static LearningDataBlock Lines(Recording recording, DateTime at)
+        => LearningDataBlock.Of(
+            recording.Id,
+            LearningDataPart.OfCaptionLines(0, [new CaptionLineStart(TimeSpan.FromSeconds(1.5), CaptionLineKind.SongMark)]),
+            ExtractionVersion.Current,
+            at);
 
     private static IEnumerable<(LearningExtractionState, ExtractionVersion, int, TimeSpan)> Shapes()
     {
@@ -265,11 +330,16 @@ public sealed class LearningBacklogTests(MigratedRepositoryDatabase database)
         Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<CarinaDbContext>().Set<Recording>().Where(kept => kept.Id == recording).ExecuteDeleteAsync(Cancel));
     }
 
-    private async Task<IReadOnlyList<LearningExtraction>> UncaptionedAsync(int atMost, int skip = 0)
+    private async Task<IReadOnlyList<UncaptionedRecording>> UncaptionedAsync(OutputRoot root, int atMost, int skip = 0)
     {
         await using AsyncServiceScope scope = container.CreateAsyncScope();
+        IReadOnlyList<UncaptionedRecording> page = await Backlog(scope).UncaptionedAsync(skip, atMost, Cancel);
+        RecordingId[] under = await scope.ServiceProvider.GetRequiredService<CarinaDbContext>().Set<Recording>()
+            .Where(recording => recording.OutputRoot == root)
+            .Select(recording => recording.Id)
+            .ToArrayAsync(Cancel);
 
-        return await Backlog(scope).UncaptionedAsync(skip, atMost, Cancel);
+        return [.. page.Where(next => under.Contains(next.Record.RecordingId))];
     }
 
     private static ILearningBacklog Backlog(AsyncServiceScope scope)

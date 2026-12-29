@@ -68,7 +68,7 @@ public sealed class WhisperWordsListener(MachineSettings machine, WordsHearingSe
         string answer = written + WhisperInvocation.Extension;
         ProgrammeSaid heard = await SayAsync(
             settings.Programme,
-            WhisperInvocation.Arguments(settings.Model, sound, written, settings.Threads),
+            WhisperInvocation.Arguments(settings.Model, sound, written, settings.Threads, asked.Until - asked.From),
             settings.LongestHearing,
             cancellationToken);
 

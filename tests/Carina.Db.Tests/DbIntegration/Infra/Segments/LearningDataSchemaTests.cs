@@ -55,6 +55,28 @@ public sealed class LearningDataSchemaTests(MigratedScratchDatabase database)
         Assert.Equal(1, await CountAsync(recording.Id));
     }
 
+    [Fact(DisplayName = "BR-CD-002, BR-CD-038: when each caption line started and its kind outlive the recording they were read from")]
+    public async Task TheCaptionLinesOutliveTheRecording()
+    {
+        Recording recording = await RecordedAsync(7_002);
+        CaptionLineStart[] lines = [new(TimeSpan.FromSeconds(601.234), CaptionLineKind.SongMark), new(TimeSpan.FromSeconds(640), CaptionLineKind.Nothing)];
+
+        await KeepAsync(LearningDataBlock.Of(recording.Id, LearningDataPart.OfCaptionLines(1, lines), ExtractionVersion.Current, Noon));
+
+        await using (NpgsqlConnection connection = await database.OpenAsync())
+        {
+            await using var erasing = new NpgsqlCommand("DELETE FROM recording WHERE id = @recording", connection);
+            erasing.Parameters.AddWithValue("recording", recording.Id.Value);
+            Assert.Equal(1, await erasing.ExecuteNonQueryAsync());
+        }
+
+        LearningDataBlock? kept = await FoundBlockAsync(recording.Id, LearningDataKind.CaptionLines, 1);
+
+        Assert.NotNull(kept);
+        Assert.True(kept.TryRead(out LearningDataPart? part));
+        Assert.Equal(lines, part.CaptionLines.ToArray());
+    }
+
     [Fact(DisplayName = "writing the same chunk again replaces it, and adds no row")]
     public async Task WritingTheSameChunkAgainReplacesIt()
     {

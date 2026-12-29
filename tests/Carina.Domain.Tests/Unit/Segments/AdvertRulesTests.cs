@@ -54,7 +54,7 @@ public sealed class AdvertRulesTests
             CornerLogo.LeastLeftOfTheProgramme, AdvertRules.LeastGoneFromABreak, AdvertRules.LeastGoneFromAPartOfABreak,
         ];
 
-        Assert.Equal(6, SegmentRules.Version);
+        Assert.Equal(7, SegmentRules.Version);
         Assert.Equal([0.4, 5, 0.5, 2, 0.1, 0.9, 1.1, 2.5, 1.3], lengths.Select(length => length.TotalSeconds));
         Assert.Equal([5, 10, 0.06, 0.2, 0.2, 30.5, 1, -1.5, 1.7, 2.8, 3, 1, 60.5, 3, 300.5, 104.5], besides.Select(length => length.TotalSeconds));
         Assert.Equal([0.6, 0.3, 0.1, 0.3, 0.45, 0.02, 0.1, 0.98, 0.15, 0.85, 0.85, 0.2, 0.6, 1, 0.5, 0.7, 0.5], logo);
@@ -138,6 +138,14 @@ public sealed class AdvertRulesTests
         Assert.Equal([None, None, None, None], Rules([Edge(0), Cut(1685), Cut(1690, 3), Cut(1705, 2), Edge(Length)]));
         Assert.Equal([None, None, None], Rules([Edge(0), Cut(20, 3), Cut(35, 2), Edge(Length)]));
         Assert.Equal([BeforeTheProgramme, BeforeTheProgramme, BeforeTheProgramme, None], Rules([Edge(0), Cut(20, 3), Cut(35, 2), Cut(61.7), Edge(Length)], context: Context(starts: 60)));
+    }
+
+    [Fact(DisplayName = "BR-CD-038: the next episode's preview is told as what the programme announces, and nothing before the programme starts is")]
+    public void ThePreviewIsAnnounced()
+    {
+        Assert.Equal([(1690, 1705)], Announced([Edge(0), Cut(1690, 3), Cut(1705, 2), Cut(1720), Cut(1735), Edge(Length)], Context()));
+        Assert.Empty(Announced([Edge(0), Cut(1690), Cut(1705), Cut(1720), Cut(1735), Edge(Length)], Context()));
+        Assert.Empty(Announced([Edge(0), Cut(20, 3), Cut(35, 2), Cut(61.7), Edge(Length)], Context(starts: 60)));
     }
 
     [Fact(DisplayName = "BR-CD-015: silences inside the stretch change nothing, the nearest silence a multiple of 15 seconds away is taken, and what was taken takes the next in turn")]
@@ -1250,6 +1258,9 @@ public sealed class AdvertRulesTests
 
         return readings => readings.Corners([.. drawn.Zip(around, (one, other) => (byte)(one | other))]);
     }
+
+    private static (double From, double To)[] Announced(BoundaryCandidate[] candidates, SegmentContext context)
+        => [.. AdvertRules.Of(candidates, new SyntheticReadings(Length).Evidence(), context).Announcements.Select(stretch => (stretch.Starts.TotalSeconds, stretch.Ends.TotalSeconds))];
 
     private static AdvertRule[] Rules(BoundaryCandidate[] candidates, Func<int, bool>? shows = null, SegmentContext? context = null, Func<SyntheticReadings, SyntheticReadings>? pictures = null)
     {

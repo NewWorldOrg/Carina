@@ -121,7 +121,8 @@ public sealed class WordsHearingJob(
         CancellationToken cancellationToken)
     {
         RecordingId id = next.Record.RecordingId;
-        HeardWords[] kept = [.. (await words.ListAsync(id, cancellationToken)).Where(heard => heard.Model == settings.ModelName)];
+        IReadOnlyList<HeardWords> before = await words.ListAsync(id, cancellationToken);
+        HeardWords[] kept = [.. before.Where(heard => heard.Model == settings.ModelName)];
         List<HeardWords> now = [];
 
         foreach (PlaceToHear place in places.Where(place => !kept.Any(heard => heard.Place.Is(place)) && !HasFailed(id, place)))
@@ -149,7 +150,7 @@ public sealed class WordsHearingJob(
         int failed = places.Count(place => HasFailed(id, place));
 
         await words.FinishAsync(
-            RecordingHearing.Finished(id, next.DetectedAt, settings.ModelName, [.. kept, .. now], now.Exists(heard => heard.Place.HasWords), failed, Now()),
+            RecordingHearing.Finished(id, next.DetectedAt, settings.ModelName, [.. before, .. now], failed, Now()),
             cancellationToken);
         Tell(id, places.Count, now.Count, failed);
 
