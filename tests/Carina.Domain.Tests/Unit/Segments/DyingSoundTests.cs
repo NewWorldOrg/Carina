@@ -45,6 +45,13 @@ public sealed class DyingSoundTests
         AssertUntil(60, new SyntheticReadings(100).Quiet(20, 40.2, 120).Quiet(Ends, 100, 60));
     }
 
+    [Theory(DisplayName = "BR-CD-038: what was heard is known no further than where sound was lost after the song, and what was lost in the song changes nothing")]
+    [InlineData(63, 65, 63)]
+    [InlineData(59, 61, 60)]
+    [InlineData(50, 52, 100)]
+    [InlineData(58, 60, 100)]
+    public void LostSoundHasNotDiedAway(double from, double to, double until) => AssertUntil(until, Song.Lost(from, to));
+
     [Fact(DisplayName = "BR-CD-038: where no level was kept nothing is known to have died away")]
     public void WithoutALevelNothingDiesAway()
     {

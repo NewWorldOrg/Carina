@@ -26,9 +26,11 @@ public static class DyingSound
         double fallen = LevelOf(loudness[first..end]) - LeastFallen;
         double quietest = double.MaxValue;
 
-        for (int at = end; at < loudness.Length; at += ReadingsInAStep)
+        int known = Math.Min(loudness.Length, FirstLostAfter(evidence, end));
+
+        for (int at = end; at < known; at += ReadingsInAStep)
         {
-            ReadOnlySpan<byte> step = loudness[at..Math.Min(at + ReadingsInAStep, loudness.Length)];
+            ReadOnlySpan<byte> step = loudness[at..Math.Min(at + ReadingsInAStep, known)];
             int louder = FirstAbove(step, Math.Min(fallen, Math.Max(quietest, BoundaryCandidates.SilenceDbfs) + MostRisen));
 
             if (louder >= 0)
@@ -39,8 +41,15 @@ public static class DyingSound
             quietest = Math.Min(quietest, LoudestOf(step));
         }
 
-        return SegmentEvidence.LoudnessStep * loudness.Length;
+        return SegmentEvidence.LoudnessStep * known;
     }
+
+    private static int FirstLostAfter(SegmentEvidence evidence, int end)
+        => evidence.Gaps
+            .Where(gap => ReadingAt(gap.Until) > end)
+            .Select(gap => Math.Max(end, ReadingAt(gap.From)))
+            .DefaultIfEmpty(int.MaxValue)
+            .Min();
 
     private static double LevelOf(ReadOnlySpan<byte> song)
     {
