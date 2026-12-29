@@ -293,6 +293,7 @@ public sealed class SongEdges
         int left = adverts.Select(advert => (int)advert.Starts.TotalSeconds - second).Where(seconds => seconds > 0).DefaultIfEmpty(int.MaxValue).Min();
 
         return second > 0
+               && second < shown.Length
                && left is >= FewestSecondsShown and < SecondsTheLogoStays
                && !shown[second - 1]
                && shown[second]

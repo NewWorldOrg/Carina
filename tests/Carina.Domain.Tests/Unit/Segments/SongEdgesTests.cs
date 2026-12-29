@@ -90,6 +90,24 @@ public sealed class SongEdgesTests
     public void ALogoShownUntilTheAdvertsHasReturned(int[] shown, double ends, SongEdgeCue cue)
         => Assert.Equal((ends, cue), End(WithAdverts(Logoed(second => second is >= 60 and < 200 && !shown.Contains(second)), 100)));
 
+    [Fact(DisplayName = "BR-CD-038: where the picture broke off before the sound the logo is not known to have returned, and the film ends where the adverts start")]
+    public void ALogoNoLongerReadHasNotReturned()
+    {
+        SyntheticReadings readings = WithAdverts(Readings.Corners(SyntheticCorners.Drawn(1701, SyntheticCorners.TopRight, second => second < 1680, 1)).Quiet(1705, 1710, SyntheticReadings.DiedAway), 1706);
+
+        Assert.Equal((1706, Adverts), Told(Edges(readings).EndOf(Seconds(1680), Seconds(1705), null, null)!));
+    }
+
+    [Theory(DisplayName = "BR-CD-038: the logo's return is looked for until six seconds after the line, and no silence after it ends the film")]
+    [InlineData(105, 100, Caption)]
+    [InlineData(106, 105.8, Silence)]
+    public void TheLogoReturnsWithinSixSeconds(int returns, double ends, SongEdgeCue cue)
+        => Assert.Equal((ends, cue), End(Gone(60, returns).QuietAround(105.8, 4)));
+
+    [Fact(DisplayName = "BR-CD-038: a film ends where adverts start however soon after that words are shown")]
+    public void TheWordsAfterAdvertsStartAreTheirs()
+        => Assert.Equal((101, Adverts), End(WithAdverts(Gone(60, 200), 101), 101.5));
+
     [Theory(DisplayName = "BR-CD-038: a logo that returns in the last second of the line has returned, with a change of the picture and without one")]
     [InlineData(new[] { 100, 101, 102, 103 }, 50, 99.6)]
     [InlineData(new[] { 100, 101, 103 }, 50, 99.6)]
