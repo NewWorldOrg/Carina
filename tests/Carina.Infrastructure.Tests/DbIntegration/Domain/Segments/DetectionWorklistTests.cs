@@ -131,7 +131,14 @@ public sealed class DetectionWorklistTests(MigratedRepositoryDatabase database)
         Recording recording = Recorded();
         LearningExtraction record = Record(recording, LearningExtractionState.Done);
         RecordingDetection kept = Kept(recording.Id, InUse, Rules, 120)!;
-        RecordingHearing hearing = RecordingHearing.Finished(recording.Id, Matched, "a-model", [], minutesSinceTheMatch is not null, 0, Matched.AddMinutes(minutesSinceTheMatch ?? 9));
+        DateTime heardAt = Matched.AddMinutes(minutesSinceTheMatch ?? 9);
+        HeardWords words = HeardWords.Of(
+            recording.Id,
+            new PlaceToHear(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615), PlaceToHearReason.InAdverts),
+            "a-model",
+            minutesSinceTheMatch is null ? string.Empty : "声",
+            heardAt);
+        RecordingHearing hearing = RecordingHearing.Finished(recording.Id, Matched, "a-model", [words], 0, heardAt);
         await using AsyncServiceScope scope = container.CreateAsyncScope();
         await Recordings(scope).AddAsync(recording, Cancel);
         await Extractions(scope).AddAsync(record, Cancel);

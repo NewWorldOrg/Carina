@@ -69,6 +69,25 @@ public sealed class WordsHearingJobTests
         Assert.Null(await harness.DetectAsync());
     }
 
+    [Fact(DisplayName = "BR-CD-032: once the model in use no longer hears what another heard, the recording is detected again without it, and only once")]
+    public async Task WordsNoLongerHeardMakeTheDetectionAgain()
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId id = await harness.DetectedAsync(0);
+        double silent = harness.Detection.Detections.Of(id)!.CmShare;
+        harness.Listener.Answer = (_, _) => Task.FromResult(WordsListened.Heard(string.Empty));
+        await harness.Detection.Words.KeepAsync(
+            HeardWords.Of(id, new PlaceToHear(TimeSpan.FromSeconds(130), TimeSpan.FromSeconds(160), PlaceToHearReason.InAdverts), "another-model", Announcing, SegmentDetectionHarness.Now.AddDays(-1)),
+            Cancel);
+
+        await harness.Job().LookAsync(Cancel);
+        RecordingDetection? again = await harness.DetectAsync(minutesLater: 2);
+
+        Assert.Equal((id, silent), (again?.RecordingId, again?.CmShare));
+        await harness.Job().LookAsync(Cancel);
+        Assert.Null(await harness.DetectAsync(minutesLater: 3));
+    }
+
     [Theory(DisplayName = "BR-CD-032: nothing is heard while a recording or a viewing goes on or a reservation is near")]
     [InlineData(true, false, false, SpareTimeVerdict.Recording)]
     [InlineData(false, true, false, SpareTimeVerdict.Watching)]

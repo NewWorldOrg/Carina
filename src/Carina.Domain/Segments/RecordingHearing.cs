@@ -36,7 +36,6 @@ public sealed class RecordingHearing
         DateTime detectedAt,
         string model,
         IReadOnlyCollection<HeardWords> heard,
-        bool heardWordsNow,
         int failedPlaces,
         DateTime at)
     {
@@ -45,17 +44,25 @@ public sealed class RecordingHearing
         ArgumentOutOfRangeException.ThrowIfNegative(failedPlaces);
 
         DateTime finished = UtcTimes.Required(at, nameof(at));
-        DateTime? earlier = heard.Where(words => words.Place.HasWords).Select(words => (DateTime?)words.HeardAt).Max();
+        DateTime detected = UtcTimes.Required(detectedAt, nameof(detectedAt));
+        string named = HeardWords.Named(model);
+        DateTime? told = heard
+            .Where(words => words.Model == named && (words.Place.HasWords || heard.Any(other => Withdraws(words, other))))
+            .Select(words => (DateTime?)words.HeardAt)
+            .Max();
 
         return new RecordingHearing
         {
             RecordingId = recordingId,
             RulesVersion = SegmentRules.Version,
-            Model = HeardWords.Named(model),
-            WordsAt = heardWordsNow ? finished : earlier,
+            Model = named,
+            WordsAt = told > detected ? finished : told,
             FinishedAt = finished,
-            DetectedAt = UtcTimes.Required(detectedAt, nameof(detectedAt)),
+            DetectedAt = detected,
             FailedPlaces = failedPlaces,
         };
     }
+
+    private static bool Withdraws(HeardWords words, HeardWords other)
+        => other.Model != words.Model && other.Place.HasWords && other.Place.Is(new PlaceToHear(words.Starts, words.Ends, PlaceToHearReason.InAdverts));
 }

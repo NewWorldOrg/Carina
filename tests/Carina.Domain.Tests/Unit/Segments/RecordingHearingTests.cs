@@ -26,26 +26,38 @@ public sealed class RecordingHearingTests
         Assert.Throws<ArgumentException>(() => HeardWords.Of(Recording, Place, Model, "声", DateTime.SpecifyKind(Noon, DateTimeKind.Local)));
     }
 
-    [Fact(DisplayName = "BR-CD-032: a recording heard to its end belongs to the rules in use, and tells when words were last heard in it")]
+    [Fact(DisplayName = "BR-CD-032: a recording heard to its end belongs to the rules in use, and tells when words were last heard in it, which is its own end when the detection does not know them")]
     public void AHearingTellsWhenWordsWereHeard()
     {
         HeardWords[] silent = [Heard(string.Empty, Noon)];
-        HeardWords[] heard = [Heard("声", Noon.AddMinutes(-9)), Heard("声", Noon.AddMinutes(-5)), Heard(string.Empty, Noon.AddMinutes(-1))];
+        HeardWords[] heard = [Heard("声", Noon.AddMinutes(-69)), Heard("声", Noon.AddMinutes(-65)), Heard(string.Empty, Noon.AddMinutes(-61))];
 
-        Assert.Null(Finished([], false).WordsAt);
-        Assert.Null(Finished(silent, false).WordsAt);
-        Assert.Equal(Noon.AddMinutes(-5), Finished(heard, false).WordsAt);
-        Assert.Equal(Noon, Finished(heard, true).WordsAt);
-        Assert.Equal((Recording, SegmentRules.Version, Model, Noon), (Finished([], false).RecordingId, Finished([], false).RulesVersion, Finished([], false).Model, Finished([], false).FinishedAt));
+        Assert.Null(Finished([]).WordsAt);
+        Assert.Null(Finished(silent).WordsAt);
+        Assert.Equal(Noon.AddMinutes(-65), Finished(heard).WordsAt);
+        Assert.Equal(Noon, Finished([.. heard, Heard("声", Noon.AddMinutes(-59))]).WordsAt);
+        Assert.Equal((Recording, SegmentRules.Version, Model, Noon), (Finished([]).RecordingId, Finished([]).RulesVersion, Finished([]).Model, Finished([]).FinishedAt));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: a model that no longer hears the words another heard at a place asks for another detection, and one that agrees that there are none does not")]
+    public void AModelThatDisagreesAsksForAnother()
+    {
+        HeardWords silent = Heard(string.Empty, Noon.AddMinutes(-5));
+
+        Assert.Equal(Noon, Finished([Heard("声", Noon.AddDays(-1), "another-model"), silent]).WordsAt);
+        Assert.Null(Finished([Heard(string.Empty, Noon.AddDays(-1), "another-model"), silent]).WordsAt);
+        Assert.Null(Finished([Heard("声", Noon.AddMinutes(-5), "another-model")]).WordsAt);
+        Assert.Null(Finished([HeardWords.Of(Recording, Place with { Ends = Place.Ends + TimeSpan.FromSeconds(1) }, "another-model", "声", Noon.AddDays(-1)), silent]).WordsAt);
+        Assert.Equal(Noon.AddHours(-2), Finished([Heard("声", Noon.AddDays(-1), "another-model"), Heard(string.Empty, Noon.AddHours(-2))]).WordsAt);
     }
 
     [Fact(DisplayName = "BR-CD-032: a hearing tells which detection it followed and how many places could not be heard")]
     public void AHearingTellsWhichDetectionItFollowed()
     {
-        RecordingHearing hearing = RecordingHearing.Finished(Recording, Noon, Model, [], false, 2, Noon.AddMinutes(1));
+        RecordingHearing hearing = RecordingHearing.Finished(Recording, Noon, Model, [], 2, Noon.AddMinutes(1));
 
         Assert.Equal((Noon, 2), (hearing.DetectedAt, hearing.FailedPlaces));
-        Assert.Throws<ArgumentOutOfRangeException>(() => RecordingHearing.Finished(Recording, Noon, Model, [], false, -1, Noon));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RecordingHearing.Finished(Recording, Noon, Model, [], -1, Noon));
     }
 
     [Theory(DisplayName = "BR-CD-032: a recording waits to be heard until a hearing followed its detection, and once more after the app starts again when a place could not be heard")]
@@ -57,7 +69,7 @@ public sealed class RecordingHearingTests
     [InlineData(0, 1, Model, true, false)]
     [InlineData(1, 1, Model, true, true)]
     public void ARecordingWaitsUntilAHearingFollowedItsDetection(int minutesBetween, int failed, string model, bool tried, bool waits)
-        => Assert.Equal(waits, RecordingHearing.IsAwaited(Detected(Noon.AddMinutes(minutesBetween)), RecordingHearing.Finished(Recording, Noon, Model, [], false, failed, Noon.AddMinutes(5)), model, tried));
+        => Assert.Equal(waits, RecordingHearing.IsAwaited(Detected(Noon.AddMinutes(minutesBetween)), RecordingHearing.Finished(Recording, Noon, Model, [], failed, Noon.AddMinutes(5)), model, tried));
 
     [Fact(DisplayName = "BR-CD-032: a recording detected by the rules in use waits when it was never heard, and one not detected or detected by earlier rules does not")]
     public void OnlyADetectedRecordingWaits()
@@ -67,9 +79,9 @@ public sealed class RecordingHearingTests
         Assert.False(RecordingHearing.IsAwaited(Detected(Noon, SegmentRules.Version - 1), null, Model, false));
     }
 
-    private static HeardWords Heard(string text, DateTime at) => HeardWords.Of(Recording, Place, Model, text, at);
+    private static HeardWords Heard(string text, DateTime at, string model = Model) => HeardWords.Of(Recording, Place, model, text, at);
 
-    private static RecordingHearing Finished(HeardWords[] heard, bool now) => RecordingHearing.Finished(Recording, Noon.AddHours(-1), Model, heard, now, 0, Noon);
+    private static RecordingHearing Finished(HeardWords[] heard) => RecordingHearing.Finished(Recording, Noon.AddHours(-1), Model, heard, 0, Noon);
 
     private static RecordingDetection Detected(DateTime at, int rulesVersion = SegmentRules.Version)
         => RecordingDetection.Rehydrate(Recording, 1, SegmentDetectionState.NothingFound, [new SegmentSpan(TimeSpan.Zero, TimeSpan.FromMinutes(30), SegmentKind.Programme, 1)], 0, [], 1, at, at, rulesVersion);

@@ -164,7 +164,14 @@ public sealed class RecordingDetectionTests
         Assert.False(RecordingDetection.IsAwaited(Record(LearningExtractionState.Done, matchedAt: Noon, readThrough: TimeSpan.Zero), null, 1));
     }
 
-    private static RecordingHearing Heard(RecordingId recording, bool words, DateTime at) => RecordingHearing.Finished(recording, at, "a-model", [], words, 0, at);
+    private static RecordingHearing Heard(RecordingId recording, bool words, DateTime at)
+        => RecordingHearing.Finished(
+            recording,
+            at.AddMinutes(-1),
+            "a-model",
+            [HeardWords.Of(recording, new PlaceToHear(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615), PlaceToHearReason.InAdverts), "a-model", words ? "声" : string.Empty, at)],
+            0,
+            at);
 
     private static RecordingSighting Seen(RecordingId recording, bool shows, DateTime at)
         => RecordingSighting.Finished(recording, at.AddMinutes(-1), [SponsorSighting.Of(recording, new PlaceToSee(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615)), SponsorLetters.Version, shows, at)], 0, at);
