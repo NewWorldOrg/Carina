@@ -6,5 +6,7 @@ public sealed record ThemeQuestion(SeriesMember Recording, SegmentKind Kind, IRe
 
     public bool IsDecidedByOtherEpisodes { get; init; }
 
+    public bool IsDecidedByCaptions { get; init; }
+
     public IReadOnlyList<ThemeExample> Viewed { get; init; } = [];
 }

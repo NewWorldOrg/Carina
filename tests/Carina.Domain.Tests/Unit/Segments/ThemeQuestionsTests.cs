@@ -68,6 +68,8 @@ public sealed class ThemeQuestionsTests
 
         Assert.Equal([(SegmentKind.Opening, 60d, 100d)], Told(RuledRecording.Of(readings.Evidence(), Context()).Themes));
         Assert.All(with, question => Assert.Equal((null, false), (question.Decided, question.IsDecidedByOtherEpisodes)));
+        Assert.Equal([true, false], with.Select(question => question.IsDecidedByCaptions));
+        Assert.All(without, question => Assert.False(question.IsDecidedByCaptions));
         Assert.Equal(without.Select(question => question.Candidates.Select(candidate => candidate.Place)), with.Select(question => question.Candidates.Select(candidate => candidate.Place)));
     }
 

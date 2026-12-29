@@ -31,6 +31,7 @@ public static class ThemeQuestions
             {
                 Decided = decided.FirstOrDefault(place => place.Kind == kind),
                 IsDecidedByOtherEpisodes = decided.Any(place => place.Kind == kind) && !alone.Themes.Any(place => place.Kind == kind && !place.IsByCaption),
+                IsDecidedByCaptions = themes[true].Any(place => place.Kind == kind),
                 Viewed = themes[true].Any(place => place.Kind == kind) ? [] : ViewedThemes.Of(kind, [.. candidates[kind]], actions, seeks),
             }),
         ];

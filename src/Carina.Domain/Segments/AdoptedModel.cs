@@ -29,7 +29,7 @@ public sealed record AdoptedModel
 
         return Kinds.SequenceEqual(other.Kinds)
                && questions
-                   .Where(question => question.Decided is null && Kinds.Contains(question.Kind))
+                   .Where(question => question.Decided is null && !question.IsDecidedByCaptions && Kinds.Contains(question.Kind))
                    .All(question => AreAlike(LearnedThemes.Shown(Model, question.Candidates), LearnedThemes.Shown(other.Model, question.Candidates)));
     }
 
