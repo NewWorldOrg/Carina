@@ -5,6 +5,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Infrastructure.Machines;
+using Carina.Infrastructure.Streaming;
 
 namespace Carina.Infrastructure.Encodings;
 
@@ -22,21 +23,18 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
 
     public async Task<SourceHeadReading> ReadAsync(string source, ServiceId service, CancellationToken cancellationToken)
     {
-        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Arguments(source, service), cancellationToken);
+        FileStartReading clocked = await FfprobeFileStart.ReadAsync(settings, source, clock, cancellationToken);
 
-        if (said.Fault is ProgrammeFault.ProgrammeMissing)
+        if (WhyItWentUnread(clocked.Said) is { } unclocked)
         {
-            return SourceHeadReading.Unanswered(SourceHeadFault.ProgrammeMissing, said.Complained);
+            return unclocked;
         }
 
-        if (said.Fault is ProgrammeFault.TimedOut)
-        {
-            return SourceHeadReading.Unanswered(SourceHeadFault.TimedOut, said.Complained);
-        }
+        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Arguments(source, service, clocked.PassedOver > TimeSpan.Zero), cancellationToken);
 
-        if (said.ExitCode is not 0)
+        if (WhyItWentUnread(said) is { } unread)
         {
-            return SourceHeadReading.Refused(said.ExitCode!.Value, said.Complained);
+            return unread;
         }
 
         IReadOnlyList<FfprobeRecord> records = FfprobeRecords.From(said.Said);
@@ -64,19 +62,20 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
                 $"the programme placed the first picture at {first.TotalSeconds:0.######} s, before the source begins at {begins.TotalSeconds:0.######} s");
         }
 
+        SourceHeadReading head = SourceHeadReading.Read(begins, first, passedOver: clocked.PassedOver);
         ProgrammeSaid sounds = await SayAsync(FfprobeHeadInvocation.Sounds(source, service), cancellationToken);
 
         if (sounds.Fault is { } fault)
         {
-            return SourceHeadReading.Read(begins, first).WithItsSoundsUnread($"the prober was not heard out ({fault}): {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
+            return head.WithItsSoundsUnread($"the prober was not heard out ({fault}): {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
         }
 
         if (sounds.ExitCode is not 0)
         {
-            return SourceHeadReading.Read(begins, first).WithItsSoundsUnread($"the prober exited {ProgrammeExit.Of(sounds.ExitCode)}: {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
+            return head.WithItsSoundsUnread($"the prober exited {ProgrammeExit.Of(sounds.ExitCode)}: {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
         }
 
-        return SourceHeadReading.Read(begins, first, SoundsCarried(FfprobeRecords.From(sounds.Said)));
+        return SourceHeadReading.Read(begins, first, SoundsCarried(FfprobeRecords.From(sounds.Said)), clocked.PassedOver);
     }
 
     public static IReadOnlyList<int> SoundsCarried(IReadOnlyList<FfprobeRecord> records)
@@ -94,7 +93,14 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
         ];
     }
 
-
+    private static SourceHeadReading? WhyItWentUnread(ProgrammeSaid said)
+        => said switch
+        {
+            { Fault: ProgrammeFault.ProgrammeMissing } => SourceHeadReading.Unanswered(SourceHeadFault.ProgrammeMissing, said.Complained),
+            { Fault: ProgrammeFault.TimedOut } => SourceHeadReading.Unanswered(SourceHeadFault.TimedOut, said.Complained),
+            { ExitCode: not 0 } => SourceHeadReading.Refused(said.ExitCode!.Value, said.Complained),
+            _ => null,
+        };
 
     private Task<ProgrammeSaid> SayAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         => AnotherProgramme.SayAsync(settings.Prober, arguments, settings.LongestRead, clock, cancellationToken);

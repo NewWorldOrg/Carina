@@ -152,6 +152,37 @@ public sealed class EncodeJobRunnerTests
         Assert.Contains(harness.RunnerLog.Said, line => line.Contains("skipping 0.5072 s of head", StringComparison.Ordinal) && line.Contains("30499.981278 s on the source's clock", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "BR-ED2-006: a run whose source had a broken packet passed over at its head says so, and how far ahead of the rest it stood")]
+    public async Task ARunThatPassedOverABrokenPacketSaysSo()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("printf 'the picture' > \"$destination\"");
+        harness.Heads.Reading = SourceHeadReading.Read(
+            TimeSpan.FromSeconds(43000.75),
+            TimeSpan.FromSeconds(43001.4),
+            passedOver: TimeSpan.FromSeconds(2000.5));
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
+
+        Assert.Equal(TimeSpan.FromSeconds(43001.4), job.Timeline!.CaptionShift);
+        Assert.Contains(harness.RunnerLog.Said, line => line.Contains("2000.5 s", StringComparison.Ordinal));
+        Assert.Equal([harness.Lengths.Asked[0]], harness.Lengths.AskedOfWhatArrivedWhole);
+    }
+
+    [Fact(DisplayName = "BR-ED2-006: a run that passed nothing over measures its source with every packet, as its head was")]
+    public async Task ARunThatPassedNothingOverMeasuresItsSourceEntire()
+    {
+        using var harness = new EncodeHarness();
+        harness.Standing("printf 'the picture' > \"$destination\"");
+        EncodeJob job = harness.Running(harness.Recorded().Id, harness.Defined().Id);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(job, Cancel));
+
+        Assert.NotEmpty(harness.Lengths.Asked);
+        Assert.Empty(harness.Lengths.AskedOfWhatArrivedWhole);
+    }
+
     [Fact(DisplayName = "the whole the job measures its headway against is what the source has left after the head skip, not the source entire")]
     public async Task TheWholeIsWhatTheSourceHasLeftAfterTheHeadSkip()
     {

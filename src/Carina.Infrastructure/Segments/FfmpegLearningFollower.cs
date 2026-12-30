@@ -171,14 +171,15 @@ public sealed class FfmpegLearningFollower(
 
     private async Task<FileClock> BeginsAsync(string source, CancellationToken cancellationToken)
     {
-        ProgrammeSaid said = await FfprobeFileStart.AskAsync(machine, source, clock, cancellationToken);
+        FileStartReading reading = await FfprobeFileStart.ReadAsync(machine, source, clock, cancellationToken);
+        ProgrammeSaid said = reading.Said;
 
         return said switch
         {
             { Fault: ProgrammeFault.ProgrammeMissing } => FileClock.Unread(ExtractionFailure.FfmpegMissing, said.Complained),
             { Fault: ProgrammeFault.TimedOut } => FileClock.Unread(ExtractionFailure.Other, $"ffprobe did not say where the file begins: {said.Complained}"),
             { ExitCode: not 0 } => FileClock.Unread(ExtractionFailure.Other, $"ffprobe exited {ProgrammeExit.Of(said.ExitCode)}: {said.Complained}"),
-            _ => FileClock.Of(FfprobeFileStart.Of(said)),
+            _ => FileClock.Of(reading.Start),
         };
     }
 

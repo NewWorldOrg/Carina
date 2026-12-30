@@ -22,8 +22,10 @@ public sealed record SourceHeadReading
         SourceHeadFault? fault,
         int? exitCode,
         string note,
+        TimeSpan passedOver = default,
         string? soundsUnread = null)
     {
+        PassedOver = passedOver;
         SoundsUnread = soundsUnread;
         Start = start;
         FirstPicture = firstPicture;
@@ -45,15 +47,18 @@ public sealed record SourceHeadReading
 
     public string Note { get; }
 
+    public TimeSpan PassedOver { get; }
+
     public string? SoundsUnread { get; }
 
     public bool Measured => Start is not null && FirstPicture is not null;
 
     public TimeSpan? HeadSkip => Start is { } start && FirstPicture is { } first ? first - start : null;
 
-    public static SourceHeadReading Read(TimeSpan start, TimeSpan firstPicture, IReadOnlyList<int>? soundsCarried = null)
+    public static SourceHeadReading Read(TimeSpan start, TimeSpan firstPicture, IReadOnlyList<int>? soundsCarried = null, TimeSpan passedOver = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(start, -EncodeTimeline.OneTurnOfTheClock, nameof(start));
+        ArgumentOutOfRangeException.ThrowIfLessThan(passedOver, TimeSpan.Zero);
 
         if (firstPicture < start)
         {
@@ -73,7 +78,7 @@ public sealed record SourceHeadReading
                 "A sound that carries something is named once, by where it stands among the programme's sounds.");
         }
 
-        return new SourceHeadReading(start, firstPicture, [.. carried.Order()], null, null, string.Empty);
+        return new SourceHeadReading(start, firstPicture, [.. carried.Order()], null, null, string.Empty, passedOver);
     }
 
     public SourceHeadReading WithItsSoundsUnread(string why)
@@ -85,7 +90,7 @@ public sealed record SourceHeadReading
             throw new InvalidOperationException("Only a head that was read says its sounds went unread.");
         }
 
-        return new SourceHeadReading(Start, FirstPicture, [], null, null, string.Empty, Shortened(why));
+        return new SourceHeadReading(Start, FirstPicture, [], null, null, string.Empty, PassedOver, Shortened(why));
     }
 
     public static SourceHeadReading Refused(int exitCode, string note)

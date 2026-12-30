@@ -1,3 +1,5 @@
+using Carina.Infrastructure.Streaming;
+
 namespace Carina.Infrastructure.Encodings;
 
 public static class FfprobeLengthInvocation
@@ -6,7 +8,7 @@ public static class FfprobeLengthInvocation
 
     public const string Entries = "format=duration";
 
-    public static IReadOnlyList<string> Arguments(string source)
+    public static IReadOnlyList<string> Arguments(string source, bool onlyWhatArrivedWhole = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(source);
 
@@ -19,6 +21,7 @@ public static class FfprobeLengthInvocation
             Format,
             "-show_entries",
             Entries,
+            .. FfprobeInvocation.LeavingOutWhatArrivedBroken(onlyWhatArrivedWhole),
             "-i",
             source,
         ];

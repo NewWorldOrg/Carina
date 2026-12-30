@@ -240,6 +240,7 @@ public sealed class EncodeSettingRuleTests
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Fault SourceHeadFault?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.FirstPicture TimeSpan?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Note string",
+        "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.PassedOver TimeSpan",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.SoundsCarried IReadOnlyList<int>",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.SoundsUnread string?",
         "/Carina.Domain/Encodings/SourceHeadReading.cs SourceHeadReading.Start TimeSpan?",

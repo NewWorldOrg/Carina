@@ -1,5 +1,4 @@
 using Carina.Domain.Machines;
-using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Streaming;
 
 namespace Carina.Infrastructure.DataBroadcast;
@@ -10,10 +9,10 @@ public sealed class FfprobeRecordingClockStart(MachineSettings machine, TimeProv
     {
         ArgumentException.ThrowIfNullOrEmpty(source);
 
-        ProgrammeSaid said = await FfprobeFileStart.AskAsync(machine, source, clock, cancellationToken);
+        FileStartReading reading = await FfprobeFileStart.ReadAsync(machine, source, clock, cancellationToken);
 
         return new RecordingClockStartReading(
-            FfprobeFileStart.Of(said),
-            said.ExitCode is 0 ? $"the programme named no '{FfprobeFileStart.Key}' this could be read as where the file begins" : said.Complained);
+            reading.Start,
+            reading.Said.ExitCode is 0 ? $"the programme named no '{FfprobeFileStart.Key}' this could be read as where the file begins" : reading.Said.Complained);
     }
 }

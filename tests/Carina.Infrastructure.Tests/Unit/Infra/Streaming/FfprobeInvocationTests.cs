@@ -33,6 +33,17 @@ public sealed class FfprobeInvocationTests
         Assert.Equal(["-i", "/srv/recordings/k-1.ts"], arguments[^2..]);
     }
 
+    [Fact(DisplayName = "BR-ED2-006: where the packets that arrived whole begin is asked for as the file's start is, with the broken ones thrown away before the input is read")]
+    public void WhereWhatArrivedWholeBeginsIsAskedForWithTheBrokenPacketsThrownAway()
+    {
+        StreamSource source = new("/srv/recordings/k-1.ts");
+        List<string> arguments = [.. FfprobeInvocation.StartOfWhatArrivedWhole(source)];
+
+        Assert.Equal("discardcorrupt", arguments[arguments.IndexOf("-fflags") + 1]);
+        Assert.True(arguments.IndexOf("-fflags") < arguments.IndexOf("-i"));
+        Assert.Equal(FfprobeInvocation.Start(source), [.. arguments.Where(argument => argument is not ("-fflags" or "discardcorrupt"))]);
+    }
+
     [Fact]
     public void TheProgrammesAreAskedForAsJsonSoThatEachOnesStreamsStayWithIt()
     {

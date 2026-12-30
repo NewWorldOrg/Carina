@@ -71,7 +71,7 @@ public sealed class ArtefactChapterRewritesMaterialTests
         Assert.Contains(harness.Scratch.Files, scratch => scratch.Kind is EncodeScratchKind.ChapteredWork && scratch.Fate is EncodeScratchFate.BecameTheArtefact);
         Assert.Equal([artefact], Directory.EnumerateFiles(harness.Shelf.Root));
 
-        SourceLengthReading made = await harness.LengthReader.ReadAsync(artefact, Cancel);
+        SourceLengthReading made = await harness.LengthReader.ReadAsync(artefact, false, Cancel);
         Assert.InRange(made.Length!.Value, length - HeadOfItsOwn - TimeSpan.FromSeconds(1), length - HeadOfItsOwn + TimeSpan.FromSeconds(1));
     }
 
@@ -127,7 +127,7 @@ public sealed class ArtefactChapterRewritesMaterialTests
             QuietBreaks = [opens, closes],
         }.WriteAsync(harness.Room.Under($"broadcast{SyntheticBroadcast.TransportStream}"), Cancel);
 
-        SourceLengthReading source = await harness.LengthReader.ReadAsync(broadcast, Cancel);
+        SourceLengthReading source = await harness.LengthReader.ReadAsync(broadcast, false, Cancel);
         Assert.True(source.Measured, source.Note);
         TimeSpan length = source.Length!.Value;
 

@@ -42,7 +42,8 @@ public static class FfmpegEncodeInvocation
         EncodeSound sound,
         string? chapters = null,
         EncodeRate? rate = null,
-        IReadOnlyList<int>? soundsCarried = null)
+        IReadOnlyList<int>? soundsCarried = null,
+        bool onlyWhatArrivedWhole = false)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(profile);
@@ -78,6 +79,7 @@ public static class FfmpegEncodeInvocation
             "-threads",
             threads,
             .. Probing(),
+            .. FfprobeInvocation.LeavingOutWhatArrivedBroken(onlyWhatArrivedWhole),
             "-i",
             source,
             .. ReadingChapters(chapters),

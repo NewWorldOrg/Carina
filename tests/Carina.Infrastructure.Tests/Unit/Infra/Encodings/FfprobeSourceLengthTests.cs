@@ -24,6 +24,16 @@ public sealed class FfprobeSourceLengthTests : IDisposable
         Assert.Equal("default=nw=1", arguments[arguments.IndexOf("-of") + 1]);
         Assert.Equal("format=duration", arguments[arguments.IndexOf("-show_entries") + 1]);
         Assert.Equal(Source, arguments[arguments.IndexOf("-i") + 1]);
+        Assert.DoesNotContain("-fflags", arguments);
+    }
+
+    [Fact(DisplayName = "BR-ED2-006: the length of what arrived whole is asked for without the packets that arrived broken")]
+    public void TheLengthOfWhatArrivedWholeLeavesOutThePacketsThatArrivedBroken()
+    {
+        string[] arguments = [.. FfprobeLengthInvocation.Arguments(Source, onlyWhatArrivedWhole: true)];
+
+        Assert.Equal("discardcorrupt", arguments[arguments.IndexOf("-fflags") + 1]);
+        Assert.True(arguments.IndexOf("-fflags") < arguments.IndexOf("-i"));
     }
 
     [Fact(DisplayName = "a source that measures 2097.502489 seconds is 2097.502489 seconds")]
@@ -110,5 +120,5 @@ public sealed class FfprobeSourceLengthTests : IDisposable
         => new FfprobeSourceLength(
                 new MachineSettings { Prober = prober, LongestRead = longest ?? TimeSpan.FromSeconds(30) },
                 TimeProvider.System)
-            .ReadAsync(Source, CancellationToken.None);
+            .ReadAsync(Source, false, CancellationToken.None);
 }

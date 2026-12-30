@@ -107,17 +107,6 @@ public sealed class EncodeJobRunner(
                 plan.Note);
         }
 
-        SourceLengthReading whole = await lengths.ReadAsync(source.FullName, cancellationToken);
-
-        if (!whole.Measured)
-        {
-            logger.LogWarning(
-                "Job {Job} runs without a whole to measure against ({Fault}): {Note}",
-                job.Id.Wire,
-                whole.Fault,
-                whole.Note);
-        }
-
         SourceHeadReading head = await heads.ReadAsync(source.FullName, recording.ServiceId, cancellationToken);
 
         if (head.HeadSkip is not { } headSkip)
@@ -140,6 +129,27 @@ public sealed class EncodeJobRunner(
                 "Job {Job} could not read which sound streams its source carries, so every one is mapped: {Note}",
                 job.Id.Wire,
                 unread);
+        }
+
+        bool onlyWhatArrivedWhole = head.PassedOver > TimeSpan.Zero;
+
+        if (onlyWhatArrivedWhole)
+        {
+            logger.LogWarning(
+                "Job {Job} passes over a broken packet at the head of its source, stamped {PassedOver} s before everything else",
+                job.Id.Wire,
+                head.PassedOver.TotalSeconds.ToString(FfmpegEncodeInvocation.Seconds, CultureInfo.InvariantCulture));
+        }
+
+        SourceLengthReading whole = await lengths.ReadAsync(source.FullName, onlyWhatArrivedWhole, cancellationToken);
+
+        if (!whole.Measured)
+        {
+            logger.LogWarning(
+                "Job {Job} runs without a whole to measure against ({Fault}): {Note}",
+                job.Id.Wire,
+                whole.Fault,
+                whole.Note);
         }
 
         var timeline = new EncodeTimeline(head.Start!.Value, headSkip, whole.Length, null);
@@ -206,7 +216,8 @@ public sealed class EncodeJobRunner(
                         sound,
                         breaks,
                         at,
-                        head.SoundsCarried),
+                        head.SoundsCarried,
+                        onlyWhatArrivedWhole),
                     .. FfmpegEncodeInvocation.Delivery(into),
                 ],
                 timeline.Expected,
@@ -462,7 +473,7 @@ public sealed class EncodeJobRunner(
 
     private async Task MeasureAsync(EncodeJob job, string work, CancellationToken cancellationToken)
     {
-        SourceLengthReading made = await lengths.ReadAsync(work, cancellationToken);
+        SourceLengthReading made = await lengths.ReadAsync(work, false, cancellationToken);
 
         if (made.Length is not { } length)
         {
