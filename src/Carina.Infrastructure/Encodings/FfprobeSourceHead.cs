@@ -23,7 +23,14 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
 
     public async Task<SourceHeadReading> ReadAsync(string source, ServiceId service, CancellationToken cancellationToken)
     {
-        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Arguments(source, service), cancellationToken);
+        FileStartReading clocked = await FfprobeFileStart.ReadAsync(settings, source, clock, cancellationToken);
+
+        if (WhyItWentUnread(clocked.Said) is { } unclocked)
+        {
+            return unclocked;
+        }
+
+        ProgrammeSaid said = await SayAsync(FfprobeHeadInvocation.Arguments(source, service, clocked.PassedOver > TimeSpan.Zero), cancellationToken);
 
         if (WhyItWentUnread(said) is { } unread)
         {
@@ -55,24 +62,7 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
                 $"the programme placed the first picture at {first.TotalSeconds:0.######} s, before the source begins at {begins.TotalSeconds:0.######} s");
         }
 
-        TimeSpan passedOver = TimeSpan.Zero;
-
-        if (!EncodeTimeline.WithinReach(first - begins))
-        {
-            FileStartReading whole = await FfprobeFileStart.ReadAsync(settings, source, clock, cancellationToken);
-
-            if (WhyItWentUnread(whole.Said) is { } unasked)
-            {
-                return unasked;
-            }
-
-            if (whole.PassedOver > TimeSpan.Zero && whole.Start is { } later && later <= first)
-            {
-                (begins, passedOver) = (later, whole.PassedOver);
-            }
-        }
-
-        SourceHeadReading head = SourceHeadReading.Read(begins, first, passedOver: passedOver);
+        SourceHeadReading head = SourceHeadReading.Read(begins, first, passedOver: clocked.PassedOver);
         ProgrammeSaid sounds = await SayAsync(FfprobeHeadInvocation.Sounds(source, service), cancellationToken);
 
         if (sounds.Fault is { } fault)
@@ -85,7 +75,7 @@ public sealed class FfprobeSourceHead(MachineSettings settings, TimeProvider clo
             return head.WithItsSoundsUnread($"the prober exited {ProgrammeExit.Of(sounds.ExitCode)}: {ProgrammeNote.Of(sounds.Complained, LongestComplaint)}");
         }
 
-        return SourceHeadReading.Read(begins, first, SoundsCarried(FfprobeRecords.From(sounds.Said)), passedOver);
+        return SourceHeadReading.Read(begins, first, SoundsCarried(FfprobeRecords.From(sounds.Said)), clocked.PassedOver);
     }
 
     public static IReadOnlyList<int> SoundsCarried(IReadOnlyList<FfprobeRecord> records)

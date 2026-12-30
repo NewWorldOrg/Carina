@@ -10,11 +10,11 @@ public sealed class FfprobeSourceLength(MachineSettings settings, TimeProvider c
 {
     public const string Key = "duration";
 
-    public async Task<SourceLengthReading> ReadAsync(string source, CancellationToken cancellationToken)
+    public async Task<SourceLengthReading> ReadAsync(string source, bool onlyWhatArrivedWhole, CancellationToken cancellationToken)
     {
         ProgrammeSaid said = await AnotherProgramme.SayAsync(
             settings.Prober,
-            FfprobeLengthInvocation.Arguments(source),
+            FfprobeLengthInvocation.Arguments(source, onlyWhatArrivedWhole),
             settings.LongestRead,
             clock,
             cancellationToken);

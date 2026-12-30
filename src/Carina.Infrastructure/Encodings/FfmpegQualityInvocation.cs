@@ -3,6 +3,7 @@ using System.Globalization;
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
+using Carina.Infrastructure.Streaming;
 
 namespace Carina.Infrastructure.Encodings;
 
@@ -37,8 +38,7 @@ public static class FfmpegQualityInvocation
             .. Quietly("error"),
             "-y",
             .. FfmpegEncodeInvocation.Probing(),
-            "-fflags",
-            "discardcorrupt",
+            .. FfprobeInvocation.LeavingOutWhatArrivedBroken(true),
             "-ss",
             Seconds(from),
             "-t",

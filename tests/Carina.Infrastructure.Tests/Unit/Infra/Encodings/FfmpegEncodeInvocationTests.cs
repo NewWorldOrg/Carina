@@ -133,6 +133,18 @@ public sealed class FfmpegEncodeInvocationTests
             new ConstantQuantiser(quantiser),
             At);
 
+    [Fact(DisplayName = "BR-ED2-006: a run leaves the packets that arrived broken out of its source only when it is asked to")]
+    public void ARunLeavesOutWhatArrivedBrokenOnlyWhenAsked()
+    {
+        string[] entire = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands)];
+        string[] whole = [.. FfmpegEncodeInvocation.Arguments(Service, Profile(), EncodeEncoder.Software, Machine, Source, Cores, HeadSkip, AsItStands, onlyWhatArrivedWhole: true)];
+        int at = whole.IndexOf("-fflags");
+
+        Assert.DoesNotContain("-fflags", entire);
+        Assert.True(whole.AsSpan(at, 4).SequenceEqual(["-fflags", "discardcorrupt", "-i", Source]));
+        Assert.Equal(string.Join(' ', entire), string.Join(' ', whole).Replace("-fflags discardcorrupt ", string.Empty, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void TheWrittenOutArgumentsHoldOneRowForEveryShapeOnEveryEncoder()
     {

@@ -86,8 +86,8 @@ public sealed class EncodeJobRunnerMaterialTests
         Assert.False(File.Exists(harness.WorkPathOf(job)));
         Assert.Equal(EncodeScratchFate.BecameTheArtefact, Assert.Single(harness.Scratch.Files).Fate);
 
-        SourceLengthReading source = await new FfprobeSourceLength(new MachineSettings(), TimeProvider.System).ReadAsync(harness.SourcePathOf(recording), Cancel);
-        SourceLengthReading made = await new FfprobeSourceLength(new MachineSettings(), TimeProvider.System).ReadAsync(artefact, Cancel);
+        SourceLengthReading source = await new FfprobeSourceLength(new MachineSettings(), TimeProvider.System).ReadAsync(harness.SourcePathOf(recording), false, Cancel);
+        SourceLengthReading made = await new FfprobeSourceLength(new MachineSettings(), TimeProvider.System).ReadAsync(artefact, false, Cancel);
 
         Assert.True(source.Measured, source.Note);
         Assert.True(made.Measured, made.Note);
@@ -277,7 +277,7 @@ public sealed class EncodeJobRunnerMaterialTests
             QuietBreaks = [PodOpens, PodCloses],
         }.WriteAsync(harness.Room.Under($"broadcast{SyntheticBroadcast.TransportStream}"), Cancel);
 
-        SourceLengthReading source = await harness.LengthReader.ReadAsync(broadcast, Cancel);
+        SourceLengthReading source = await harness.LengthReader.ReadAsync(broadcast, false, Cancel);
         Assert.True(source.Measured, source.Note);
 
         TimeSpan artefactLength = source.Length!.Value - HeadOfItsOwn;
@@ -321,7 +321,7 @@ public sealed class EncodeJobRunnerMaterialTests
             carried.Select(chapter => chapter.Starts.TotalSeconds).Select(Rounded),
             harness.Chapters.Chapters.Select(chapter => chapter.StartsAt.TotalSeconds).Select(Rounded));
 
-        SourceLengthReading made = await harness.LengthReader.ReadAsync(artefact, Cancel);
+        SourceLengthReading made = await harness.LengthReader.ReadAsync(artefact, false, Cancel);
         Assert.True(made.Measured, made.Note);
         Assert.InRange(made.Length!.Value, artefactLength - TimeSpan.FromSeconds(1), artefactLength + TimeSpan.FromSeconds(1));
         Assert.False(File.Exists(harness.ChaptersPathOf(job)), "the chapters file is swept once the job has ended");
@@ -477,7 +477,7 @@ public sealed class EncodeJobRunnerMaterialTests
         Assert.InRange(darkInTheArtefact - (darkInTheSource - timeline.CaptionShift), -(OneFrame / 2), OneFrame / 2);
         Assert.InRange(darkInTheArtefact - (shown - timeline.CaptionShift), -(OneFrame / 2), OneFrame * 1.5);
 
-        SourceLengthReading made = await harness.LengthReader.ReadAsync(artefact, Cancel);
+        SourceLengthReading made = await harness.LengthReader.ReadAsync(artefact, false, Cancel);
         Assert.True(made.Measured, made.Note);
         Assert.Equal(made.Length!.Value, timeline.ArtefactLength);
         Assert.InRange(cleared - timeline.CaptionShift, shown - timeline.CaptionShift, made.Length.Value);
@@ -567,7 +567,7 @@ public sealed class EncodeJobRunnerMaterialTests
             QuietBreaks = [opens, closes],
         }.WriteAsync(harness.Room.Under($"broadcast{SyntheticBroadcast.TransportStream}"), Cancel);
 
-        SourceLengthReading source = await harness.LengthReader.ReadAsync(broadcast, Cancel);
+        SourceLengthReading source = await harness.LengthReader.ReadAsync(broadcast, false, Cancel);
         Assert.True(source.Measured, source.Note);
         TimeSpan length = source.Length!.Value;
 

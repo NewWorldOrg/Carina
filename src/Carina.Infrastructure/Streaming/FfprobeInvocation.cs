@@ -51,7 +51,9 @@ public static class FfprobeInvocation
         ];
     }
 
-    public static IReadOnlyList<string> StartOfWhatArrivedWhole(StreamSource source) => ["-fflags", "discardcorrupt", .. Start(source)];
+    public static IReadOnlyList<string> StartOfWhatArrivedWhole(StreamSource source) => [.. LeavingOutWhatArrivedBroken(true), .. Start(source)];
+
+    public static IReadOnlyList<string> LeavingOutWhatArrivedBroken(bool asked) => asked ? ["-fflags", "discardcorrupt"] : [];
 
     public static IReadOnlyList<string> Programmes(StreamSource source)
     {

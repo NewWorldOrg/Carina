@@ -111,10 +111,12 @@ public sealed class FfprobeSourceHeadTests : IDisposable
         Assert.Null(noPicture.HeadSkip);
     }
 
-    [Fact(DisplayName = "BR-ED2-006: a head that lies too far in is asked for again without the packets that arrived broken, and is skipped from where the rest of the source begins")]
-    public async Task AHeadTooFarInIsReadFromWhereWhatArrivedWholeBegins()
+    [Theory(DisplayName = "BR-ED2-006: a head behind a broken packet is read without the packets that arrived broken, however near that packet a picture lies")]
+    [InlineData("43001.4")]
+    [InlineData("41000.35")]
+    public async Task AHeadBehindABrokenPacketIsReadOffWhatArrivedWhole(string pictureOfAll)
     {
-        SourceHeadReading reading = await Reading(HeadedByAStray(whole: "43000.75"));
+        SourceHeadReading reading = await Reading(HeadedByAStray(whole: "43000.75", pictureOfAll));
 
         Assert.True(reading.Measured, reading.Note);
         Assert.Equal(TimeSpan.FromSeconds(43000.75), reading.Start);
@@ -123,25 +125,26 @@ public sealed class FfprobeSourceHeadTests : IDisposable
         Assert.Equal([0], reading.SoundsCarried);
     }
 
-    [Theory(DisplayName = "BR-ED2-006: a head that lies too far in stays there when no broken packet is to blame, or when what arrived whole begins after its picture")]
+    [Theory(DisplayName = "BR-ED2-006: a head that lies too far in stays there when no broken packet is to blame")]
     [InlineData("41000.25")]
-    [InlineData("43010.0")]
+    [InlineData("N/A")]
     public async Task AHeadTooFarInWithNoStrayToBlameStaysWhereItIs(string whole)
     {
-        SourceHeadReading reading = await Reading(HeadedByAStray(whole));
+        SourceHeadReading reading = await Reading(HeadedByAStray(whole, pictureOfAll: "43001.4"));
 
         Assert.Equal(TimeSpan.FromSeconds(41000.25), reading.Start);
         Assert.False(EncodeTimeline.WithinReach(reading.HeadSkip!.Value));
         Assert.Equal(TimeSpan.Zero, reading.PassedOver);
     }
 
-    private string HeadedByAStray(string whole)
+    private string HeadedByAStray(string whole, string pictureOfAll)
         => standIns.Script(
             $"""
             case "$*" in
                 *channels*) printf 'index=2\nchannels=2\n' ;;
+                *frame=*discardcorrupt*) printf 'best_effort_timestamp_time=43001.4\nstart_time={whole}\n' ;;
                 *discardcorrupt*) printf 'start_time={whole}\n' ;;
-                *frame=*) printf 'best_effort_timestamp_time=43001.4\nstart_time=41000.25\n' ;;
+                *frame=*) printf 'best_effort_timestamp_time={pictureOfAll}\nstart_time=41000.25\n' ;;
                 *) printf 'start_time=41000.25\n' ;;
             esac
             """);

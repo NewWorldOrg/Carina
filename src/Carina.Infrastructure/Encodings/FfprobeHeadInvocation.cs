@@ -1,4 +1,5 @@
 using Carina.Domain.Channels;
+using Carina.Infrastructure.Streaming;
 
 namespace Carina.Infrastructure.Encodings;
 
@@ -14,7 +15,7 @@ public static class FfprobeHeadInvocation
 
     public static readonly TimeSpan ReadFor = TimeSpan.FromSeconds(6);
 
-    public static IReadOnlyList<string> Arguments(string source, ServiceId service)
+    public static IReadOnlyList<string> Arguments(string source, ServiceId service, bool onlyWhatArrivedWhole = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(source);
         ArgumentNullException.ThrowIfNull(service);
@@ -32,6 +33,7 @@ public static class FfprobeHeadInvocation
             Entries,
             "-read_intervals",
             ReadInterval,
+            .. FfprobeInvocation.LeavingOutWhatArrivedBroken(onlyWhatArrivedWhole),
             "-i",
             source,
         ];

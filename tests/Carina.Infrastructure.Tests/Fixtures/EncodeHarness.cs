@@ -439,9 +439,16 @@ internal sealed class MeasuredLengths : ISourceLengthReader
 
     public List<string> Asked { get; } = [];
 
-    public Task<SourceLengthReading> ReadAsync(string source, CancellationToken cancellationToken)
+    public List<string> AskedOfWhatArrivedWhole { get; } = [];
+
+    public Task<SourceLengthReading> ReadAsync(string source, bool onlyWhatArrivedWhole, CancellationToken cancellationToken)
     {
         Asked.Add(source);
+
+        if (onlyWhatArrivedWhole)
+        {
+            AskedOfWhatArrivedWhole.Add(source);
+        }
 
         return Task.FromResult(ByPath?.Invoke(source) ?? Reading);
     }
