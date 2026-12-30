@@ -181,7 +181,7 @@ public sealed class RecordingStreamJobTests
     }
 
     [Fact]
-    public async Task AWatchThatGaveARecordingItsOutcomeTellsTheScreensAndTheQualityLedgerMoved()
+    public async Task AWatchThatGaveARecordingItsOutcomeTellsTheScreensTheReservationsAndTheQualityLedgerMoved()
     {
         Recording recording = InFlight();
         var ledger = new StreamLedger();
@@ -196,11 +196,12 @@ public sealed class RecordingStreamJobTests
         using var stopping = new CancellationTokenSource();
 
         await job.StartAsync(stopping.Token);
-        await Eventually.Happens(() => events.Signalled.Count >= 2, "the watch that ended one told the screens nothing");
+        await Eventually.Happens(() => events.Signalled.Count >= 3, "the watch that ended one told the screens nothing");
         await stopping.CancelAsync();
         await job.StopAsync(Cancel);
 
         Assert.Contains(AppEventName.Recordings, events.Signalled);
+        Assert.Contains(AppEventName.Reservations, events.Signalled);
         Assert.Contains(AppEventName.Quality, events.Signalled);
     }
 
@@ -393,7 +394,9 @@ public sealed class RecordingStreamJobTests
         await stopping.CancelAsync();
         await job.StopAsync(Cancel);
 
-        Assert.Equal([AppEventName.Recordings, AppEventName.Recordings, AppEventName.Quality], events.Signalled);
+        Assert.Equal(
+            [AppEventName.Recordings, AppEventName.Recordings, AppEventName.Reservations, AppEventName.Quality],
+            events.Signalled);
         Assert.NotNull(ledger.Read(recording.Id).Outcome);
     }
 

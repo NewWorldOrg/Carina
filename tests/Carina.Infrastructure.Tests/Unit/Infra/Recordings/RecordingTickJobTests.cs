@@ -382,12 +382,14 @@ public sealed class RecordingTickJobTests
         Recording running = InFlight(Airs, Airs.AddMinutes(30), reservationId: standingFor);
         recordings.Rows.Add(running);
         var notices = new CountedNotices();
+        var events = new SilentEvents();
         using RecordingTickJob job = Job(
             Holding(Due(9, startedAt: Airs) with { Id = standingFor }),
             recordings,
             new RecordingDriver(),
             clock,
             notices: notices,
+            events: events,
             guide: RunningUntil(Airs.AddMinutes(45)));
         using var stopping = new CancellationTokenSource();
 
@@ -398,6 +400,7 @@ public sealed class RecordingTickJobTests
 
         Assert.Equal([RecalculationTrigger.RecordingExtended], notices.Nudged.Distinct());
         Assert.Equal(Airs.AddMinutes(45), running.ExpectedWindowEnd);
+        Assert.Contains(AppEventName.Reservations, events.Signalled);
     }
 
     [Fact]
@@ -418,7 +421,7 @@ public sealed class RecordingTickJobTests
     }
 
     [Fact]
-    public async Task ATickThatStartedARecordingTellsTheScreensTheRecordingsMoved()
+    public async Task ATickThatStartedARecordingTellsTheScreensTheRecordingsAndTheReservationsMoved()
     {
         var clock = new HurriedTicks();
         var driver = new RecordingDriver();
@@ -433,11 +436,11 @@ public sealed class RecordingTickJobTests
 
         await job.StartAsync(stopping.Token);
         await Eventually.Happens(() => driver.Started.Count >= 1, "the loop never started a recording");
-        await Eventually.Happens(() => events.Signalled.Count >= 1, "the tick that started one told the screens nothing");
+        await Eventually.Happens(() => events.Signalled.Count >= 2, "the tick that started one told the screens nothing");
         await stopping.CancelAsync();
         await job.StopAsync(Cancel);
 
-        Assert.Equal([AppEventName.Recordings], events.Signalled.Distinct());
+        Assert.Equal([AppEventName.Recordings, AppEventName.Reservations], events.Signalled.Distinct());
     }
 
     [Fact]
