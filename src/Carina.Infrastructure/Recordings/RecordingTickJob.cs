@@ -78,7 +78,13 @@ public sealed class RecordingTickJob(
             notices.Nudge(RecalculationTrigger.RecordingExtended);
         }
 
-        if (run.Refused.Count > 0 || run.Retried.Count > 0 || run.GaveUp.Count > 0)
+        bool reservationsMoved = run.Started.Count > 0
+            || run.Followed.Count > 0
+            || run.Refused.Count > 0
+            || run.Retried.Count > 0
+            || run.GaveUp.Count > 0;
+
+        if (reservationsMoved)
         {
             events.Signal(AppEventName.Reservations);
         }

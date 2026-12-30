@@ -67,6 +67,7 @@ public sealed class RecordingStreamJob(
 
         if (watch.Settled > 0)
         {
+            events.Signal(AppEventName.Reservations);
             events.Signal(AppEventName.Quality);
         }
 
