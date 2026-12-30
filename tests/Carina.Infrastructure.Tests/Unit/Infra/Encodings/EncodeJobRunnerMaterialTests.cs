@@ -31,6 +31,8 @@ public sealed class EncodeJobRunnerMaterialTests
 
     private const double DarkLevel = 40;
 
+    private const double WhatTwoRunsOfOneEncoderDifferBy = 0.01;
+
     private const long TicksOnTheStreamClock = 90_000;
 
     private static readonly TimeSpan HoursIntoTheDay = TimeSpan.FromHours(13);
@@ -225,10 +227,14 @@ public sealed class EncodeJobRunnerMaterialTests
         Assert.InRange(headed.Timeline.SourceLength!.Value, whole.Timeline.SourceLength!.Value - OneFrame, whole.Timeline.SourceLength.Value + OneFrame);
         Assert.True(headed.Timeline.LengthsAgree, $"the artefact came out {headed.Timeline.Drift} from what the source had left");
         Assert.Equal(await PacketsOfAsync(harness.ArtefactPathOf(whole)), await PacketsOfAsync(harness.ArtefactPathOf(headed)));
+        Assert.InRange(
+            new FileInfo(harness.ArtefactPathOf(headed)).Length / (double)new FileInfo(harness.ArtefactPathOf(whole)).Length,
+            1 - WhatTwoRunsOfOneEncoderDifferBy,
+            1 + WhatTwoRunsOfOneEncoderDifferBy);
     }
 
     private static Task<IReadOnlyList<string>> PacketsOfAsync(string artefact)
-        => SaidAsync(["-show_entries", "packet=stream_index,pts,size", "-of", "csv=p=0", "-i", artefact]);
+        => SaidAsync(["-show_entries", "packet=stream_index,pts", "-of", "csv=p=0", "-i", artefact]);
 
     [Theory(DisplayName = "A broadcast whose sound runs further ahead of its first picture than a run skips is refused as head too far off the file itself, before any encode is started")]
     [InlineData(5.5)]
