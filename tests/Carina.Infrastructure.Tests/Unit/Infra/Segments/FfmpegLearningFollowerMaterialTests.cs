@@ -139,6 +139,27 @@ public sealed class FfmpegLearningFollowerMaterialTests : IDisposable
         Assert.True(WaveSound.IsEmpty(await File.ReadAllBytesAsync(cut)));
     }
 
+    [Fact(DisplayName = "BR-ED2-006: a file headed by one broken packet of another programme, stamped half an hour before everything else, gives what it gives without it")]
+    public async Task AFileHeadedByAStrayClockGivesWhatItGivesWithoutIt()
+    {
+        Part part = await WriteAsync("whole", new SyntheticBroadcast { Length = TimeSpan.FromSeconds(16), StartsAt = TimeSpan.FromHours(13), QuietBreaks = [At(6)] });
+        string strayed = Path.Combine(room, "strayed" + SyntheticBroadcast.TransportStream);
+        await File.WriteAllBytesAsync(
+            strayed,
+            StrayClock.AtTheHeadOf(
+                await File.ReadAllBytesAsync(part.Source),
+                SyntheticBroadcast.SomeProgramNumber,
+                SyntheticBroadcast.PmtPid,
+                TimeSpan.FromMinutes(30)));
+
+        Followed whole = await FollowAsync(part.Source);
+        Followed headed = await FollowAsync(strayed);
+
+        Assert.True(headed.Record.State is LearningExtractionState.Done, headed.Record.Failure?.Reason);
+        Assert.Equal(Written(whole), Written(headed));
+        AssertBreaks(headed, part, [(part, 6)]);
+    }
+
     [Fact(DisplayName = "a file still being written is read on as it grows, and gives what the whole file gives")]
     public async Task AFileStillBeingWrittenIsReadOnAsItGrows()
     {

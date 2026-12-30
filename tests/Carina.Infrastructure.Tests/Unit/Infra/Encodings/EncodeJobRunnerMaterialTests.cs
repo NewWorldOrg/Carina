@@ -191,6 +191,45 @@ public sealed class EncodeJobRunnerMaterialTests
         Assert.InRange(timeline.SourceStart, -TimeSpan.FromSeconds(secondsBefore), -TimeSpan.FromSeconds(secondsBefore) + WhatTheMuxerAddsToTheHead);
     }
 
+    [Fact(DisplayName = "BR-ED2-006: a broadcast headed by one broken packet of another programme, stamped half an hour before everything else, is encoded to what it is encoded to without it")]
+    public async Task ABroadcastHeadedByAStrayClockIsEncodedAsItIsWithoutIt()
+    {
+        using EncodeHarness harness = OnThisMachine();
+        string broadcast = await new SyntheticBroadcast
+        {
+            Picture = SyntheticPicture.StandardDefinition,
+            WithCaptions = false,
+            WithSuperimpose = false,
+            Length = Whole,
+            StartsAt = HoursIntoTheDay,
+            PictureLateBy = SoundAhead,
+        }.WriteAsync(harness.Room.Under($"broadcast{SyntheticBroadcast.TransportStream}"), Cancel);
+        string strayed = harness.Room.Under($"strayed{SyntheticBroadcast.TransportStream}");
+        await File.WriteAllBytesAsync(
+            strayed,
+            StrayClock.AtTheHeadOf(
+                await File.ReadAllBytesAsync(broadcast, Cancel),
+                SyntheticBroadcast.SomeProgramNumber,
+                SyntheticBroadcast.PmtPid,
+                TimeSpan.FromMinutes(30)),
+            Cancel);
+
+        EncodeJob whole = harness.Running(harness.RecordedFrom(broadcast, SyntheticBroadcast.SomeProgramNumber).Id, harness.Defined().Id);
+        EncodeJob headed = harness.Running(harness.RecordedFrom(strayed, SyntheticBroadcast.SomeProgramNumber).Id, whole.ProfileId);
+
+        Assert.Equal(EncodeJobStatus.Completed, await harness.Runner.RunAsync(whole, Cancel));
+        Assert.True(await harness.Runner.RunAsync(headed, Cancel) is EncodeJobStatus.Completed, headed.Failure?.Note);
+
+        Assert.Equal(whole.Timeline!.SourceStart, headed.Timeline!.SourceStart);
+        Assert.Equal(whole.Timeline.HeadSkip, headed.Timeline.HeadSkip);
+        Assert.InRange(headed.Timeline.SourceLength!.Value, whole.Timeline.SourceLength!.Value - OneFrame, whole.Timeline.SourceLength.Value + OneFrame);
+        Assert.True(headed.Timeline.LengthsAgree, $"the artefact came out {headed.Timeline.Drift} from what the source had left");
+        Assert.Equal(await PacketsOfAsync(harness.ArtefactPathOf(whole)), await PacketsOfAsync(harness.ArtefactPathOf(headed)));
+    }
+
+    private static Task<IReadOnlyList<string>> PacketsOfAsync(string artefact)
+        => SaidAsync(["-show_entries", "packet=stream_index,pts,size", "-of", "csv=p=0", "-i", artefact]);
+
     [Theory(DisplayName = "A broadcast whose sound runs further ahead of its first picture than a run skips is refused as head too far off the file itself, before any encode is started")]
     [InlineData(5.5)]
     [InlineData(8)]

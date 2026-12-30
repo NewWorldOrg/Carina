@@ -78,13 +78,13 @@ public sealed class FfmpegCaptionTranscriber(
                 $"the size of the picture could not be read, so the canvas the captions were drawn on is unknown. {reading.Note}");
         }
 
-        ProgrammeSaid said = await FfprobeFileStart.AskAsync(machine, file.Value, clock, cancellationToken);
+        FileStartReading clocked = await FfprobeFileStart.ReadAsync(machine, file.Value, clock, cancellationToken);
 
-        return FfprobeFileStart.Of(said) is { } begins
+        return clocked.Start is { } begins
             ? CaptionTranscription.Transcribed(new CaptionRecord(canvas.Size.Width, canvas.Size.Height, begins, drawn.Cues, drawn.Lines))
             : CaptionTranscription.Failed(
                 CaptionFault.ClockUnread,
-                said.ExitCode is 0 ? $"the programme named no '{StartKey}' this could be read as where the file begins" : said.Complained);
+                clocked.Said.ExitCode is 0 ? $"the programme named no '{StartKey}' this could be read as where the file begins" : clocked.Said.Complained);
     }
 
     private static CaptionCue Cue(LivePts at, CaptionPicture? picture)

@@ -142,6 +142,14 @@ public sealed class EncodeJobRunner(
                 unread);
         }
 
+        if (head.PassedOver > TimeSpan.Zero)
+        {
+            logger.LogWarning(
+                "Job {Job} passes over a broken packet at the head of its source, stamped {PassedOver} s before everything else",
+                job.Id.Wire,
+                head.PassedOver.TotalSeconds.ToString(FfmpegEncodeInvocation.Seconds, CultureInfo.InvariantCulture));
+        }
+
         var timeline = new EncodeTimeline(head.Start!.Value, headSkip, whole.Length, null);
         job.Aligned(timeline);
 

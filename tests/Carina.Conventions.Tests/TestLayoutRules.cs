@@ -102,6 +102,7 @@ public static class TestLayoutRules
         new("Segments", "src/Carina.Db/Migrations/20261222085121_ADetectionSaysWhichRulesDecidedItAndWhereItsProgrammeStarted.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261223031844_LearningAnswersOnlyTheOpeningsAndEndingsTheRulesLeaveOpen.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261228125828_TheLearningDataKeepsTheLinesOfTheCaptions.cs"),
+        new("Segments", "src/Carina.Db/Migrations/20261230050859_RecordingsReadFromAStrayClockAreReadAgain.cs"),
         new("Segments", "src/Carina.Infrastructure/Configuration/HearingOptions.cs"),
         new("Segments", "src/Carina.Infrastructure/Configuration/LearningOptions.cs"),
         new("Streaming", "src/Carina.Api/Live/LiveHlsDelivery.cs"),

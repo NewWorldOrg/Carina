@@ -51,6 +51,8 @@ public static class FfprobeInvocation
         ];
     }
 
+    public static IReadOnlyList<string> StartOfWhatArrivedWhole(StreamSource source) => ["-fflags", "discardcorrupt", .. Start(source)];
+
     public static IReadOnlyList<string> Programmes(StreamSource source)
     {
         ArgumentNullException.ThrowIfNull(source);

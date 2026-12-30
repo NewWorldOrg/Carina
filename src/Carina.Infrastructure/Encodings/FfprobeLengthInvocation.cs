@@ -19,6 +19,8 @@ public static class FfprobeLengthInvocation
             Format,
             "-show_entries",
             Entries,
+            "-fflags",
+            "discardcorrupt",
             "-i",
             source,
         ];

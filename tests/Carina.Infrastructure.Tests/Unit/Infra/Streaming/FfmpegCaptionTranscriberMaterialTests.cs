@@ -59,6 +59,28 @@ public sealed class FfmpegCaptionTranscriberMaterialTests(ITestOutputHelper outp
         Assert.InRange(record.StartsAt, TimeSpan.Zero, TimeSpan.FromTicks((long)statements[0] * TimeSpan.TicksPerSecond / (long)Second));
     }
 
+    [Fact(DisplayName = "BR-ED2-006: the captions of a broadcast headed by a stray clock of another programme begin where they begin without it, at the same moments")]
+    public async Task TheCaptionsOfABroadcastHeadedByAStrayClockBeginWhereTheyDoWithoutIt()
+    {
+        string written = await (SyntheticBroadcast.AsMeasured() with { Length = Whole, StartsAt = TimeSpan.FromHours(13), Captions = SyntheticCaptions.ShownThenCleared })
+            .WriteAsync(Path.Combine(room, "whole.m2ts"), Cancel);
+        string strayed = Path.Combine(room, "strayed.m2ts");
+        await File.WriteAllBytesAsync(
+            strayed,
+            StrayClock.AtTheHeadOf(
+                await File.ReadAllBytesAsync(written, Cancel),
+                SyntheticBroadcast.SomeProgramNumber,
+                SyntheticBroadcast.PmtPid,
+                TimeSpan.FromMinutes(30)),
+            Cancel);
+
+        CaptionRecord whole = Assert.IsType<CaptionRecord>((await Transcriber().TranscribeAsync(written, Service, Cancel)).Record);
+        CaptionRecord headed = Assert.IsType<CaptionRecord>((await Transcriber().TranscribeAsync(strayed, Service, Cancel)).Record);
+
+        Assert.Equal(whole.StartsAt, headed.StartsAt);
+        Assert.Equal(whole.Cues.Select(cue => cue.Pts), headed.Cues.Select(cue => cue.Pts));
+    }
+
     [Fact]
     public async Task BrPd016AServiceThatCarriesNoCaptionStreamHasNoCaptionsAndIsNotAFailure()
     {

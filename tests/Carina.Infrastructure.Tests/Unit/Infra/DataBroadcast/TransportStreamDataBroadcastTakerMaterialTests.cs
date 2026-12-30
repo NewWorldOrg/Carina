@@ -52,7 +52,7 @@ public sealed class TransportStreamDataBroadcastTakerMaterialTests : IDisposable
     public async Task TheRecordBeginsWhereItsCaptionsBeginAndIsKeptWhole()
     {
         string recorded = await CarryingACarouselAsync(TimeSpan.FromHours(13));
-        TimeSpan begins = FfprobeFileStart.Of(await FfprobeFileStart.AskAsync(Machine, recorded, TimeProvider.System, Cancel))!.Value;
+        TimeSpan begins = (await FfprobeFileStart.ReadAsync(Machine, recorded, TimeProvider.System, Cancel)).Start!.Value;
 
         DataBroadcastRecord record = (await Taker().TakeAsync(recorded, Service, Cancel)).Record!;
         DataBroadcastShelf shelf = new(new CaptionSettings { WrittenTo = Path.Combine(room, "captions") }, NullLogger<DataBroadcastShelf>.Instance);
@@ -64,6 +64,26 @@ public sealed class TransportStreamDataBroadcastTakerMaterialTests : IDisposable
             record.Carousels.SelectMany(carousel => carousel.Versions),
             version => Assert.InRange(version.FirstSeenAt - record.Start, TimeSpan.FromSeconds(-2), TimeSpan.FromSeconds(6)));
         Assert.Equal(DataBroadcastRecordFormat.Written(record), DataBroadcastRecordFormat.Written((await shelf.ReadAsync(id, Cancel))!));
+    }
+
+    [Fact(DisplayName = "BR-ED2-006: the record of a broadcast headed by a stray clock of another programme is the record taken without it")]
+    public async Task TheRecordOfABroadcastHeadedByAStrayClockIsTheOneTakenWithoutIt()
+    {
+        string recorded = await CarryingACarouselAsync(TimeSpan.FromHours(13));
+        string strayed = Path.Combine(room, "strayed.m2ts");
+        await File.WriteAllBytesAsync(
+            strayed,
+            StrayClock.AtTheHeadOf(
+                await File.ReadAllBytesAsync(recorded, Cancel),
+                SyntheticBroadcast.SomeProgramNumber,
+                SyntheticBroadcast.PmtPid,
+                TimeSpan.FromMinutes(30)),
+            Cancel);
+
+        DataBroadcastRecord whole = (await Taker().TakeAsync(recorded, Service, Cancel)).Record!;
+        DataBroadcastRecord headed = (await Taker().TakeAsync(strayed, Service, Cancel)).Record!;
+
+        Assert.Equal(DataBroadcastRecordFormat.Written(whole), DataBroadcastRecordFormat.Written(headed));
     }
 
     private static TransportStreamDataBroadcastTaker Taker()

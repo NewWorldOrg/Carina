@@ -111,6 +111,41 @@ public sealed class FfprobeSourceHeadTests : IDisposable
         Assert.Null(noPicture.HeadSkip);
     }
 
+    [Fact(DisplayName = "BR-ED2-006: a head that lies too far in is asked for again without the packets that arrived broken, and is skipped from where the rest of the source begins")]
+    public async Task AHeadTooFarInIsReadFromWhereWhatArrivedWholeBegins()
+    {
+        SourceHeadReading reading = await Reading(HeadedByAStray(whole: "43000.75"));
+
+        Assert.True(reading.Measured, reading.Note);
+        Assert.Equal(TimeSpan.FromSeconds(43000.75), reading.Start);
+        Assert.Equal(TimeSpan.FromSeconds(0.65), reading.HeadSkip);
+        Assert.Equal(TimeSpan.FromSeconds(2000.5), reading.PassedOver);
+        Assert.Equal([0], reading.SoundsCarried);
+    }
+
+    [Theory(DisplayName = "BR-ED2-006: a head that lies too far in stays there when no broken packet is to blame, or when what arrived whole begins after its picture")]
+    [InlineData("41000.25")]
+    [InlineData("43010.0")]
+    public async Task AHeadTooFarInWithNoStrayToBlameStaysWhereItIs(string whole)
+    {
+        SourceHeadReading reading = await Reading(HeadedByAStray(whole));
+
+        Assert.Equal(TimeSpan.FromSeconds(41000.25), reading.Start);
+        Assert.False(EncodeTimeline.WithinReach(reading.HeadSkip!.Value));
+        Assert.Equal(TimeSpan.Zero, reading.PassedOver);
+    }
+
+    private string HeadedByAStray(string whole)
+        => standIns.Script(
+            $"""
+            case "$*" in
+                *channels*) printf 'index=2\nchannels=2\n' ;;
+                *discardcorrupt*) printf 'start_time={whole}\n' ;;
+                *frame=*) printf 'best_effort_timestamp_time=43001.4\nstart_time=41000.25\n' ;;
+                *) printf 'start_time=41000.25\n' ;;
+            esac
+            """);
+
     [Fact]
     public async Task AProgrammeThatRefusedSaysWithWhatCode()
     {

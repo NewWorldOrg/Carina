@@ -37,6 +37,8 @@ public static class FfmpegQualityInvocation
             .. Quietly("error"),
             "-y",
             .. FfmpegEncodeInvocation.Probing(),
+            "-fflags",
+            "discardcorrupt",
             "-ss",
             Seconds(from),
             "-t",

@@ -40,7 +40,7 @@ public sealed class FfmpegQualityInvocationTests
             [
                 "-nostdin", "-hide_banner", "-loglevel", "error", "-nostats", "-y",
                 "-probesize", FfmpegEncodeInvocation.ProbeBytes, "-analyzeduration", FfmpegEncodeInvocation.ProbeMicroseconds,
-                "-ss", "300", "-t", "60", "-i", "/rec/a.ts",
+                "-fflags", "discardcorrupt", "-ss", "300", "-t", "60", "-i", "/rec/a.ts",
                 "-map", "p:1024:v:0", "-c", "copy", "-f", "mpegts", "/work/s",
             ],
             cut);

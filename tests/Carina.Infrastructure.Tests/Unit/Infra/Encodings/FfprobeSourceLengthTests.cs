@@ -24,6 +24,8 @@ public sealed class FfprobeSourceLengthTests : IDisposable
         Assert.Equal("default=nw=1", arguments[arguments.IndexOf("-of") + 1]);
         Assert.Equal("format=duration", arguments[arguments.IndexOf("-show_entries") + 1]);
         Assert.Equal(Source, arguments[arguments.IndexOf("-i") + 1]);
+        Assert.Equal("discardcorrupt", arguments[arguments.IndexOf("-fflags") + 1]);
+        Assert.True(arguments.IndexOf("-fflags") < arguments.IndexOf("-i"));
     }
 
     [Fact(DisplayName = "a source that measures 2097.502489 seconds is 2097.502489 seconds")]

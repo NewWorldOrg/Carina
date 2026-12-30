@@ -10,11 +10,33 @@ public static class FfprobeFileStart
 {
     public const string Key = "start_time";
 
-    public static Task<ProgrammeSaid> AskAsync(MachineSettings machine, string source, TimeProvider clock, CancellationToken cancellationToken)
+    public static readonly TimeSpan FurthestAClockIsBelieved = TimeSpan.FromSeconds(10);
+
+    public static async Task<FileStartReading> ReadAsync(MachineSettings machine, string source, TimeProvider clock, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(machine);
 
-        return AnotherProgramme.SayAsync(machine.Prober, FfprobeInvocation.Start(new StreamSource(source)), machine.LongestRead, clock, cancellationToken);
+        StreamSource file = new(source);
+        ProgrammeSaid said = await AskAsync(FfprobeInvocation.Start(file));
+
+        if (Of(said) is not { } start)
+        {
+            return new FileStartReading(null, TimeSpan.Zero, said);
+        }
+
+        ProgrammeSaid whole = await AskAsync(FfprobeInvocation.StartOfWhatArrivedWhole(file));
+
+        if (whole.ExitCode is not 0)
+        {
+            return new FileStartReading(null, TimeSpan.Zero, whole);
+        }
+
+        return Of(whole) is { } later && later - start > FurthestAClockIsBelieved
+            ? new FileStartReading(later, later - start, whole)
+            : new FileStartReading(start, TimeSpan.Zero, said);
+
+        Task<ProgrammeSaid> AskAsync(IReadOnlyList<string> arguments)
+            => AnotherProgramme.SayAsync(machine.Prober, arguments, machine.LongestRead, clock, cancellationToken);
     }
 
     public static TimeSpan? Of(ProgrammeSaid said)
