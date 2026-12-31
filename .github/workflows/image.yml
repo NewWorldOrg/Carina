@@ -41,9 +41,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    concurrency:
-      group: ${{ github.workflow }}-publish
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag is named for this commit
@@ -57,22 +54,21 @@ jobs:
       - name: A tag that is already there is left as it is
         id: tag
         run: |
-          there="$(.github/publish-image.sh "${REFERENCE}" there)"
+          there="$(.github/image-is-there.sh "${REFERENCE}")"
           echo "there=${there}" >> "${GITHUB_OUTPUT}"
-      - if: steps.tag.outputs.there == 'no'
+      - name: The image goes out under the tag of this commit
+        if: steps.tag.outputs.there == 'no'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
-          tags: carina:built
+          tags: ${{ env.REFERENCE }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
-          load: true
+          push: true
+          provenance: false
           cache-from: |
             type=gha,scope=runtime-tools
             type=gha,scope=notices-tools
-      - name: The image goes out under the tag of this commit
-        if: steps.tag.outputs.there == 'no'
-        run: .github/publish-image.sh "${REFERENCE}" push carina:built
