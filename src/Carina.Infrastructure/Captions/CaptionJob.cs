@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 
 using Carina.Domain.Captions;
 using Carina.Domain.Events;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Recordings;
@@ -20,7 +19,7 @@ public sealed class CaptionJob(
     ICaptionTranscriber transcriber,
     CaptionShelf shelf,
     CaptionSettings settings,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     RecordingReadTurn turn,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -97,7 +96,7 @@ public sealed class CaptionJob(
         CaptionRequeue requeued = await RequeueLostAsync(
             scope.ServiceProvider.GetRequiredService<CaptionRequeueDomainService>(),
             cancellationToken);
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = [.. mounts.All().Select(mounted => mounted.Root)];
         IReadOnlyList<CaptionSubject> awaiting =
             await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
         int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
@@ -467,8 +466,7 @@ public sealed class CaptionJob(
         return null;
     }
 
-    private string? Mounted(OutputRoot root)
-        => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
+    private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 
     private sealed record Tally(int Kept = 0, int Absent = 0, int Failed = 0, bool Yielded = false)
     {

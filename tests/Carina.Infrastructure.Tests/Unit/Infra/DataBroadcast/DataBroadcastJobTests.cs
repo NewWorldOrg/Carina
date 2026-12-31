@@ -526,7 +526,7 @@ public sealed class DataBroadcastJobTests : IDisposable
             taker,
             new DataBroadcastShelf(chosen, NullLogger<DataBroadcastShelf>.Instance),
             chosen,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] }),
             turn,
             events,
             new HeldClock(Now),

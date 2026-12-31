@@ -1,7 +1,6 @@
 using Carina.Domain.Captions;
 using Carina.Domain.DataBroadcast;
 using Carina.Domain.Events;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Hosting;
@@ -20,7 +19,7 @@ public sealed class DataBroadcastJob(
     IDataBroadcastTaker taker,
     DataBroadcastShelf shelf,
     CaptionSettings settings,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     RecordingReadTurn turn,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -102,7 +101,7 @@ public sealed class DataBroadcastJob(
         int requeued = caughtUp
                        + await worklist.RetryFailedAsync(cancellationToken)
                        + await RequeueLostAsync(scope.ServiceProvider.GetRequiredService<DataBroadcastRequeueDomainService>(), cancellationToken);
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = [.. mounts.All().Select(mounted => mounted.Root)];
         IReadOnlyList<DataBroadcastSubject> awaiting = await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
         int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
         Tally tally = new();
@@ -386,8 +385,7 @@ public sealed class DataBroadcastJob(
            && before.OutOfReach == pass.OutOfReach
            && before.Requeued == pass.Requeued;
 
-    private string? Mounted(OutputRoot root)
-        => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
+    private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 
     private sealed record Tally(int Made = 0, int Missing = 0, int Failed = 0, bool Yielded = false)
     {
