@@ -51,7 +51,19 @@ public sealed class PacedStream : Stream
         set => throw new NotSupportedException();
     }
 
-    public void Allow(int chunks) => allowed.Release(chunks);
+    public bool Allow(int chunks)
+    {
+        try
+        {
+            allowed.Release(chunks);
+
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
 
     public void AwaitParkedBefore(int read)
     {
