@@ -110,15 +110,15 @@ public sealed class SpeechModelJob(
 
     private SpeechModelFetched? WhyNotStarted(SpeechModel chosen)
     {
+        long unwritten = chosen.Bytes - BytesOf(chosen);
+
         if (folder.Make() is { } refused)
         {
-            return refused;
+            return refused with { Short = LackingWhen(refused, unwritten) };
         }
 
-        long needed = chosen.Bytes - BytesOf(chosen) + settings.SpaceToSpare;
-
-        return space.FreeBytes(folder.Path) is { } free && free < needed
-            ? new SpeechModelFetched(SpeechModelFailure.NoSpace, "the disk has too little room", Short: needed - free)
+        return space.FreeBytes(folder.Path) is { } free && unwritten + settings.SpaceToSpare - free is > 0 and long lacking
+            ? new SpeechModelFetched(SpeechModelFailure.NoSpace, "the disk has too little room", Short: lacking)
             : null;
     }
 
@@ -176,15 +176,18 @@ public sealed class SpeechModelJob(
                 fetched = folder.Put(file);
             }
 
-            return fetched.Failure is SpeechModelFailure.NoSpace
-                ? fetched with { Short = Math.Max(1, chosen.Bytes - received + settings.SpaceToSpare - (space.FreeBytes(folder.Path) ?? 0)) }
-                : fetched;
+            return fetched with { Short = LackingWhen(fetched, chosen.Bytes - received) };
         }
         finally
         {
             folder.DropPart(file);
         }
     }
+
+    private long? LackingWhen(SpeechModelFetched fetched, long unwritten)
+        => fetched.Failure is SpeechModelFailure.NoSpace
+            ? Math.Max(1, unwritten + settings.SpaceToSpare - (space.FreeBytes(folder.Path) ?? 0))
+            : null;
 
     private async Task<bool> IsAnotherChosenAsync(SpeechModel chosen, CancellationToken waiting, CancellationToken reading)
     {

@@ -13,7 +13,7 @@ public sealed class SegmentSettingsService(
     ISegmentSettingsRepository rows,
     SpeechModels models,
     IAtomicWrite writes,
-    ChosenAtOnce told,
+    SpeechModelBoard board,
     TimeProvider clock,
     ILogger<SegmentSettingsService> logger)
 {
@@ -43,7 +43,7 @@ public sealed class SegmentSettingsService(
 
         if (model is not null)
         {
-            told.Tell();
+            board.LookAgain();
         }
 
         return InForce(change.After);

@@ -42,13 +42,6 @@ internal sealed class HeldHearingWorklist(HeldLearningExtractions records, HeldR
     }
 }
 
-internal sealed class HeldStandings : ISpeechModelStandings
-{
-    public SpeechModelInUse? InUse { get; set; } = new(MadeUpSpeechModels.First, true);
-
-    public IReadOnlyList<SpeechModelStanding> Read() => [];
-}
-
 internal sealed class HeldListener : IWordsListener
 {
     public ConcurrentQueue<WordsToHear> Asked { get; } = new();
@@ -93,7 +86,7 @@ internal sealed class WordsHearingHarness : IDisposable
 
     public HeldListener Listener { get; } = new();
 
-    public HeldStandings Standings { get; } = new();
+    public HeldSpeechModelStandings Standings { get; } = new();
 
     public SpeechModels Models { get; init; } = MadeUpSpeechModels.Both();
 

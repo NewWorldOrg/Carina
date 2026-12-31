@@ -24,7 +24,10 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
-    private readonly RaisedApplication application = database.Application(new HandTurnedClock(new DateTimeOffset(Now)), Screens);
+    private readonly RaisedApplication application = database.Application(
+        new HandTurnedClock(new DateTimeOffset(Now)),
+        Screens,
+        services => services.AddSingleton(MadeUpSpeechModels.Both()));
 
     public async Task InitializeAsync()
     {
@@ -49,6 +52,18 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
         Assert.Equal((0, new SkippableThemes(0, 0), new SkippableThemes(0, 0)), (status.Skippable.Breaks, status.Skippable.Openings, status.Skippable.Endings));
         Assert.Equal((untried, untried), (status.Opening, status.Ending));
         Assert.Equal(SegmentSettingsStanding.Unset, status.Settings);
+        Assert.Equal(("first", HearingCounts.None), (status.Speech.Chosen.Id.Value, status.Speech.Counts));
+        Assert.Equal([SpeechModelState.Idle, SpeechModelState.Idle], status.Speech.Models.Select(model => model.State));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: the speech model the tables name as chosen is read into the status, and one this version does not know is the standard one")]
+    public async Task TheSpeechModelChosenIsReadIntoTheStatus()
+    {
+        await ChooseAsync("second");
+        Assert.Equal("second", (await ReadAsync()).Speech.Chosen.Id.Value);
+
+        await ChooseAsync("a model of a later version");
+        Assert.Equal("first", (await ReadAsync()).Speech.Chosen.Id.Value);
     }
 
     [Fact(DisplayName = "BR-CD-029: what the tables hold is read into the status: the recordings a skip of the opening or the ending is offered in at the threshold set, whether each kind is in use or was before, how far the last round that tried it found it to have come, and the threshold set")]
@@ -78,6 +93,15 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
             (new ThemeStanding(LearnedUse.Paused, 0.4), new ThemeStanding(LearnedUse.InUse, 1)),
             (status.Opening, status.Ending));
         Assert.Equal(new SegmentSettingsStanding { SkipThreshold = 0.85, SkipThresholdChangedAt = Taken }, status.Settings);
+    }
+
+    private async Task ChooseAsync(string model)
+    {
+        await using AsyncServiceScope scope = application.Services.CreateAsyncScope();
+
+        await scope.ServiceProvider.GetRequiredService<ISegmentSettingsRepository>().SaveAsync(
+            SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, SegmentSettingsStanding.DefaultSkipThreshold, null, new SpeechModelId(model)),
+            Cancel);
     }
 
     private static SegmentLearningRound Round(DateTime at, SegmentTrainingOutcome outcome, int? made = null, LearningFigures? figures = null)

@@ -223,6 +223,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDetectionWorklist, DetectionWorklist>();
         services.AddScoped<IHeardWordsRepository, HeardWordsRepository>();
         services.AddScoped<IHearingWorklist, HearingWorklist>();
+        services.AddScoped<IHearingCounter, HearingCounter>();
         services.AddScoped<ISponsorSightingRepository, SponsorSightingRepository>();
         services.AddScoped<ISightingWorklist, SightingWorklist>();
         services.AddScoped<ISegmentSettingsRepository, SegmentSettingsRepository>();

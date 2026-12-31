@@ -2,7 +2,7 @@ using Carina.Domain.Segments;
 
 namespace Carina.Infrastructure.Segments;
 
-public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder folder) : ISpeechModelStandings
+public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder folder, ChosenAtOnce told) : ISpeechModelStandings
 {
     private readonly Lock gate = new();
 
@@ -35,6 +35,16 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
         {
             return [.. models.Offered.Select(model => model.Id.Equals(inUse) ? new SpeechModelStanding(model, SpeechModelState.InUse) : NotInUse(model))];
         }
+    }
+
+    public void LookAgain()
+    {
+        lock (gate)
+        {
+            setback = null;
+        }
+
+        told.Tell();
     }
 
     public bool Choose(SpeechModel model)

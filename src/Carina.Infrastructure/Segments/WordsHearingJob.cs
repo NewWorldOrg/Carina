@@ -36,6 +36,19 @@ public sealed class WordsHearingJob(
 
     public IReadOnlyCollection<RecordingId> PassedOver => [.. passedOver.Keys];
 
+    public static string? SourceOf(IntegritySettings mounts, OutputRoot root, RecordingFileName file)
+    {
+        ArgumentNullException.ThrowIfNull(mounts);
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(file);
+
+        return mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(root)) is { } mounted
+               && Path.Combine(mounted.Path, file.Value) is { } source
+               && File.Exists(source)
+            ? source
+            : null;
+    }
+
     public async Task<WordsHearingLook> LookAsync(CancellationToken cancellationToken)
     {
         SpareTimeVerdict verdict = await turn.JudgeAsync(cancellationToken);
@@ -110,9 +123,7 @@ public sealed class WordsHearingJob(
     }
 
     private Awaited? Within(AwaitedHearing awaited)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(awaited.Recording.OutputRoot)) is { } mounted
-           && Path.Combine(mounted.Path, awaited.Recording.FileName.Value) is { } source
-           && File.Exists(source)
+        => SourceOf(mounts, awaited.Recording.OutputRoot, awaited.Recording.FileName) is { } source
             ? new Awaited(awaited.Record, awaited.DetectedAt, source)
             : null;
 

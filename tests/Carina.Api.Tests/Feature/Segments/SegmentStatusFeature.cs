@@ -31,6 +31,9 @@ internal sealed class SegmentStatusFeature : IAsyncDisposable
             services.AddSingleton<ISegmentModelVersionRepository>(Versions);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
             services.AddSingleton<ISegmentLearningRoundRepository>(Rounds);
+            services.AddSingleton(Models);
+            services.AddSingleton<ISpeechModelStandings>(Standings);
+            services.AddSingleton<IHearingCounter>(Hearings);
             services.AddSingleton<TimeProvider>(new MovingClock(Now));
         }));
 
@@ -49,6 +52,12 @@ internal sealed class SegmentStatusFeature : IAsyncDisposable
     public HeldSegmentSettings Settings { get; } = new();
 
     public HeldSegmentLearningRounds Rounds { get; } = new();
+
+    public SpeechModels Models { get; } = MadeUpSpeechModels.Both();
+
+    public HeldSpeechModelStandings Standings { get; } = new();
+
+    public HeldHearingCounter Hearings { get; } = new();
 
     public HttpClient Anonymous() => Built.WithTestScheme().CreateClient();
 

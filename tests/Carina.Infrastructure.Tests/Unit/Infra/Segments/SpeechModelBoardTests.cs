@@ -16,6 +16,8 @@ public sealed class SpeechModelBoardTests : IDisposable
 
     private readonly TempTree tree = new();
 
+    private readonly ChosenAtOnce told = new();
+
     private readonly SpeechModelFolder folder;
 
     private readonly SpeechModelBoard board;
@@ -23,7 +25,7 @@ public sealed class SpeechModelBoardTests : IDisposable
     public SpeechModelBoardTests()
     {
         folder = new SpeechModelFolder(new WordsHearingSettings { Models = tree.Root }, NullLogger<SpeechModelFolder>.Instance);
-        board = new SpeechModelBoard(new SpeechModels([First, Second]), folder);
+        board = new SpeechModelBoard(new SpeechModels([First, Second]), folder, told);
     }
 
     public void Dispose() => tree.Dispose();
@@ -69,6 +71,22 @@ public sealed class SpeechModelBoardTests : IDisposable
         board.Receive(0);
 
         Assert.Equal(new SpeechModelStanding(Second, SpeechModelState.Downloading, 0), board.Read()[1]);
+    }
+
+    [Fact(DisplayName = "asking for another look wakes whoever downloads and forgets how the last download failed, and leaves one that goes on as it is")]
+    public void AskingForAnotherLookForgetsTheFailure()
+    {
+        board.Choose(Second);
+        board.End(new SpeechModelSetback(SpeechModelFailure.Unreachable));
+        board.LookAgain();
+
+        Assert.Equal(new SpeechModelStanding(Second, SpeechModelState.Idle), board.Read()[1]);
+        Assert.True(told.TryTake());
+
+        board.Receive(100);
+        board.LookAgain();
+
+        Assert.Equal(new SpeechModelStanding(Second, SpeechModelState.Downloading, 100), board.Read()[1]);
     }
 
     [Fact(DisplayName = "choosing another model forgets how the last one failed")]

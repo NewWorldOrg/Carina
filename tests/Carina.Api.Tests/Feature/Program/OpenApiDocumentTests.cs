@@ -989,10 +989,24 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
-        Assert.Equal(["skippable", "learning", "skipThreshold"], Properties(schemas, "SegmentStatusResponder"));
+        Assert.Equal(["skippable", "learning", "skipThreshold", "speech"], Properties(schemas, "SegmentStatusResponder"));
         Assert.Equal(["recordings", "cm", "opening", "ending"], Properties(schemas, "SkippableResponder"));
         Assert.Equal(["recordings", "byLearning"], Properties(schemas, "SkippableThemeResponder"));
         Assert.Equal(["current"], Properties(schemas, "SkipThresholdResponder"));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: the status of CM, OP and ED detection describes the speech models, how each stands and why one could not be downloaded")]
+    public async Task TheSegmentStatusDescribesTheSpeechModels()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+
+        Assert.Equal(["chosen", "models", "recordings", "heard"], Properties(schemas, "SpeechResponder"));
+        Assert.Equal(["id", "bytes", "state", "received", "failure", "short"], Properties(schemas, "SpeechModelResponder"));
+        Assert.Equal(["idle", "inUse", "downloading", "failed"], Named(schemas, "SpeechModelState"));
+        Assert.Equal(["noSpace", "unreachable", "notWritable", "damaged"], Named(schemas, "SpeechModelFailure").Where(name => name is not "absent"));
+
+        static string[] Named(JsonNode schemas, string name) => [.. schemas[name]!["enum"]!.AsArray().Select(value => value?.GetValue<string>() ?? "absent")];
     }
 
     [Fact(DisplayName = "BR-CD-029: the status of CM, OP and ED detection describes, for the opening and the ending, whether what was learned is in use and how far it has come")]
