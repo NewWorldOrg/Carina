@@ -13,6 +13,7 @@ concurrency:
 
 permissions:
   contents: read
+  checks: read
 
 jobs:
   image:
@@ -20,8 +21,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          fetch-depth: 2
+      - name: Whether only the version changed, on a base whose image was published
+        id: needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/what-has-to-run.sh answer publish >> "${GITHUB_OUTPUT}"
+      - if: steps.needed.outputs.skip != 'yes'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: The image, with the licenses it carries checked as it is built
+        if: steps.needed.outputs.skip != 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -31,8 +41,10 @@ jobs:
           cache-from: |
             type=gha,scope=runtime-tools
             type=gha,scope=notices-tools
-      - run: docker compose config --quiet
+      - if: steps.needed.outputs.skip != 'yes'
+        run: docker compose config --quiet
       - name: A prerelease never takes latest, and latest names the newest release that is not one
+        if: steps.needed.outputs.skip != 'yes'
         run: .github/release-latest.sh prove
 
   publish:

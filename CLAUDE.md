@@ -589,6 +589,33 @@ published under the tag `vX.Y.Z`, and moves `latest` onto it when the release is
 the newest that is not a prerelease; `.github/release-latest.sh` makes that call
 and its `prove` runs on every pull request.
 
+Every job asks `.github/what-has-to-run.sh` first, and leaves its work out, still
+reporting success, in two cases:
+
+- a push to `master` whose tree is the tree of the pull request it merges, when
+  every check of that pull request's last commit passed. The image is published
+  all the same.
+- a pull request that only raises the version, in `Directory.Build.props` and in
+  the image named in `README.md`, when every check of the commit it is based on
+  passed. `checks` still builds, and runs `DeclaredVersionTests` and
+  `Carina.Architecture.Tests`.
+
+A squash, a direct push, one more changed line, a check that has not ended or an
+answer that cannot be read runs everything. A new job starts with the same step
+and puts the condition on each step after it; a condition compares against `yes`,
+so that no answer means the work is done.
+
+A fourth workflow writes the build cache, on every push to `master` and once a
+day: `runtime-tools`, everything in the image but the application, `develop`, and
+`notices-tools`, each under a cache scope of its own name. The other builds only
+read it, because what a pull request writes no other run can read. The daily run
+builds the Ubuntu packages of `runtime-tools` and `develop` again, which is how
+their updates arrive. Its last step, `.github/tool-cache.sh`, says how many stages
+came from the cache and warns when ffmpeg or whisper.cpp was compiled from the
+inputs the last run already had. A stage that needs neither the source nor the
+build of the application belongs under one of the three targets, or every build
+repeats it.
+
 `THIRD-PARTY-NOTICES.md` is checked by the image build. `docker/notices/nuget.sh`
 writes the license of every NuGet package the app and migrate programs carry into
 the image, and `docker/notices/check.sh` fails the build when the NuGet table or
