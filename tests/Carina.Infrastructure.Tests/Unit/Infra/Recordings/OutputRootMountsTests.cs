@@ -1,7 +1,13 @@
+using Carina.Domain.Driver;
+using Carina.Domain.DriverStatus;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
+using Carina.TestSupport;
+
+using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
 
@@ -125,6 +131,68 @@ public sealed class OutputRootMountsTests
         Assert.Equal(["/srv/one", "/srv/two"], mounts.All().Select(mounted => mounted.Path));
     }
 
+    [Fact(DisplayName = "with no found disks handed in, looking again asks nobody and answers with what the setting says")]
+    public async Task WithNoFoundDisksLookingAgainAsksNobody()
+    {
+        OutputRootMounts mounts = Written("primary=/srv/recordings");
+
+        OutputRootSecondLook configured = await mounts.LookAgainAsync(Primary, CancellationToken.None);
+        OutputRootSecondLook unknown = await mounts.LookAgainAsync(Bulk, CancellationToken.None);
+
+        Assert.Equal((SecondLookStanding.NotAsked, "/srv/recordings"), (configured.Standing, configured.Path));
+        Assert.Equal((SecondLookStanding.NotAsked, null), (unknown.Standing, unknown.Path));
+    }
+
+    [Fact(DisplayName = "a found disk is listed after the roots the setting names and answers with its room under the folder of disks")]
+    public async Task AFoundDiskIsListedAfterTheRootsTheSettingNames()
+    {
+        await using RecordingDiskShelf shelf = new();
+        shelf.Table.Hold(RecordingDiskShelf.Row("shelf-a-0a1b2c3d", "shelf-a"), RecordingDiskShelf.Row("gone-11223344", null));
+        OutputRootMounts mounts = await WithFoundDisksAsync(shelf, new ScriptedDriverClient());
+
+        Assert.Equal(
+            [("primary", "/srv/made-up/primary"), ("shelf-a-0a1b2c3d", "/srv/made-up/disks/shelf-a/carina")],
+            mounts.All().Select(mounted => (mounted.Root.Value, mounted.Path)));
+        Assert.Equal("/srv/made-up/disks/shelf-a/carina", mounts.WhereIs(new OutputRoot("shelf-a-0a1b2c3d")));
+        Assert.Null(mounts.WhereIs(new OutputRoot("gone-11223344")));
+    }
+
+    [Fact(DisplayName = "a root the setting names keeps the path the setting gives, whatever row carries its name, and looking again at it asks nobody")]
+    public async Task ARootTheSettingNamesKeepsThePathTheSettingGives()
+    {
+        await using RecordingDiskShelf shelf = new();
+        shelf.Table.Hold(RecordingDiskShelf.Row("primary", "shelf-a", inUse: true));
+        ScriptedDriverClient driver = new();
+        OutputRootMounts mounts = await WithFoundDisksAsync(shelf, driver);
+
+        OutputRootSecondLook look = await mounts.LookAgainAsync(Primary, CancellationToken.None);
+
+        Assert.Equal("/srv/made-up/primary", mounts.WhereIs(Primary));
+        Assert.Equal(["/srv/made-up/primary"], mounts.All().Select(mounted => mounted.Path));
+        Assert.Equal((SecondLookStanding.NotAsked, "/srv/made-up/primary"), (look.Standing, look.Path));
+        Assert.Equal(0, driver.StorageReads);
+    }
+
+    [Fact(DisplayName = "looking again at a name the setting does not give asks the driver, and the name is then found")]
+    public async Task LookingAgainAtANameTheSettingDoesNotGiveAsksTheDriver()
+    {
+        await using RecordingDiskShelf shelf = new();
+        ScriptedDriverClient driver = new()
+        {
+            StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Reached(
+                [RecordingDiskShelf.Configured("primary"), RecordingDiskShelf.Found("shelf-a-0a1b2c3d", "shelf-a")]),
+        };
+        OutputRootMounts mounts = await WithFoundDisksAsync(shelf, driver);
+        bool nowhereBefore = mounts.WhereIs(new OutputRoot("shelf-a-0a1b2c3d")) is null;
+
+        OutputRootSecondLook look = await mounts.LookAgainAsync(new OutputRoot("shelf-a-0a1b2c3d"), CancellationToken.None);
+
+        Assert.True(nowhereBefore);
+        Assert.Equal((SecondLookStanding.Seen, "/srv/made-up/disks/shelf-a/carina"), (look.Standing, look.Path));
+        Assert.Equal("/srv/made-up/disks/shelf-a/carina", mounts.WhereIs(new OutputRoot("shelf-a-0a1b2c3d")));
+        Assert.Equal(1, driver.StorageReads);
+    }
+
     [Fact(DisplayName = "settings that mount nothing list nothing")]
     public void SettingsThatMountNothingListNothing()
     {
@@ -139,6 +207,29 @@ public sealed class OutputRootMountsTests
     {
         Assert.Throws<ArgumentNullException>(() => new OutputRootMounts(null!));
         Assert.Throws<ArgumentNullException>(() => Written("primary=/srv/recordings").WhereIs(null!));
+    }
+
+    private static async Task<OutputRootMounts> WithFoundDisksAsync(RecordingDiskShelf shelf, ScriptedDriverClient driver)
+    {
+        KnownRecordingDisks disks = shelf.Keeper("primary");
+        await disks.StartAsync(CancellationToken.None);
+
+        return new OutputRootMounts(
+            new IntegritySettings
+            {
+                OutputRoots = [new StorageRootPath(Primary, "/srv/made-up/primary")],
+            },
+            new FoundDiskMounts(
+                disks,
+                RecordingSettings.Default with { DisksFolder = RecordingDiskShelf.DisksFolder },
+                driver,
+                new HeldDriverObservation
+                {
+                    Current = DriverObservation.Of(
+                        FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]),
+                        []),
+                },
+                shelf.Clock));
     }
 
     private static OutputRootMounts Written(string? written)

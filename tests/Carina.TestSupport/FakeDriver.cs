@@ -44,6 +44,8 @@ public sealed class FakeDriver : IAsyncDisposable
 
     public IReadOnlyList<StorageDiskDto> Disks { get; set; } = [];
 
+    public IReadOnlyList<StorageRootDto> Storage { get; set; } = [];
+
     public ConditionalAccessCardDto Card { get; set; } = new();
 
     public CardReaderDto CardReader { get; set; } = new();
@@ -146,6 +148,8 @@ public sealed class FakeDriver : IAsyncDisposable
             driver.CannedAsync(context, driver.Diagnostics, DriverJson.Context.IReadOnlyListDiagnosticSnapshot));
         app.MapGet(DriverEndpoints.DevicesDetected, context =>
             driver.CannedAsync(context, driver.DetectedDevices, DriverJson.Context.IReadOnlyListDetectedDeviceDto));
+        app.MapGet(DriverEndpoints.Storage, context =>
+            driver.CannedAsync(context, driver.Storage, DriverJson.Context.IReadOnlyListStorageRootDto));
         app.MapGet(DriverEndpoints.Disks, context =>
             driver.CannedAsync(context, driver.Disks, DriverJson.Context.IReadOnlyListStorageDiskDto));
         app.MapGet(DriverEndpoints.ConditionalAccessCard, context =>

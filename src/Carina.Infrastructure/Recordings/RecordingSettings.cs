@@ -9,6 +9,8 @@ public sealed record RecordingSettings
 {
     public const string FileExtension = RecordingFile.Extension;
 
+    public const string FolderOfDisks = "/srv/disks";
+
     public static readonly TimeSpan NoticingItIsDue = TimeSpan.FromSeconds(5);
 
     public static readonly TimeSpan WaitingForASeat = TimeSpan.FromSeconds(10);
@@ -115,4 +117,6 @@ public sealed record RecordingSettings
     public TimeSpan UndecidedEndAhead { get; }
 
     public TimeSpan StartingAhead { get; }
+
+    public string DisksFolder { get; init; } = FolderOfDisks;
 }

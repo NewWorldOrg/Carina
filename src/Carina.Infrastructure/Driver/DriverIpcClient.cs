@@ -24,13 +24,20 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
 
     private readonly ILogger<DriverIpcClient> logger;
 
+    private readonly IDiskAnswerHook disks;
+
     private readonly DriverSocketPath socketPath;
 
-    public DriverIpcClient(IOptions<DriverOptions> driverOptions, ILogger<DriverIpcClient> logger)
+    public DriverIpcClient(
+        IOptions<DriverOptions> driverOptions,
+        ILogger<DriverIpcClient> logger,
+        IDiskAnswerHook disks)
     {
         ArgumentNullException.ThrowIfNull(driverOptions);
+        ArgumentNullException.ThrowIfNull(disks);
 
         this.logger = logger;
+        this.disks = disks;
         socketPath = new DriverSocketPath(driverOptions.Value.SocketPath!);
 
         http = new HttpClient(
@@ -83,20 +90,38 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
             DriverJson.Context.IReadOnlyListDetectedDeviceDto,
             cancellationToken);
 
-    public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(
+    public async Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(
         CancellationToken cancellationToken)
-        => DeclaredGetAsync(
+    {
+        DriverCall<IReadOnlyList<StorageRootDto>> call = await DeclaredGetAsync(
             DriverCapabilities.Storage,
             DriverEndpoints.Storage,
             DriverJson.Context.IReadOnlyListStorageRootDto,
             cancellationToken);
 
-    public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
-        => DeclaredGetAsync(
+        if (call.TryGetValue(out IReadOnlyList<StorageRootDto>? answered))
+        {
+            await disks.StorageAnsweredAsync(answered, cancellationToken);
+        }
+
+        return call;
+    }
+
+    public async Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
+    {
+        DriverCall<IReadOnlyList<StorageDiskDto>> call = await DeclaredGetAsync(
             DriverCapabilities.RecordingDisks,
             DriverEndpoints.Disks,
             DriverJson.Context.IReadOnlyListStorageDiskDto,
             cancellationToken);
+
+        if (call.TryGetValue(out IReadOnlyList<StorageDiskDto>? answered))
+        {
+            await disks.DisksAnsweredAsync(answered, cancellationToken);
+        }
+
+        return call;
+    }
 
     public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)
         => DeclaredGetAsync(

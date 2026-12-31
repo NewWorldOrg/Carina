@@ -730,6 +730,32 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Equal(["primary", "bulk"], mounts.All().Select(mounted => mounted.Root.Value));
     }
 
+    [Fact(DisplayName = "the disks the driver found are kept by one registration, which hears the driver's answers, is started with the host and is what the mounts look names up in")]
+    public void KeepsTheFoundDisksInOneRegistration()
+    {
+        Dictionary<string, string?> settings = ValidSettings();
+        settings["Integrity:OutputRoots"] = "primary=/srv/recordings";
+        settings["Recording:DisksFolder"] = "/mnt/shelves";
+        IServiceCollection registered = Registered(settings);
+        using ServiceProvider provider = registered.BuildServiceProvider();
+
+        KnownRecordingDisks kept = provider.GetRequiredService<KnownRecordingDisks>();
+
+        Assert.Same(kept, provider.GetRequiredService<IDiskAnswerHook>());
+        Assert.Contains(kept, provider.GetServices<IHostedService>());
+        Assert.Single(registered, service => service.ServiceType == typeof(FoundDiskMounts));
+        Assert.Contains("/mnt/shelves", provider.GetRequiredService<LogStoragePlaces>().Paths);
+        Assert.Equal(["primary"], provider.GetRequiredService<IOutputRootMounts>().All().Select(mounted => mounted.Root.Value));
+    }
+
+    [Fact(DisplayName = "the folder the found disks are mounted under is kept out of an exported log even when nothing writes it")]
+    public void KeepsTheFolderOfDisksOutOfAnExportedLog()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+
+        Assert.Contains("/srv/disks", provider.GetRequiredService<LogStoragePlaces>().Paths);
+    }
+
     [Fact(DisplayName = "with no output root written the registration lists nothing")]
     public void AnswersThatNothingIsMountedWhenNoOutputRootIsWritten()
     {

@@ -1,3 +1,4 @@
+using Carina.Domain.Driver;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Logs;
@@ -35,6 +36,9 @@ public static class RecordingServices
         services.TryAddSingleton(RecordingWatchSettings.Default);
         services.TryAddSingleton<RecordingProgressSettings>(provider =>
             provider.GetRequiredService<IOptions<RecordingProgressOptions>>().Value.Read());
+        services.TryAddSingleton<KnownRecordingDisks>();
+        services.TryAddSingleton<IDiskAnswerHook>(provider => provider.GetRequiredService<KnownRecordingDisks>());
+        services.TryAddSingleton<FoundDiskMounts>();
         services.TryAddSingleton<IOutputRootMounts, OutputRootMounts>();
         services.TryAddSingleton<IRecordingFileWeigher, LocalRecordingFileWeigher>();
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();

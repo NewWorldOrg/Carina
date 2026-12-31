@@ -32,7 +32,10 @@ public sealed class DriverIpcClientTests
         => ClientFor(socketPath, NullLogger<DriverIpcClient>.Instance);
 
     private static DriverIpcClient ClientFor(string socketPath, ILogger<DriverIpcClient> logger)
-        => new(Options.Create(new DriverOptions { SocketPath = socketPath }), logger);
+        => ClientFor(socketPath, logger, new HeardDiskAnswers());
+
+    private static DriverIpcClient ClientFor(string socketPath, ILogger<DriverIpcClient> logger, HeardDiskAnswers heard)
+        => new(Options.Create(new DriverOptions { SocketPath = socketPath }), logger, heard);
 
     private static string[] TunerKeepingCapabilities =>
     [
@@ -228,6 +231,50 @@ public sealed class DriverIpcClientTests
             [("shelf-a", "shelf-a-0a1b2c3d", null), ("shelf-b", null, DiskProblems.Unmeasured)],
             disks.Select(disk => (disk.Folder, disk.Name, disk.Problem)));
         Assert.Equal(("ext4", 40L, 100L), (disks[0].Filesystem, disks[0].FreeBytes, disks[0].TotalBytes));
+    }
+
+    [Fact(DisplayName = "every answer about storage and about disks is handed, as the driver gave it, to whoever keeps the disks")]
+    public async Task EveryAnswerAboutStorageAndDisksIsHandedOn()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.Storage, DriverCapabilities.RecordingDisks]));
+        driver.Storage =
+        [
+            new StorageRootDto { Name = "primary", FreeBytes = 10, TotalBytes = 20, Writable = true },
+            new StorageRootDto { Name = "shelf-a-0a1b2c3d", Folder = "shelf-a", FreeBytes = 5, TotalBytes = 9, Writable = true },
+        ];
+        driver.Disks = [new StorageDiskDto { Folder = "shelf-a", FreeBytes = 5, TotalBytes = 9, Name = "shelf-a-0a1b2c3d" }];
+        HeardDiskAnswers heard = new();
+        using DriverIpcClient client = ClientFor(socketPath, NullLogger<DriverIpcClient>.Instance, heard);
+
+        await client.GetStorageAsync(CancellationToken.None);
+        await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.Equal(
+            [("primary", null), ("shelf-a-0a1b2c3d", "shelf-a")],
+            Assert.Single(heard.Storage).Select(root => (root.Name, root.Folder)));
+        Assert.Equal(
+            [("shelf-a-0a1b2c3d", "shelf-a")],
+            Assert.Single(heard.Disks).Select(disk => (disk.Name, (string?)disk.Folder)));
+    }
+
+    [Fact(DisplayName = "an answer the driver did not give is handed to nobody")]
+    public async Task AnAnswerTheDriverDidNotGiveIsHandedToNobody()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Recording]));
+        HeardDiskAnswers heard = new();
+        using DriverIpcClient client = ClientFor(socketPath, NullLogger<DriverIpcClient>.Instance, heard);
+
+        await client.GetStorageAsync(CancellationToken.None);
+        await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.Empty(heard.Storage);
+        Assert.Empty(heard.Disks);
     }
 
     [Fact(DisplayName = "a driver that does not declare recordingDisks is not asked for its disks")]

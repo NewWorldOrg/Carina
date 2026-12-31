@@ -24,6 +24,8 @@ public sealed class RecordingOptions
 
     public string? StartingAhead { get; set; }
 
+    public string? DisksFolder { get; set; }
+
     public void ReadFrom(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -36,6 +38,7 @@ public sealed class RecordingOptions
         OutputRoot = named[nameof(OutputRoot)];
         UndecidedEndAhead = named[nameof(UndecidedEndAhead)];
         StartingAhead = named[nameof(StartingAhead)];
+        DisksFolder = named[nameof(DisksFolder)];
     }
 
     public RecordingSettings Read()
@@ -52,7 +55,10 @@ public sealed class RecordingOptions
                 Positive(UndecidedEndAhead, nameof(UndecidedEndAhead), unset.UndecidedEndAhead),
                 string.IsNullOrWhiteSpace(StartingAhead)
                     ? null
-                    : Positive(StartingAhead, nameof(StartingAhead), unset.StartingAhead));
+                    : Positive(StartingAhead, nameof(StartingAhead), unset.StartingAhead))
+            {
+                DisksFolder = Absolute(unset.DisksFolder),
+            };
         }
         catch (ArgumentOutOfRangeException refusal)
         {
@@ -81,6 +87,23 @@ public sealed class RecordingOptions
                 nameof(OutputRoot),
                 refusal);
         }
+    }
+
+    private string Absolute(string unset)
+    {
+        if (string.IsNullOrWhiteSpace(DisksFolder))
+        {
+            return unset;
+        }
+
+        string written = DisksFolder.Trim();
+
+        return written.StartsWith('/')
+            ? written
+            : throw new ArgumentException(
+                $"{Section}:{nameof(DisksFolder)} is the folder the disks are mounted under as this process sees it, "
+                + $"and '{written}' is not an absolute path.",
+                nameof(DisksFolder));
     }
 
     private static TimeSpan Positive(string? setting, string name, TimeSpan unset)
