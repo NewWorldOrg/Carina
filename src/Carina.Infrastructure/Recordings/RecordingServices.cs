@@ -42,4 +42,11 @@ public static class RecordingServices
 
         return services;
     }
+
+    public static IEnumerable<string> WhereRecordingsAreMounted(this IServiceProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+
+        return provider.GetRequiredService<IOutputRootMounts>().All().Select(mounted => mounted.Path);
+    }
 }

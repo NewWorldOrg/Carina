@@ -15,7 +15,6 @@ using Carina.Domain.Notifications;
 using Carina.Domain.Playback;
 using Carina.Domain.Programmes;
 using Carina.Domain.Quality;
-using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Rules;
 using Carina.Domain.Scans;
@@ -486,7 +485,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<EncodePlaces>();
         services.TryAddTransient(provider => LogStoragePlaces.Of(
         [
-            .. provider.GetRequiredService<IOutputRootMounts>().All().Select(root => root.Path),
+            .. provider.WhereRecordingsAreMounted(),
             .. provider.GetRequiredService<EncodeSettings>().OutputRoots.Select(root => root.Path),
             provider.GetRequiredService<EncodeSettings>().WorkedIn,
             provider.GetRequiredService<ThumbnailSettings>().WrittenTo,
