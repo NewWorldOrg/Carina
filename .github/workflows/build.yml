@@ -21,10 +21,6 @@ env:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    env:
-      ConnectionStrings__Carina: Host=db;Port=5432;Database=carina;Username=carina;Password=placeholder
-      CARINA_DRIVER_SOCKET: /run/carina/driver.sock
-      CARINA_DATA_PROTECTION_KEYS: /var/lib/carina/keys
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +44,9 @@ jobs:
         run: dotnet restore
       - if: steps.needed.outputs.skip != 'yes' || steps.needed.outputs.version == 'yes'
         run: dotnet build --no-restore -warnaserror
+      - name: Room to watch a file for every application these tests start
+        if: steps.needed.outputs.version == 'yes'
+        run: sudo sysctl -w fs.inotify.max_user_instances=8192
       - name: The tests that read the version and the rules that read the files it is written in
         if: steps.needed.outputs.version == 'yes'
         run: .github/test-part.sh run version all

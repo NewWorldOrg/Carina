@@ -119,7 +119,11 @@ run() {
   printf '{"solution":{"path":"%s/Carina.slnx","projects":[%s]}}\n' "${PWD}" \
     "$(for project in ${chosen}; do printf '"%s"\n' "${project}"; done | paste -sd, -)" > "${solution}"
 
-  dotnet build "${solution}" ${settings}
+  # version は checks の中で、checks がビルドしたものをそのまま試す。
+  if [ "$1" != version ]; then
+    dotnet build "${solution}" ${settings}
+  fi
+
   { dotnet test "${solution}" --no-build ${settings} --filter "${selected}" --logger trx --results-directory results \
     || echo failed > "${held}/failed"; } | tee "${held}/log"
 
