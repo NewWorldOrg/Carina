@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Hosting;
@@ -15,7 +14,7 @@ public sealed class ThumbnailJob(
     IServiceScopeFactory scopes,
     IThumbnailRenderer renderer,
     ThumbnailSettings settings,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     TimeProvider clock,
     ILogger<ThumbnailJob> logger) : BackgroundService, IThumbnailRemaker
 {
@@ -299,8 +298,7 @@ public sealed class ThumbnailJob(
         }
     }
 
-    private IReadOnlyList<OutputRoot> WithinReach() => [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
+    private IReadOnlyList<OutputRoot> WithinReach() => [.. mounts.All().Select(mounted => mounted.Root)];
 
-    private string? Mounted(OutputRoot root)
-        => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
+    private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 }

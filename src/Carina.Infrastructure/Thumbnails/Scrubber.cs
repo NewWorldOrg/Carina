@@ -1,4 +1,3 @@
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Encodings;
@@ -10,7 +9,7 @@ namespace Carina.Infrastructure.Thumbnails;
 public sealed class Scrubber(
     IRecordingDirectory recordings,
     IThumbnailRenderer renderer,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     TroublesToldLately lately,
     ILogger<Scrubber> logger) : IScrubFrames
 {
@@ -72,6 +71,5 @@ public sealed class Scrubber(
         return ScrubFrame.Refused(ScrubRefusal.NothingWasDrawn);
     }
 
-    private string? Mounted(OutputRoot root)
-        => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
+    private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 }

@@ -1,5 +1,4 @@
 using Carina.Domain.Encodings;
-using Carina.Domain.Integrity;
 using Carina.Domain.Playback;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;

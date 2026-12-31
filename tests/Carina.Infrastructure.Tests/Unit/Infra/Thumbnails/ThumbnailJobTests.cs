@@ -2,6 +2,7 @@ using Carina.Domain.Channels;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
@@ -588,7 +589,7 @@ public sealed class ThumbnailJobTests
             services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             renderer,
             settings ?? Settings,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/srv/bulk")] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/srv/bulk")] }),
             clock ?? new StoppedClock(new DateTime(2026, 8, 26, 4, 30, 0, DateTimeKind.Utc)),
             heard ?? NullLogger<ThumbnailJob>.Instance);
     }
