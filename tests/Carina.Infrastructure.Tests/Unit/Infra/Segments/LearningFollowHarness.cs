@@ -8,6 +8,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Driver;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Segments;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -155,7 +156,7 @@ internal sealed class LearningFollowHarness : IDisposable
             Follower,
             Finished,
             Store,
-            Mounts,
+            new OutputRootMounts(Mounts),
             settings ?? LearningFollowSettings.Default,
             Signals,
             new StillClock(Now),

@@ -1,5 +1,4 @@
 using Carina.Domain.Driver;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Driver;
@@ -23,7 +22,7 @@ public sealed class LearningFollowJob(
     ILearningFollower follower,
     FollowedToTheEnd finished,
     LearningRecords records,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     LearningFollowSettings settings,
     IDriverSignals signals,
     TimeProvider clock,
@@ -54,7 +53,7 @@ public sealed class LearningFollowJob(
         recovered = true;
 
         IReadOnlyList<Recording> recording = await worklist.BeingRecordedAsync(
-            [.. mounts.OutputRoots.Select(mounted => mounted.Root)],
+            [.. mounts.All().Select(mounted => mounted.Root)],
             cancellationToken);
 
         Reap();
@@ -237,8 +236,8 @@ public sealed class LearningFollowJob(
         => ProgrammeCopy.Of(recording, await programmeEnds.EndsAtAsync(recording, cancellationToken));
 
     private string? Source(Recording recording)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(recording.OutputRoot)) is { } mounted
-            ? Path.Combine(mounted.Path, recording.FileName.Value)
+        => mounts.WhereIs(recording.OutputRoot) is { } mounted
+            ? Path.Combine(mounted, recording.FileName.Value)
             : null;
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;

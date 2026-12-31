@@ -6,6 +6,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Segments;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -99,7 +100,7 @@ internal sealed class WordsHearingHarness : IDisposable
             Detection.Scopes,
             Listener,
             Detection.Lowest,
-            Mounts,
+            new OutputRootMounts(Mounts),
             Settings,
             new FixedClock(HeardAt),
             Log);

@@ -319,7 +319,7 @@ internal sealed class LearningBacklogHarness : IDisposable
                 NullLogger<ReducedCopyImports>.Instance),
             clock is null ? Store : new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), clock),
             Captions,
-            Mounts,
+            new OutputRootMounts(Mounts),
             settings ?? LearningBacklogSettings.Default,
             clock ?? new StillClock(Now),
             Log);

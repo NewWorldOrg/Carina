@@ -1,4 +1,3 @@
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
@@ -15,7 +14,7 @@ public sealed class SponsorLettersJob(
     IServiceScopeFactory scopes,
     ISponsorLettersReader reader,
     LowestPriorityScheduler lowest,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     SponsorLettersSettings settings,
     TimeProvider clock,
     ILogger<SponsorLettersJob> logger) : BackgroundService
@@ -84,8 +83,8 @@ public sealed class SponsorLettersJob(
     }
 
     private Awaited? Within(AwaitedSighting awaited)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(awaited.Recording.OutputRoot)) is { } mounted
-           && Path.Combine(mounted.Path, awaited.Recording.FileName.Value) is { } source
+        => mounts.WhereIs(awaited.Recording.OutputRoot) is { } mounted
+           && Path.Combine(mounted, awaited.Recording.FileName.Value) is { } source
            && File.Exists(source)
             ? new Awaited(awaited.Record, awaited.DetectedAt, source)
             : null;

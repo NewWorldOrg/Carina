@@ -1,5 +1,4 @@
 using Carina.Domain.Captions;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
@@ -28,7 +27,7 @@ public sealed class LearningBacklogJob(
     ReducedCopyImports imports,
     LearningRecords records,
     ICaptionRecords captions,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     LearningBacklogSettings settings,
     TimeProvider clock,
     ILogger<LearningBacklogJob> logger) : BackgroundService
@@ -229,7 +228,7 @@ public sealed class LearningBacklogJob(
         CancellationToken cancellationToken)
     {
         ProgrammeEndDomainService programmeEnds = scope.ServiceProvider.GetRequiredService<ProgrammeEndDomainService>();
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = [.. mounts.All().Select(mounted => mounted.Root)];
         int outOfReach = 0;
         int looked = 0;
 
@@ -362,8 +361,8 @@ public sealed class LearningBacklogJob(
         => await running.Task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     private string? Source(Recording recording)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(recording.OutputRoot)) is { } mounted
-            ? Path.Combine(mounted.Path, recording.FileName.Value)
+        => mounts.WhereIs(recording.OutputRoot) is { } mounted
+            ? Path.Combine(mounted, recording.FileName.Value)
             : null;
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
