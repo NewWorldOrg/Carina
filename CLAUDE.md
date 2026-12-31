@@ -613,8 +613,9 @@ reporting success, in two cases:
   all the same.
 - a pull request that only raises the version, in `Directory.Build.props` and in
   the image named in `README.md`, when every check of the commit it is based on
-  passed. `checks` still builds, and runs `Carina.Architecture.Tests` and the
-  tests that read the declared version, which `.github/test-part.sh` lists.
+  passed. `checks` still builds, without the analyzers, which passed on the same
+  source there, and runs `Carina.Architecture.Tests` and the tests that read the
+  declared version, which `.github/test-part.sh` lists.
 
 A push to `master` that changed nothing but those two files runs everything,
 because its pull request may have run only that much. A squash, a direct push, one

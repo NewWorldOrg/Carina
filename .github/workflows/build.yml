@@ -42,8 +42,11 @@ jobs:
           dotnet-version: '11.0.x'
       - if: steps.needed.outputs.skip != 'yes' || steps.needed.outputs.version == 'yes'
         run: dotnet restore
-      - if: steps.needed.outputs.skip != 'yes' || steps.needed.outputs.version == 'yes'
+      - if: steps.needed.outputs.skip != 'yes'
         run: dotnet build --no-restore -warnaserror
+      - name: The build, without the analyzers that passed on the same source under the version before
+        if: steps.needed.outputs.version == 'yes'
+        run: dotnet build --no-restore -warnaserror -p:RunAnalyzers=false
       - name: Room to watch a file for every application these tests start
         if: steps.needed.outputs.version == 'yes'
         run: sudo sysctl -w fs.inotify.max_user_instances=8192
