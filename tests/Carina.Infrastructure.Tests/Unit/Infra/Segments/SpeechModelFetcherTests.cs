@@ -39,7 +39,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         tree.Dispose();
     }
 
-    [Fact(DisplayName = "a file is fetched whole, telling how much has come, and is let go of when done")]
+    [Fact(DisplayName = "BR-CD-039: a file is fetched whole, telling how much has come, and is let go of when done")]
     public async Task AFileIsFetchedWhole()
     {
         SpeechModelFetched fetched = await FetchAsync();
@@ -49,7 +49,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.Equal(File.Bytes, received);
     }
 
-    [Fact(DisplayName = "nothing is sent but the request for the file, saying Carina: no cookie, no trace of what the app was doing, nothing else")]
+    [Fact(DisplayName = "BR-CD-039: nothing is sent but the request for the file, saying Carina: no cookie, no trace of what the app was doing, nothing else")]
     public async Task NothingIsSentButTheRequest()
     {
         using Activity doing = new Activity("watching").Start();
@@ -66,7 +66,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         });
     }
 
-    [Fact(DisplayName = "a file the place it is published at hands on to another host is fetched from there")]
+    [Fact(DisplayName = "BR-CD-039: a file the place it is published at hands on to another host is fetched from there")]
     public async Task ARedirectionIsFollowed()
     {
         await using ModelServer elsewhere = new();
@@ -79,7 +79,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.Equal(["Host", "User-Agent"], Assert.Single(elsewhere.Asked).Headers.Keys.Order(StringComparer.Ordinal));
     }
 
-    [Theory(DisplayName = "an answer that is not the file means it could not be reached")]
+    [Theory(DisplayName = "BR-CD-039: an answer that is not the file means it could not be reached")]
     [InlineData(204)]
     [InlineData(206)]
     [InlineData(403)]
@@ -93,7 +93,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.Equal(SpeechModelFailure.Unreachable, (await FetchAsync()).Failure);
     }
 
-    [Fact(DisplayName = "a host that takes no connection, and one that breaks it off part way, could not be reached")]
+    [Fact(DisplayName = "BR-CD-039: a host that takes no connection, and one that breaks it off part way, could not be reached")]
     public async Task ABrokenConnectionMeansUnreachable()
     {
         using TcpListener closed = new(IPAddress.Loopback, 0);
@@ -110,7 +110,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.NotNull(broken.Cause);
     }
 
-    [Theory(DisplayName = "sixty seconds without a byte, before the answer or part way through the file, mean it could not be reached")]
+    [Theory(DisplayName = "BR-CD-039: sixty seconds without a byte, before the answer or part way through the file, mean it could not be reached")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task SixtySecondsWithoutAByteMeanUnreachable(bool partWay)
@@ -138,7 +138,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.Contains("60 second(s)", fetched.Reason, StringComparison.Ordinal);
     }
 
-    [Fact(DisplayName = "a file that keeps coming is waited for, however long the whole of it takes")]
+    [Fact(DisplayName = "BR-CD-039: a file that keeps coming is waited for, however long the whole of it takes")]
     public async Task AFileThatKeepsComingIsWaitedFor()
     {
         using SemaphoreSlim next = new(0);
@@ -167,7 +167,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.True(clock.GetUtcNow() - new HandTurnedClock().GetUtcNow() > SpeechModelDownloadSettings.Default.LongestSilence);
     }
 
-    [Fact(DisplayName = "more than the file holds is damaged, and is broken off at once instead of being taken to its end")]
+    [Fact(DisplayName = "BR-CD-039: more than the file holds is damaged, and is broken off at once instead of being taken to its end")]
     public async Task MoreThanTheFileHoldsIsBrokenOff()
     {
         server.Answer = async (_, to, cancel) =>
@@ -187,7 +187,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         await Eventually.Happens(() => server.LetGoOf is 1, "the server is let go of");
     }
 
-    [Theory(DisplayName = "a file that ends early, or is as long but holds something else, is damaged")]
+    [Theory(DisplayName = "BR-CD-039: a file that ends early, or is as long but holds something else, is damaged")]
     [InlineData(100)]
     [InlineData(0)]
     public async Task AFileThatEndsEarlyOrHoldsSomethingElseIsDamaged(int missing)
@@ -203,7 +203,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.Equal(SpeechModelFailure.Damaged, (await FetchAsync()).Failure);
     }
 
-    [Fact(DisplayName = "a disk that fills while the file is written says it has no space")]
+    [Fact(DisplayName = "BR-CD-039: a disk that fills while the file is written says it has no space")]
     public async Task ADiskThatFillsSaysItHasNoSpace()
     {
         System.IO.File.CreateSymbolicLink(Part, "/dev/full");
@@ -214,7 +214,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.IsAssignableFrom<IOException>(fetched.Cause);
     }
 
-    [Fact(DisplayName = "a file that cannot be written is said so before anything is asked for")]
+    [Fact(DisplayName = "BR-CD-039: a file that cannot be written is said so before anything is asked for")]
     public async Task AFileThatCannotBeWrittenIsSaidSoBeforeAsking()
     {
         SpeechModelFetched fetched = await fetcher.FetchAsync(File, tree.Under("no such folder", "first-model.bin.part"), _ => { }, Cancel);
@@ -223,7 +223,7 @@ public sealed class SpeechModelFetcherTests : IAsyncLifetime
         Assert.Empty(server.Asked);
     }
 
-    [Fact(DisplayName = "a fetch given up is no failure of the file")]
+    [Fact(DisplayName = "BR-CD-039: a fetch given up is no failure of the file")]
     public async Task AFetchGivenUpIsNoFailure()
     {
         using CancellationTokenSource giving = new();

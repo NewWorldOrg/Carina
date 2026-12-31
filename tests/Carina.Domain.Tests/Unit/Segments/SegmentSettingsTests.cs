@@ -89,7 +89,7 @@ public sealed class SegmentSettingsTests
     public void AChangeSetsOnlyAThresholdItWouldTake()
         => Assert.Throws<ArgumentOutOfRangeException>(() => SegmentSettingsStanding.Unset.Set(0.654, Noon));
 
-    [Fact(DisplayName = "while nobody has chosen a speech model the settings say so, and a row keeps the one chosen even when no list knows it")]
+    [Fact(DisplayName = "BR-CD-039: while nobody has chosen a speech model the settings say so, and a row keeps the one chosen even when no list knows it")]
     public void ARowKeepsTheSpeechModelChosen()
     {
         SpeechModelId later = new("a model of a later version");
@@ -99,7 +99,7 @@ public sealed class SegmentSettingsTests
         Assert.Equal(later, SegmentSettingsStanding.Over(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.65, Noon, later)).SpeechModel);
     }
 
-    [Fact(DisplayName = "choosing a speech model moves neither the threshold nor when it changed")]
+    [Fact(DisplayName = "BR-CD-039: choosing a speech model moves neither the threshold nor when it changed")]
     public void ChoosingASpeechModelMovesNeitherTheThresholdNorWhenItChanged()
     {
         SpeechModelId chosen = new("second");
@@ -111,7 +111,7 @@ public sealed class SegmentSettingsTests
         Assert.Equal((0.65, (DateTime?)Noon, chosen), (later!.SkipThreshold, later.SkipThresholdChangedAt, later.SpeechModel));
     }
 
-    [Fact(DisplayName = "choosing the speech model already chosen writes no row, and a threshold that moves keeps the model")]
+    [Fact(DisplayName = "BR-CD-039: choosing the speech model already chosen writes no row, and a threshold that moves keeps the model")]
     public void ChoosingTheSpeechModelAlreadyChosenWritesNoRow()
     {
         SpeechModelId chosen = new("second");

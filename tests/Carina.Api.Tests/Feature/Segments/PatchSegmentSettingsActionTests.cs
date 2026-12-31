@@ -98,7 +98,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(3, feature.Settings.Turns);
     }
 
-    [Theory(DisplayName = "a change that names neither the threshold nor the speech model is refused naming both")]
+    [Theory(DisplayName = "BR-CD-039: a change that names neither the threshold nor the speech model is refused naming both")]
     [InlineData("{}")]
     [InlineData("""{"skipThreshold":null}""")]
     [InlineData("""{"speechModel":null}""")]
@@ -117,7 +117,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(0, feature.Settings.Turns);
     }
 
-    [Fact(DisplayName = "choosing a speech model alone is read back, keeps the threshold and when it changed, and leaves one line")]
+    [Fact(DisplayName = "BR-CD-039: choosing a speech model alone is read back, keeps the threshold and when it changed, and leaves one line")]
     public async Task ChoosingASpeechModelAloneIsReadBack()
     {
         await using var feature = new SegmentSettingsFeature();
@@ -137,7 +137,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal("second", Assert.Single(Assert.Single(feature.Heard.By<SegmentSettingsService>(), line => line.Values.Any(value => value.Key == "Model")).Values, value => value.Key == "Model").Value);
     }
 
-    [Fact(DisplayName = "choosing a speech model on no row keeps the threshold at its default, changed by nobody")]
+    [Fact(DisplayName = "BR-CD-039: choosing a speech model on no row keeps the threshold at its default, changed by nobody")]
     public async Task ChoosingASpeechModelOnNoRowKeepsTheThresholdAtItsDefault()
     {
         await using var feature = new SegmentSettingsFeature();
@@ -151,7 +151,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal("second", data.GetProperty("speechModel").GetString());
     }
 
-    [Fact(DisplayName = "the threshold and the speech model sent together are written as one row, once")]
+    [Fact(DisplayName = "BR-CD-039: the threshold and the speech model sent together are written as one row, once")]
     public async Task BothSentTogetherAreWrittenOnce()
     {
         await using var feature = new SegmentSettingsFeature();
@@ -180,7 +180,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal((threshold, model), (data.GetProperty("skipThreshold").GetDouble(), data.GetProperty("speechModel").GetString()));
     }
 
-    [Theory(DisplayName = "a speech model that is not listed is refused naming it, even beside a threshold that would be taken, and nothing is written")]
+    [Theory(DisplayName = "BR-CD-039: a speech model that is not listed is refused naming it, even beside a threshold that would be taken, and nothing is written")]
     [InlineData("""{"speechModel":"a model of a later version"}""", "speechModel")]
     [InlineData("""{"speechModel":""}""", "speechModel")]
     [InlineData("""{"speechModel":"Second"}""", "speechModel")]
@@ -200,7 +200,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(0, feature.Settings.Turns);
     }
 
-    [Fact(DisplayName = "choosing the speech model already chosen writes nothing")]
+    [Fact(DisplayName = "BR-CD-039: choosing the speech model already chosen writes nothing")]
     public async Task ChoosingTheSpeechModelAlreadyChosenWritesNothing()
     {
         await using var feature = new SegmentSettingsFeature();
@@ -213,7 +213,7 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(1, feature.Settings.Saves);
     }
 
-    [Theory(DisplayName = "sending a speech model wakes the download, the one already chosen included, and sending the threshold alone or something refused does not")]
+    [Theory(DisplayName = "BR-CD-039: sending a speech model wakes the download, the one already chosen included, and sending the threshold alone or something refused does not")]
     [InlineData("""{"speechModel":"second"}""", true)]
     [InlineData("""{"speechModel":"first"}""", true)]
     [InlineData("""{"skipThreshold":0.8,"speechModel":"second"}""", true)]

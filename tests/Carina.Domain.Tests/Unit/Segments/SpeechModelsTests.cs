@@ -12,25 +12,25 @@ public sealed class SpeechModelsTests
 
     private static readonly SpeechModel CannotRun = MadeUpSpeechModels.Of("third", runsHere: false);
 
-    [Fact(DisplayName = "while nobody has chosen, the head of the list is the standard one")]
+    [Fact(DisplayName = "BR-CD-039: while nobody has chosen, the head of the list is the standard one")]
     public void WhileNobodyHasChosenTheHeadOfTheListIsTheStandardOne()
     {
         Assert.Same(First, new SpeechModels([First, Second]).Chosen(null));
         Assert.Same(Second, new SpeechModels([Second, First]).Chosen(null));
     }
 
-    [Fact(DisplayName = "the model chosen is the one of that id")]
+    [Fact(DisplayName = "BR-CD-039: the model chosen is the one of that id")]
     public void TheModelChosenIsTheOneOfThatId()
         => Assert.Same(Second, new SpeechModels([First, Second]).Chosen(new SpeechModelId("second")));
 
-    [Theory(DisplayName = "an id the list does not hold, or of a model whose program is not on this machine, stands for the standard one")]
+    [Theory(DisplayName = "BR-CD-039: an id the list does not hold, or of a model whose program is not on this machine, stands for the standard one")]
     [InlineData("a model of a later version")]
     [InlineData("")]
     [InlineData("third")]
     public void AnIdTheListDoesNotHoldStandsForTheStandardOne(string id)
         => Assert.Same(First, new SpeechModels([First, Second, CannotRun]).Chosen(new SpeechModelId(id)));
 
-    [Fact(DisplayName = "a model whose program is not on this machine is neither offered, found, nor the standard one")]
+    [Fact(DisplayName = "BR-CD-039: a model whose program is not on this machine is neither offered, found, nor the standard one")]
     public void AModelWhoseProgramIsNotHereIsNotOffered()
     {
         SpeechModels models = new([CannotRun, First]);
@@ -40,7 +40,7 @@ public sealed class SpeechModelsTests
         Assert.Same(First, models.Chosen(null));
     }
 
-    [Fact(DisplayName = "with no model this machine can run nothing is offered, and the choice still names the head of the list")]
+    [Fact(DisplayName = "BR-CD-039: with no model this machine can run nothing is offered, and the choice still names the head of the list")]
     public void WithNoModelThisMachineCanRunNothingIsOffered()
     {
         SpeechModels models = new([CannotRun]);
@@ -49,7 +49,7 @@ public sealed class SpeechModelsTests
         Assert.Same(CannotRun, models.Chosen(null));
     }
 
-    [Fact(DisplayName = "a list holds at least one model, and no two of one id, one kept name or one file name")]
+    [Fact(DisplayName = "BR-CD-039: a list holds at least one model, and no two of one id, one kept name or one file name")]
     public void AListHoldsNoTwoOfOneName()
     {
         Assert.Throws<ArgumentException>(() => new SpeechModels([]));

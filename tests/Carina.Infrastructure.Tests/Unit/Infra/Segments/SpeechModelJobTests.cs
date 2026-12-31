@@ -26,7 +26,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await harness.DisposeAsync();
 
-    [Fact(DisplayName = "while nobody has chosen, the standard model is downloaded into the folder and is in use")]
+    [Fact(DisplayName = "BR-CD-039: while nobody has chosen, the standard model is downloaded into the folder and is in use")]
     public async Task TheStandardModelIsDownloaded()
     {
         await using SpeechModelRun run = harness.Start();
@@ -39,7 +39,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
     }
 
-    [Fact(DisplayName = "a file put into the folder by hand is checked and used without asking for anything")]
+    [Fact(DisplayName = "BR-CD-039: a file put into the folder by hand is checked and used without asking for anything")]
     public async Task AFilePutByHandIsUsed()
     {
         harness.Holding(First);
@@ -52,7 +52,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Empty(harness.Asked);
     }
 
-    [Fact(DisplayName = "a file of the model that holds something else is deleted and downloaded again")]
+    [Fact(DisplayName = "BR-CD-039: a file of the model that holds something else is deleted and downloaded again")]
     public async Task AWrongFileIsDownloadedAgain()
     {
         harness.Holding(First, firstBytes: 100);
@@ -65,7 +65,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
     }
 
-    [Fact(DisplayName = "a file being copied in by hand while the host cannot be reached is never deleted, and is used as soon as the whole of it is there")]
+    [Fact(DisplayName = "BR-CD-039: a file being copied in by hand while the host cannot be reached is never deleted, and is used as soon as the whole of it is there")]
     public async Task AFileBeingCopiedInByHandIsUsedOnceWhole()
     {
         await using SpeechModelRun run = harness.Start();
@@ -86,7 +86,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Empty(harness.FolderLog.Lines);
     }
 
-    [Fact(DisplayName = "a file still being copied in does not keep the model from being downloaded, and what was downloaded takes its place")]
+    [Fact(DisplayName = "BR-CD-039: a file still being copied in does not keep the model from being downloaded, and what was downloaded takes its place")]
     public async Task AFileStillBeingCopiedDoesNotKeepTheModelFromComing()
     {
         harness.Holding(First, firstBytes: 100, ago: TimeSpan.Zero);
@@ -98,7 +98,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
     }
 
-    [Fact(DisplayName = "going from one model to another and back, with the app started again in between, always ends with the one chosen in use and its file alone, the one before staying in use until then")]
+    [Fact(DisplayName = "BR-CD-039: going from one model to another and back, with the app started again in between, always ends with the one chosen in use and its file alone, the one before staying in use until then")]
     public async Task GoingToAnotherModelAndBack()
     {
         await using (SpeechModelRun run = harness.Start())
@@ -146,7 +146,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         { "with nothing left of either", ["second-encoder.bin.part"], ["second-encoder.bin", "second-decoder.bin"], null },
     };
 
-    [Theory(DisplayName = "wherever the app stopped on the way to another model, starting it again ends with that model in use and its files alone, asking only for the files not there")]
+    [Theory(DisplayName = "BR-CD-039: wherever the app stopped on the way to another model, starting it again ends with that model in use and its files alone, asking only for the files not there")]
     [MemberData(nameof(WhereTheAppStopped))]
     public async Task WhereverTheAppStoppedItEndsTheSameWay(string stopped, string[] left, string[] asked, string? meanwhile)
     {
@@ -168,7 +168,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(meanwhile, asked.Length is 0 ? null : await during.Task);
     }
 
-    [Fact(DisplayName = "how much has come counts the files of the model already there")]
+    [Fact(DisplayName = "BR-CD-039: how much has come counts the files of the model already there")]
     public async Task HowMuchHasComeCountsTheFilesAlreadyThere()
     {
         await using SpeechModelHarness two = new("encoder", "decoder");
@@ -193,7 +193,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(SpeechModelState.InUse, run.Of("first").State);
     }
 
-    [Fact(DisplayName = "choosing another model breaks the download off, leaves no part of it, and the other is looked at once")]
+    [Fact(DisplayName = "BR-CD-039: choosing another model breaks the download off, leaves no part of it, and the other is looked at once")]
     public async Task ChoosingAnotherBreaksTheDownloadOff()
     {
         await using SpeechModelRun run = harness.Start();
@@ -213,7 +213,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal([First, Second], harness.Asked);
     }
 
-    [Fact(DisplayName = "choosing the model being downloaded once more does not start it over")]
+    [Fact(DisplayName = "BR-CD-039: choosing the model being downloaded once more does not start it over")]
     public async Task ChoosingTheModelBeingDownloadedDoesNotStartItOver()
     {
         await using SpeechModelRun run = harness.Start();
@@ -237,7 +237,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal([First], harness.Asked);
     }
 
-    [Fact(DisplayName = "a model chosen while the files of the one before are being checked keeps its own files, and is looked at once")]
+    [Fact(DisplayName = "BR-CD-039: a model chosen while the files of the one before are being checked keeps its own files, and is looked at once")]
     public async Task AModelChosenDuringTheCheckKeepsItsFiles()
     {
         harness.Holding(First).Holding(Second);
@@ -258,7 +258,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Empty(harness.Asked);
     }
 
-    [Fact(DisplayName = "a call that comes during a look is not lost: the running job looks again without waiting")]
+    [Fact(DisplayName = "BR-CD-039: a call that comes during a look is not lost: the running job looks again without waiting")]
     public async Task ACallDuringALookIsNotLost()
     {
         harness.Holding(First).Holding(Second);
@@ -279,7 +279,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await run.Job.StopAsync(CancellationToken.None);
     }
 
-    [Fact(DisplayName = "the running job waits a while after the app has started, looks as soon as it is told, and stops part way through a download without leaving a part")]
+    [Fact(DisplayName = "BR-CD-039: the running job waits a while after the app has started, looks as soon as it is told, and stops part way through a download without leaving a part")]
     public async Task TheRunningJobWaitsLooksWhenToldAndStops()
     {
         await using SpeechModelRun run = harness.Start();
@@ -300,7 +300,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.DoesNotContain(harness.Log.Lines, line => line.Level >= LogLevel.Warning);
     }
 
-    [Fact(DisplayName = "a disk with too little room is not begun on: what lacks is told, and it is tried again an hour later, or as soon as the model is chosen once more")]
+    [Fact(DisplayName = "BR-CD-039: a disk with too little room is not begun on: what lacks is told, and it is tried again an hour later, or as soon as the model is chosen once more")]
     public async Task ADiskWithTooLittleRoomIsNotBegunOn()
     {
         harness.Room.Free = Size + Spare - 1;
@@ -320,7 +320,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "exactly the room of what is left and 256 MB is enough, and room that cannot be measured is tried")]
+    [Fact(DisplayName = "BR-CD-039: exactly the room of what is left and 256 MB is enough, and room that cannot be measured is tried")]
     public async Task ExactlyEnoughRoomIsEnough()
     {
         await using SpeechModelHarness two = new("encoder", "decoder");
@@ -336,7 +336,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(("first", "first"), (run.InUse, unmeasured.InUse));
     }
 
-    [Theory(DisplayName = "a disk that fills part way is told with what lacks of the rest, also when the room cannot be measured, and leaves no part")]
+    [Theory(DisplayName = "BR-CD-039: a disk that fills part way is told with what lacks of the rest, also when the room cannot be measured, and leaves no part")]
     [InlineData(1000L, 1000)]
     [InlineData(null, 0)]
     public async Task ADiskThatFillsPartWayIsTold(long? free, long counted)
@@ -356,7 +356,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(new SpeechModelSetback(SpeechModelFailure.NoSpace, Size + Spare - counted), run.Of("first").Setback);
     }
 
-    [Fact(DisplayName = "a folder that cannot be written is told, nothing is asked for, and an hour later it is tried again")]
+    [Fact(DisplayName = "BR-CD-039: a folder that cannot be written is told, nothing is asked for, and an hour later it is tried again")]
     public async Task AFolderThatCannotBeWrittenIsTold()
     {
         harness.Holding("in the way", firstBytes: 1);
@@ -377,7 +377,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "a folder standing in the place of the file is told before anything is asked for, and once it is gone the model is downloaded at the next try")]
+    [Fact(DisplayName = "BR-CD-039: a folder standing in the place of the file is told before anything is asked for, and once it is gone the model is downloaded at the next try")]
     public async Task AFolderInThePlaceOfTheFileIsTold()
     {
         harness.Holding($"{First}/in the way");
@@ -393,7 +393,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "a model chosen once more is downloaded at the next look, also when the look that was told could not read the settings")]
+    [Fact(DisplayName = "BR-CD-039: a model chosen once more is downloaded at the next look, also when the look that was told could not read the settings")]
     public async Task ACallIsNotLostWhenTheSettingsCannotBeRead()
     {
         await using SpeechModelRun run = harness.Start();
@@ -410,7 +410,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "a host that cannot be reached is tried again an hour later, and a damaged file a day later, while the other model stays in use, each told once however often it fails")]
+    [Fact(DisplayName = "BR-CD-039: a host that cannot be reached is tried again an hour later, and a damaged file a day later, while the other model stays in use, each told once however often it fails")]
     public async Task AFailedDownloadIsTriedAgainLater()
     {
         harness.Holding(First);
@@ -443,7 +443,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(2, harness.Log.Lines.Count(line => line.Level is LogLevel.Warning));
     }
 
-    [Fact(DisplayName = "files the list does not name are never deleted, parts of them included")]
+    [Fact(DisplayName = "BR-CD-039: files the list does not name are never deleted, parts of them included")]
     public async Task FilesTheListDoesNotNameAreNeverDeleted()
     {
         harness.Holding(First).Holding("a model of a later version.bin").Holding("a model of a later version.bin.part").Holding("second-model.bin.part", 100);
@@ -455,7 +455,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(["a model of a later version.bin", "a model of a later version.bin.part", Second], harness.Files);
     }
 
-    [Fact(DisplayName = "a file of the other model that cannot be deleted changes nothing about the model in use, and is told of once")]
+    [Fact(DisplayName = "BR-CD-039: a file of the other model that cannot be deleted changes nothing about the model in use, and is told of once")]
     public async Task AFileThatCannotBeDeletedChangesNothing()
     {
         harness.Holding(First).Holding(Second);
@@ -472,7 +472,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(Environment.IsPrivilegedProcess ? 0 : 1, harness.FolderLog.Lines.Count(line => line.Level is LogLevel.Warning));
     }
 
-    [Fact(DisplayName = "with no model this machine can run the job ends at once and touches nothing")]
+    [Fact(DisplayName = "BR-CD-039: with no model this machine can run the job ends at once and touches nothing")]
     public async Task WithNoModelTheJobEnds()
     {
         await using SpeechModelHarness none = new() { Models = new SpeechModels([MadeUpSpeechModels.Of("first", runsHere: false)]) };
@@ -484,7 +484,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal((0, false), (none.Settings.Reads, Directory.Exists(none.Path)));
     }
 
-    [Fact(DisplayName = "a look that fails is told, and the running job goes on to the next")]
+    [Fact(DisplayName = "BR-CD-039: a look that fails is told, and the running job goes on to the next")]
     public async Task ALookThatFailsDoesNotEndTheJob()
     {
         await using SpeechModelRun run = harness.Start();

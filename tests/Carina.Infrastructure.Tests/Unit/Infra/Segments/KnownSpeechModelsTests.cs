@@ -10,7 +10,7 @@ public sealed class KnownSpeechModelsTests
     public void TheWordsWhisperHeardAreKeptUnderTheVeryNameAlreadyHeld()
         => Assert.Equal("ggml-large-v3-turbo-q5_0+2", Whisper().Name);
 
-    [Fact(DisplayName = "Whisper large-v3-turbo is the one model known, fetched as one file from the place whisper.cpp publishes it, at one revision")]
+    [Fact(DisplayName = "BR-CD-039: Whisper large-v3-turbo is the one model known, fetched as one file from the place whisper.cpp publishes it, at one revision")]
     public void WhisperIsTheOneModelKnown()
     {
         SpeechModel whisper = Whisper();
@@ -25,7 +25,7 @@ public sealed class KnownSpeechModelsTests
         Assert.Equal(574_041_195, file.Bytes);
     }
 
-    [Fact(DisplayName = "a model is offered where the program that runs it is on this machine, and nowhere else")]
+    [Fact(DisplayName = "BR-CD-039: a model is offered where the program that runs it is on this machine, and nowhere else")]
     public void AModelIsOfferedWhereItsProgramIs()
     {
         Assert.Single(KnownSpeechModels.On(new WordsHearingSettings { Programme = "/bin/sh" }).Offered);

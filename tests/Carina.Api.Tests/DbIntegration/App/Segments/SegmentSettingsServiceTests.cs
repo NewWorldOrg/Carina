@@ -30,7 +30,7 @@ public sealed class SegmentSettingsServiceTests(AppDatabase database) : IAsyncLi
 
     public async Task DisposeAsync() => await application.DisposeAsync();
 
-    [Fact(DisplayName = "whoever waits for a speech model to be chosen is told once the choice can be read, and is told again when the same one is chosen once more")]
+    [Fact(DisplayName = "BR-CD-039: whoever waits for a speech model to be chosen is told once the choice can be read, and is told again when the same one is chosen once more")]
     public async Task WhoeverWaitsIsToldOnceTheChoiceCanBeRead()
     {
         Task<string?> seen = WaitAndReadAsync();
@@ -45,7 +45,7 @@ public sealed class SegmentSettingsServiceTests(AppDatabase database) : IAsyncLi
         Assert.Equal("second", await again.WaitAsync(Eventually.Patience));
     }
 
-    [Fact(DisplayName = "the threshold and the speech model chosen together are kept in one row, each staying when only the other moves")]
+    [Fact(DisplayName = "BR-CD-039: the threshold and the speech model chosen together are kept in one row, each staying when only the other moves")]
     public async Task BothAreKeptInOneRow()
     {
         await ChangeAsync(0.8, "second");

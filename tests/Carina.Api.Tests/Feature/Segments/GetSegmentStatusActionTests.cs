@@ -111,7 +111,7 @@ public sealed class GetSegmentStatusActionTests
         Assert.Equal((0.70, 0.6), (before.GetProperty("skipThreshold").GetProperty("current").GetDouble(), after.GetProperty("skipThreshold").GetProperty("current").GetDouble()));
     }
 
-    [Fact(DisplayName = "BR-CD-032: the speech models are answered with the one chosen, how each stands, what came of one being downloaded, and how many recordings were heard of those that can be")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: the speech models are answered with the one chosen, how each stands, what came of one being downloaded, and how many recordings were heard of those that can be")]
     public async Task TheSpeechModelsAreAnswered()
     {
         await using SegmentStatusFeature feature = new();
@@ -131,7 +131,7 @@ public sealed class GetSegmentStatusActionTests
             data.GetProperty("speech").GetRawText());
     }
 
-    [Theory(DisplayName = "BR-CD-032: while no model is in use, the one chosen is answered with why it could not be downloaded, and the recordings are counted with it")]
+    [Theory(DisplayName = "BR-CD-032, BR-CD-039: while no model is in use, the one chosen is answered with why it could not be downloaded, and the recordings are counted with it")]
     [InlineData(SpeechModelFailure.NoSpace, 4096L, """ "failure":"noSpace","short":4096 """)]
     [InlineData(SpeechModelFailure.Unreachable, null, """ "failure":"unreachable","short":null """)]
     [InlineData(SpeechModelFailure.NotWritable, null, """ "failure":"notWritable","short":null """)]
@@ -155,7 +155,7 @@ public sealed class GetSegmentStatusActionTests
         Assert.Equal(["first"], feature.Hearings.CountedWith);
     }
 
-    [Fact(DisplayName = "BR-CD-032: a machine that can run no speech model is answered an empty list, and no recording is counted")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: a machine that can run no speech model is answered an empty list, and no recording is counted")]
     public async Task AMachineThatCanRunNoneIsAnsweredAnEmptyList()
     {
         await using SegmentStatusFeature feature = new();

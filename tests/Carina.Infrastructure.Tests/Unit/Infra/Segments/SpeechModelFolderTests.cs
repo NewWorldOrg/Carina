@@ -26,7 +26,7 @@ public sealed class SpeechModelFolderTests : IDisposable
 
     public void Dispose() => tree.Dispose();
 
-    [Fact(DisplayName = "a model is missing until every file of it is there, unchecked until each was read, and checked once each holds what was published")]
+    [Fact(DisplayName = "BR-CD-039: a model is missing until every file of it is there, unchecked until each was read, and checked once each holds what was published")]
     public async Task AModelIsCheckedOnceEachFileIs()
     {
         Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
@@ -44,7 +44,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Empty(log.Lines);
     }
 
-    [Theory(DisplayName = "a file of another length, or of the same length holding something else, is deleted, and the other file stays")]
+    [Theory(DisplayName = "BR-CD-039: a file of another length, or of the same length holding something else, is deleted, and the other file stays")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AWrongFileIsDeleted(bool sameLength)
@@ -59,7 +59,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Contains("first-decoder.bin", Assert.Single(log.Lines, line => line.Level is LogLevel.Warning).Line, StringComparison.Ordinal);
     }
 
-    [Fact(DisplayName = "a file replaced after it was checked is checked again, and one of another length or taken away is missing at once")]
+    [Fact(DisplayName = "BR-CD-039: a file replaced after it was checked is checked again, and one of another length or taken away is missing at once")]
     public async Task AFileReplacedIsCheckedAgain()
     {
         Hold("first-encoder.bin");
@@ -79,7 +79,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
     }
 
-    [Theory(DisplayName = "a file still being copied into the folder counts as missing and is left alone without a word, and is checked once the whole of it is there")]
+    [Theory(DisplayName = "BR-CD-039: a file still being copied into the folder counts as missing and is left alone without a word, and is checked once the whole of it is there")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AFileStillBeingCopiedIsLeftAlone(bool lengthSetFirst)
@@ -103,7 +103,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Empty(log.Lines);
     }
 
-    [Theory(DisplayName = "a wrong file is deleted once nothing was written to it for two minutes, and not before")]
+    [Theory(DisplayName = "BR-CD-039: a wrong file is deleted once nothing was written to it for two minutes, and not before")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AWrongFileIsDeletedOnceNothingWasWrittenForTwoMinutes(bool sameLength)
@@ -121,7 +121,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Single(log.Lines);
     }
 
-    [Fact(DisplayName = "a wrong file another is written over while it is being checked is left alone")]
+    [Fact(DisplayName = "BR-CD-039: a wrong file another is written over while it is being checked is left alone")]
     public async Task AFileWrittenOverDuringTheCheckIsLeftAlone()
     {
         HoldWrong("first-decoder.bin", sameLength: true, TimeSpan.FromHours(1));
@@ -133,7 +133,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Empty(log.Lines);
     }
 
-    [Fact(DisplayName = "a file that cannot be read counts as missing, is told of once and kept, and is checked once it can be read though nothing was written to it")]
+    [Fact(DisplayName = "BR-CD-039: a file that cannot be read counts as missing, is told of once and kept, and is checked once it can be read though nothing was written to it")]
     public async Task AFileThatCannotBeReadIsKept()
     {
         Hold("first-encoder.bin");
@@ -156,7 +156,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFiles.Checked, folder.StandingOf(Model));
     }
 
-    [Fact(DisplayName = "a wrong file that cannot be deleted counts as missing instead of being read over and over, and is told of once")]
+    [Fact(DisplayName = "BR-CD-039: a wrong file that cannot be deleted counts as missing instead of being read over and over, and is told of once")]
     public async Task AWrongFileThatCannotBeDeletedCountsAsMissing()
     {
         SpeechModel unremovable = new(new SpeechModelId("first"), "first+1", [new SpeechModelFile("version", MadeUpSpeechModels.Nowhere, Model.Files[0].Sha256, 1)], true);
@@ -173,7 +173,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFailure.NotWritable, inTheWay?.Failure);
     }
 
-    [Fact(DisplayName = "a folder standing in the place of a file is in the way of its model, and neither an empty place nor a file still being copied is")]
+    [Fact(DisplayName = "BR-CD-039: a folder standing in the place of a file is in the way of its model, and neither an empty place nor a file still being copied is")]
     public async Task AFolderInThePlaceOfAFileIsInTheWay()
     {
         HoldWrong("first-decoder.bin", sameLength: false, TimeSpan.Zero);
@@ -186,7 +186,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.True(Directory.Exists(tree.Under("first-encoder.bin")));
     }
 
-    [Fact(DisplayName = "a part put in place is checked already, takes the place of what stood there, and leaves no part")]
+    [Fact(DisplayName = "BR-CD-039: a part put in place is checked already, takes the place of what stood there, and leaves no part")]
     public void APartPutInPlaceIsChecked()
     {
         tree.Holding("first-encoder.bin", 10).Holding("first-encoder.bin.part", MadeUpSpeechModels.Content("first-encoder.bin"));
@@ -196,11 +196,11 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFiles.Checked, folder.StandingOf(Model.Files[0]));
     }
 
-    [Fact(DisplayName = "a part that cannot be put in place says the folder cannot be written")]
+    [Fact(DisplayName = "BR-CD-039: a part that cannot be put in place says the folder cannot be written")]
     public void APartThatCannotBePutInPlaceIsSaidSo()
         => Assert.Equal(SpeechModelFailure.NotWritable, folder.Put(Model.Files[0]).Failure);
 
-    [Fact(DisplayName = "deleting a model takes its files and nothing else")]
+    [Fact(DisplayName = "BR-CD-039: deleting a model takes its files and nothing else")]
     public async Task DeletingAModelTakesItsFilesAndNothingElse()
     {
         Hold("first-encoder.bin");
@@ -215,7 +215,7 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
     }
 
-    [Fact(DisplayName = "the folder is made when it is not there, and one that cannot be made says it cannot be written")]
+    [Fact(DisplayName = "BR-CD-039: the folder is made when it is not there, and one that cannot be made says it cannot be written")]
     public void TheFolderIsMadeWhenItIsNotThere()
     {
         tree.Holding("a file", 1);

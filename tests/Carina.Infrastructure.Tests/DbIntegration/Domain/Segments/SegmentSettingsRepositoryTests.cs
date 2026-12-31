@@ -54,7 +54,7 @@ public sealed class SegmentSettingsRepositoryTests(RepositoryDatabase database) 
         Assert.Equal(1, await reading.Set<SegmentSettings>().CountAsync(Cancel));
     }
 
-    [Fact(DisplayName = "the speech model chosen is read back as it was written, is null while nobody has chosen, and stays when the threshold moves")]
+    [Fact(DisplayName = "BR-CD-039: the speech model chosen is read back as it was written, is null while nobody has chosen, and stays when the threshold moves")]
     public async Task TheSpeechModelChosenIsReadBack()
     {
         await ClearAsync();
@@ -71,7 +71,7 @@ public sealed class SegmentSettingsRepositoryTests(RepositoryDatabase database) 
         Assert.Equal((new SpeechModelId("second"), 0.8, (DateTime?)Noon.AddHours(3)), (moved!.SpeechModel, moved.SkipThreshold, moved.SkipThresholdChangedAt));
     }
 
-    [Theory(DisplayName = "a row naming a speech model this version does not know is read, and the standard model stands for it")]
+    [Theory(DisplayName = "BR-CD-039: a row naming a speech model this version does not know is read, and the standard model stands for it")]
     [InlineData("a model of a later version")]
     [InlineData("")]
     public async Task ARowNamingAnUnknownSpeechModelIsRead(string written)

@@ -107,7 +107,7 @@ public sealed class RecordingHearingTests
     public void ARecordingWaitsUntilAHearingFollowedItsDetection(int minutesBetween, int failed, string model, bool tried, bool waits)
         => Assert.Equal(waits, RecordingHearing.IsAwaited(Detected(Noon.AddMinutes(minutesBetween)), RecordingHearing.Finished(Recording, Noon, Model, [], failed, Noon.AddMinutes(5)), MadeUpSpeechModels.InUse(model), tried));
 
-    [Theory(DisplayName = "BR-CD-032: while the model chosen has not come, a recording finished with any model does not wait for the one in its place, and one never heard does")]
+    [Theory(DisplayName = "BR-CD-032, BR-CD-039: while the model chosen has not come, a recording finished with any model does not wait for the one in its place, and one never heard does")]
     [InlineData(0, 0, Model)]
     [InlineData(0, 0, "another-model")]
     [InlineData(1, 0, Model)]

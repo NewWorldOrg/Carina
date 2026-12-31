@@ -99,7 +99,7 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
         Assert.Empty(await AwaitedAsync(inUse: inItsPlace, tried: tried ? [recording.Id] : []));
     }
 
-    [Fact(DisplayName = "BR-CD-032: while the model chosen has not come, the store gives the one in its place only recordings no model has finished")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: while the model chosen has not come, the store gives the one in its place only recordings no model has finished")]
     public async Task TheModelInItsPlaceIsGivenOnlyWhatNoModelFinished()
     {
         Recording finished = Recorded(Started);

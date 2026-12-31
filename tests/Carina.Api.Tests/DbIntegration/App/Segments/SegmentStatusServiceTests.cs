@@ -56,7 +56,7 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
         Assert.Equal([SpeechModelState.Idle, SpeechModelState.Idle], status.Speech.Models.Select(model => model.State));
     }
 
-    [Fact(DisplayName = "BR-CD-032: the speech model the tables name as chosen is read into the status, and one this version does not know is the standard one")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: the speech model the tables name as chosen is read into the status, and one this version does not know is the standard one")]
     public async Task TheSpeechModelChosenIsReadIntoTheStatus()
     {
         await ChooseAsync("second");

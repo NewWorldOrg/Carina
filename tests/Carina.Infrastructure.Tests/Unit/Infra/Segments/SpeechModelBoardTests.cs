@@ -30,7 +30,7 @@ public sealed class SpeechModelBoardTests : IDisposable
 
     public void Dispose() => tree.Dispose();
 
-    [Fact(DisplayName = "before anyone looked at the files every model stands idle and none is in use, whatever the folder holds")]
+    [Fact(DisplayName = "BR-CD-039: before anyone looked at the files every model stands idle and none is in use, whatever the folder holds")]
     public async Task BeforeAnyoneLookedNoneIsInUse()
     {
         await HoldAsync(First);
@@ -39,7 +39,7 @@ public sealed class SpeechModelBoardTests : IDisposable
         Assert.Equal([(First, SpeechModelState.Idle), (Second, SpeechModelState.Idle)], States());
     }
 
-    [Fact(DisplayName = "the model chosen is downloaded while the other is in use, and then takes its place")]
+    [Fact(DisplayName = "BR-CD-039: the model chosen is downloaded while the other is in use, and then takes its place")]
     public async Task TheModelChosenIsDownloadedWhileTheOtherIsInUse()
     {
         await HoldAsync(First);
@@ -56,7 +56,7 @@ public sealed class SpeechModelBoardTests : IDisposable
         Assert.Equal([(First, SpeechModelState.Idle), (Second, SpeechModelState.InUse)], States());
     }
 
-    [Fact(DisplayName = "a download that failed says why until it is tried again")]
+    [Fact(DisplayName = "BR-CD-039: a download that failed says why until it is tried again")]
     public void ADownloadThatFailedSaysWhy()
     {
         SpeechModelSetback setback = new(SpeechModelFailure.NoSpace, 4096);
@@ -73,7 +73,7 @@ public sealed class SpeechModelBoardTests : IDisposable
         Assert.Equal(new SpeechModelStanding(Second, SpeechModelState.Downloading, 0), board.Read()[1]);
     }
 
-    [Fact(DisplayName = "asking for another look wakes whoever downloads and forgets how the last download failed, and leaves one that goes on as it is")]
+    [Fact(DisplayName = "BR-CD-039: asking for another look wakes whoever downloads and forgets how the last download failed, and leaves one that goes on as it is")]
     public void AskingForAnotherLookForgetsTheFailure()
     {
         board.Choose(Second);
@@ -89,7 +89,7 @@ public sealed class SpeechModelBoardTests : IDisposable
         Assert.Equal(new SpeechModelStanding(Second, SpeechModelState.Downloading, 100), board.Read()[1]);
     }
 
-    [Fact(DisplayName = "choosing another model forgets how the last one failed")]
+    [Fact(DisplayName = "BR-CD-039: choosing another model forgets how the last one failed")]
     public void ChoosingAnotherForgetsTheFailure()
     {
         board.Choose(Second);

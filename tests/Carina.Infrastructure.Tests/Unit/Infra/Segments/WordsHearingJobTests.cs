@@ -346,7 +346,7 @@ public sealed class WordsHearingJobTests
         Assert.Empty(harness.Listener.Asked);
     }
 
-    [Fact(DisplayName = "BR-CD-032: while no model is in use no recording is looked for, and once one comes the hearing begins without the app starting again")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: while no model is in use no recording is looked for, and once one comes the hearing begins without the app starting again")]
     public async Task TheHearingBeginsOnceAModelComes()
     {
         using WordsHearingHarness harness = new();
@@ -433,7 +433,7 @@ public sealed class WordsHearingJobTests
         Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 2, true), await job.LookAsync(Cancel));
     }
 
-    [Fact(DisplayName = "BR-CD-032: while the model chosen has not come, the one in its place hears only recordings no model has finished, and the model chosen then hears them all")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: while the model chosen has not come, the one in its place hears only recordings no model has finished, and the model chosen then hears them all")]
     public async Task TheModelInItsPlaceHearsOnlyWhatNoModelFinished()
     {
         using WordsHearingHarness harness = new();

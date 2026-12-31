@@ -43,7 +43,7 @@ public sealed class SegmentStatusResponderTests
             new ThemeLearningResponder(new LearnedThemeResponder(LearnedUse.Preparing, 0.6), new LearnedThemeResponder(LearnedUse.InUse, 1)),
             SegmentStatusResponder.Of(Status).Learning);
 
-    [Fact(DisplayName = "BR-CD-032: the speech models are answered with the one chosen, how each stands and how large it is, and how many recordings were heard of those that can be")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: the speech models are answered with the one chosen, how each stands and how large it is, and how many recordings were heard of those that can be")]
     public void TheSpeechModelsAreAnswered()
     {
         SpeechResponder answered = SegmentStatusResponder.Of(Status).Speech;

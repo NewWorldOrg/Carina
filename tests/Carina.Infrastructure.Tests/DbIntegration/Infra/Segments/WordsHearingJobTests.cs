@@ -102,7 +102,7 @@ public sealed class WordsHearingJobTests : IClassFixture<MigratedRepositoryDatab
         Assert.Null(await DetectAsync());
     }
 
-    [Fact(DisplayName = "BR-CD-032: choosing another model and then the first again, the app starting again in the middle of the download and before the way back, hears the recording once with each, detects it once more each time, and falls quiet")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: choosing another model and then the first again, the app starting again in the middle of the download and before the way back, hears the recording once with each, detects it once more each time, and falls quiet")]
     public async Task ChoosingAnotherModelAndTheFirstAgainFallsQuiet()
     {
         RecordingId id = await KeptAsync();

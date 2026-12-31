@@ -8,7 +8,7 @@ namespace Carina.Api.Tests.Feature.Segments;
 [Trait("Category", "Feature")]
 public sealed class GetSegmentSettingsActionTests
 {
-    [Fact(DisplayName = "with no row held the threshold reads at 0.70, nobody has changed it, and the speech model is the standard one")]
+    [Fact(DisplayName = "BR-CD-039: with no row held the threshold reads at 0.70, nobody has changed it, and the speech model is the standard one")]
     public async Task WithNoRowHeldTheThresholdReadsAtItsDefault()
     {
         await using var feature = new SegmentSettingsFeature();
@@ -24,7 +24,7 @@ public sealed class GetSegmentSettingsActionTests
         Assert.Equal(0, feature.Settings.Saves);
     }
 
-    [Theory(DisplayName = "the speech model reads as the one chosen, and as the standard one while the row names one that is not listed")]
+    [Theory(DisplayName = "BR-CD-039: the speech model reads as the one chosen, and as the standard one while the row names one that is not listed")]
     [InlineData("second", "second")]
     [InlineData("third", "first")]
     [InlineData("a model of a later version", "first")]

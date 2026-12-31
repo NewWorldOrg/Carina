@@ -115,7 +115,7 @@ public sealed class SegmentStatusServiceTests
         Assert.Equal((0, 0), Come(status));
     }
 
-    [Theory(DisplayName = "BR-CD-032: the recordings heard are counted with the model in use, and with the one chosen while none is in use")]
+    [Theory(DisplayName = "BR-CD-032, BR-CD-039: the recordings heard are counted with the model in use, and with the one chosen while none is in use")]
     [InlineData(null, "first", "first", "first")]
     [InlineData("second", "first", "second", "first")]
     [InlineData("second", null, "second", "second")]
@@ -136,7 +136,7 @@ public sealed class SegmentStatusServiceTests
         Assert.Equal([counted], hearings.CountedWith);
     }
 
-    [Fact(DisplayName = "BR-CD-032: with no speech model this machine can run no recording is counted, and the standard model stands as the one chosen")]
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: with no speech model this machine can run no recording is counted, and the standard model stands as the one chosen")]
     public async Task WithNoSpeechModelNothingIsCounted()
     {
         standings.Standings = [];
