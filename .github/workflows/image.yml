@@ -28,8 +28,9 @@ jobs:
           platforms: linux/amd64
           tags: carina:built
           load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=runtime-tools
+            type=gha,scope=notices-tools
       - run: docker compose config --quiet
       - name: A prerelease never takes latest, and latest names the newest release that is not one
         run: .github/release-latest.sh prove
@@ -69,7 +70,9 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
           load: true
-          cache-from: type=gha
+          cache-from: |
+            type=gha,scope=runtime-tools
+            type=gha,scope=notices-tools
       - name: The image goes out under the tag of this commit
         if: steps.tag.outputs.there == 'no'
         run: .github/publish-image.sh "${REFERENCE}" push carina:built

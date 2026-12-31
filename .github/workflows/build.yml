@@ -34,6 +34,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
+      - name: A compile the build cache should have saved is told from one it could not
+        run: .github/tool-cache.sh prove
       - run: dotnet restore
       - run: dotnet build --no-restore -warnaserror
 
@@ -172,7 +174,7 @@ jobs:
           target: develop
           tags: carina:develop
           load: true
-          cache-from: type=gha
+          cache-from: type=gha,scope=develop
       - name: The tests that write a synthetic broadcast with ffmpeg and read it back
         run: |
           set -o pipefail
