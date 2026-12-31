@@ -36,7 +36,9 @@ public sealed class LocalRecordingFileWeigher(
         ArgumentNullException.ThrowIfNull(fileName);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (mounts.WhereIs(root) is not { } mounted)
+        string? mounted = mounts.WhereIs(root) ?? (await mounts.LookAgainAsync(root, cancellationToken)).Path;
+
+        if (mounted is null)
         {
             logger.LogWarning(
                 "Output root {Root} is named by the ledger and nothing tells this process where it is mounted, "

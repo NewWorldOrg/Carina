@@ -104,6 +104,51 @@ public sealed class LocalRecordingFileWeigherTests : IDisposable
         Assert.Null(written);
     }
 
+    [Fact(DisplayName = "a root nothing says where to find is asked of the driver once, and its file is weighed where the driver says it is")]
+    public async Task ARootNothingSaysWhereToFindIsWeighedWhereTheDriverSaysItIs()
+    {
+        RecordingFileName name = Named();
+        await File.WriteAllBytesAsync(Path.Combine(root, name.Value), new byte[188 * 2], Cancel);
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => OutputRootSecondLook.Seen(root) };
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(new OutputRoot("shelf-a-0a1b2c3d"), name, Cancel);
+
+        Assert.Equal((376L, false), (weighing.Bytes, weighing.IsUnanswered));
+        Assert.Equal([new OutputRoot("shelf-a-0a1b2c3d")], mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "a root the driver does not name, does not answer about or is not asked about holds no file that can be read: an answer, as before")]
+    public async Task ARootTheDriverDoesNotPlaceHoldsNoFileThatCanBeRead()
+    {
+        HeldOutputRootMounts unseen = new() { SecondLook = _ => OutputRootSecondLook.Unseen };
+        HeldOutputRootMounts unanswered = new() { SecondLook = _ => OutputRootSecondLook.Unanswered };
+        HeldOutputRootMounts notAsked = new();
+
+        FileWeighing notNamed = await Weigher(unseen).WeighAsync(new OutputRoot("shelf-a-0a1b2c3d"), Named(), Cancel);
+        FileWeighing notAnswered = await Weigher(unanswered).WeighAsync(new OutputRoot("shelf-a-0a1b2c3d"), Named(), Cancel);
+        FileWeighing asBefore = await Weigher(notAsked).WeighAsync(new OutputRoot("shelf-a-0a1b2c3d"), Named(), Cancel);
+
+        Assert.Equal((null, false), (notNamed.Bytes, notNamed.IsUnanswered));
+        Assert.Equal((null, false), (notAnswered.Bytes, notAnswered.IsUnanswered));
+        Assert.Equal((null, false), (asBefore.Bytes, asBefore.IsUnanswered));
+    }
+
+    [Fact(DisplayName = "a root that is where the table says is weighed without the driver being asked")]
+    public async Task ARootThatIsWhereTheTableSaysIsWeighedWithoutAsking()
+    {
+        RecordingFileName name = Named();
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => throw new InvalidOperationException("Nothing here is looked at again.") };
+        mounts.Hold(new StorageRootPath(new OutputRoot("primary"), root));
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(new OutputRoot("primary"), name, Cancel);
+
+        Assert.Equal((null, false), (weighing.Bytes, weighing.IsUnanswered));
+        Assert.Empty(mounts.LookedAgainAt);
+    }
+
+    private static LocalRecordingFileWeigher Weigher(HeldOutputRootMounts mounts)
+        => new(mounts, new BoundedDiskReads(TimeProvider.System), NullLogger<LocalRecordingFileWeigher>.Instance);
+
     private static int Held(ManualResetEventSlim release)
     {
         release.Wait();
