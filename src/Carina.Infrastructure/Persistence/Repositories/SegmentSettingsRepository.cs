@@ -23,14 +23,16 @@ public sealed class SegmentSettingsRepository(CarinaDbContext context) : ISegmen
         ArgumentNullException.ThrowIfNull(settings);
 
         decimal threshold = (decimal)settings.SkipThreshold;
+        string? speechModel = settings.SpeechModel?.Value;
 
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"""
-            INSERT INTO segment_settings (id, skip_threshold, skip_threshold_changed_at)
-            VALUES ({settings.Id}, {threshold}, {settings.SkipThresholdChangedAt})
+            INSERT INTO segment_settings (id, skip_threshold, skip_threshold_changed_at, speech_model)
+            VALUES ({settings.Id}, {threshold}, {settings.SkipThresholdChangedAt}, {speechModel})
             ON CONFLICT (id) DO UPDATE SET
                 skip_threshold = excluded.skip_threshold,
-                skip_threshold_changed_at = excluded.skip_threshold_changed_at
+                skip_threshold_changed_at = excluded.skip_threshold_changed_at,
+                speech_model = excluded.speech_model
             """,
             cancellationToken);
     }

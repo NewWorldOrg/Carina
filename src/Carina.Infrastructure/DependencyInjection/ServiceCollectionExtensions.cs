@@ -548,6 +548,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<SegmentDetectionJob>();
         services.TryAddSingleton<WordsHearingSettings>(provider =>
             provider.GetRequiredService<IOptions<HearingOptions>>().Value.Read());
+        services.TryAddSingleton<SpeechModels>(provider =>
+            KnownSpeechModels.On(provider.GetRequiredService<WordsHearingSettings>()));
         services.TryAddSingleton<IWordsListener, WhisperWordsListener>();
         services.AddSingleton<WordsHearingJob>();
         services.TryAddSingleton(SponsorLettersSettings.Default);

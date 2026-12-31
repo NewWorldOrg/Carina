@@ -6,6 +6,8 @@ namespace Carina.Api.Requests;
 public sealed record PatchSegmentSettingsRequest
 {
     public double? SkipThreshold { get; init; }
+
+    public string? SpeechModel { get; init; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

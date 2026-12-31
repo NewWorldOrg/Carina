@@ -822,18 +822,19 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal("byte", schemas["DataBroadcastEventResponder"]!["properties"]!["privateData"]!["format"]!.GetValue<string>());
     }
 
-    [Fact(DisplayName = "BR-CV-002: the segment settings are described with the skip threshold and when it last changed, and a change names the threshold alone")]
+    [Fact(DisplayName = "BR-CV-002: the segment settings are described with the skip threshold, when it last changed and the speech model, and a change names the threshold and the speech model, either of which may be left out")]
     public async Task TheSegmentSettingsAreDescribedWithTheSkipThreshold()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
         Assert.Equal(
-            ["skipThreshold", "skipThresholdChangedAt"],
+            ["skipThreshold", "skipThresholdChangedAt", "speechModel"],
             schemas["SegmentSettingsResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
         Assert.Equal(
-            ["skipThreshold"],
+            ["skipThreshold", "speechModel"],
             schemas["PatchSegmentSettingsRequest"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Null(schemas["PatchSegmentSettingsRequest"]!["required"]);
     }
 
     [Fact(DisplayName = "BR-BD-016: the data broadcast settings are described with the postal code, the prefecture, the five switches, when anything changed and when they were last switched, and a change names both, neither of which may be left out")]

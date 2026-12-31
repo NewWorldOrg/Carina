@@ -34,7 +34,7 @@ public sealed class SegmentSettingsSchemaTests(MigratedScratchDatabase database)
         Assert.Equal([SegmentSettingsConfiguration.SingleRowCheck, SegmentSettingsConfiguration.SkipThresholdCheck], names);
     }
 
-    [Fact(DisplayName = "BR-CV-002: a row written without the threshold stands at 0.70, changed by nobody")]
+    [Fact(DisplayName = "BR-CV-002: a row written without the threshold stands at 0.70, changed by nobody, with no speech model chosen")]
     public async Task ARowWrittenWithoutTheThresholdStandsAtItsDefault()
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
@@ -43,17 +43,17 @@ public sealed class SegmentSettingsSchemaTests(MigratedScratchDatabase database)
         await RunAsync(connection, $"INSERT INTO {SegmentSettingsConfiguration.TableName} (id) VALUES (1)");
 
         Assert.Equal(
-            "0.70 NULL",
-            await ScalarAsync(connection, $"SELECT concat_ws(' ', skip_threshold::text, coalesce(skip_threshold_changed_at::text, 'NULL')) FROM {SegmentSettingsConfiguration.TableName}"));
+            "0.70 NULL NULL",
+            await ScalarAsync(connection, $"SELECT concat_ws(' ', skip_threshold::text, coalesce(skip_threshold_changed_at::text, 'NULL'), coalesce(speech_model, 'NULL')) FROM {SegmentSettingsConfiguration.TableName}"));
     }
 
-    [Fact(DisplayName = "the migrated settings table holds the threshold and when it changed, and nothing that switches learning")]
+    [Fact(DisplayName = "the migrated settings table holds the threshold, when it changed and the speech model chosen, and nothing that switches learning")]
     public async Task TheMigratedSettingsTableHoldsNoSwitch()
     {
         await using NpgsqlConnection connection = await database.OpenAsync();
 
         Assert.Equal(
-            "id skip_threshold skip_threshold_changed_at",
+            "id skip_threshold skip_threshold_changed_at speech_model",
             await ScalarAsync(connection, $"SELECT string_agg(column_name::text, ' ' ORDER BY column_name) FROM information_schema.columns WHERE table_name = '{SegmentSettingsConfiguration.TableName}'"));
     }
 

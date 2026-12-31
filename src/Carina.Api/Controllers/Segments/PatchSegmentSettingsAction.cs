@@ -4,7 +4,6 @@ using Carina.Api.Requests;
 using Carina.Api.Responder;
 using Carina.Api.Responder.Segments;
 using Carina.Api.Services;
-using Carina.Domain.Segments;
 
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,10 +22,10 @@ public sealed class PatchSegmentSettingsAction(SegmentSettingsService settings) 
         [FromBody] PatchSegmentSettingsRequest? request,
         CancellationToken cancellationToken)
     {
-        ServiceResult<SegmentSettingsStanding> changed = await settings.ChangeAsync(request?.SkipThreshold, cancellationToken);
+        ServiceResult<SegmentSettingsInForce> changed = await settings.ChangeAsync(request?.SkipThreshold, request?.SpeechModel, cancellationToken);
 
-        return changed.Data is { } standing
-            ? Ok(BaseResponder<SegmentSettingsResponder>.Success(SegmentSettingsResponder.Of(standing)))
+        return changed.Data is { } settled
+            ? Ok(BaseResponder<SegmentSettingsResponder>.Success(SegmentSettingsResponder.Of(settled)))
             : BadRequest(BaseResponder<SegmentSettingsResponder>.Error(changed.ErrorMessage!));
     }
 }

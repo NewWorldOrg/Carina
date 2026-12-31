@@ -98,11 +98,13 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(3, feature.Settings.Turns);
     }
 
-    [Theory(DisplayName = "a change that names no threshold is refused naming it")]
+    [Theory(DisplayName = "a change that names neither the threshold nor the speech model is refused naming both")]
     [InlineData("{}")]
     [InlineData("""{"skipThreshold":null}""")]
+    [InlineData("""{"speechModel":null}""")]
+    [InlineData("""{"skipThreshold":null,"speechModel":null}""")]
     [InlineData("null")]
-    public async Task AChangeThatNamesNoThresholdIsRefused(string json)
+    public async Task AChangeThatNamesNeitherIsRefused(string json)
     {
         await using var feature = new SegmentSettingsFeature();
 
@@ -110,8 +112,105 @@ public sealed class PatchSegmentSettingsActionTests
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Contains("skipThreshold", body.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("speechModel", body.GetProperty("message").GetString()!, StringComparison.Ordinal);
         Assert.Equal(0, feature.Settings.Saves);
         Assert.Equal(0, feature.Settings.Turns);
+    }
+
+    [Fact(DisplayName = "choosing a speech model alone is read back, keeps the threshold and when it changed, and leaves one line")]
+    public async Task ChoosingASpeechModelAloneIsReadBack()
+    {
+        await using var feature = new SegmentSettingsFeature();
+        await feature.PatchAsync(new { skipThreshold = 0.65 });
+        feature.Clock.Now = SegmentSettingsFeature.Noon.AddMinutes(5);
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "second" });
+        (_, JsonElement read) = await feature.GetAsync();
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("second", data.GetProperty("speechModel").GetString());
+        Assert.Equal(0.65, data.GetProperty("skipThreshold").GetDouble());
+        Assert.Equal(SegmentSettingsFeature.Noon, data.GetProperty("skipThresholdChangedAt").GetDateTime());
+        Assert.Equal("second", read.GetProperty("data").GetProperty("speechModel").GetString());
+        Assert.Equal(2, feature.Settings.Saves);
+        Assert.Equal("second", Assert.Single(Assert.Single(feature.Heard.By<SegmentSettingsService>(), line => line.Values.Any(value => value.Key == "Model")).Values, value => value.Key == "Model").Value);
+    }
+
+    [Fact(DisplayName = "choosing a speech model on no row keeps the threshold at its default, changed by nobody")]
+    public async Task ChoosingASpeechModelOnNoRowKeepsTheThresholdAtItsDefault()
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "second" });
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(0.70, data.GetProperty("skipThreshold").GetDouble());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("skipThresholdChangedAt").ValueKind);
+        Assert.Equal("second", data.GetProperty("speechModel").GetString());
+    }
+
+    [Fact(DisplayName = "the threshold and the speech model sent together are written as one row, once")]
+    public async Task BothSentTogetherAreWrittenOnce()
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { skipThreshold = 0.8, speechModel = "second" });
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(0.8, data.GetProperty("skipThreshold").GetDouble());
+        Assert.Equal(SegmentSettingsFeature.Noon, data.GetProperty("skipThresholdChangedAt").GetDateTime());
+        Assert.Equal("second", data.GetProperty("speechModel").GetString());
+        Assert.Equal(1, feature.Settings.Saves);
+    }
+
+    [Theory(DisplayName = "one of the two sent as null is left as it stands")]
+    [InlineData("""{"skipThreshold":0.8,"speechModel":null}""", 0.8, "first")]
+    [InlineData("""{"skipThreshold":null,"speechModel":"second"}""", 0.70, "second")]
+    public async Task OneOfTheTwoSentAsNullIsLeftAsItStands(string json, double threshold, string model)
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(json);
+        JsonElement data = body.GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal((threshold, model), (data.GetProperty("skipThreshold").GetDouble(), data.GetProperty("speechModel").GetString()));
+    }
+
+    [Theory(DisplayName = "a speech model that is not listed is refused naming it, even beside a threshold that would be taken, and nothing is written")]
+    [InlineData("""{"speechModel":"a model of a later version"}""", "speechModel")]
+    [InlineData("""{"speechModel":""}""", "speechModel")]
+    [InlineData("""{"speechModel":"Second"}""", "speechModel")]
+    [InlineData("""{"speechModel":"third"}""", "speechModel")]
+    [InlineData("""{"speechModel":2}""", "speechModel")]
+    [InlineData("""{"skipThreshold":0.8,"speechModel":"a model of a later version"}""", "speechModel")]
+    [InlineData("""{"skipThreshold":0.2,"speechModel":"second"}""", "skipThreshold")]
+    public async Task ASpeechModelThatIsNotListedIsRefused(string json, string named)
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(json);
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains(named, body.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Equal(0, feature.Settings.Saves);
+        Assert.Equal(0, feature.Settings.Turns);
+    }
+
+    [Fact(DisplayName = "choosing the speech model already chosen writes nothing")]
+    public async Task ChoosingTheSpeechModelAlreadyChosenWritesNothing()
+    {
+        await using var feature = new SegmentSettingsFeature();
+        await feature.PatchAsync(new { speechModel = "second" });
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "second" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("second", body.GetProperty("data").GetProperty("speechModel").GetString());
+        Assert.Equal(1, feature.Settings.Saves);
     }
 
     [Theory(DisplayName = "a change naming the threshold as anything but a number is refused naming it")]

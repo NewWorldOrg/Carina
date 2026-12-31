@@ -31,6 +31,7 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
             services.AddSingleton<IAtomicWrite, UnguardedWrites>();
+            services.AddSingleton(Models);
             services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
         }));
 
@@ -47,6 +48,8 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
     public MovingClock Clock { get; } = new(Noon);
 
     public HeldSegmentSettings Settings { get; } = new();
+
+    public SpeechModels Models { get; } = new([MadeUpSpeechModels.First, MadeUpSpeechModels.Second, MadeUpSpeechModels.Of("third", runsHere: false)]);
 
     public HttpClient Anonymous() => Built.WithTestScheme().CreateClient();
 

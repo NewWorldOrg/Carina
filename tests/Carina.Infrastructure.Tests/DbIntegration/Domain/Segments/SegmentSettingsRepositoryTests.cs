@@ -1,6 +1,7 @@
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Persistence.Configurations;
+using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -51,6 +52,37 @@ public sealed class SegmentSettingsRepositoryTests(RepositoryDatabase database) 
         Assert.Equal((0.70, (DateTime?)null), (unchanged!.SkipThreshold, unchanged.SkipThresholdChangedAt));
         Assert.Equal((SegmentSettings.TheOnlyRow, 0.8, (DateTime?)Noon.AddHours(3)), (held!.Id, held.SkipThreshold, held.SkipThresholdChangedAt));
         Assert.Equal(1, await reading.Set<SegmentSettings>().CountAsync(Cancel));
+    }
+
+    [Fact(DisplayName = "the speech model chosen is read back as it was written, is null while nobody has chosen, and stays when the threshold moves")]
+    public async Task TheSpeechModelChosenIsReadBack()
+    {
+        await ClearAsync();
+
+        await SaveAsync(SegmentSettingsStanding.Unset.Set(0.65, Noon)!);
+        SegmentSettings? nobody = await ReadAsync();
+        await SaveAsync(SegmentSettingsStanding.Over(nobody).Choose(new SpeechModelId("second"))!);
+        SegmentSettings? chosen = await ReadAsync();
+        await SaveAsync(SegmentSettingsStanding.Over(chosen).Set(0.8, Noon.AddHours(3))!);
+        SegmentSettings? moved = await ReadAsync();
+
+        Assert.Null(nobody!.SpeechModel);
+        Assert.Equal((new SpeechModelId("second"), 0.65, (DateTime?)Noon), (chosen!.SpeechModel, chosen.SkipThreshold, chosen.SkipThresholdChangedAt));
+        Assert.Equal((new SpeechModelId("second"), 0.8, (DateTime?)Noon.AddHours(3)), (moved!.SpeechModel, moved.SkipThreshold, moved.SkipThresholdChangedAt));
+    }
+
+    [Theory(DisplayName = "a row naming a speech model this version does not know is read, and the standard model stands for it")]
+    [InlineData("a model of a later version")]
+    [InlineData("")]
+    public async Task ARowNamingAnUnknownSpeechModelIsRead(string written)
+    {
+        await ClearAsync();
+        await RunAsync($"INSERT INTO {SegmentSettingsConfiguration.TableName} (id, skip_threshold, speech_model) VALUES (1, 0.80, '{written}')");
+
+        SegmentSettingsStanding held = SegmentSettingsStanding.Over(await ReadAsync());
+
+        Assert.Equal((0.8, written), (held.SkipThreshold, held.SpeechModel!.Value));
+        Assert.Same(MadeUpSpeechModels.First, new SpeechModels([MadeUpSpeechModels.First, MadeUpSpeechModels.Second]).Chosen(held.SpeechModel));
     }
 
     [Fact(DisplayName = "BR-CV-002: a change of the settings holds its turn until its transaction ends, so a change made at the same time reads it")]

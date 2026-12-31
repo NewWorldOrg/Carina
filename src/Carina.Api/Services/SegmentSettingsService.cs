@@ -1,60 +1,99 @@
+using System.Diagnostics.CodeAnalysis;
+
 using Carina.Api.Common;
 using Carina.Domain.Base;
 using Carina.Domain.Segments;
 
 namespace Carina.Api.Services;
 
+public sealed record SegmentSettingsInForce(SegmentSettingsStanding Standing, SpeechModel SpeechModel);
+
 public sealed class SegmentSettingsService(
     ISegmentSettingsRepository rows,
+    SpeechModels models,
     IAtomicWrite writes,
     TimeProvider clock,
     ILogger<SegmentSettingsService> logger)
 {
+    private const string SomethingExpected = "Nothing to change was sent: expected skipThreshold, speechModel or both.";
+
     private const string SkipThresholdExpected =
         "skipThreshold: expected how likely a stretch is before a button offers to skip it, from 0.50 to 0.99.";
 
-    public async Task<ServiceResult<SegmentSettingsStanding>> ReadAsync(CancellationToken cancellationToken)
-        => ServiceResult<SegmentSettingsStanding>.Success(await StandingAsync(cancellationToken));
+    private const string SpeechModelExpected =
+        "speechModel: expected the id of a speech model that GET /api/segments/status lists.";
 
-    public async Task<ServiceResult<SegmentSettingsStanding>> ChangeAsync(double? skipThreshold, CancellationToken cancellationToken)
+    public async Task<ServiceResult<SegmentSettingsInForce>> ReadAsync(CancellationToken cancellationToken)
+        => InForce(await StandingAsync(cancellationToken));
+
+    public async Task<ServiceResult<SegmentSettingsInForce>> ChangeAsync(double? skipThreshold, string? speechModel, CancellationToken cancellationToken)
     {
-        if (skipThreshold is not double asked || SegmentSettingsStanding.SkipThresholdOf(asked) is not double threshold)
+        if (!IsUnderstood(skipThreshold, speechModel, out string? refusal))
         {
-            return ServiceResult<SegmentSettingsStanding>.Failure(SkipThresholdExpected);
+            return ServiceResult<SegmentSettingsInForce>.Failure(refusal);
         }
 
-        bool written = false;
-        SegmentSettingsStanding changed = await writes.AllOrNothingAsync(
-            async token =>
-            {
-                await rows.TakeTurnAsync(token);
+        double? threshold = skipThreshold is { } asked ? SegmentSettingsStanding.SkipThresholdOf(asked) : null;
+        SpeechModelId? model = speechModel is null ? null : new SpeechModelId(speechModel);
+        Change change = await writes.AllOrNothingAsync(token => WriteAsync(threshold, model, token), cancellationToken);
 
-                SegmentSettingsStanding standing = await StandingAsync(token);
+        Tell(change);
 
-                if (standing.Set(threshold, clock.GetUtcNow().UtcDateTime) is not { } set)
-                {
-                    written = false;
+        return InForce(change.After);
+    }
 
-                    return standing;
-                }
+    private bool IsUnderstood(double? skipThreshold, string? speechModel, [NotNullWhen(false)] out string? refusal)
+    {
+        refusal = (skipThreshold, speechModel) switch
+        {
+            (null, null) => SomethingExpected,
+            ({ } threshold, _) when SegmentSettingsStanding.SkipThresholdOf(threshold) is null => SkipThresholdExpected,
+            (_, { } id) when models.Find(new SpeechModelId(id)) is null => SpeechModelExpected,
+            _ => null,
+        };
 
-                await rows.SaveAsync(set, token);
-                written = true;
+        return refusal is null;
+    }
 
-                return SegmentSettingsStanding.Over(set);
-            },
-            cancellationToken);
+    private async Task<Change> WriteAsync(double? threshold, SpeechModelId? model, CancellationToken cancellationToken)
+    {
+        await rows.TakeTurnAsync(cancellationToken);
 
-        if (written)
+        SegmentSettingsStanding before = await StandingAsync(cancellationToken);
+        SegmentSettings? set = threshold is { } asked ? before.Set(asked, clock.GetUtcNow().UtcDateTime) : null;
+        SegmentSettingsStanding between = set is null ? before : SegmentSettingsStanding.Over(set);
+        SegmentSettings? chosen = model is null ? null : between.Choose(model);
+
+        if ((chosen ?? set) is not { } moved)
+        {
+            return new Change(before, before);
+        }
+
+        await rows.SaveAsync(moved, cancellationToken);
+
+        return new Change(before, SegmentSettingsStanding.Over(moved));
+    }
+
+    private void Tell(Change change)
+    {
+        if (change.After.SkipThreshold != change.Before.SkipThreshold)
         {
             logger.LogInformation(
                 "How likely a stretch is before a button offers to skip it was set to {Threshold} by request.",
-                changed.SkipThreshold);
+                change.After.SkipThreshold);
         }
 
-        return ServiceResult<SegmentSettingsStanding>.Success(changed);
+        if (change.After.SpeechModel is { } chosen && !chosen.Equals(change.Before.SpeechModel))
+        {
+            logger.LogInformation("The model that hears the words around adverts was set to {Model} by request.", chosen.Value);
+        }
     }
+
+    private ServiceResult<SegmentSettingsInForce> InForce(SegmentSettingsStanding standing)
+        => ServiceResult<SegmentSettingsInForce>.Success(new SegmentSettingsInForce(standing, models.Chosen(standing.SpeechModel)));
 
     private async Task<SegmentSettingsStanding> StandingAsync(CancellationToken cancellationToken)
         => SegmentSettingsStanding.Over(await rows.ReadAsync(cancellationToken));
+
+    private sealed record Change(SegmentSettingsStanding Before, SegmentSettingsStanding After);
 }
