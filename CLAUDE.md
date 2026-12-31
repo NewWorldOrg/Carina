@@ -527,7 +527,7 @@ class. It cannot read the rest, which is left to the writer and the reviewer: th
 middle column of the table, that a test is of the kind its folder says, which
 tables a `SchemaTests` class reads, and that test methods are named as sentences.
 
-Five filters divide the suite, and CI runs one job per filter:
+Five filters divide the suite, and each is a job of CI:
 
 | Filter | What it selects |
 | --- | --- |
@@ -537,19 +537,35 @@ Five filters divide the suite, and CI runs one job per filter:
 | `Category=Material` | the tests that write a synthetic broadcast with ffmpeg and read it back |
 | `Category=Scale` | the work at archive and schedule scale, counted rather than timed |
 
-Each job counts the tests it ran and fails on zero, because `dotnet test` exits 0
-when a filter matches nothing. A separate job checks that every test is selected
-by exactly one of the filters, and that every feature test falls in exactly one
-shard. The filters read names as well as categories, so a test of another kind
-whose name contains `DbIntegration` is selected by no job, and that check is what
-says so.
+A job runs its tests in parts, side by side. `.github/test-part.sh` is the one
+place that says which parts a job has, which projects a part builds, which of
+their tests it runs and in which configuration; a job runs
+`.github/test-part.sh run <job> <part>`, and its matrix names the parts. A part
+that takes some of the classes names them, and the last part of the job takes
+whatever is not named, so a new class always has one. A part builds only its own
+projects and leaves the analyzers to `checks`, which builds the same commit with
+them; the unit tests are built in Release, as the image is. A part counts the
+tests it ran and fails on zero, because `dotnet test` exits 0 when a filter
+matches nothing.
+
+A separate job reads the same list, asks each part's projects for the tests its
+filter selects, and refuses a test that no part or more than one part selects.
+The filters read names as well as categories, so a test of another kind whose name
+contains `DbIntegration` is selected by no job, and that check is what says so.
+
+A class fixture of the database tests that only needs the schema as it stands
+takes a copy of one database, migrated once per run (`MigratedTemplate`). A test
+of a migration, or of the migration run itself, applies the migrations for
+itself.
 
 The material job runs inside the `develop` image, because the ffmpeg the
 application runs is built from source there with libaribcaption.
 `SyntheticBroadcast` in `Carina.BroadcastTestSupport` writes a broadcast from
 ffmpeg's own generators plus caption, superimposition and dual-mono streams
 written byte by byte; nothing generated is checked in, and the same arguments
-give the same bytes.
+give the same bytes. `WriteAsync` therefore writes each different broadcast once
+per run and hands every test that asks for it a copy of its own;
+`WriteAfreshAsync` always writes, for the tests of the writing itself.
 
 The scale job runs alone on a PostgreSQL no other test is using; `task
 test:scale` runs the same filter locally, which is worth doing when the search or
@@ -580,8 +596,8 @@ around by hand.
 
 GitHub Actions runs, on push and pull request to `master`, the build with warnings
 as errors, the format check and the test jobs above. A second workflow builds the
-image and renders the compose file; it stays out of the way of draft pull
-requests, and on `master` publishes the image as `sha-<commit>`, the first twelve
+image and renders the compose file on every push to a pull request that is not a
+draft, and on `master` publishes the image as `sha-<commit>`, the first twelve
 digits of the commit. A tag already in the registry is never pushed again. A third
 workflow, on a `v*` tag, builds nothing: it refuses a tag that is not the version
 `Directory.Build.props` declares, gives the image that commit was already
@@ -597,13 +613,15 @@ reporting success, in two cases:
   all the same.
 - a pull request that only raises the version, in `Directory.Build.props` and in
   the image named in `README.md`, when every check of the commit it is based on
-  passed. `checks` still builds, and runs `DeclaredVersionTests` and
-  `Carina.Architecture.Tests`.
+  passed. `checks` still builds, and runs `Carina.Architecture.Tests` and the
+  tests that read the declared version, which `.github/test-part.sh` lists.
 
-A squash, a direct push, one more changed line, a check that has not ended or an
-answer that cannot be read runs everything. A new job starts with the same step
-and puts the condition on each step after it; a condition compares against `yes`,
-so that no answer means the work is done.
+A push to `master` that changed nothing but those two files runs everything,
+because its pull request may have run only that much. A squash, a direct push, one
+more changed line, a check that has not ended or an answer that cannot be read
+runs everything as well. A new job starts with the same step and puts the
+condition on each step after it; a condition compares against `yes`, so that no
+answer means the work is done.
 
 A fourth workflow writes the build cache, on every push to `master` and once a
 day: `runtime-tools`, everything in the image but the application, `develop`, and

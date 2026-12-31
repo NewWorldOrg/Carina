@@ -1,14 +1,31 @@
 #!/bin/sh
+# テストのジョブは test-part.sh の一覧のとおりに動く。
+# ここでは同じ一覧を読み、各部分が実際に動かすプロジェクトだけを数えて、すべてのテストがちょうど 1 回選ばれることを確かめる。
 set -eu
 
-: "${UNIT_FILTER:?}"
-: "${FEATURE_FILTER:?}"
-: "${FEATURE_PROJECT:?}"
-: "${FEATURE_SHARDS:?}"
-: "${DB_INTEGRATION_FILTER:?}"
-: "${SCALE_FILTER:?}"
-: "${MATERIAL_FILTER:?}"
-: "${MATERIAL_PROJECT:?}"
+if [ "${1:-}" = "list" ]; then
+  asked="$2"
+  project="$(cat "${asked}/project")"
+
+  if [ -e "${asked}/filter" ]; then
+    dotnet test "${project}" --no-build --list-tests --filter "$(cat "${asked}/filter")" > "${asked}/raw" 2>&1 || true
+  else
+    dotnet test "${project}" --no-build --list-tests > "${asked}/raw" 2>&1 || true
+  fi
+
+  strange="$(grep -vE \
+    '^$|^    [^ ]|^Test run for .*\(.*\)$|^The following Tests are available:$|^No test matches the given testcase filter .* in .*$' \
+    "${asked}/raw" || true)"
+
+  if [ -n "${strange}" ]; then
+    echo "listing ${project} said something other than a list of tests, so the population cannot be trusted:" >&2
+    cat "${asked}/raw" >&2
+    exit 1
+  fi
+
+  sed -n 's/^    \([^ ].*\)$/\1/p' "${asked}/raw" > "${asked}/tests"
+  exit 0
+fi
 
 held="$(mktemp -d)"
 trap 'rm -rf "${held}"' EXIT
@@ -20,96 +37,65 @@ if [ -z "${projects}" ]; then
   exit 1
 fi
 
-listed() {
-  project="$1"
-  shift
+count=0
 
-  dotnet test "${project}" --no-build --list-tests "$@" > "${held}/raw" 2>&1 || true
-
-  strange="$(grep -vE \
-    '^$|^    [^ ]|^Test run for .*\(.*\)$|^The following Tests are available:$|^No test matches the given testcase filter .* in .*$' \
-    "${held}/raw" || true)"
-
-  if [ -n "${strange}" ]; then
-    echo "listing ${project} said something other than a list of tests, so the population cannot be trusted:" >&2
-    cat "${held}/raw" >&2
-    exit 1
-  fi
-
-  sed -n 's/^    \([^ ].*\)$/\1/p' "${held}/raw"
+ask() {
+  count=$((count + 1))
+  asked="${held}/$1-$(printf '%03d' "${count}")"
+  mkdir "${asked}"
+  echo "$2" > "${asked}/project"
 }
 
-: > "${held}/every-test"
-
 for project in ${projects}; do
-  held_before="$(wc -l < "${held}/every-test")"
-  listed "${project}" >> "${held}/every-test"
+  ask every "${project}"
+  echo "the whole of it" > "${asked}/part"
+done
 
-  if [ "$(wc -l < "${held}/every-test")" -le "${held_before}" ]; then
-    echo "${project} listed no test at all, so the population silently shrank by a whole project" >&2
+for job in $(.github/test-part.sh jobs); do
+  if ! grep -qF ".github/test-part.sh run ${job} " .github/workflows/build.yml; then
+    echo "no job of the workflow runs the parts of ${job}, so its tests are listed here and run nowhere" >&2
+    exit 1
+  fi
+
+  parts="$(.github/test-part.sh parts "${job}")"
+
+  for part in ${parts}; do
+    filter="$(.github/test-part.sh filter "${job}" "${part}")"
+    chosen="$(.github/test-part.sh projects "${job}" "${part}")"
+
+    for project in ${chosen}; do
+      ask part "${project}"
+      echo "${filter}" > "${asked}/filter"
+      echo "${job} ${part}" > "${asked}/part"
+    done
+  done
+done
+
+for name in $(.github/test-part.sh version-readers); do
+  if [ -z "$(find tests -name "${name}.cs")" ]; then
+    echo "no test class is named ${name}, so a pull request that changes only the version would not run what it is listed for" >&2
     exit 1
   fi
 done
 
-: > "${held}/selected-by-a-job"
+if ! find "${held}" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort | xargs -P "$(nproc)" -n 1 "$0" list; then
+  exit 1
+fi
 
-for project in ${projects}; do
-  if ! grep -qF "Path=\"${project}\"" Carina.slnx; then
-    echo "${project} is on disk but not in the solution, so no job builds or runs it" >&2
-    continue
-  fi
-
-  listed "${project}" --filter "${UNIT_FILTER}" >> "${held}/selected-by-a-job"
-
-  if [ "${project}" = "${FEATURE_PROJECT}" ]; then
-    shard=1
-    : > "${held}/sharded"
-
-    while [ "${shard}" -le "${FEATURE_SHARDS}" ]; do
-      filter="$(.github/feature-shard.sh "${shard}" "${FEATURE_SHARDS}")"
-      listed "${project}" --filter "${filter}" >> "${held}/sharded"
-      shard=$((shard + 1))
-    done
-
-    listed "${project}" --filter "${FEATURE_FILTER}" > "${held}/feature"
-
-    if [ ! -s "${held}/feature" ]; then
-      echo "the feature filter selected nothing in ${FEATURE_PROJECT}, so there was nothing to shard" >&2
-      exit 1
-    fi
-
-    LC_ALL=C sort -o "${held}/feature" "${held}/feature"
-    LC_ALL=C sort -o "${held}/sharded" "${held}/sharded"
-
-    if ! cmp -s "${held}/feature" "${held}/sharded"; then
-      echo "the ${FEATURE_SHARDS} feature test shards do not select the feature tests exactly once each:" >&2
-      diff "${held}/feature" "${held}/sharded" >&2 || true
-      exit 1
-    fi
-
-    cat "${held}/sharded" >> "${held}/selected-by-a-job"
-  fi
-
-  listed "${project}" --filter "${DB_INTEGRATION_FILTER}" >> "${held}/selected-by-a-job"
-  listed "${project}" --filter "${SCALE_FILTER}" >> "${held}/selected-by-a-job"
-
-  if [ "${project}" = "${MATERIAL_PROJECT}" ]; then
-    listed "${project}" --filter "${MATERIAL_FILTER}" >> "${held}/selected-by-a-job"
+for asked in "${held}"/*/; do
+  if [ ! -s "${asked}/tests" ]; then
+    echo "$(cat "${asked}/project") listed no test for $(cat "${asked}/part"), so a whole project silently dropped out or is built there for nothing" >&2
+    exit 1
   fi
 done
 
-LC_ALL=C sort -o "${held}/every-test" "${held}/every-test"
-LC_ALL=C sort -o "${held}/selected-by-a-job" "${held}/selected-by-a-job"
-
-if [ ! -s "${held}/selected-by-a-job" ]; then
-  echo "the filters between them selected nothing, so every test there is would be reported below" >&2
-  exit 1
-fi
+cat "${held}"/every-*/tests | LC_ALL=C sort > "${held}/every-test"
+cat "${held}"/part-*/tests | LC_ALL=C sort > "${held}/selected-by-a-job"
 
 unselected="$(LC_ALL=C comm -23 "${held}/every-test" "${held}/selected-by-a-job")"
 
 if [ -n "${unselected}" ]; then
-  echo "no job's filter selects these tests, so no job runs them:" >&2
+  echo "no job selects these tests, so no job runs them:" >&2
   echo "${unselected}" >&2
   exit 1
 fi
@@ -117,9 +103,13 @@ fi
 selected_twice="$(LC_ALL=C comm -13 "${held}/every-test" "${held}/selected-by-a-job")"
 
 if [ -n "${selected_twice}" ]; then
-  echo "more than one job's filter selects these tests, so they run where they do not belong as well:" >&2
+  echo "more than one part selects these tests, so they run where they do not belong as well:" >&2
   echo "${selected_twice}" >&2
   exit 1
 fi
 
-echo "$(wc -l < "${held}/every-test") tests across $(echo "${projects}" | wc -l) test projects on disk, every one of them selected by exactly one job."
+for asked in "${held}"/part-*/; do
+  printf '%6d  %s  %s\n' "$(wc -l < "${asked}/tests")" "$(cat "${asked}/part")" "$(basename "$(cat "${asked}/project")" .csproj)"
+done
+
+echo "$(wc -l < "${held}/every-test") tests across $(echo "${projects}" | wc -l) test projects on disk, every one of them selected by exactly one part of a job."
