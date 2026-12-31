@@ -1,4 +1,3 @@
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 
 using Microsoft.Extensions.Logging;
@@ -6,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Carina.Infrastructure.Recordings;
 
 public sealed class LocalRecordingFileWeigher(
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     ILogger<LocalRecordingFileWeigher> logger) : IRecordingFileWeigher
 {
     public Task<long?> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
@@ -29,9 +28,7 @@ public sealed class LocalRecordingFileWeigher(
         ArgumentNullException.ThrowIfNull(fileName);
         cancellationToken.ThrowIfCancellationRequested();
 
-        StorageRootPath? mounted = mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root));
-
-        if (mounted is null)
+        if (mounts.WhereIs(root) is not { } mounted)
         {
             logger.LogWarning(
                 "Output root {Root} is named by the ledger and nothing tells this process where it is mounted, "
@@ -44,7 +41,7 @@ public sealed class LocalRecordingFileWeigher(
 
         try
         {
-            FileInfo found = new(Path.Combine(mounted.Path, fileName.Value));
+            FileInfo found = new(Path.Combine(mounted, fileName.Value));
 
             return found.Exists ? reading(found) : null;
         }

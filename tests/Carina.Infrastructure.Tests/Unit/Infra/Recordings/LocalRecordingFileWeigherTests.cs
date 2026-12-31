@@ -85,6 +85,6 @@ public sealed class LocalRecordingFileWeigherTests : IDisposable
 
     private LocalRecordingFileWeigher Weigher()
         => new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), root)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), root)] }),
             NullLogger<LocalRecordingFileWeigher>.Instance);
 }
