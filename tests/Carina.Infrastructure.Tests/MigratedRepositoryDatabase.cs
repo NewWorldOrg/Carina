@@ -18,12 +18,7 @@ public sealed class MigratedRepositoryDatabase : IAsyncLifetime
 
     private readonly string connectionString = Scratch($"carina_migrated_{Guid.NewGuid():N}");
 
-    public async Task InitializeAsync()
-    {
-        await using CarinaDbContext context = CarinaDbContextFactory.Create(connectionString);
-        await context.Database.EnsureDeletedAsync();
-        await context.Database.MigrateAsync();
-    }
+    public Task InitializeAsync() => MigratedTemplate.CopyToAsync(connectionString);
 
     public async Task DisposeAsync()
     {

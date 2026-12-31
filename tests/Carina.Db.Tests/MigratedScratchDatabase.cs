@@ -12,12 +12,7 @@ public sealed class MigratedScratchDatabase : IAsyncLifetime
 
     public string ConnectionString { get; } = Scratch();
 
-    public async Task InitializeAsync()
-    {
-        await using CarinaDbContext context = CarinaDbContextFactory.Create(ConnectionString);
-        await context.Database.EnsureDeletedAsync();
-        await context.Database.MigrateAsync();
-    }
+    public Task InitializeAsync() => MigratedTemplate.CopyToAsync(ConnectionString);
 
     public Task DisposeAsync() => Task.CompletedTask;
 

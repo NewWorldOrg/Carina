@@ -228,11 +228,24 @@ public sealed class SyntheticBroadcastMaterialTests : IDisposable
     [Fact]
     public async Task TheSameBroadcastIsWrittenByteForByteTwice()
     {
-        byte[] first = await File.ReadAllBytesAsync(await SyntheticBroadcast.AsMeasured().WriteAsync(Path.Combine(room, "first.m2ts")));
-        byte[] second = await File.ReadAllBytesAsync(await SyntheticBroadcast.AsMeasured().WriteAsync(Path.Combine(room, "second.m2ts")));
+        byte[] first = await File.ReadAllBytesAsync(await SyntheticBroadcast.AsMeasured().WriteAfreshAsync(Path.Combine(room, "first.m2ts")));
+        byte[] second = await File.ReadAllBytesAsync(await SyntheticBroadcast.AsMeasured().WriteAfreshAsync(Path.Combine(room, "second.m2ts")));
 
         Assert.Equal(first, second);
         Assert.InRange(first.Length, 1_000_000, 4_000_000);
+    }
+
+    [Fact]
+    public async Task ABroadcastAskedForAgainIsAFileOfItsOwnCarryingWhatWritingItAfreshCarries()
+    {
+        string altered = await SyntheticBroadcast.AsMeasured().WriteAsync(Path.Combine(room, "altered.m2ts"));
+
+        await File.WriteAllBytesAsync(altered, [0]);
+
+        byte[] again = await File.ReadAllBytesAsync(await SyntheticBroadcast.AsMeasured().WriteAsync(Path.Combine(room, "again.m2ts")));
+        byte[] afresh = await File.ReadAllBytesAsync(await SyntheticBroadcast.AsMeasured().WriteAfreshAsync(Path.Combine(room, "afresh.m2ts")));
+
+        Assert.Equal(afresh, again);
     }
 
     [Fact]

@@ -43,6 +43,7 @@ public sealed class ProgrammeSearchScale : IAsyncLifetime
             await context.Database.EnsureCreatedAsync();
         }
 
+        await RunAsync("ALTER TABLE archived_programme SET (autovacuum_enabled = false)", []);
         await RunAsync(HotLayer, Anchored(HotRows));
         await RunAsync(ArchiveLayer, Anchored(ArchivedRows));
         await RunAsync(HeldInBothLayers, [new NpgsqlParameter("rows", RowsHeldInBothLayers)]);
@@ -53,7 +54,9 @@ public sealed class ProgrammeSearchScale : IAsyncLifetime
         }
 
         await RunAsync("VACUUM (ANALYZE) programme", []);
-        await RunAsync("VACUUM (ANALYZE) archived_programme", []);
+        await RunAsync("VACUUM archived_programme", []);
+        await RunAsync(StatisticsOfEveryArchivedColumnButTheItems, []);
+        await RunAsync("ANALYZE archived_programme (items)", []);
     }
 
     private async Task RunAsync(string sql, NpgsqlParameter[] parameters)
@@ -140,6 +143,20 @@ public sealed class ProgrammeSearchScale : IAsyncLifetime
         $"ALTER TABLE programme ALTER COLUMN searchable SET STATISTICS {ProgrammeConfiguration.SearchableStatisticsTarget}",
         $"ALTER TABLE archived_programme ALTER COLUMN searchable SET STATISTICS {ProgrammeConfiguration.SearchableStatisticsTarget}",
     ];
+
+    private const string StatisticsOfEveryArchivedColumnButTheItems = """
+        DO $$
+        BEGIN
+            EXECUTE (
+                SELECT 'ANALYZE archived_programme (' || string_agg(quote_ident(attname), ', ' ORDER BY attnum) || ')'
+                FROM pg_attribute
+                WHERE attrelid = 'archived_programme'::regclass
+                    AND attnum > 0
+                    AND NOT attisdropped
+                    AND attname <> 'items');
+        END
+        $$
+        """;
 
     private const string HotLayer = """
         INSERT INTO programme (

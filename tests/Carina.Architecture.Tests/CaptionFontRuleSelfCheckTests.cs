@@ -112,4 +112,25 @@ public sealed class CaptionFontRuleSelfCheckTests
 
         Assert.Equal(["runtime: there is no such stage."], CaptionFontRules.Violations(dockerfile));
     }
+
+    [Fact]
+    public void AStageCarriesWhatTheStageItIsBuiltOnInstalled()
+    {
+        Assert.Empty(CaptionFontRules.Violations(WithTheRuntimeOn("runtime-tools")));
+    }
+
+    [Fact]
+    public void DetectsAStageThatIsNoLongerBuiltOnTheOneWithTheFont()
+    {
+        Assert.Equal(
+            [
+                "runtime: the font is not installed before the font cache is built.",
+                "runtime: the fallback face's package is not installed.",
+            ],
+            CaptionFontRules.Violations(WithTheRuntimeOn("runtime-base")));
+    }
+
+    private static string WithTheRuntimeOn(string stage)
+        => Sound.Replace("FROM runtime-base AS runtime\n", "FROM runtime-base AS runtime-tools\n", StringComparison.Ordinal)
+            + $"\n\nFROM {stage} AS runtime\nCOPY --from=app-build /out/app ./app\n";
 }

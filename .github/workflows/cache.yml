@@ -1,0 +1,71 @@
+name: Cache
+
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    # push では、apt の層も前回のものを使う。
+    # 毎日の実行と手動の実行では、no-cache-filters で runtime-tools と develop の apt の層を作り直し、Ubuntu の更新を取り込む。
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: The runtime image without the application
+        id: runtime-tools
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: runtime-tools
+          outputs: type=cacheonly
+          no-cache-filters: ${{ github.event_name != 'push' && 'runtime-tools' || '' }}
+          cache-from: type=gha,scope=runtime-tools
+          cache-to: type=gha,scope=runtime-tools,mode=max
+      - name: The image the material tests run in
+        id: develop
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: develop
+          outputs: type=cacheonly
+          no-cache-filters: ${{ github.event_name != 'push' && 'develop' || '' }}
+          cache-from: type=gha,scope=develop
+          cache-to: type=gha,scope=develop,mode=max
+      - name: The tools that collect the licenses
+        id: notices-tools
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: notices-tools
+          outputs: type=cacheonly
+          cache-from: type=gha,scope=notices-tools
+          cache-to: type=gha,scope=notices-tools,mode=max
+      - name: How much came from the cache, and whether a compile was one the cache should have saved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDS: >-
+            ${{ fromJSON(steps.runtime-tools.outputs.metadata)['buildx.build.ref'] }}
+            ${{ fromJSON(steps.develop.outputs.metadata)['buildx.build.ref'] }}
+            ${{ fromJSON(steps.notices-tools.outputs.metadata)['buildx.build.ref'] }}
+        run: |
+          logs="$(mktemp -d)"
+          for build in ${BUILDS}; do
+            docker buildx history logs --progress plain "${build##*/}" > "${logs}/${build##*/}" 2>&1
+          done
+          .github/tool-cache.sh report "$(.github/tool-cache.sh kept)" "${logs}"/*
