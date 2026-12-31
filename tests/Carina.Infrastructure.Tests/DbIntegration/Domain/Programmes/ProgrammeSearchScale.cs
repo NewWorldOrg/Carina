@@ -43,6 +43,7 @@ public sealed class ProgrammeSearchScale : IAsyncLifetime
             await context.Database.EnsureCreatedAsync();
         }
 
+        await RunAsync("ALTER TABLE archived_programme SET (autovacuum_enabled = false)", []);
         await RunAsync(HotLayer, Anchored(HotRows));
         await RunAsync(ArchiveLayer, Anchored(ArchivedRows));
         await RunAsync(HeldInBothLayers, [new NpgsqlParameter("rows", RowsHeldInBothLayers)]);
