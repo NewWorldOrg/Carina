@@ -213,6 +213,25 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(1, feature.Settings.Saves);
     }
 
+    [Theory(DisplayName = "sending a speech model wakes the download, the one already chosen included, and sending the threshold alone or something refused does not")]
+    [InlineData("""{"speechModel":"second"}""", true)]
+    [InlineData("""{"speechModel":"first"}""", true)]
+    [InlineData("""{"skipThreshold":0.8,"speechModel":"second"}""", true)]
+    [InlineData("""{"skipThreshold":0.8}""", false)]
+    [InlineData("""{"skipThreshold":0.8,"speechModel":null}""", false)]
+    [InlineData("""{"speechModel":"third"}""", false)]
+    [InlineData("""{"skipThreshold":0.2,"speechModel":"second"}""", false)]
+    public async Task SendingASpeechModelWakesTheDownload(string json, bool wakes)
+    {
+        await using var feature = new SegmentSettingsFeature();
+        await feature.PatchAsync(new { speechModel = "first" });
+        Assert.True(feature.Told.TryTake());
+
+        await feature.PatchAsync(json);
+
+        Assert.Equal(wakes, feature.Told.TryTake());
+    }
+
     [Theory(DisplayName = "a change naming the threshold as anything but a number is refused naming it")]
     [InlineData("""{"skipThreshold":true}""")]
     [InlineData("""{"skipThreshold":[0.7]}""")]

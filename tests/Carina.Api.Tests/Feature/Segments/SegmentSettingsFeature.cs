@@ -5,6 +5,7 @@ using System.Text.Json;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Base;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Segments;
 using Carina.TestSupport;
 
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -32,6 +33,7 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
             services.AddSingleton<IAtomicWrite, UnguardedWrites>();
             services.AddSingleton(Models);
+            services.AddSingleton(Told);
             services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
         }));
 
@@ -50,6 +52,8 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
     public HeldSegmentSettings Settings { get; } = new();
 
     public SpeechModels Models { get; } = new([MadeUpSpeechModels.First, MadeUpSpeechModels.Second, MadeUpSpeechModels.Of("third", runsHere: false)]);
+
+    public ChosenAtOnce Told { get; } = new();
 
     public HttpClient Anonymous() => Built.WithTestScheme().CreateClient();
 

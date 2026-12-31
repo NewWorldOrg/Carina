@@ -6,6 +6,8 @@ public sealed record WordsHearingSettings
 
     public const string ModelInTheImage = "/opt/whisper/ggml-large-v3-turbo-q5_0.bin";
 
+    public const string ModelsBesideTheImage = "/var/lib/carina/models";
+
     public const int MostThreads = 4;
 
     public static readonly WordsHearingSettings Default = new();
@@ -13,6 +15,8 @@ public sealed record WordsHearingSettings
     public string Programme { get; init; } = InTheImage;
 
     public string Model { get; init; } = ModelInTheImage;
+
+    public string Models { get; init; } = ModelsBesideTheImage;
 
     public int Threads { get; init; } = ThreadsOn(Environment.ProcessorCount);
 

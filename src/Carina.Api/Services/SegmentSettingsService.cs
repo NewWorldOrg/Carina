@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using Carina.Api.Common;
 using Carina.Domain.Base;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Segments;
 
 namespace Carina.Api.Services;
 
@@ -12,6 +13,7 @@ public sealed class SegmentSettingsService(
     ISegmentSettingsRepository rows,
     SpeechModels models,
     IAtomicWrite writes,
+    ChosenAtOnce told,
     TimeProvider clock,
     ILogger<SegmentSettingsService> logger)
 {
@@ -38,6 +40,11 @@ public sealed class SegmentSettingsService(
         Change change = await writes.AllOrNothingAsync(token => WriteAsync(threshold, model, token), cancellationToken);
 
         Tell(change);
+
+        if (model is not null)
+        {
+            told.Tell();
+        }
 
         return InForce(change.After);
     }

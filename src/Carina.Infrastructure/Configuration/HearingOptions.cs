@@ -14,6 +14,8 @@ public sealed class HearingOptions
 
     public string? Model { get; set; }
 
+    public string? Models { get; set; }
+
     public void ReadFrom(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -22,6 +24,7 @@ public sealed class HearingOptions
 
         Programme = section[nameof(Programme)];
         Model = section[nameof(Model)];
+        Models = section[nameof(Models)];
     }
 
     public WordsHearingSettings Read()
@@ -30,6 +33,7 @@ public sealed class HearingOptions
         {
             Programme = Absolute(Programme, nameof(Programme), WordsHearingSettings.InTheImage),
             Model = Absolute(Model, nameof(Model), WordsHearingSettings.ModelInTheImage),
+            Models = Absolute(Models, nameof(Models), WordsHearingSettings.ModelsBesideTheImage),
         };
 
         HeardWords.Named(settings.ModelName);

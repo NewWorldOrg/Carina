@@ -24,10 +24,18 @@ public sealed class HearingOptionsTests
         Assert.Equal(("/srv/whisper", "/srv/a-model.bin", "a-model+2"), (settings.Programme, settings.Model, settings.ModelName));
     }
 
+    [Fact(DisplayName = "the speech models are kept beside the image unless another folder is configured")]
+    public void TheModelsAreKeptBesideTheImage()
+    {
+        Assert.Equal("/var/lib/carina/models", Options().Read().Models);
+        Assert.Equal("/srv/models", Options(("Hearing:Models", "/srv/models")).Read().Models);
+    }
+
     [Theory(DisplayName = "a program or a model that is not absolute, or a model without a name, stops the process naming the setting")]
     [InlineData("Hearing:Programme", "whisper-cli")]
     [InlineData("Hearing:Model", "a-model.bin")]
     [InlineData("Hearing:Model", "/srv/")]
+    [InlineData("Hearing:Models", "models")]
     public void WhatCannotBeReadStopsTheProcess(string key, string value)
     {
         Assert.False(new HearingValidation().Validate(null, Options((key, value))).Succeeded);
