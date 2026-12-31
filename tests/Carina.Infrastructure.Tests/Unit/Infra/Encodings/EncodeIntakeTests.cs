@@ -8,6 +8,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Logs;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -501,7 +502,7 @@ public sealed class EncodeIntakeTests
                 new HeldEncodeIntake(Recordings, Jobs),
                 Jobs,
                 new EncodeSetDomainService(Rows, Profiles, Destinations, new HeldEncodeQualityMeasurements(), new UnguardedWrites()),
-                new EncodeSetGroundReader(new AskedMachine(), new MachineSettings(), new EncodePlaces(new IntegritySettings(), Holding)),
+                new EncodeSetGroundReader(new AskedMachine(), new MachineSettings(), new EncodePlaces(new OutputRootMounts(new IntegritySettings()), Holding)),
                 AutoRun,
                 Events,
                 Told,

@@ -2,6 +2,7 @@ using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -99,7 +100,7 @@ public sealed class EncodeQualityRoomTests : IDisposable
     private EncodeQualityRoom Room(string? workedIn = null)
         => new(
             new EncodePlaces(
-                new IntegritySettings(),
+                new OutputRootMounts(new IntegritySettings()),
                 new EncodeSettings
                 {
                     OutputRoots = [new StorageRootPath(Encodes, shelf.Root), new StorageRootPath(Spare, spare.Root)],

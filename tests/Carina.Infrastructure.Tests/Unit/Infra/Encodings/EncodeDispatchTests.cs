@@ -4,6 +4,7 @@ using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Streaming;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
@@ -993,7 +994,7 @@ public sealed class EncodeDispatchTests
             restartHeard is null ? NullLogger<EncodeRestart>.Instance : restartHeard));
         services.AddScoped(_ => new EncodeScratchCleaner(
             scratch ?? new HeldEncodeScratch(),
-            new EncodePlaces(new IntegritySettings(), settings),
+            new EncodePlaces(new OutputRootMounts(new IntegritySettings()), settings),
             clock,
             NullLogger<EncodeScratchCleaner>.Instance));
         services.AddScoped<EncodeJobRunner>(_ =>

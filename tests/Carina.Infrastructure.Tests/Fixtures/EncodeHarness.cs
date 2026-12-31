@@ -11,6 +11,7 @@ using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -69,7 +70,7 @@ internal sealed class EncodeHarness : IDisposable
 
     public IntegritySettings Mounts { get; }
 
-    public EncodePlaces Places => new(Mounts, Settings);
+    public EncodePlaces Places => new(new OutputRootMounts(Mounts), Settings);
 
     public TimeProvider Clock { get; set; }
 

@@ -1,10 +1,9 @@
 using Carina.Domain.Encodings;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 
 namespace Carina.Infrastructure.Encodings;
 
-public sealed class EncodePlaces(IntegritySettings mounts, EncodeSettings settings)
+public sealed class EncodePlaces(IOutputRootMounts mounts, EncodeSettings settings)
 {
     public bool WorksBesideTheArtefact => settings.WorkedIn is null;
 
@@ -14,7 +13,7 @@ public sealed class EncodePlaces(IntegritySettings mounts, EncodeSettings settin
     {
         ArgumentNullException.ThrowIfNull(root);
 
-        return mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(root))?.Path;
+        return mounts.WhereIs(root);
     }
 
     public string? WhereTheArtefactGoes(OutputRoot root)

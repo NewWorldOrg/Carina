@@ -7,6 +7,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Persistence;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 
 using Microsoft.EntityFrameworkCore;
@@ -35,7 +36,7 @@ public sealed class EncodeQualitySamplesTests : IAsyncLifetime, IDisposable
         ArgumentNullException.ThrowIfNull(database);
 
         container = database.Infrastructure(services => services.AddSingleton(new EncodePlaces(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Shelf, tree.Root)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Shelf, tree.Root)] }),
             new EncodeSettings())));
     }
 

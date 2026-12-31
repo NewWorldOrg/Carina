@@ -9,6 +9,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Logs;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.TestSupport;
 
@@ -161,7 +162,7 @@ public sealed class EncodeIntakeJobTests
             services.AddScoped<IMachineCapabilityReader>(_ => new AskedMachine());
             services.AddSingleton(new MachineSettings());
             services.AddSingleton(new EncodePlaces(
-                new IntegritySettings(),
+                new OutputRootMounts(new IntegritySettings()),
                 new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("encodes"), "/srv/encodes")] }));
             services.AddScoped<EncodeSetDomainService>();
             services.AddScoped<EncodeSetGroundReader>();

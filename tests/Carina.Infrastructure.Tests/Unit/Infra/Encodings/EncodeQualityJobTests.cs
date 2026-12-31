@@ -5,6 +5,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
@@ -115,7 +116,7 @@ public sealed class EncodeQualityJobTests : IDisposable
         services.AddSingleton<IQualityProgramme>(programme);
         services.AddSingleton(machine);
         services.AddSingleton(settings);
-        services.AddSingleton(new EncodePlaces(new IntegritySettings(), settings));
+        services.AddSingleton(new EncodePlaces(new OutputRootMounts(new IntegritySettings()), settings));
         services.AddSingleton<EncodeQualityInHand>();
         services.AddSingleton<EncodeQualityRoom>();
         services.AddSingleton<TimeProvider>(clock);
