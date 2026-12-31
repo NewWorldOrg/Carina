@@ -18,9 +18,11 @@ public sealed class SpeechModelFolderTests : IDisposable
 
     private readonly KeptLines<SpeechModelFolder> log = new();
 
+    private readonly HandTurnedClock clock = new();
+
     private readonly SpeechModelFolder folder;
 
-    public SpeechModelFolderTests() => folder = new SpeechModelFolder(new WordsHearingSettings { Models = tree.Root }, log);
+    public SpeechModelFolderTests() => folder = At(tree.Root);
 
     public void Dispose() => tree.Dispose();
 
@@ -47,10 +49,8 @@ public sealed class SpeechModelFolderTests : IDisposable
     [InlineData(false)]
     public async Task AWrongFileIsDeleted(bool sameLength)
     {
-        byte[] wrong = MadeUpSpeechModels.Content("first-decoder.bin");
-        wrong[0] ^= 1;
         Hold("first-encoder.bin");
-        tree.Holding("first-decoder.bin", sameLength ? wrong : wrong[..^1]);
+        HoldWrong("first-decoder.bin", sameLength, TimeSpan.FromHours(1));
 
         await folder.CheckAsync(Model, Cancel);
 
@@ -59,33 +59,131 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Contains("first-decoder.bin", Assert.Single(log.Lines, line => line.Level is LogLevel.Warning).Line, StringComparison.Ordinal);
     }
 
-    [Fact(DisplayName = "a file replaced after it was checked is checked again, and one taken away is missing at once")]
+    [Fact(DisplayName = "a file replaced after it was checked is checked again, and one of another length or taken away is missing at once")]
     public async Task AFileReplacedIsCheckedAgain()
     {
         Hold("first-encoder.bin");
         Hold("first-decoder.bin");
         await folder.CheckAsync(Model, Cancel);
 
-        tree.Holding("first-decoder.bin", MadeUpSpeechModels.Content("something longer than before.bin"));
+        HoldWrong("first-decoder.bin", sameLength: true, TimeSpan.Zero);
+        Assert.Equal(SpeechModelFiles.Unchecked, folder.StandingOf(Model));
+
+        HoldWrong("first-decoder.bin", sameLength: false, TimeSpan.Zero);
+        Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
+
+        Hold("first-decoder.bin", TimeSpan.Zero);
         Assert.Equal(SpeechModelFiles.Unchecked, folder.StandingOf(Model));
 
         File.Delete(tree.Under("first-decoder.bin"));
         Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
     }
 
+    [Theory(DisplayName = "a file still being copied into the folder counts as missing and is left alone without a word, and is checked once the whole of it is there")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFileStillBeingCopiedIsLeftAlone(bool lengthSetFirst)
+    {
+        Hold("first-encoder.bin");
+
+        for (int look = 0; look < 5; look++)
+        {
+            HoldWrong("first-decoder.bin", lengthSetFirst, TimeSpan.FromSeconds(1));
+            await folder.CheckAsync(Model, Cancel);
+            Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
+            clock.Turn(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.Equal(["first-decoder.bin", "first-encoder.bin"], Files());
+
+        Hold("first-decoder.bin", TimeSpan.Zero);
+        await folder.CheckAsync(Model, Cancel);
+
+        Assert.Equal(SpeechModelFiles.Checked, folder.StandingOf(Model));
+        Assert.Empty(log.Lines);
+    }
+
+    [Theory(DisplayName = "a wrong file is deleted once nothing was written to it for two minutes, and not before")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWrongFileIsDeletedOnceNothingWasWrittenForTwoMinutes(bool sameLength)
+    {
+        HoldWrong("first-decoder.bin", sameLength, TimeSpan.Zero);
+        await folder.CheckAsync(Model, Cancel);
+
+        clock.Turn(TimeSpan.FromSeconds(119));
+        await folder.CheckAsync(Model, Cancel);
+        Assert.Equal(["first-decoder.bin"], Files());
+
+        clock.Turn(TimeSpan.FromSeconds(1));
+        await folder.CheckAsync(Model, Cancel);
+        Assert.Empty(Files());
+        Assert.Single(log.Lines);
+    }
+
+    [Fact(DisplayName = "a wrong file another is written over while it is being checked is left alone")]
+    public async Task AFileWrittenOverDuringTheCheckIsLeftAlone()
+    {
+        HoldWrong("first-decoder.bin", sameLength: true, TimeSpan.FromHours(1));
+        SpeechModelFolder checking = At(tree.Root, new ClockThatIsAsked(clock, () => HoldWrong("first-decoder.bin", sameLength: false, TimeSpan.Zero)));
+
+        await checking.CheckAsync(Model, Cancel);
+
+        Assert.Equal(["first-decoder.bin"], Files());
+        Assert.Empty(log.Lines);
+    }
+
+    [Fact(DisplayName = "a file that cannot be read counts as missing, is told of once and kept, and is checked once it can be read though nothing was written to it")]
+    public async Task AFileThatCannotBeReadIsKept()
+    {
+        Hold("first-encoder.bin");
+        Hold("first-decoder.bin");
+
+        using (new FileStream(tree.Under("first-decoder.bin"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await folder.CheckAsync(Model, Cancel);
+            await folder.CheckAsync(Model, Cancel);
+            Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
+        }
+
+        Assert.Equal(["first-decoder.bin", "first-encoder.bin"], Files());
+        (LogLevel level, string line, Exception? failure) = Assert.Single(log.Lines);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains("first-decoder.bin", line, StringComparison.Ordinal);
+        Assert.IsType<IOException>(failure);
+
+        await folder.CheckAsync(Model, Cancel);
+        Assert.Equal(SpeechModelFiles.Checked, folder.StandingOf(Model));
+    }
+
     [Fact(DisplayName = "a wrong file that cannot be deleted counts as missing instead of being read over and over, and is told of once")]
     public async Task AWrongFileThatCannotBeDeletedCountsAsMissing()
     {
         SpeechModel unremovable = new(new SpeechModelId("first"), "first+1", [new SpeechModelFile("version", MadeUpSpeechModels.Nowhere, Model.Files[0].Sha256, 1)], true);
-        SpeechModelFolder kernel = new(new WordsHearingSettings { Models = "/proc" }, log);
+        SpeechModelFolder kernel = At("/proc", new HandTurnedClock(new DateTimeOffset(File.GetLastWriteTimeUtc("/proc/version")).AddHours(1)));
 
         await kernel.CheckAsync(unremovable, Cancel);
         SpeechModelFiles after = kernel.StandingOf(unremovable);
         await kernel.CheckAsync(unremovable, Cancel);
+        SpeechModelFetched? inTheWay = kernel.MakeWayFor(unremovable);
         kernel.Delete(unremovable);
 
         Assert.Equal(SpeechModelFiles.Missing, after);
         Assert.Single(log.Lines, line => line.Failure is not null);
+        Assert.Equal(SpeechModelFailure.NotWritable, inTheWay?.Failure);
+    }
+
+    [Fact(DisplayName = "a folder standing in the place of a file is in the way of its model, and neither an empty place nor a file still being copied is")]
+    public async Task AFolderInThePlaceOfAFileIsInTheWay()
+    {
+        HoldWrong("first-decoder.bin", sameLength: false, TimeSpan.Zero);
+        await folder.CheckAsync(Model, Cancel);
+        Assert.Null(folder.MakeWayFor(Model));
+
+        tree.HoldingDirectory("first-encoder.bin");
+
+        Assert.Equal(SpeechModelFailure.NotWritable, folder.MakeWayFor(Model)!.Failure);
+        Assert.True(Directory.Exists(tree.Under("first-encoder.bin")));
     }
 
     [Fact(DisplayName = "a part put in place is checked already, takes the place of what stood there, and leaves no part")]
@@ -122,12 +220,38 @@ public sealed class SpeechModelFolderTests : IDisposable
     {
         tree.Holding("a file", 1);
 
-        Assert.Null(new SpeechModelFolder(new WordsHearingSettings { Models = tree.Under("made", "models") }, log).Make());
+        Assert.Null(At(tree.Under("made", "models")).Make());
         Assert.True(Directory.Exists(tree.Under("made", "models")));
-        Assert.Equal(SpeechModelFailure.NotWritable, new SpeechModelFolder(new WordsHearingSettings { Models = tree.Under("a file") }, log).Make()!.Failure);
+        Assert.Equal(SpeechModelFailure.NotWritable, At(tree.Under("a file")).Make()!.Failure);
     }
 
-    private void Hold(string name) => tree.Holding(name, MadeUpSpeechModels.Content(name));
+    private SpeechModelFolder At(string path, TimeProvider? told = null) => new(new WordsHearingSettings { Models = path }, told ?? clock, log);
+
+    private void Hold(string name, TimeSpan? ago = null) => Hold(name, MadeUpSpeechModels.Content(name), ago ?? TimeSpan.FromHours(1));
+
+    private void HoldWrong(string name, bool sameLength, TimeSpan ago)
+    {
+        byte[] wrong = MadeUpSpeechModels.Content(name);
+        wrong[0] ^= 1;
+
+        Hold(name, sameLength ? wrong : wrong[..^1], ago);
+    }
+
+    private void Hold(string name, byte[] content, TimeSpan ago)
+    {
+        tree.Holding(name, content);
+        File.SetLastWriteTimeUtc(tree.Under(name), clock.GetUtcNow().UtcDateTime - ago);
+    }
 
     private string[] Files() => [.. Directory.EnumerateFiles(tree.Root).Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal)];
+
+    private sealed class ClockThatIsAsked(TimeProvider clock, Action asked) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            asked();
+
+            return clock.GetUtcNow();
+        }
+    }
 }

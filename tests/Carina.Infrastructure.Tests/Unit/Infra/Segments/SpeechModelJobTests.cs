@@ -65,6 +65,39 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
     }
 
+    [Fact(DisplayName = "a file being copied in by hand while the host cannot be reached is never deleted, and is used as soon as the whole of it is there")]
+    public async Task AFileBeingCopiedInByHandIsUsedOnceWhole()
+    {
+        await using SpeechModelRun run = harness.Start();
+        harness.Server.Answer = Unreachable;
+        await run.LookAsync();
+
+        foreach (int copied in new[] { 100, 200, 300 })
+        {
+            harness.Holding(First, copied, TimeSpan.FromSeconds(1));
+            await AfterAsync(run, TimeSpan.FromMinutes(1), asked: 1);
+            Assert.Equal((copied, SpeechModelState.Failed), (new FileInfo(Path.Combine(harness.Path, First)).Length, run.Of("first").State));
+        }
+
+        harness.Holding(First, ago: TimeSpan.Zero);
+        await AfterAsync(run, TimeSpan.FromMinutes(1), asked: 1);
+
+        Assert.Equal("first", run.InUse);
+        Assert.Empty(harness.FolderLog.Lines);
+    }
+
+    [Fact(DisplayName = "a file still being copied in does not keep the model from being downloaded, and what was downloaded takes its place")]
+    public async Task AFileStillBeingCopiedDoesNotKeepTheModelFromComing()
+    {
+        harness.Holding(First, firstBytes: 100, ago: TimeSpan.Zero);
+        await using SpeechModelRun run = harness.Start();
+
+        await run.LookAsync();
+
+        Assert.Equal("first", run.InUse);
+        Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
+    }
+
     [Fact(DisplayName = "going from one model to another and back, with the app started again in between, always ends with the one chosen in use and its file alone, the one before staying in use until then")]
     public async Task GoingToAnotherModelAndBack()
     {
@@ -344,13 +377,46 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal("first", run.InUse);
     }
 
+    [Fact(DisplayName = "a folder standing in the place of the file is told before anything is asked for, and once it is gone the model is downloaded at the next try")]
+    public async Task AFolderInThePlaceOfTheFileIsTold()
+    {
+        harness.Holding($"{First}/in the way");
+        await using SpeechModelRun run = harness.Start();
+
+        await run.LookAsync();
+        Assert.Equal(new SpeechModelSetback(SpeechModelFailure.NotWritable), run.Of("first").Setback);
+        await AfterAsync(run, TimeSpan.FromHours(1), asked: 0);
+        Assert.Single(harness.Log.Lines, line => line.Level is LogLevel.Warning);
+
+        Directory.Delete(Path.Combine(harness.Path, First), recursive: true);
+        await AfterAsync(run, TimeSpan.FromHours(1), asked: 1);
+        Assert.Equal("first", run.InUse);
+    }
+
+    [Fact(DisplayName = "a model chosen once more is downloaded at the next look, also when the look that was told could not read the settings")]
+    public async Task ACallIsNotLostWhenTheSettingsCannotBeRead()
+    {
+        await using SpeechModelRun run = harness.Start();
+        harness.Server.Answer = Unreachable;
+        await run.LookAsync();
+        harness.Server.Answer = ModelServer.WholeAsync;
+
+        run.Board.LookAgain();
+        harness.Settings.AfterReading = _ => throw new InvalidOperationException("the database is away");
+        await Assert.ThrowsAsync<InvalidOperationException>(run.LookAsync);
+        harness.Settings.AfterReading = null;
+        await run.LookAsync();
+
+        Assert.Equal("first", run.InUse);
+    }
+
     [Fact(DisplayName = "a host that cannot be reached is tried again an hour later, and a damaged file a day later, while the other model stays in use, each told once however often it fails")]
     public async Task AFailedDownloadIsTriedAgainLater()
     {
         harness.Holding(First);
         await harness.ChooseAsync("second");
         await using SpeechModelRun run = harness.Start();
-        harness.Server.Answer = (_, to, cancel) => ModelServer.HeadAsync(to, 503, cancel, "Content-Length: 0");
+        harness.Server.Answer = Unreachable;
 
         await run.LookAsync();
         Assert.Equal(new SpeechModelSetback(SpeechModelFailure.Unreachable), run.Of("second").Setback);
@@ -434,6 +500,9 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await Eventually.Happens(() => run.InUse is "first", "the next look passes");
         await run.Job.StopAsync(CancellationToken.None);
     }
+
+    private static Task Unreachable(AskedOfTheServer asked, Stream to, CancellationToken cancellationToken)
+        => ModelServer.HeadAsync(to, 503, cancellationToken, "Content-Length: 0");
 
     private static async Task StallAsync(AskedOfTheServer asked, Stream to, CancellationToken cancellationToken)
     {

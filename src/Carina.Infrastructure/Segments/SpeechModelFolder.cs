@@ -7,9 +7,11 @@ using Microsoft.Extensions.Logging;
 
 namespace Carina.Infrastructure.Segments;
 
-public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<SpeechModelFolder> logger)
+public sealed class SpeechModelFolder(WordsHearingSettings settings, TimeProvider clock, ILogger<SpeechModelFolder> logger)
 {
     public const string PartExtension = ".part";
+
+    public static readonly TimeSpan FinishedAfter = TimeSpan.FromMinutes(2);
 
     private readonly ConcurrentDictionary<string, Looked> looked = new(StringComparer.Ordinal);
 
@@ -32,17 +34,17 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
     {
         ArgumentNullException.ThrowIfNull(file);
 
-        if (StampOf(file) is not { } stamp)
+        if (StampOf(file) is not { } stamp || stamp.Bytes != file.Bytes)
         {
             return SpeechModelFiles.Missing;
         }
 
-        if (!looked.TryGetValue(file.Name, out Looked? known) || known.Stamp != stamp)
+        return ContentOf(file, stamp) switch
         {
-            return SpeechModelFiles.Unchecked;
-        }
-
-        return known.IsRight ? SpeechModelFiles.Checked : SpeechModelFiles.Missing;
+            null => SpeechModelFiles.Unchecked,
+            Content.Right => SpeechModelFiles.Checked,
+            _ => SpeechModelFiles.Missing,
+        };
     }
 
     public SpeechModelFetched? Make()
@@ -59,25 +61,22 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
         return null;
     }
 
+    public SpeechModelFetched? MakeWayFor(SpeechModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        return model.Files.Select(MakeWayFor).FirstOrDefault(refused => refused is not null);
+    }
+
     public async Task CheckAsync(SpeechModel model, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(model);
 
-        foreach (SpeechModelFile file in model.Files.Where(file => StandingOf(file) is SpeechModelFiles.Unchecked))
+        foreach (SpeechModelFile file in model.Files)
         {
-            if (StampOf(file) is not { } stamp)
+            if (StampOf(file) is { } stamp && ContentOf(file, stamp) is not (Content.Right or Content.Wrong))
             {
-                continue;
-            }
-
-            bool isRight = stamp.Bytes == file.Bytes && await HoldsAsync(file, cancellationToken);
-
-            looked[file.Name] = new Looked(stamp, isRight);
-
-            if (!isRight)
-            {
-                logger.LogWarning("The file {File} is not the one the model {Model} is made of; it is deleted and downloaded again.", file.Name, model.Id.Value);
-                Delete(PathOf(file));
+                await CheckAsync(model, file, stamp, cancellationToken);
             }
         }
     }
@@ -95,7 +94,7 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
 
         if (StampOf(file) is { } stamp)
         {
-            looked[file.Name] = new Looked(stamp, true);
+            looked[file.Name] = new Looked(stamp, Content.Right);
         }
 
         return SpeechModelFetched.Whole;
@@ -120,18 +119,57 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
         }
     }
 
-    private async Task<bool> HoldsAsync(SpeechModelFile file, CancellationToken cancellationToken)
+    private async Task CheckAsync(SpeechModel model, SpeechModelFile file, Stamp stamp, CancellationToken cancellationToken)
+    {
+        Content content = stamp.Bytes == file.Bytes ? await ReadAsync(model, file, cancellationToken) : Content.Wrong;
+
+        if (content is Content.Wrong && !IsFinished(file, stamp))
+        {
+            content = Content.Unfinished;
+        }
+
+        looked[file.Name] = new Looked(stamp, content);
+
+        if (content is Content.Wrong)
+        {
+            logger.LogWarning("The file {File} is not the one the model {Model} is made of; it is deleted and downloaded again.", file.Name, model.Id.Value);
+            Delete(PathOf(file));
+        }
+    }
+
+    private async Task<Content> ReadAsync(SpeechModel model, SpeechModelFile file, CancellationToken cancellationToken)
     {
         try
         {
             await using FileStream reading = File.OpenRead(PathOf(file));
 
-            return Convert.ToHexStringLower(await SHA256.HashDataAsync(reading, cancellationToken)) == file.Sha256;
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(reading, cancellationToken)) == file.Sha256 ? Content.Right : Content.Wrong;
         }
-        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        catch (Exception refusal) when (refusal is IOException or UnauthorizedAccessException)
         {
-            return false;
+            if (looked.GetValueOrDefault(file.Name)?.Content is not Content.Unread)
+            {
+                logger.LogWarning(refusal, "The file {File} of the model {Model} cannot be read; it is kept, and counts as missing until it can be.", file.Name, model.Id.Value);
+            }
+
+            return Content.Unread;
         }
+    }
+
+    private bool IsFinished(SpeechModelFile file, Stamp stamp) => clock.GetUtcNow() - stamp.WrittenAt >= FinishedAfter && StampOf(file) == stamp;
+
+    private Content? ContentOf(SpeechModelFile file, Stamp stamp) => looked.TryGetValue(file.Name, out Looked? known) && known.Stamp == stamp ? known.Content : null;
+
+    private SpeechModelFetched? MakeWayFor(SpeechModelFile file)
+    {
+        if (Directory.Exists(PathOf(file)))
+        {
+            return new SpeechModelFetched(SpeechModelFailure.NotWritable, $"a folder stands in the place of {file.Name}");
+        }
+
+        return StampOf(file) is { } stamp && ContentOf(file, stamp) is Content.Wrong && Delete(PathOf(file)) is { } refusal
+            ? new SpeechModelFetched(SpeechModelFailure.NotWritable, $"a wrong file stands in the place of {file.Name} and cannot be deleted", refusal)
+            : null;
     }
 
     private Stamp? StampOf(SpeechModelFile file)
@@ -141,12 +179,14 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
         return found.Exists ? new Stamp(found.Length, found.LastWriteTimeUtc) : null;
     }
 
-    private void Delete(string path)
+    private Exception? Delete(string path)
     {
         try
         {
             File.Delete(path);
             undeleted.TryRemove(path, out _);
+
+            return null;
         }
         catch (Exception refusal) when (refusal is IOException or UnauthorizedAccessException)
         {
@@ -154,10 +194,23 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
             {
                 logger.LogWarning(refusal, "The file {File} of a speech model could not be deleted.", System.IO.Path.GetFileName(path));
             }
+
+            return refusal;
         }
     }
 
     private sealed record Stamp(long Bytes, DateTime WrittenAt);
 
-    private sealed record Looked(Stamp Stamp, bool IsRight);
+    private sealed record Looked(Stamp Stamp, Content Content);
+
+    private enum Content
+    {
+        Right = 0,
+
+        Wrong = 1,
+
+        Unfinished = 2,
+
+        Unread = 3,
+    }
 }

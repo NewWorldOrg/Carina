@@ -133,11 +133,12 @@ internal sealed class SpeechModelHarness : IAsyncDisposable
         }
     }
 
-    public SpeechModelHarness Holding(string name, int? firstBytes = null)
+    public SpeechModelHarness Holding(string name, int? firstBytes = null, TimeSpan? ago = null)
     {
         byte[] content = MadeUpSpeechModels.Content(name.Replace(SpeechModelFolder.PartExtension, string.Empty, StringComparison.Ordinal));
 
         tree.Holding($"{Folder}/{name}", content[..(firstBytes ?? content.Length)]);
+        File.SetLastWriteTimeUtc(tree.Under(Folder, name), Clock.GetUtcNow().UtcDateTime - (ago ?? TimeSpan.FromHours(1)));
 
         return this;
     }

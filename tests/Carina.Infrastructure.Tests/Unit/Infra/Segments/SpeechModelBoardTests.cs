@@ -24,7 +24,7 @@ public sealed class SpeechModelBoardTests : IDisposable
 
     public SpeechModelBoardTests()
     {
-        folder = new SpeechModelFolder(new WordsHearingSettings { Models = tree.Root }, NullLogger<SpeechModelFolder>.Instance);
+        folder = new SpeechModelFolder(new WordsHearingSettings { Models = tree.Root }, new HandTurnedClock(), NullLogger<SpeechModelFolder>.Instance);
         board = new SpeechModelBoard(new SpeechModels([First, Second]), folder, told);
     }
 

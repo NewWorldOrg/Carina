@@ -28,10 +28,14 @@ public sealed class SpeechModelJob(
 
     public async Task<bool> LookAsync(CancellationToken cancellationToken)
     {
-        bool isTold = told.TryTake();
+        if (told.TryTake())
+        {
+            Forget();
+        }
+
         SpeechModel chosen = await ChosenAsync(cancellationToken);
 
-        if (board.Choose(chosen) || isTold)
+        if (board.Choose(chosen))
         {
             Forget();
         }
@@ -112,7 +116,7 @@ public sealed class SpeechModelJob(
     {
         long unwritten = chosen.Bytes - BytesOf(chosen);
 
-        if (folder.Make() is { } refused)
+        if ((folder.Make() ?? folder.MakeWayFor(chosen)) is { } refused)
         {
             return refused with { Short = LackingWhen(refused, unwritten) };
         }
