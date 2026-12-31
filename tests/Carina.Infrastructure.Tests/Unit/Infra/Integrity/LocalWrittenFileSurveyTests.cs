@@ -163,8 +163,8 @@ public sealed class LocalWrittenFileSurveyTests
     [Fact(DisplayName = "a place left unwalked because it lies on a recording root is one warning, written when the survey is made and not again each time it is asked")]
     public async Task APlaceLeftUnwalkedIsSaidOnceWhenTheSurveyIsMade()
     {
-        using var recordings = new TempTree();
-        using var pictures = new TempTree();
+        using TempTree recordings = new();
+        using TempTree pictures = new();
         WrittenLines lines = new();
 
         LocalWrittenFileSurvey survey = new(
@@ -189,7 +189,7 @@ public sealed class LocalWrittenFileSurveyTests
     [Fact(DisplayName = "a place a recording root comes to lie on after the survey was made is left unwalked from then on, and that is one warning")]
     public void APlaceARecordingRootComesToLieOnLaterIsLeftUnwalkedFromThenOn()
     {
-        using var encodes = new TempTree();
+        using TempTree encodes = new();
         HeldOutputRootMounts mounts = new();
         WrittenLines lines = new();
         LocalWrittenFileSurvey survey = new(
