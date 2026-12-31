@@ -7,6 +7,7 @@ using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -183,6 +184,29 @@ public sealed class LocalWrittenFileSurveyTests
         await survey.ListAsync(LocalWrittenFileSurvey.ThumbnailPlace, Cancel);
 
         Assert.Single(lines.At(LogLevel.Warning));
+    }
+
+    [Fact(DisplayName = "a place a recording root comes to lie on after the survey was made is left unwalked from then on, and that is one warning")]
+    public void APlaceARecordingRootComesToLieOnLaterIsLeftUnwalkedFromThenOn()
+    {
+        using var encodes = new TempTree();
+        HeldOutputRootMounts mounts = new();
+        WrittenLines lines = new();
+        LocalWrittenFileSurvey survey = new(
+            mounts,
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
+            new ThumbnailSettings(),
+            new CaptionSettings(),
+            lines.For<LocalWrittenFileSurvey>());
+        string[] before = [.. survey.Places.Select(place => place.Value)];
+
+        mounts.Hold(new StorageRootPath(Primary, encodes.Root));
+
+        Assert.Equal(["encodes"], before);
+        Assert.Empty(survey.Places);
+        Assert.Null(survey.WhereIs(Encodes));
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal(("encodes", "primary"), (told.Only("Root"), told.Only("OtherRoot")));
     }
 
     [Fact]
