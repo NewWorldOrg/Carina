@@ -4,6 +4,58 @@ namespace Carina.Broadcast.Tests;
 
 public sealed class SyntheticBroadcastTests
 {
+    public static TheoryData<string, SyntheticBroadcast> EveryWayABroadcastDiffersFromTheOneAsMeasured => new()
+    {
+        { nameof(SyntheticBroadcast.Picture), new SyntheticBroadcast { Picture = SyntheticPicture.FullHd } },
+        { nameof(SyntheticBroadcast.Sound), new SyntheticBroadcast { Sound = SyntheticSound.Surround } },
+        { nameof(SyntheticBroadcast.WithCaptions), new SyntheticBroadcast { WithCaptions = false } },
+        { nameof(SyntheticBroadcast.Captions), new SyntheticBroadcast { Captions = SyntheticCaptions.ShownForAWhile } },
+        { nameof(SyntheticBroadcast.WithSuperimpose), new SyntheticBroadcast { WithSuperimpose = false } },
+        { nameof(SyntheticBroadcast.ProgramNumber), new SyntheticBroadcast { ProgramNumber = SyntheticBroadcast.SomeProgramNumber + 1 } },
+        { nameof(SyntheticBroadcast.Length), new SyntheticBroadcast { Length = TimeSpan.FromSeconds(4) } },
+        { nameof(SyntheticBroadcast.QuietBreaks), new SyntheticBroadcast { QuietBreaks = [TimeSpan.FromSeconds(1)] } },
+        { nameof(SyntheticBroadcast.StartsAt), new SyntheticBroadcast { StartsAt = TimeSpan.FromHours(1) } },
+        { nameof(SyntheticBroadcast.PictureLateBy), new SyntheticBroadcast { PictureLateBy = TimeSpan.FromMilliseconds(500) } },
+        { nameof(SyntheticBroadcast.Plain), new SyntheticBroadcast { Plain = true } },
+        { nameof(SyntheticBroadcast.Watermarked), new SyntheticBroadcast { Watermarked = true } },
+        { nameof(SyntheticBroadcast.Murmuring), new SyntheticBroadcast { Murmuring = true } },
+        { nameof(SyntheticBroadcast.Programme), new SyntheticBroadcast { Programme = "another-ffmpeg" } },
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryWayABroadcastDiffersFromTheOneAsMeasured))]
+    public void ABroadcastThatDiffersInAnyWayIsNotTakenForTheOneAlreadyWritten(string property, SyntheticBroadcast different)
+    {
+        Assert.True(
+            different.WhatIsWritten() != SyntheticBroadcast.AsMeasured().WhatIsWritten(),
+            $"a broadcast of another {property} would be handed the file of the one as measured");
+    }
+
+    [Fact]
+    public void ABroadcastWhoseBrandIsHiddenForAWhileIsNotTakenForTheOneThatShowsItThroughout()
+    {
+        SyntheticBroadcast shown = new() { Watermarked = true };
+
+        Assert.NotEqual(
+            shown.WhatIsWritten(),
+            (shown with { Unbranded = [(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2))] }).WhatIsWritten());
+    }
+
+    [Fact]
+    public void ABroadcastSaidAgainInTheSameWordsIsTheOneAlreadyWritten()
+        => Assert.Equal(
+            new SyntheticBroadcast { QuietBreaks = [TimeSpan.FromSeconds(1)] }.WhatIsWritten(),
+            new SyntheticBroadcast { QuietBreaks = [TimeSpan.FromSeconds(1)] }.WhatIsWritten());
+
+    [Fact]
+    public void EveryPropertyABroadcastIsWrittenFromIsOneTheDifferencesAboveCover()
+        => Assert.Equal(
+            typeof(SyntheticBroadcast).GetProperties().Where(property => property.SetMethod is not null).Select(property => property.Name)
+                .Order(StringComparer.Ordinal),
+            EveryWayABroadcastDiffersFromTheOneAsMeasured.Select(row => (string)row[0])
+                .Append(nameof(SyntheticBroadcast.Unbranded))
+                .Order(StringComparer.Ordinal));
+
     [Fact]
     public void TheSideInformationCarriesAnAssociationAMapAndTheCaptionStreams()
     {

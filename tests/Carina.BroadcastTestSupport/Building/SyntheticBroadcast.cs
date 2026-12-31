@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 
 namespace Carina.BroadcastTestSupport;
 
@@ -375,7 +376,24 @@ public sealed record SyntheticBroadcast
         return arguments;
     }
 
-    public async Task<string> WriteAsync(string path, CancellationToken cancellationToken = default)
+    public string WhatIsWritten()
+        => string.Join(
+            '\n',
+            [
+                Programme,
+                Sound.ToString(),
+                CarriesSideInformation ? Convert.ToHexString(SHA256.HashData(SideInformation())) : string.Empty,
+                .. Arguments(CarriesSideInformation ? "side" : null, CarriesASoundEncodedAhead ? "sound" : null, "written"),
+            ]);
+
+    public Task<string> WriteAsync(string path, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        return BroadcastsWrittenOnce.CopyAsync(this, path, cancellationToken);
+    }
+
+    public async Task<string> WriteAfreshAsync(string path, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(path);
 
