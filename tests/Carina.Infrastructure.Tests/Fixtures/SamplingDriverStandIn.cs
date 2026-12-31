@@ -84,6 +84,9 @@ internal sealed class SamplingDriverStandIn : IDriverClient
         CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
+    public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
         => throw new NotSupportedException();
 

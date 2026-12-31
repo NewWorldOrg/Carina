@@ -207,6 +207,45 @@ public sealed class DriverIpcClientTests
         Assert.Equal(DeviceDetection.Busy, devices[1].Detection);
     }
 
+    [Fact(DisplayName = "reads the disks the driver found, with the name of each one that carries a mark")]
+    public async Task ReadsTheDisksTheDriverFound()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.Disks =
+        [
+            new StorageDiskDto { Folder = "shelf-a", Filesystem = "ext4", FreeBytes = 40, TotalBytes = 100, Name = "shelf-a-0a1b2c3d" },
+            new StorageDiskDto { Folder = "shelf-b", FreeBytes = 0, TotalBytes = 0, Problem = DiskProblems.Unmeasured },
+        ];
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<IReadOnlyList<StorageDiskDto>> call = await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out IReadOnlyList<StorageDiskDto>? disks));
+        Assert.Equal(
+            [("shelf-a", "shelf-a-0a1b2c3d", null), ("shelf-b", null, DiskProblems.Unmeasured)],
+            disks.Select(disk => (disk.Folder, disk.Name, disk.Problem)));
+        Assert.Equal(("ext4", 40L, 100L), (disks[0].Filesystem, disks[0].FreeBytes, disks[0].TotalBytes));
+    }
+
+    [Fact(DisplayName = "a driver that does not declare recordingDisks is not asked for its disks")]
+    public async Task ADriverThatDoesNotFindDisksIsNotAskedForThem()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Storage]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<IReadOnlyList<StorageDiskDto>> call = await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.Equal(DriverCallOutcome.Refused, call.Outcome);
+        Assert.Equal("capabilityMissing", call.Problem?.Title);
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Disks));
+    }
+
     [Fact(DisplayName = "FR-002: reads the driver's lines after the one named, as many as asked for")]
     public async Task ReadsTheDriversLinesAfterTheOneNamed()
     {
