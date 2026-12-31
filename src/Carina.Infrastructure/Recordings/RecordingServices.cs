@@ -40,6 +40,7 @@ public static class RecordingServices
         services.TryAddSingleton<IDiskAnswerHook>(provider => provider.GetRequiredService<KnownRecordingDisks>());
         services.TryAddSingleton<FoundDiskMounts>();
         services.TryAddSingleton<IOutputRootMounts, OutputRootMounts>();
+        services.TryAddSingleton<BoundedDiskReads>();
         services.TryAddSingleton<IRecordingFileWeigher, LocalRecordingFileWeigher>();
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();
         services.AddSingleton<RecordingStreamSupervisor>();

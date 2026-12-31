@@ -324,11 +324,13 @@ internal sealed class WeighedFiles : IRecordingFileWeigher
 
     public List<string> Read { get; } = [];
 
-    public Task<long?> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
+    public bool Unanswered { get; set; }
+
+    public Task<FileWeighing> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
     {
         Read.Add($"{root.Value}/{fileName.Value}");
 
-        return Task.FromResult(Weighs);
+        return Task.FromResult(Unanswered ? FileWeighing.Unanswered : FileWeighing.Of(Weighs));
     }
 
     public DateTime? LastWritten { get; set; }

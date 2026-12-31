@@ -171,6 +171,49 @@ public sealed class OrphanRecoveryServiceTests
         Assert.Equal(running.Id.Wire, ended.Value("Recording"));
     }
 
+    [Fact(DisplayName = "a recording over with nothing writing it is not marked while its file does not say how large it is in time, and is marked with its weight once it does")]
+    public async Task ARecordingIsMarkedOnceItsFileSaysHowLargeItIs()
+    {
+        var ledger = new StreamLedger();
+        Recording running = InFlight(Airs, Now.AddMinutes(-1));
+        ledger.Hold(running);
+        WeighedFiles files = new() { Weighs = 900_000_000, Unanswered = true };
+        OrphanRecoveryService recovery = Recovery(ledger, new WatchedDriver(), new WatchClock(Now), files);
+
+        await recovery.RecoverAsync(Hello(), [], Cancel);
+        Recording left = ledger.Read(running.Id);
+        files.Unanswered = false;
+        await recovery.RecoverAsync(Hello(), [], Cancel);
+        Recording marked = ledger.Read(running.Id);
+
+        Assert.True(left.IsInFlight);
+        Assert.Null(left.Outcome);
+        Assert.Empty(left.OutcomeDetail);
+        Assert.Equal(RecordingOutcome.Truncated, marked.Outcome);
+        Assert.Equal(900_000_000, marked.FileSizeObserved);
+    }
+
+    [Fact(DisplayName = "a recording left by a stream that ended on a full disk is not failed while its file does not say how large it is in time, and is failed with its weight once it does")]
+    public async Task ARecordingIsFailedOnAFullDiskOnceItsFileSaysHowLargeItIs()
+    {
+        var ledger = new StreamLedger();
+        Recording running = InFlight(Airs, Airs.AddMinutes(30));
+        ledger.Hold(running);
+        WeighedFiles files = new() { Weighs = WhatLandedBeforeTheDiskFilled, Unanswered = true };
+        OrphanRecoveryService recovery = Recovery(ledger, new WatchedDriver(), new WatchClock(Now), files);
+
+        await recovery.RecoverAsync(Hello(), [FilledTheDisk(running)], Cancel);
+        Recording left = ledger.Read(running.Id);
+        files.Unanswered = false;
+        await recovery.RecoverAsync(Hello(), [FilledTheDisk(running)], Cancel);
+        Recording failed = ledger.Read(running.Id);
+
+        Assert.True(left.IsInFlight);
+        Assert.Empty(left.OutcomeDetail);
+        Assert.Equal(RecordingOutcome.Failed, failed.Outcome);
+        Assert.Equal(WhatLandedBeforeTheDiskFilled, failed.FileSizeObserved);
+    }
+
     [Fact]
     public async Task ARecordingRecoveryFailsOnAFullDiskIsWrittenAsAnError()
     {

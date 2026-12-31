@@ -6,18 +6,26 @@ namespace Carina.Infrastructure.Recordings;
 
 public sealed class LocalRecordingFileWeigher(
     IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     ILogger<LocalRecordingFileWeigher> logger) : IRecordingFileWeigher
 {
-    public Task<long?> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
-        => Task.FromResult(Read(root, fileName, found => found.Length, cancellationToken));
-
-    public Task<DateTime?> LastWrittenAsync(
+    public async Task<FileWeighing> WeighAsync(
         OutputRoot root,
         RecordingFileName fileName,
         CancellationToken cancellationToken)
-        => Task.FromResult(Read(root, fileName, found => found.LastWriteTimeUtc, cancellationToken));
+    {
+        BoundedRead<long?> read = await ReadAsync(root, fileName, found => found.Length, cancellationToken);
 
-    private T? Read<T>(
+        return read.Answered ? FileWeighing.Of(read.Value) : FileWeighing.Unanswered;
+    }
+
+    public async Task<DateTime?> LastWrittenAsync(
+        OutputRoot root,
+        RecordingFileName fileName,
+        CancellationToken cancellationToken)
+        => (await ReadAsync(root, fileName, found => found.LastWriteTimeUtc, cancellationToken)).Value;
+
+    private async Task<BoundedRead<T?>> ReadAsync<T>(
         OutputRoot root,
         RecordingFileName fileName,
         Func<FileInfo, T> reading,
@@ -36,12 +44,34 @@ public sealed class LocalRecordingFileWeigher(
                 root.Value,
                 fileName.Value);
 
-            return null;
+            return new BoundedRead<T?>(true, null);
         }
 
+        BoundedRead<T?> read = await reads.ReadAsync(
+            root,
+            () => Look(root, fileName, Path.Combine(mounted, fileName.Value), reading),
+            cancellationToken);
+
+        if (!read.Answered)
+        {
+            logger.LogWarning(
+                "The disk under output root {Root} did not say anything of the file {File} within {Seconds} s, so the "
+                + "file is read as unanswered rather than as not there, and nothing under that root is read until "
+                + "the read that is still out comes back.",
+                root.Value,
+                fileName.Value,
+                BoundedDiskReads.Longest.TotalSeconds);
+        }
+
+        return read;
+    }
+
+    private T? Look<T>(OutputRoot root, RecordingFileName fileName, string path, Func<FileInfo, T> reading)
+        where T : struct
+    {
         try
         {
-            FileInfo found = new(Path.Combine(mounted, fileName.Value));
+            FileInfo found = new(path);
 
             return found.Exists ? reading(found) : null;
         }
