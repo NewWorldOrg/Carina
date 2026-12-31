@@ -128,6 +128,7 @@ public static class TestLayoutRules
         new("Programmes", "ProgrammeSearchFoldingSchema"),
         new("Quality", "QualityTablesDroppedWholeSchema"),
         new("Recordings", "RecordingBroadcastGroupSchema"),
+        new("Recordings", "RecordingDiskSchema"),
         new("Recordings", "RecordingDropPositionSchema"),
         new("Recordings", "RecordingFileNameSchema"),
         new("Recordings", "RecordingJsonShapeSchema"),

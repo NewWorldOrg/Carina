@@ -3675,6 +3675,52 @@ namespace Carina.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Carina.Domain.Recordings.RecordingDisk", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<bool>("Fixed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("fixed");
+
+                    b.Property<string>("Folder")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("folder");
+
+                    b.Property<bool>("InUse")
+                        .HasColumnType("boolean")
+                        .HasColumnName("in_use");
+
+                    b.HasKey("Name")
+                        .HasName("pk_recording_disk");
+
+                    b.HasIndex("Fixed")
+                        .IsUnique()
+                        .HasDatabaseName("ux_recording_disk_fixed")
+                        .HasFilter("fixed");
+
+                    b.HasIndex("Folder")
+                        .IsUnique()
+                        .HasDatabaseName("ux_recording_disk_folder");
+
+                    b.ToTable("recording_disk", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_recording_disk_fixed", "NOT fixed OR in_use");
+
+                            t.HasCheckConstraint("ck_recording_disk_name", "btrim(name) = name\nAND length(name) > 0\nAND name <> '.'\nAND strpos(name, '/') = 0\nAND strpos(name, chr(92)) = 0\nAND strpos(name, '..') = 0");
+                        });
+                });
+
             modelBuilder.Entity("Carina.Domain.Reservations.Reservation", b =>
                 {
                     b.Property<Guid>("Id")
