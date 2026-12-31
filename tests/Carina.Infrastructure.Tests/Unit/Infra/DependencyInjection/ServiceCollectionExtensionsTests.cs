@@ -709,6 +709,34 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Equal("/srv/recordings", read.OutputRoots[0].Path);
     }
 
+    [Fact(DisplayName = "where an output root is mounted is answered by one registration, made once, from what Integrity:OutputRoots says")]
+    public void AnswersWhereAnOutputRootIsMountedFromOneRegistration()
+    {
+        Dictionary<string, string?> settings = ValidSettings();
+        settings["Integrity:OutputRoots"] = "primary=/srv/recordings;bulk=/mnt/bulk";
+        IServiceCollection registered = Registered(settings);
+        using ServiceProvider provider = registered.BuildServiceProvider();
+
+        IOutputRootMounts mounts = provider.GetRequiredService<IOutputRootMounts>();
+
+        Assert.IsType<OutputRootMounts>(mounts);
+        Assert.Same(mounts, provider.GetRequiredService<IOutputRootMounts>());
+        Assert.Single(registered, service => service.ServiceType == typeof(IOutputRootMounts));
+        Assert.DoesNotContain(registered, service => service.ServiceType == typeof(OutputRootMounts));
+        Assert.Equal("/srv/recordings", mounts.WhereIs(new OutputRoot("primary")));
+        Assert.Equal("/mnt/bulk", mounts.WhereIs(new OutputRoot("bulk")));
+        Assert.Null(mounts.WhereIs(new OutputRoot("elsewhere")));
+        Assert.Equal(["primary", "bulk"], mounts.All().Select(mounted => mounted.Root.Value));
+    }
+
+    [Fact(DisplayName = "with no output root written the registration lists nothing")]
+    public void AnswersThatNothingIsMountedWhenNoOutputRootIsWritten()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+
+        Assert.Empty(provider.GetRequiredService<IOutputRootMounts>().All());
+    }
+
     [Fact]
     public void RejectsAnOutputRootMountedNowhere()
     {

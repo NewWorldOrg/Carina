@@ -33,6 +33,7 @@ public static class RecordingServices
         services.TryAddSingleton(RecordingWatchSettings.Default);
         services.TryAddSingleton<RecordingProgressSettings>(provider =>
             provider.GetRequiredService<IOptions<RecordingProgressOptions>>().Value.Read());
+        services.TryAddSingleton<IOutputRootMounts, OutputRootMounts>();
         services.TryAddSingleton<IRecordingFileWeigher, LocalRecordingFileWeigher>();
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();
         services.AddSingleton<RecordingStreamSupervisor>();
