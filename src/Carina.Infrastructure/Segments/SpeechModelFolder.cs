@@ -17,12 +17,7 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, ILogger<Spe
 
     public string Path => settings.Models;
 
-    public string PathOf(SpeechModelFile file)
-    {
-        ArgumentNullException.ThrowIfNull(file);
-
-        return System.IO.Path.Combine(settings.Models, file.Name);
-    }
+    public string PathOf(SpeechModelFile file) => settings.PathOf(file);
 
     public string PartOf(SpeechModelFile file) => PathOf(file) + PartExtension;
 

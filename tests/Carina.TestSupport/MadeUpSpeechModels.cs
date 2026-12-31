@@ -20,6 +20,9 @@ public static class MadeUpSpeechModels
             [.. (parts.Length is 0 ? ["model"] : parts).Select(part => File(id, part, from ?? Nowhere))],
             runsHere);
 
+    public static SpeechModelInUse InUse(string name, bool isChosen = true)
+        => new(new SpeechModel(new SpeechModelId(name), name, [File(name, "model", Nowhere)], true), isChosen);
+
     public static byte[] Content(string name) => Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat($"{name} ", 512)));
 
     public static SpeechModels Both(Uri? from = null) => new([Of("first", from: from), Of("second", from: from)]);

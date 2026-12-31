@@ -31,5 +31,5 @@ public interface IWordsListener
 {
     bool IsReady { get; }
 
-    Task<WordsListened> ListenAsync(WordsToHear asked, CancellationToken cancellationToken);
+    Task<WordsListened> ListenAsync(SpeechModel model, WordsToHear asked, CancellationToken cancellationToken);
 }

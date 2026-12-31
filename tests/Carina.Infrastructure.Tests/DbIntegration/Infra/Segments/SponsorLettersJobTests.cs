@@ -33,6 +33,8 @@ public sealed class SponsorLettersJobTests : IClassFixture<MigratedRepositoryDat
             services.AddSingleton<IWordsListener>(made.Made.Listener);
             services.AddSingleton(made.Settings);
             services.AddSingleton(made.Made.Settings);
+            services.AddSingleton(made.Made.Models);
+            services.AddSingleton<ISpeechModelStandings>(made.Made.Standings);
             services.AddSingleton(made.Made.Mounts);
             services.AddSingleton<TimeProvider>(clock);
         });

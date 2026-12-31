@@ -110,15 +110,20 @@ public sealed class SegmentContextDomainServiceTests
         Assert.Equal((TimeSpan.FromMinutes(1), other.Frames.Span[^1].At), (other.Programme.Starts, other.Programme.Ends));
     }
 
-    [Fact(DisplayName = "BR-CD-032: what was heard in the recording comes along with the name of its programme, the latest hearing first")]
+    [Fact(DisplayName = "BR-CD-032: what the model that last finished hearing the recording heard in it comes along with the name of its programme, the latest first, and what other models heard, or was heard and never finished, does not")]
     public async Task WhatWasHeardComesAlong()
     {
         LearningExtraction judged = Record();
         PlaceToHear place = new(TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(615), PlaceToHearReason.InAdverts);
 
         await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "a-model", "前の声", Now), Cancel);
-        await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "another-model", "後の声", Now.AddMinutes(1)), Cancel);
+        await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "a-model", "後の声", Now.AddMinutes(1)), Cancel);
+        await words.KeepAsync(HeardWords.Of(judged.RecordingId, place, "another-model", "別の声", Now.AddMinutes(2)), Cancel);
         await words.KeepAsync(HeardWords.Of(RecordingId.New(), place, "a-model", "よその声", Now.AddMinutes(2)), Cancel);
+
+        Assert.Empty((await Service.OfAsync(judged, Cancel)).Heard);
+
+        await words.FinishAsync(RecordingHearing.Finished(judged.RecordingId, Now, "a-model", words.All(), 0, Now.AddMinutes(3)), Cancel);
 
         CommonLetterPairs common = CommonLetterPairs.Of(["次の番組"]);
         SegmentContext context = await Service.OfAsync(judged, Cancel) with { NextProgrammeName = "次の番組", CommonPairs = common };
@@ -127,6 +132,10 @@ public sealed class SegmentContextDomainServiceTests
         Assert.Equal(["後の声", "前の声"], context.Heard.Select(heard => heard.Text));
         Assert.Equal((context.ProgrammeName, context.NextProgrammeName, 2), (context.WithoutOtherEpisodes().ProgrammeName, context.WithoutOtherEpisodes().NextProgrammeName, context.WithoutOtherEpisodes().Heard.Count));
         Assert.Same(common, context.WithoutOtherEpisodes().CommonPairs);
+
+        await words.FinishAsync(RecordingHearing.Finished(judged.RecordingId, Now, "another-model", words.All(), 0, Now.AddMinutes(4)), Cancel);
+
+        Assert.Equal(["別の声"], (await Service.OfAsync(judged, Cancel)).Heard.Select(heard => heard.Text));
     }
 
     [Fact(DisplayName = "BR-CD-037: where the letters of the sponsors were seen in the recording comes along, the latest look first")]

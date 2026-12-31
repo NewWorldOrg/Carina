@@ -6,6 +6,7 @@ using Carina.Domain.Machines;
 using Carina.Domain.Programmes;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
+using Carina.TestSupport;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Segments;
 
@@ -23,6 +24,8 @@ public sealed class WhisperWordsListenerTests : IDisposable
         """;
 
     private static readonly WordsToHear Asked = new("/srv/a recording.m2ts", new ServiceId(1040), TimeSpan.FromSeconds(99.7), TimeSpan.FromSeconds(130.3), false);
+
+    private static readonly SpeechModel Model = MadeUpSpeechModels.First;
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
@@ -80,7 +83,7 @@ public sealed class WhisperWordsListenerTests : IDisposable
         string sizes = stands.Named("sizes");
         WhisperWordsListener listener = Listener(Cuts, $"nice > {nice}\nwc -c < \"$4\" > {sizes}\ndirname \"$4\" > {stands.Named("room")}\n{Hears}");
 
-        WordsListened heard = await listener.ListenAsync(Asked, Cancel);
+        WordsListened heard = await listener.ListenAsync(Model, Asked, Cancel);
 
         Assert.Equal((" 次回の架空の物語", null), (heard.Text, heard.Fault));
         Assert.Equal(("19", "5"), (File.ReadAllText(nice).Trim(), File.ReadAllText(sizes).Trim()));
@@ -93,11 +96,11 @@ public sealed class WhisperWordsListenerTests : IDisposable
         string cut = stands.Named("cut.wav");
         await File.WriteAllBytesAsync(cut, Wave([]));
 
-        Assert.Equal(WordsListened.Heard(string.Empty), await Listener($"{LastArgument}\ncp {cut} \"$last\"", "echo 'no sound' >&2; exit 11").ListenAsync(Asked, Cancel));
+        Assert.Equal(WordsListened.Heard(string.Empty), await Listener($"{LastArgument}\ncp {cut} \"$last\"", "echo 'no sound' >&2; exit 11").ListenAsync(Model, Asked, Cancel));
 
         await File.WriteAllBytesAsync(cut, Wave([1, 0]));
 
-        Assert.Equal(" 次回の架空の物語", (await Listener($"{LastArgument}\ncp {cut} \"$last\"", Hears).ListenAsync(Asked, Cancel)).Text);
+        Assert.Equal(" 次回の架空の物語", (await Listener($"{LastArgument}\ncp {cut} \"$last\"", Hears).ListenAsync(Model, Asked, Cancel)).Text);
     }
 
     [Fact(DisplayName = "BR-CD-032: only a sound file that ends where its samples would begin is without sound")]
@@ -119,7 +122,7 @@ public sealed class WhisperWordsListenerTests : IDisposable
     [InlineData(Cuts, LastArgument + "\nprintf '{\"heard\":[]}' > \"$last.json\"", "whisper", "could not be read")]
     public async Task WhatFailsIsTold(string cutting, string hearing, string programme, string complaint)
     {
-        WordsListened heard = await Listener(cutting, hearing).ListenAsync(Asked, Cancel);
+        WordsListened heard = await Listener(cutting, hearing).ListenAsync(Model, Asked, Cancel);
 
         Assert.Null(heard.Text);
         Assert.StartsWith(programme, heard.Fault, StringComparison.Ordinal);
@@ -132,7 +135,7 @@ public sealed class WhisperWordsListenerTests : IDisposable
         string pids = stands.Named("pids");
         string room = stands.Named("room");
         using CancellationTokenSource stopping = new();
-        Task<WordsListened> hearing = Listener(Cuts, $"dirname \"$4\" > {room}\necho $$ >> {pids}\nexec sleep 600").ListenAsync(Asked, stopping.Token);
+        Task<WordsListened> hearing = Listener(Cuts, $"dirname \"$4\" > {room}\necho $$ >> {pids}\nexec sleep 600").ListenAsync(Model, Asked, stopping.Token);
         await StandIns.WroteDown(pids, 1);
 
         await stopping.CancelAsync();
@@ -146,14 +149,18 @@ public sealed class WhisperWordsListenerTests : IDisposable
     public void ALetterCutInHalfIsPassedOver()
         => Assert.Equal("海\ufffd辺", WhisperWordsListener.TextIn([.. "{\"transcription\":[{\"text\":\"海"u8, 0xE5, .. "\"},{\"text\":\"辺\"}]}"u8]));
 
-    [Fact(DisplayName = "BR-CD-032: the program and its model are both wanted")]
-    public void TheProgramAndItsModelAreBothWanted()
+    [Fact(DisplayName = "BR-CD-032: the program is wanted, and its model is told to it by its file in the folder of the models")]
+    public async Task TheProgramIsWantedAndToldItsModel()
     {
-        WordsHearingSettings settings = new() { Programme = stands.Script("exit 0"), Model = stands.Node() };
+        WordsHearingSettings settings = new() { Programme = stands.Script($"echo \"$2\" > {stands.Named("model")}\n{Hears}"), Models = "/srv/models" };
+        WhisperWordsListener listener = Listener(settings, stands.Script(Cuts));
 
-        Assert.True(Listener(settings).IsReady);
+        Assert.True(listener.IsReady);
         Assert.False(Listener(settings with { Programme = stands.Named("absent") }).IsReady);
-        Assert.False(Listener(settings with { Model = stands.Named("absent") }).IsReady);
+
+        await listener.ListenAsync(Model, Asked, Cancel);
+
+        Assert.Equal("/srv/models/first-model.bin", File.ReadAllText(stands.Named("model")).Trim());
     }
 
     private static byte[] Wave(byte[] samples)
@@ -166,7 +173,7 @@ public sealed class WhisperWordsListenerTests : IDisposable
         ];
 
     private WhisperWordsListener Listener(string cutting, string hearing)
-        => Listener(new WordsHearingSettings { Programme = stands.Script(hearing), Model = stands.Node() }, stands.Script(cutting));
+        => Listener(new WordsHearingSettings { Programme = stands.Script(hearing) }, stands.Script(cutting));
 
     private static WhisperWordsListener Listener(WordsHearingSettings settings, string cutting = "ffmpeg")
         => new(new MachineSettings { Programme = cutting }, settings, TimeProvider.System);

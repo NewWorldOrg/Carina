@@ -17,28 +17,43 @@ internal sealed class HeldHearingWorklist(HeldLearningExtractions records, HeldR
 {
     public List<Recording> Recordings { get; } = [];
 
+    public int Asked { get; private set; }
+
     public Task<IReadOnlyList<AwaitedHearing>> AwaitingAsync(
-        string model,
+        SpeechModelInUse inUse,
         IReadOnlyCollection<RecordingId> passedOver,
         IReadOnlyCollection<RecordingId> triedAgain,
         int skip,
         int atMost,
         CancellationToken cancellationToken)
-        => Task.FromResult<IReadOnlyList<AwaitedHearing>>(
+    {
+        Asked++;
+
+        return Task.FromResult<IReadOnlyList<AwaitedHearing>>(
         [
             .. Recordings
                 .Where(recording => !passedOver.Contains(recording.Id)
-                                    && RecordingHearing.IsAwaited(detections.Of(recording.Id), words.HearingOf(recording.Id), model, triedAgain.Contains(recording.Id)))
+                                    && RecordingHearing.IsAwaited(detections.Of(recording.Id), words.HearingOf(recording.Id), inUse, triedAgain.Contains(recording.Id)))
                 .OrderByDescending(recording => recording.StartedAtActual)
                 .Skip(skip)
                 .Take(atMost)
                 .Select(recording => new AwaitedHearing(recording, records.Row(recording.Id)!, detections.Of(recording.Id)!.DetectedAt)),
         ]);
+    }
+}
+
+internal sealed class HeldStandings : ISpeechModelStandings
+{
+    public SpeechModelInUse? InUse { get; set; } = new(MadeUpSpeechModels.First, true);
+
+    public IReadOnlyList<SpeechModelStanding> Read() => [];
 }
 
 internal sealed class HeldListener : IWordsListener
 {
     public ConcurrentQueue<WordsToHear> Asked { get; } = new();
+
+    public ConcurrentQueue<SpeechModel> With { get; } = new();
 
     public int Stopped { get; private set; }
 
@@ -46,9 +61,10 @@ internal sealed class HeldListener : IWordsListener
 
     public bool IsReady { get; set; } = true;
 
-    public async Task<WordsListened> ListenAsync(WordsToHear asked, CancellationToken cancellationToken)
+    public async Task<WordsListened> ListenAsync(SpeechModel model, WordsToHear asked, CancellationToken cancellationToken)
     {
         Asked.Enqueue(asked);
+        With.Enqueue(model);
 
         try
         {
@@ -77,6 +93,10 @@ internal sealed class WordsHearingHarness : IDisposable
 
     public HeldListener Listener { get; } = new();
 
+    public HeldStandings Standings { get; } = new();
+
+    public SpeechModels Models { get; init; } = MadeUpSpeechModels.Both();
+
     public KeptLines<WordsHearingJob> Log { get; } = new();
 
     public WordsHearingSettings Settings { get; init; } = new()
@@ -92,14 +112,16 @@ internal sealed class WordsHearingHarness : IDisposable
     public IReadOnlyList<(double From, double Until)> Heard
         => [.. Listener.Asked.Select(asked => (Math.Round(asked.From.TotalSeconds, 1), Math.Round(asked.Until.TotalSeconds, 1)))];
 
-    public WordsHearingJob Job()
+    public WordsHearingJob Job(TimeProvider? clock = null)
         => new(
             Detection.Scopes,
             Listener,
+            Models,
+            Standings,
             Detection.Lowest,
             Mounts,
             Settings,
-            new FixedClock(HeardAt),
+            clock ?? new FixedClock(HeardAt),
             Log);
 
     public async Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true, double[]? cuts = null)
