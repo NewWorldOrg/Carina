@@ -29,11 +29,16 @@ green() {
   [ "${found}" = green ] || fail "${commit}: ${found}"
 }
 
+# バージョンだけを変えたプルリクエストは一部のテストしか動かしていないので、同じツリーでもマージのあとに全部を動かす。
 already_tested() {
   proposed="$(git rev-parse --verify --quiet 'HEAD^2')" || fail "this commit merges no pull request"
   tree="$(git rev-parse --verify 'HEAD^{tree}')" || fail "the tree of this commit could not be read"
   tested="$(git rev-parse --verify "${proposed}^{tree}")" || fail "the tree of ${proposed} could not be read"
   [ "${tree}" = "${tested}" ] || fail "the merged tree is not the tree of ${proposed}"
+  changed="$(git diff --name-only 'HEAD^1' HEAD)" || fail "what the pull request changed could not be read"
+  [ -n "${changed}" ] || fail "the pull request changed nothing"
+  printf '%s\n' "${changed}" | grep -qvxF -e "${props}" -e "${readme}" \
+    || fail "the pull request changed nothing but $(printf '%s\n' "${changed}" | paste -sd ' ' -), so it may not have run in full"
   green "${proposed}" "$1"
 }
 
@@ -278,6 +283,23 @@ EOF
 
   expect "only the version, pushed rather than proposed" "the merged tree is not the tree of that commit" \
     push "$(commit "${bumped}" "${sound}" "${green}")" checks
+
+  merged() {
+    tested="$(echo "$2" | git commit-tree "$1" -p "${sound}")"
+    record "${tested}" checks:completed:success "shard (1):completed:success" publish:completed:skipped
+    commit "$1" "${sound}" "${tested}"
+  }
+
+  expect "only the version merged, from a green pull request with the same tree" \
+    "the pull request changed nothing but Directory.Build.props README.md, so it may not have run in full" \
+    push "$(merged "${bumped}" "only the version")" checks
+  expect "only the README merged, from a green pull request with the same tree" \
+    "the pull request changed nothing but README.md, so it may not have run in full" \
+    push "$(merged "$(tree_with 1.2.0 1.2.0 "" "one more line" old)" "only the README")" checks
+  expect "the version and the code merged, from a green pull request with the same tree" "${skips}" \
+    push "$(merged "$(tree_with 1.3.0 1.3.0 "" "" new)" "the version and the code")" checks
+  expect "nothing merged, from a green pull request with the same tree" "the pull request changed nothing" \
+    push "$(merged "${before}" "nothing")" checks
   expect "a tested tree, on an event that is neither" "workflow_dispatch is neither a push nor a pull request" \
     workflow_dispatch "$(of "${green}")" checks
 }
