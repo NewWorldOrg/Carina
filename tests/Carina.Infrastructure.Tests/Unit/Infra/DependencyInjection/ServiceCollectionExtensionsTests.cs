@@ -8,6 +8,7 @@ using Carina.Domain.DriverStatus;
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
 using Carina.Domain.Integrity;
+using Carina.Domain.Logs;
 using Carina.Domain.Machines;
 using Carina.Domain.Migration;
 using Carina.Domain.Notifications;
@@ -735,6 +736,27 @@ public sealed class ServiceCollectionExtensionsTests
         using ServiceProvider provider = Build(ValidSettings());
 
         Assert.Empty(provider.GetRequiredService<IOutputRootMounts>().All());
+    }
+
+    [Fact(DisplayName = "the storage places kept out of an exported log take the recordings' places from the mounts each time they are asked for")]
+    public void TakesTheRecordingsPlacesFromTheMountsEachTimeTheStoragePlacesAreAskedFor()
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(new OutputRoot("primary"), "/srv/recordings"));
+        using ServiceProvider provider = Registered(ValidSettings())
+            .AddSingleton<IOutputRootMounts>(mounts)
+            .BuildServiceProvider();
+        IReadOnlyList<string> before = provider.GetRequiredService<LogStoragePlaces>().Paths;
+
+        mounts.Hold(
+            new StorageRootPath(new OutputRoot("primary"), "/srv/recordings"),
+            new StorageRootPath(new OutputRoot("bulk"), "/mnt/bulk"));
+        IReadOnlyList<string> after = provider.GetRequiredService<LogStoragePlaces>().Paths;
+
+        Assert.Contains("/srv/recordings", before);
+        Assert.DoesNotContain("/mnt/bulk", before);
+        Assert.Contains("/srv/recordings", after);
+        Assert.Contains("/mnt/bulk", after);
     }
 
     [Fact]
