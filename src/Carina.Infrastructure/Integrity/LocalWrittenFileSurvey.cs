@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 using Carina.Domain.Captions;
 using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
@@ -16,20 +18,20 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
 
     public static readonly OutputRoot CaptionPlace = new("captions");
 
-    private readonly IReadOnlyList<Walkable> places;
+    private readonly IOutputRootMounts recordings;
 
-    private readonly IReadOnlyList<Walkable> walked;
+    private readonly EncodeSettings encodes;
 
-    private readonly IReadOnlyList<Walkable> named;
+    private readonly string? drawnInto;
 
-    private readonly bool drawsPictures;
+    private readonly string? keptIn;
 
-    private readonly bool keepsCaptions;
+    private readonly ConcurrentDictionary<(Walkable Place, Walkable Other), bool> toldLeftUnwalked = new();
 
     private readonly ILogger<LocalWrittenFileSurvey> logger;
 
     public LocalWrittenFileSurvey(
-        IntegritySettings recordings,
+        IOutputRootMounts recordings,
         EncodeSettings encodes,
         ThumbnailSettings thumbnails,
         CaptionSettings captions,
@@ -41,59 +43,23 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
         ArgumentNullException.ThrowIfNull(captions);
         ArgumentNullException.ThrowIfNull(logger);
 
+        this.recordings = recordings;
+        this.encodes = encodes;
         this.logger = logger;
+        drawnInto = thumbnails.WrittenTo;
+        keptIn = captions.WrittenTo;
 
-        List<Walkable> taken = [.. recordings.OutputRoots.Select(root => Walkable.Of(root, StoragePlace.Recordings))];
-        List<Walkable> offered = [.. encodes.OutputRoots.Select(root => Walkable.Of(root, StoragePlace.Encodes))];
-
-        if (thumbnails.WrittenTo is { } drawnInto)
-        {
-            offered.Add(Walkable.Of(new StorageRootPath(ThumbnailPlace, drawnInto), StoragePlace.Thumbnails));
-        }
-
-        if (captions.WrittenTo is { } keptIn)
-        {
-            offered.Add(Walkable.Of(new StorageRootPath(CaptionPlace, keptIn), StoragePlace.Captions));
-        }
-
-        List<Walkable> kept = [];
-
-        foreach (Walkable place in offered)
-        {
-            if (taken.FirstOrDefault(other => other.Collides(place)) is { } other)
-            {
-                logger.LogWarning(
-                    "{Place} {Root} at {Path} is not checked against the ledger: it is {Other} {OtherRoot} at "
-                    + "{OtherPath} under another name, or inside it, or around it.",
-                    place.Place,
-                    place.Root.Value,
-                    place.Path,
-                    other.Place,
-                    other.Root.Value,
-                    other.Path);
-
-                continue;
-            }
-
-            taken.Add(place);
-            kept.Add(place);
-        }
-
-        places = kept;
-        walked = taken;
-        named = [.. recordings.OutputRoots.Select(root => Walkable.Of(root, StoragePlace.Recordings)), .. offered];
-        drawsPictures = thumbnails.WrittenTo is not null;
-        keepsCaptions = captions.WrittenTo is not null;
+        TellWhatIsLeftUnwalked();
     }
 
-    public IReadOnlyList<OutputRoot> Places => [.. places.Select(place => place.Root)];
+    public IReadOnlyList<OutputRoot> Places => [.. LaidOut().Places.Select(place => place.Root)];
 
     public Task<RootListing> ListAsync(OutputRoot place, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(place);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (places.FirstOrDefault(candidate => candidate.Root.Equals(place)) is not { } found)
+        if (LaidOut().Places.FirstOrDefault(candidate => candidate.Root.Equals(place)) is not { } found)
         {
             throw new ArgumentException(
                 $"'{place.Value}' is not one of the places this process writes into and walks.",
@@ -111,14 +77,15 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
         ArgumentNullException.ThrowIfNull(ledger);
         ArgumentNullException.ThrowIfNull(declared);
 
+        Layout laid = LaidOut();
         List<DeclaredFile> claimed = [.. declared];
 
-        if (drawsPictures)
+        if (drawnInto is not null)
         {
             claimed.AddRange(ledger.Select(row => new DeclaredFile(ThumbnailPlace, PictureOf(row))));
         }
 
-        if (keepsCaptions)
+        if (keptIn is not null)
         {
             claimed.AddRange(ledger.Select(row => new DeclaredFile(CaptionPlace, row.Id.Wire + CaptionSettings.Extension)));
             claimed.AddRange(ledger.Select(row => new DeclaredFile(CaptionPlace, row.Id.Wire + DataBroadcastShelf.Extension)));
@@ -128,18 +95,18 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
 
         foreach (DeclaredFile file in claimed)
         {
-            foreach (Walkable owner in named.Where(place => place.Root.Equals(file.Root)))
+            foreach (Walkable owner in laid.Named.Where(place => place.Root.Equals(file.Root)))
             {
                 string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(owner.Path, file.Path));
 
-                seenElsewhere.AddRange(SeenElsewhere(file, full));
+                seenElsewhere.AddRange(SeenElsewhere(laid.Walked, file, full));
             }
         }
 
         return [.. claimed.Concat(seenElsewhere).Distinct()];
     }
 
-    private IEnumerable<DeclaredFile> SeenElsewhere(DeclaredFile file, string full)
+    private static IEnumerable<DeclaredFile> SeenElsewhere(IReadOnlyList<Walkable> walked, DeclaredFile file, string full)
     {
         foreach (Walkable place in walked)
         {
@@ -154,7 +121,7 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
     {
         ArgumentNullException.ThrowIfNull(ledger);
 
-        return drawsPictures
+        return drawnInto is not null
             ?
             [
                 .. ledger
@@ -168,10 +135,72 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
     {
         ArgumentNullException.ThrowIfNull(place);
 
-        return places.FirstOrDefault(candidate => candidate.Root.Equals(place))?.Path;
+        return LaidOut().Places.FirstOrDefault(candidate => candidate.Root.Equals(place))?.Path;
+    }
+
+    private void TellWhatIsLeftUnwalked() => LaidOut();
+
+    private Layout LaidOut()
+    {
+        List<Walkable> taken = [.. recordings.All().Select(root => Walkable.Of(root, StoragePlace.Recordings))];
+        List<Walkable> offered = Offered();
+        List<Walkable> named = [.. taken, .. offered];
+        List<Walkable> kept = [];
+
+        foreach (Walkable place in offered)
+        {
+            if (taken.FirstOrDefault(other => other.Collides(place)) is { } other)
+            {
+                LeftUnwalked(place, other);
+
+                continue;
+            }
+
+            taken.Add(place);
+            kept.Add(place);
+        }
+
+        return new Layout(kept, taken, named);
+    }
+
+    private List<Walkable> Offered()
+    {
+        List<Walkable> offered = [.. encodes.OutputRoots.Select(root => Walkable.Of(root, StoragePlace.Encodes))];
+
+        if (drawnInto is not null)
+        {
+            offered.Add(Walkable.Of(new StorageRootPath(ThumbnailPlace, drawnInto), StoragePlace.Thumbnails));
+        }
+
+        if (keptIn is not null)
+        {
+            offered.Add(Walkable.Of(new StorageRootPath(CaptionPlace, keptIn), StoragePlace.Captions));
+        }
+
+        return offered;
+    }
+
+    private void LeftUnwalked(Walkable place, Walkable other)
+    {
+        if (!toldLeftUnwalked.TryAdd((place, other), true))
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            "{Place} {Root} at {Path} is not checked against the ledger: it is {Other} {OtherRoot} at "
+            + "{OtherPath} under another name, or inside it, or around it.",
+            place.Place,
+            place.Root.Value,
+            place.Path,
+            other.Place,
+            other.Root.Value,
+            other.Path);
     }
 
     private static string PictureOf(LedgerFile row) => row.Id.Wire + ThumbnailJob.Extension;
+
+    private sealed record Layout(IReadOnlyList<Walkable> Places, IReadOnlyList<Walkable> Walked, IReadOnlyList<Walkable> Named);
 
     private sealed record Walkable(OutputRoot Root, string Path, StoragePlace Place)
     {

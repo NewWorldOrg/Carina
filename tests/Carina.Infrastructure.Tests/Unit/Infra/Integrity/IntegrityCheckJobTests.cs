@@ -1,6 +1,7 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
@@ -616,6 +617,10 @@ public sealed class IntegrityCheckJobTests
         HeldPlaces? places = null)
     {
         IWrittenFileSurvey written = places ?? new HeldPlaces();
+        IntegritySettings read = settings ?? new IntegritySettings
+        {
+            OutputRoots = [new StorageRootPath(Primary, "/srv/recordings")],
+        };
         var services = new ServiceCollection();
         services.AddScoped<IRecordingLedger>(_ => ledger);
         services.AddScoped<IEncodeWorkLedger>(_ => working ?? new HeldEncodeWork());
@@ -627,16 +632,14 @@ public sealed class IntegrityCheckJobTests
             services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             survey,
             written,
-            settings ?? new IntegritySettings
-            {
-                OutputRoots = [new StorageRootPath(Primary, "/srv/recordings")],
-            },
+            new OutputRootMounts(read),
+            read,
             clock ?? new StoppedClock(Now),
             NullLogger<IntegrityCheckJob>.Instance);
     }
 
     private static IntegrityCheckJob Job(HeldLedger ledger, HeldChecks checks, IntegritySettings settings, TimeProvider? clock = null)
-        => Job(ledger, new LocalRecordingFileSurvey(settings, NullLogger<LocalRecordingFileSurvey>.Instance), checks, settings, clock);
+        => Job(ledger, new LocalRecordingFileSurvey(new OutputRootMounts(settings), NullLogger<LocalRecordingFileSurvey>.Instance), checks, settings, clock);
 
     private static IntegritySettings Over(TempTree recordings)
         => new() { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] };

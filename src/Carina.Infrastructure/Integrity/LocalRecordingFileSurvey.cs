@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace Carina.Infrastructure.Integrity;
 
 public sealed class LocalRecordingFileSurvey(
-    IntegritySettings settings,
+    IOutputRootMounts mounts,
     ILogger<LocalRecordingFileSurvey> logger) : IRecordingFileSurvey
 {
     public static readonly EnumerationOptions HowItWalks = new()
@@ -20,7 +20,7 @@ public sealed class LocalRecordingFileSurvey(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        IReadOnlyList<OutputRoot> roots = [.. settings.OutputRoots.Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> roots = [.. mounts.All().Select(mounted => mounted.Root)];
 
         return Task.FromResult(roots);
     }
@@ -30,10 +30,7 @@ public sealed class LocalRecordingFileSurvey(
         ArgumentNullException.ThrowIfNull(root);
         cancellationToken.ThrowIfCancellationRequested();
 
-        StorageRootPath? mounted = settings.OutputRoots
-            .FirstOrDefault(candidate => candidate.Root.Equals(root));
-
-        if (mounted is null)
+        if (mounts.WhereIs(root) is not { } mounted)
         {
             logger.LogWarning(
                 "Output root {Root} is named by the ledger but nothing tells this process where it is mounted.",
@@ -42,7 +39,7 @@ public sealed class LocalRecordingFileSurvey(
             return Task.FromResult(RootListing.OutOfReach(root));
         }
 
-        return Task.FromResult(Walked(root, mounted.Path, cancellationToken));
+        return Task.FromResult(Walked(root, mounted, cancellationToken));
     }
 
     private RootListing Walked(OutputRoot root, string path, CancellationToken cancellationToken)

@@ -14,6 +14,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -367,7 +368,7 @@ internal sealed class IntegrityFeature : IAsyncDisposable
                 services.AddSingleton<IDriverClient>(Driver);
                 services.AddSingleton<IRecordingRepository>(Running);
                 services.AddSingleton<IRecordingFileSurvey>(
-                    new LocalRecordingFileSurvey(Settings, NullLogger<LocalRecordingFileSurvey>.Instance));
+                    new LocalRecordingFileSurvey(new OutputRootMounts(Settings), NullLogger<LocalRecordingFileSurvey>.Instance));
                 services.AddScoped<IRecordingLedger>(_ => Ledger);
                 services.AddScoped<IEncodeWorkLedger>(_ => Working);
                 services.AddScoped<IIntegrityCheckRepository>(_ => Checks);

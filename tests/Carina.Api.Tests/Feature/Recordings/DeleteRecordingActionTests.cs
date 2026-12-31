@@ -681,7 +681,7 @@ public sealed class DeleteRecordingActionTests
             Eraser = new DriverRecordingFileEraser(
                 Driver,
                 new LocalRecordingFileSurvey(
-                    new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), root)] },
+                    new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), root)] }),
                     NullLogger<LocalRecordingFileSurvey>.Instance),
                 new ThumbnailSettings { WrittenTo = gallery },
                 new CaptionSettings(),

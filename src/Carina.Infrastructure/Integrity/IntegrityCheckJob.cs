@@ -12,6 +12,7 @@ public sealed class IntegrityCheckJob(
     IServiceScopeFactory scopes,
     IRecordingFileSurvey survey,
     IWrittenFileSurvey written,
+    IOutputRootMounts mounts,
     IntegritySettings settings,
     TimeProvider clock,
     ILogger<IntegrityCheckJob> logger) : BackgroundService
@@ -62,7 +63,7 @@ public sealed class IntegrityCheckJob(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!settings.WalksAnything)
+        if (mounts.All().Count is 0)
         {
             logger.LogWarning(
                 "No output root is mounted into this process, so the ledger is never checked against the files.");

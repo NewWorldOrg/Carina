@@ -5,6 +5,7 @@ using Carina.Domain.Base;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -105,6 +106,7 @@ public sealed class IntegrityServiceTests
             scopes,
             new SurveyNeverAskedInTheseTests(),
             new NoWrittenPlaces(),
+            new OutputRootMounts(new IntegritySettings()),
             new IntegritySettings(),
             new FixedTimeProvider(ThrownAt),
             NullLogger<IntegrityCheckJob>.Instance);

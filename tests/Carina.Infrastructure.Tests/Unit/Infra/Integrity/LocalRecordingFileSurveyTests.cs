@@ -1,6 +1,7 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -235,6 +236,6 @@ public sealed class LocalRecordingFileSurveyTests
 
     private static LocalRecordingFileSurvey Survey(params StorageRootPath[] mounted)
         => new(
-            new IntegritySettings { OutputRoots = mounted },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = mounted }),
             NullLogger<LocalRecordingFileSurvey>.Instance);
 }

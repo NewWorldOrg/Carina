@@ -4,6 +4,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 
@@ -149,7 +150,7 @@ public sealed class LocalWrittenFileSurveyTests
         using var encodes = new TempTree();
 
         LocalWrittenFileSurvey survey = new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
             new EncodeSettings { OutputRoots = [new StorageRootPath(Primary, encodes.Root)] },
             new ThumbnailSettings(),
             new CaptionSettings(),
@@ -166,7 +167,7 @@ public sealed class LocalWrittenFileSurveyTests
         WrittenLines lines = new();
 
         LocalWrittenFileSurvey survey = new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
             new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, recordings.Root)] },
             new ThumbnailSettings { WrittenTo = pictures.Root },
             new CaptionSettings(),
@@ -338,7 +339,7 @@ public sealed class LocalWrittenFileSurveyTests
 
     private static LocalWrittenFileSurvey Survey(string recordings, string? encodes, string? pictures, string? captions = null)
         => new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings)] }),
             new EncodeSettings
             {
                 OutputRoots = encodes is null ? [] : [new StorageRootPath(Encodes, encodes)],
