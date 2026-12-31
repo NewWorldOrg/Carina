@@ -42,9 +42,15 @@ driver とは同じボリュームのソケット(`/run/carina/driver.sock`)で�
 | `Encodings__Automatically` | 録り終えたら自動でエンコードするか。既定は `true` |
 | `Encodings__MostCores` | 1 本のエンコードが使うコアの上限。既定は 2 |
 | `Hearing__Programme` | CM の前後の音声を文字にする whisper.cpp。既定はイメージに入っているもの。無ければ文字にせずに CM を検出する |
-| `Hearing__Models` | 音声認識モデルを置くディレクトリ。既定は `/var/lib/carina/models`。使うモデル(約 574 MB)は app がここにダウンロードする。ボリュームを置かなくても動くが、コンテナを作り直すたびにダウンロードし直す。同じ名前のファイルを手で置けば、それを使う |
+| `Hearing__Models` | 音声認識モデルを置くディレクトリ。既定は `/var/lib/carina/models`。使うモデル(約 574 MB)は app がここにダウンロードする。ボリュームを置かなくても動くが、コンテナを作り直すたびにダウンロードし直す |
 
 番組表の収集や録画のやり直しなどの細かい値は `Collection:`・`Recording:`・`RecordingRetry:`・`Auth:` にあり、既定のままで動きます。
+
+app がインターネットに出られないときは、音声認識モデルのファイルを `Hearing__Models` のディレクトリに手で置きます。
+置くのは [`ggml-large-v3-turbo-q5_0.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin) です。
+名前は変えずに、app の利用者(イメージでは uid 10001)が読めるようにします。
+配布されているものと 1 バイトでも違うファイルは使いません。
+最後の書き込みから 2 分たつと、app が消します。
 
 GPU は、Intel なら `/dev/dri` を、NVIDIA なら NVIDIA Container Toolkit でカードを渡します。
 NVIDIA のドライバーは 530.41.03 以上が要ります。

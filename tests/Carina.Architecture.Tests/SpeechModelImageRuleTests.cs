@@ -28,6 +28,15 @@ public sealed partial class SpeechModelImageRuleTests
         Assert.Contains(revision, Text("THIRD-PARTY-NOTICES.md"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheReadmeSaysWhichFileOfWhichRevisionIsPlacedByHand()
+    {
+        string revision = Named(Revision(), "KnownSpeechModels.cs");
+        string file = Named(ModelFile(), "KnownSpeechModels.cs");
+
+        Assert.Contains($"[`{file}.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/{revision}/{file}.bin)", Text("README.md"), StringComparison.Ordinal);
+    }
+
     private static string Text(string file) => File.ReadAllText(Path.Combine(RepositoryLayout.Root, file));
 
     private static string Named(Regex declaration, string file)
