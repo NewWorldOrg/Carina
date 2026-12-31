@@ -14,6 +14,7 @@ using Carina.Domain.Streaming;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Playback;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Streaming;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 
@@ -396,7 +397,7 @@ public sealed class EncodeJobRunnerMaterialTests
     private static Task<ArtefactCodecReading> CodecReadFromAsync(EncodeJob job, string artefact)
         => new FfprobeArtefactCodecs(
                 new LocalPlaybackFileStore(
-                    new IntegritySettings(),
+                    new OutputRootMounts(new IntegritySettings()),
                     new EncodeSettings { OutputRoots = [new StorageRootPath(job.OutputRoot, Path.GetDirectoryName(artefact)!)] },
                     NullLogger<LocalPlaybackFileStore>.Instance),
                 new MachineSettings(),

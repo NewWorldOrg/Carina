@@ -8,6 +8,7 @@ using Carina.Domain.Playback;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Playback;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -268,7 +269,7 @@ public sealed class LocalPlaybackFileStoreTests : IDisposable
         => Store(mounts, new EncodeSettings());
 
     private static LocalPlaybackFileStore Store(IntegritySettings mounts, EncodeSettings encodes)
-        => new(mounts, encodes, NullLogger<LocalPlaybackFileStore>.Instance);
+        => new(new OutputRootMounts(mounts), encodes, NullLogger<LocalPlaybackFileStore>.Instance);
 
     private byte[] Write(int count)
     {

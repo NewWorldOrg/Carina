@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Carina.Infrastructure.Playback;
 
 public sealed class LocalPlaybackFileStore(
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
     EncodeSettings encodes,
     ILogger<LocalPlaybackFileStore> logger) : IPlaybackFileStore
 {
@@ -87,9 +87,8 @@ public sealed class LocalPlaybackFileStore(
 
     private string? Where(OutputRoot root, RecordingFileName fileName)
     {
-        StorageRootPath? mounted = mounts.OutputRoots
-            .Concat(encodes.OutputRoots)
-            .FirstOrDefault(candidate => candidate.Root.Equals(root));
+        string? mounted = mounts.WhereIs(root)
+            ?? encodes.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
 
         if (mounted is null)
         {
@@ -102,9 +101,9 @@ public sealed class LocalPlaybackFileStore(
             return null;
         }
 
-        string path = Path.Combine(mounted.Path, fileName.Value);
+        string path = Path.Combine(mounted, fileName.Value);
 
-        if (RecordingFilePlace.LiesDirectlyUnder(mounted.Path, path))
+        if (RecordingFilePlace.LiesDirectlyUnder(mounted, path))
         {
             return path;
         }
