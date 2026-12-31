@@ -54,7 +54,7 @@ public sealed class PlaybackService(
                 PlaybackFailure.NoSuchRecording);
         }
 
-        PlaybackFileSearch onDisk = files.Find(recording.OutputRoot, recording.FileName);
+        PlaybackFileSearch onDisk = await files.FindAsync(recording.OutputRoot, recording.FileName, cancellationToken);
         var announced = new AnnouncedSound(recording.SnapshotAudio, recording.SnapshotSounds);
         EncodedArtefacts encoded = await EncodedAsync(id, cancellationToken);
         IReadOnlyList<PlaybackFileSearch> playable = encoded.PlayedBy(audience);

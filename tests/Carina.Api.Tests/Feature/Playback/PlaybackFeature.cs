@@ -25,7 +25,7 @@ internal sealed class PlaybackFeature : IAsyncDisposable
 
     private readonly DirectoryInfo shelved = Directory.CreateTempSubdirectory("carina-playback-shelf-");
 
-    public PlaybackFeature(IPlaybackFileStore? files = null)
+    public PlaybackFeature(IPlaybackFileStore? files = null, IOutputRootMounts? mounts = null)
     {
         WebApplicationFactory<global::Program> configured = factory
             .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
@@ -44,6 +44,12 @@ internal sealed class PlaybackFeature : IAsyncDisposable
                 services.AddSingleton<IEncodeProfileRepository>(Profiles);
                 services.RemoveAll<IArtefactCodecReader>();
                 services.AddSingleton<IArtefactCodecReader>(new HeldArtefactCodecs());
+
+                if (mounts is not null)
+                {
+                    services.RemoveAll<IOutputRootMounts>();
+                    services.AddSingleton(mounts);
+                }
 
                 if (files is not null)
                 {

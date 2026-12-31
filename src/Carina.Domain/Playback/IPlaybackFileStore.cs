@@ -7,6 +7,8 @@ public interface IPlaybackFileStore
 {
     PlaybackFileSearch Find(OutputRoot root, RecordingFileName fileName);
 
+    Task<PlaybackFileSearch> FindAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken);
+
     PlaybackFileOpening OpenRead(PlaybackFile file);
 
     StreamSource? SourceOf(PlaybackFile file);

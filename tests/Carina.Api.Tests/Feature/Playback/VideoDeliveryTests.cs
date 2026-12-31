@@ -6,6 +6,7 @@ using Carina.Api.Tests.Support;
 using Carina.Domain.Auth;
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
 using Carina.Domain.Playback;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
@@ -222,6 +223,45 @@ public sealed class VideoDeliveryTests
         await using var feature = new PlaybackFeature();
         Recording recording = feature.Ended(RecordingOutcome.Complete, PlaybackFeature.Bytes(Size));
         Directory.Delete(feature.MountedAt, recursive: true);
+
+        using HttpResponseMessage answer = await feature.GetAsync(recording, "bytes=0-");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.StatusCode);
+    }
+
+    [Fact(DisplayName = "a recording on a disk connected again under another folder is served by the first request after it")]
+    public async Task ARecordingOnADiskConnectedAgainUnderAnotherFolderIsServedByTheFirstRequest()
+    {
+        DirectoryInfo before = Directory.CreateTempSubdirectory("carina-playback-before-");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(PlaybackFeature.Root, before.FullName));
+        await using var feature = new PlaybackFeature(mounts: mounts);
+        byte[] written = PlaybackFeature.Bytes(Size);
+        Recording recording = feature.Ended(RecordingOutcome.Complete, written);
+        mounts.SecondLook = root =>
+        {
+            mounts.Hold(new StorageRootPath(root, feature.MountedAt));
+
+            return OutputRootSecondLook.Seen(feature.MountedAt);
+        };
+
+        using HttpResponseMessage answer = await feature.GetAsync(recording);
+        byte[] body = await answer.Content.ReadAsByteArrayAsync();
+        before.Delete(recursive: true);
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Equal(written, body);
+        Assert.Equal([PlaybackFeature.Root], mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "a recording missing from a disk the driver does not answer about is out of reach rather than not found")]
+    public async Task ARecordingMissingFromADiskTheDriverDoesNotAnswerAboutIsOutOfReach()
+    {
+        HeldOutputRootMounts mounts = new();
+        await using var feature = new PlaybackFeature(mounts: mounts);
+        mounts.Hold(new StorageRootPath(PlaybackFeature.Root, feature.MountedAt));
+        mounts.SecondLook = _ => OutputRootSecondLook.Unanswered;
+        Recording recording = feature.Ended(RecordingOutcome.Complete, PlaybackFeature.Bytes(Size), onDisk: false);
 
         using HttpResponseMessage answer = await feature.GetAsync(recording, "bytes=0-");
 
