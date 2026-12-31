@@ -1442,6 +1442,9 @@ public sealed class LiveSessionManagerTests
         HeldTranscoder raised = transcoders.Raised[0];
 
         await supply.Opened[0].WriteAsync(new byte[1_000]);
+        await Eventually.Happens(
+            () => viewing.Startup!.Current!.Reached(LiveStartupSegment.ChannelLocked),
+            "the first bytes the driver sends reach the transcoder");
         raised.Probe();
         await raised.WriteAsync(Fmp4.Header);
         await Next(viewing);
