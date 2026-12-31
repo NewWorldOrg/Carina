@@ -401,6 +401,24 @@ public sealed class CaptionJobTests : IDisposable
         Assert.Equal(1, pass.Read);
     }
 
+    [Fact(DisplayName = "a recording handed over under a root nothing says where to find is not read, keeps its place and is one warning that names the root and the recording")]
+    public async Task ARecordingHandedOverUnderARootNothingSaysWhereToFindKeepsItsPlace()
+    {
+        CaptionSubject subject = Subject(Elsewhere);
+        File.WriteAllBytes(Path.Combine(recordings, subject.FileName.Value), new byte[16]);
+        worklist.Awaiting.Add(subject);
+        worklist.HandsOverWhatIsOutOfReach = true;
+
+        CaptionPass pass = await Job().RunAsync(Cancel);
+
+        Assert.Empty(transcriber.Asked);
+        Assert.Empty(worklist.Written);
+        Assert.Equal((1, 0, 1), (pass.Read, pass.Settled, pass.LeftForNextTime));
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal((Elsewhere.Value, subject.Id.Wire), (told.Only("Root"), told.Only("Recording")));
+        Assert.Contains("nothing tells this process where it is mounted", told.Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task WithNowhereToKeepThemNoPassIsRun()
     {
@@ -741,6 +759,8 @@ public sealed class CaptionJobTests : IDisposable
 
         public IReadOnlyList<OutputRoot> AskedWithin { get; private set; } = [];
 
+        public bool HandsOverWhatIsOutOfReach { get; set; }
+
         public TaskCompletionSource? Gate { get; set; }
 
         public Exception? CannotBeWritten { get; set; }
@@ -759,7 +779,7 @@ public sealed class CaptionJobTests : IDisposable
                 await waiting.Task.WaitAsync(cancellationToken);
             }
 
-            return [.. Awaiting.Where(subject => withinReach.Contains(subject.Root)).Take(atMost)];
+            return [.. Awaiting.Where(subject => HandsOverWhatIsOutOfReach || withinReach.Contains(subject.Root)).Take(atMost)];
         }
 
         public Task<int> WaitingOutOfReachAsync(IReadOnlyList<OutputRoot> withinReach, CancellationToken cancellationToken)

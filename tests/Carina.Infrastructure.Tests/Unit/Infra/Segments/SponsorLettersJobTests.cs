@@ -127,6 +127,19 @@ public sealed class SponsorLettersJobTests
             new[] { (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording });
     }
 
+    [Fact(DisplayName = "a recording under a root this process does not mount is not looked at, though a file of its name is there, and the next one is")]
+    public async Task ARecordingUnderARootNotMountedIsNotLookedAt()
+    {
+        using SponsorLettersHarness harness = new() { Settings = new SponsorLettersSettings { AtMostALook = 1, WhileReading = TimeSpan.FromMilliseconds(5) } };
+        RecordingId mounted = await harness.DetectedAsync(9);
+        await harness.DetectedAsync(2, under: WordsHearingHarness.Unmounted);
+        SponsorLettersJob job = harness.Job();
+
+        Assert.Equal(
+            [mounted, null],
+            new[] { (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording });
+    }
+
     [Fact(DisplayName = "BR-CD-037: a place that could not be read is passed by, the others are looked at, and one line tells how many failed and why the first did")]
     public async Task AFailedPlaceDoesNotKeepTheOthersFromBeingLookedAt()
     {

@@ -4,8 +4,10 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Integrity;
@@ -154,6 +156,32 @@ public sealed class LocalWrittenFileSurveyTests
             NullLogger<LocalWrittenFileSurvey>.Instance);
 
         Assert.Empty(survey.Places);
+    }
+
+    [Fact(DisplayName = "a place left unwalked because it lies on a recording root is one warning, written when the survey is made and not again each time it is asked")]
+    public async Task APlaceLeftUnwalkedIsSaidOnceWhenTheSurveyIsMade()
+    {
+        using var recordings = new TempTree();
+        using var pictures = new TempTree();
+        WrittenLines lines = new();
+
+        LocalWrittenFileSurvey survey = new(
+            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] },
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, recordings.Root)] },
+            new ThumbnailSettings { WrittenTo = pictures.Root },
+            new CaptionSettings(),
+            lines.For<LocalWrittenFileSurvey>());
+
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal(("encodes", "primary"), (told.Only("Root"), told.Only("OtherRoot")));
+
+        Assert.Equal(["thumbnails"], survey.Places.Select(place => place.Value).ToArray());
+        Assert.Null(survey.WhereIs(Encodes));
+        Assert.Empty(survey.Claimed([], []));
+        Assert.Empty(survey.Drawn([]));
+        await survey.ListAsync(LocalWrittenFileSurvey.ThumbnailPlace, Cancel);
+
+        Assert.Single(lines.At(LogLevel.Warning));
     }
 
     [Fact]

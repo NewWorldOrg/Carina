@@ -22,9 +22,11 @@ internal sealed class HeldLearningWorklist : ILearningWorklist
 {
     public List<Recording> Recordings { get; } = [];
 
+    public bool HandsOverWhatIsOutOfReach { get; set; }
+
     public Task<IReadOnlyList<Recording>> BeingRecordedAsync(IReadOnlyList<OutputRoot> withinReach, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<Recording>>(
-            [.. Recordings.Where(recording => recording.IsInFlight && withinReach.Contains(recording.OutputRoot))]);
+            [.. Recordings.Where(recording => recording.IsInFlight && (HandsOverWhatIsOutOfReach || withinReach.Contains(recording.OutputRoot)))]);
 
     public Task<RecordingStanding?> StandingAsync(RecordingId id, CancellationToken cancellationToken)
         => Task.FromResult(Recordings.FirstOrDefault(recording => recording.Id.Equals(id)) switch

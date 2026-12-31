@@ -160,6 +160,24 @@ public sealed class DataBroadcastJobTests : IDisposable
         Assert.Equal(0, pass.Settled);
     }
 
+    [Fact(DisplayName = "a recording handed over under a root nothing says where to find is not read, keeps its place and is one warning that names the root and the recording")]
+    public async Task ARecordingHandedOverUnderARootNothingSaysWhereToFindKeepsItsPlace()
+    {
+        DataBroadcastSubject subject = Subject(Elsewhere);
+        File.WriteAllBytes(Path.Combine(recordings, subject.FileName.Value), new byte[16]);
+        worklist.Awaiting.Add(subject);
+        worklist.HandsOverWhatIsOutOfReach = true;
+
+        DataBroadcastPass pass = await Job().RunAsync(Cancel);
+
+        Assert.Empty(taker.Asked);
+        Assert.Empty(worklist.Written);
+        Assert.Equal((1, 0, 1), (pass.Read, pass.Settled, pass.LeftForNextTime));
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal((Elsewhere.Value, subject.Id.Wire), (told.Only("Root"), told.Only("Recording")));
+        Assert.Contains("nothing tells this process where it is mounted", told.Text, StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "a taking that throws is one error that carries what was thrown and names the recording, after the failure is written down")]
     public async Task ATakingThatThrowsIsOneErrorThatCarriesWhatWasThrown()
     {
@@ -621,6 +639,8 @@ public sealed class DataBroadcastJobTests : IDisposable
 
         public IReadOnlyList<OutputRoot> AskedWithin { get; private set; } = [];
 
+        public bool HandsOverWhatIsOutOfReach { get; set; }
+
         public Task<IReadOnlyList<DataBroadcastSubject>> AwaitingAsync(
             IReadOnlyList<OutputRoot> withinReach,
             int atMost,
@@ -630,7 +650,7 @@ public sealed class DataBroadcastJobTests : IDisposable
             AskedWithin = withinReach;
 
             return Task.FromResult<IReadOnlyList<DataBroadcastSubject>>(
-                [.. Awaiting.Where(subject => withinReach.Contains(subject.Root) && Written.All(written => written.Id != subject.Id)).Take(atMost)]);
+                [.. Awaiting.Where(subject => (HandsOverWhatIsOutOfReach || withinReach.Contains(subject.Root)) && Written.All(written => written.Id != subject.Id)).Take(atMost)]);
         }
 
         public Task<int> WaitingOutOfReachAsync(IReadOnlyList<OutputRoot> withinReach, CancellationToken cancellationToken)

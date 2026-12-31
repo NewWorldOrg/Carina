@@ -98,6 +98,24 @@ public sealed class LocalPlaybackFileStoreTests : IDisposable
         Assert.Equal(Path.Combine(mounted.FullName, artefact.Value), store.SourceOf(search.Found)!.Value);
     }
 
+    [Fact(DisplayName = "a name held both as a recording root and for writing artefacts is looked for where the recording root is mounted")]
+    public void ANameHeldAsBothIsLookedForWhereTheRecordingRootIsMounted()
+    {
+        string recorded = Directory.CreateDirectory(Path.Combine(mounted.FullName, "recorded")).FullName;
+        string encoded = Directory.CreateDirectory(Path.Combine(mounted.FullName, "encoded")).FullName;
+        File.WriteAllBytes(Path.Combine(recorded, Named.Value), new byte[700]);
+        File.WriteAllBytes(Path.Combine(encoded, Named.Value), new byte[300]);
+
+        LocalPlaybackFileStore store = Store(
+            new IntegritySettings { OutputRoots = [new StorageRootPath(Root, recorded)] },
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Root, encoded)] });
+
+        PlaybackFileSearch search = store.Find(Root, Named);
+
+        Assert.Equal(700, search.Found!.Bytes);
+        Assert.Equal(Path.Combine(recorded, Named.Value), store.SourceOf(search.Found)!.Value);
+    }
+
     [Fact]
     public void AnArtefactTakenOffTheDiskUnderARootHeldForWritingIsGoneRatherThanOutOfReach()
     {

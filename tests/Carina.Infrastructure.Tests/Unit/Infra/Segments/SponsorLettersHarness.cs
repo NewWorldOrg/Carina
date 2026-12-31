@@ -89,7 +89,7 @@ internal sealed class SponsorLettersHarness : IDisposable
             new FixedClock(WordsHearingHarness.HeardAt),
             Log);
 
-    public Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true) => made.DetectedAsync(daysAgo, withAFile, ABreak);
+    public Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true, OutputRoot? under = null) => made.DetectedAsync(daysAgo, withAFile, ABreak, under);
 
     public Task<RecordingDetection?> DetectAsync(int minutesLater) => made.DetectAsync(minutesLater);
 
