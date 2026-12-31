@@ -838,6 +838,7 @@ public sealed class RecordingStreamSupervisor(
         {
             SessionStopReason.Preempted => RecordingFault.TunerContended,
             SessionStopReason.DrainCapReached => RecordingFault.DrainGraceExpired,
+            SessionStopReason.RecordingFailed => RecordingFault.StorageUnavailable,
             _ => SessionRefusalReading.TuneFailureIn(session) is null
                 ? RecordingFault.DriverLost
                 : RecordingFault.TuneFailed,

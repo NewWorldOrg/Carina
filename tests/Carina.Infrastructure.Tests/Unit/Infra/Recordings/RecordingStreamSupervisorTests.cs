@@ -167,6 +167,7 @@ public sealed class RecordingStreamSupervisorTests
     {
         Assert.Equal(RecordingFault.TunerContended, await BrokeBy(SessionStopReason.Preempted));
         Assert.Equal(RecordingFault.DrainGraceExpired, await BrokeBy(SessionStopReason.DrainCapReached));
+        Assert.Equal(RecordingFault.StorageUnavailable, await BrokeBy(SessionStopReason.RecordingFailed));
         Assert.Equal(RecordingFault.DriverLost, await BrokeBy(SessionStopReason.DeviceFailed));
         Assert.Equal(RecordingFault.DriverLost, await BrokeBy(null));
     }
@@ -1083,9 +1084,13 @@ public sealed class RecordingStreamSupervisorTests
     }
 
     [Theory]
-    [InlineData(SessionStopReason.RecordingFailed, null)]
-    [InlineData(SessionStopReason.DeviceFailed, SessionRefusalTitles.DiskFull)]
-    public async Task AStreamThatDidNotEndOnAFullDiskIsStillABreakToMend(SessionStopReason reason, string? title)
+    [InlineData(SessionStopReason.RecordingFailed, null, RecordingFault.StorageUnavailable)]
+    [InlineData(SessionStopReason.RecordingFailed, SessionRefusalTitles.OutputUnavailable, RecordingFault.StorageUnavailable)]
+    [InlineData(SessionStopReason.DeviceFailed, SessionRefusalTitles.DiskFull, RecordingFault.DriverLost)]
+    public async Task AStreamThatDidNotEndOnAFullDiskIsStillABreakToMend(
+        SessionStopReason reason,
+        string? title,
+        RecordingFault brokenBy)
     {
         Recording recording = InFlight();
         var ledger = new StreamLedger();
@@ -1101,7 +1106,8 @@ public sealed class RecordingStreamSupervisorTests
         Assert.NotEmpty(driver.Started);
         Assert.Equal(1, watch.Broken);
         Assert.Null(read.Outcome);
-        Assert.Equal(RecordingFault.DriverLost, Assert.Single(read.Interruptions).Fault);
+        Assert.Equal(brokenBy, Assert.Single(read.Interruptions).Fault);
+        Assert.Empty(read.OutcomeDetail);
     }
 
     [Theory]
