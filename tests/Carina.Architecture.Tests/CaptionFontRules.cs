@@ -39,7 +39,7 @@ public static class CaptionFontRules
     private static readonly Regex Sha256 = new(@"^[0-9a-f]{64}$", RegexOptions.None, TimeSpan.FromSeconds(5));
 
     private static readonly Regex Stage = new(
-        @"^FROM\s+\S+\s+AS\s+(?<name>\S+)\s*$",
+        @"^FROM\s+(?<base>\S+)\s+AS\s+(?<name>\S+)\s*$",
         RegexOptions.Multiline,
         TimeSpan.FromSeconds(5));
 
@@ -150,7 +150,7 @@ public static class CaptionFontRules
             int from = stages[i].Index + stages[i].Length;
             int to = i + 1 < stages.Count ? stages[i + 1].Index : dockerfile.Length;
 
-            return dockerfile[from..to];
+            return StageBody(dockerfile[..stages[i].Index], stages[i].Groups["base"].Value) + dockerfile[from..to];
         }
 
         return null;

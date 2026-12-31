@@ -117,13 +117,17 @@ COPY src/ src/
 RUN dotnet publish src/Carina.Api/Carina.Api.csproj -c Release --no-restore -o /out/app \
     && dotnet publish src/Carina.Db/Carina.Db.csproj -c Release --no-restore -o /out/db
 
-FROM app-build AS app-notices
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS notices-tools
 RUN apt-get update \
     && apt-get install -y --no-install-recommends jq \
     && rm -rf /var/lib/apt/lists/*
+
+FROM notices-tools AS app-notices
 COPY docker/notices/ /notices/
-RUN /notices/nuget.sh /out/notices app /out/app/Carina.Api.deps.json \
-    && /notices/nuget.sh /out/notices migrate /out/db/Carina.Db.deps.json
+RUN --mount=type=bind,from=app-build,source=/root/.nuget/packages,target=/root/.nuget/packages \
+    --mount=type=bind,from=app-build,source=/out,target=/run/published \
+    /notices/nuget.sh /out/notices app /run/published/app/Carina.Api.deps.json \
+    && /notices/nuget.sh /out/notices migrate /run/published/db/Carina.Db.deps.json
 
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS develop
 COPY --from=denpa-font /out/fonts/ /usr/local/share/fonts/
@@ -139,7 +143,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
 
 FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS runtime-base
 
-FROM runtime-base AS runtime
+FROM runtime-base AS runtime-tools
 
 COPY --link --from=whisper-model /out/model/ /
 COPY --from=denpa-font /out/fonts/ /usr/local/share/fonts/
@@ -158,10 +162,15 @@ COPY --from=ffmpeg-build /out/ffmpeg/bin/ /usr/local/bin/
 COPY --from=ffmpeg-build /out/ffmpeg/lib/ /usr/local/lib/
 RUN ldconfig
 COPY --from=whisper-build /out/whisper/ /opt/whisper/
+COPY --from=ffmpeg-build /out/notices/ /usr/share/doc/carina/
+COPY --from=whisper-build /out/notices/ /usr/share/doc/carina/
+COPY --from=whisper-model /out/notices/ /usr/share/doc/carina/
 
 RUN groupadd --gid 10001 carina \
     && useradd --uid 10001 --gid carina --no-create-home --shell /usr/sbin/nologin carina \
     && install -d -o 10001 -g 10001 -m 0770 /var/lib/carina/keys
+
+FROM runtime-tools AS runtime
 
 WORKDIR /opt/carina
 COPY --from=app-build /out/app ./app
@@ -170,9 +179,6 @@ COPY docker/entrypoint.sh /usr/local/bin/carina
 
 RUN chmod 0755 /usr/local/bin/carina
 
-COPY --from=ffmpeg-build /out/notices/ /usr/share/doc/carina/
-COPY --from=whisper-build /out/notices/ /usr/share/doc/carina/
-COPY --from=whisper-model /out/notices/ /usr/share/doc/carina/
 COPY --from=app-notices /out/notices/ /usr/share/doc/carina/
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/carina/
 RUN --mount=type=bind,from=app-notices,source=/notices,target=/run/notices \
