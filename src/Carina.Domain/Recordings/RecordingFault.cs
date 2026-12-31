@@ -38,6 +38,10 @@ public enum RecordingFault
     LeftRunningUnwatched = 16,
 
     DriverReplaced = 17,
+
+    StorageUnavailable = 18,
+
+    FixedDiskNotUsed = 19,
 }
 
 public sealed record OutcomeDetail(RecordingFault Fault, TuneFailureKind? TuneFailure, string Note, DateTime NoticedAt)
@@ -76,11 +80,17 @@ public static class RecordingFaults
         RecordingFault.ScramblingUnresolved,
         RecordingFault.LeftRunningUnwatched,
         RecordingFault.DriverReplaced,
+        RecordingFault.StorageUnavailable,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatExplainTheWindow =
     [
         RecordingFault.EndStillUndecided,
+    ];
+
+    public static readonly IReadOnlyList<RecordingFault> ThatExplainTheDisk =
+    [
+        RecordingFault.FixedDiskNotUsed,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatReachedTheTuner =
@@ -93,8 +103,8 @@ public static class RecordingFaults
 
     public static bool CutShortOnlyByHand(RecordingOutcome? outcome, IReadOnlyCollection<RecordingFault> faults)
         => outcome is RecordingOutcome.Truncated
-            && faults.Count > 0
-            && faults.All(fault => fault is RecordingFault.StoppedByHand);
+            && faults.Any(fault => fault is RecordingFault.StoppedByHand)
+            && faults.All(fault => fault is RecordingFault.StoppedByHand || ThatExplainTheDisk.Contains(fault));
 
     public static IReadOnlyList<RecordingFault> OfTheFileAsWeighed(long? fileSizeBytes)
         => fileSizeBytes switch

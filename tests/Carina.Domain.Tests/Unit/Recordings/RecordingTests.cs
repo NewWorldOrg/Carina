@@ -4219,20 +4219,24 @@ public sealed class RecordingTests
         => Assert.Empty(RecordingFaults.ThatCanInterrupt.Intersect(CompletionFactory.FaultsTheCrossCheckNames));
 
     [Fact]
-    public void EveryFaultTheLedgerHoldsBreaksARecordingOrConcludesOneOrExplainsItsWindow()
+    public void EveryFaultTheLedgerHoldsBreaksARecordingOrConcludesOneOrExplainsItsWindowOrItsDisk()
         => Assert.Equal(
             Enum.GetValues<RecordingFault>().Order().ToArray(),
             RecordingFaults.ThatCanInterrupt
                 .Concat(CompletionFactory.FaultsTheCrossCheckNames)
                 .Concat(RecordingFaults.ThatExplainTheWindow)
+                .Concat(RecordingFaults.ThatExplainTheDisk)
                 .Order()
                 .ToArray());
 
     [Fact]
-    public void NoFaultIsInTwoOfThoseThreeAtOnce()
+    public void NoFaultIsInTwoOfThoseFourAtOnce()
     {
         Assert.Empty(RecordingFaults.ThatCanInterrupt.Intersect(RecordingFaults.ThatExplainTheWindow));
         Assert.Empty(CompletionFactory.FaultsTheCrossCheckNames.Intersect(RecordingFaults.ThatExplainTheWindow));
+        Assert.Empty(RecordingFaults.ThatCanInterrupt.Intersect(RecordingFaults.ThatExplainTheDisk));
+        Assert.Empty(CompletionFactory.FaultsTheCrossCheckNames.Intersect(RecordingFaults.ThatExplainTheDisk));
+        Assert.Empty(RecordingFaults.ThatExplainTheWindow.Intersect(RecordingFaults.ThatExplainTheDisk));
     }
 
     [Fact]

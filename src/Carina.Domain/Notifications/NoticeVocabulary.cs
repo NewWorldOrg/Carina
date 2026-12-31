@@ -27,6 +27,8 @@ internal static class NoticeVocabulary
         [RecordingFault.EndStillUndecided] = "終わりが決まらないまま時間切れになった",
         [RecordingFault.LeftRunningUnwatched] = "録画の監視が途切れた",
         [RecordingFault.DriverReplaced] = "チューナーの制御が入れ替わった",
+        [RecordingFault.StorageUnavailable] = "録画の保存先に書けなくなった",
+        [RecordingFault.FixedDiskNotUsed] = "固定したディスクに録れず、ほかのディスクに録った",
     };
 
     private static readonly IReadOnlyDictionary<EncodeFailure, string> EncodeFailures = new Dictionary<EncodeFailure, string>
