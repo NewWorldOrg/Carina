@@ -9,6 +9,8 @@ fail() {
   exit 1
 }
 
+# 別のステージを作り直すためにキャッシュから取り寄せたステップには CACHED が付かず、取り寄せたレイヤーの行だけが出る。
+# 実際に動いたステップは、秒の付いた出力の行を出す。
 stages_of() {
   awk '
     /^#[0-9]+ \[[^]]* [0-9]+\/[0-9]+\] / {
@@ -17,8 +19,15 @@ stages_of() {
       if (substr($0, RSTART + RLENGTH + 1, 5) != "FROM ") stage[$1] = part[count - 1]
     }
     $2 == "CACHED" { cached[$1] = 1 }
+    $2 ~ /^sha256:/ || $2 == "extracting" { fetched[$1] = 1 }
+    $2 ~ /^[0-9]+\.[0-9]+$/ { ran[$1] = 1 }
     $2 == "DONE" { done[$1] = 1 }
-    END { for (step in stage) print stage[step], (step in done && !(step in cached)) ? "built" : "cached" }
+    END {
+      for (step in stage) {
+        kept = step in cached || (step in fetched && !(step in ran))
+        print stage[step], (step in done && !kept) ? "built" : "cached"
+      }
+    }
   ' "$1"
 }
 
@@ -163,11 +172,33 @@ EOF
 #9 DONE 0.2s
 EOF
 
+  cat > fetched.log <<'EOF'
+#5 [ffmpeg-build 1/3] FROM example.invalid/sdk:11.0@sha256:aaaa
+#5 DONE 0.0s
+
+#6 [ffmpeg-build 2/3] COPY patches/a.patch /src/patches/
+#6 CACHED
+
+#7 [ffmpeg-build 3/3] RUN make ffmpeg
+#7 sha256:bbbb 5.00MB / 5.00MB 0.2s done
+#7 extracting sha256:bbbb 1.1s done
+#7 DONE 18.7s
+
+#8 [whisper-build 2/2] RUN make whisper
+#8 sha256:cccc 5.00MB / 5.00MB 0.2s done
+#8 DONE 8.9s
+
+#9 [runtime-tools 2/2] COPY --from=ffmpeg-build /out/ /usr/local/bin/
+#9 DONE 0.2s
+EOF
+
   last="$(report "" warm.log | sed -n "s/^::notice title=${title}:://p")"
   lost="::warning title=The cache was lost::ffmpeg-build was compiled although its inputs are those of the last run."
 
   says "nothing was cached" "0 of 3 tool stages came from the cache." "" cold.log
   says "a step that was cached and then fetched counts as cached" "2 of 3 tool stages came from the cache." "" warm.log
+  says "a step whose layer was fetched for a stage built again counts as cached" "2 of 3 tool stages came from the cache." "" fetched.log
+  never_says "a layer fetched for a stage built again" "::warning" "${last}" fetched.log
   says "a stage built in one log and cached in the next was built" "0 of 3 tool stages came from the cache." "" cold.log warm.log
   says "a compile from the inputs of the last run" "${lost}" "${last}" cold.log
   never_says "no compile" "::warning" "${last}" warm.log
