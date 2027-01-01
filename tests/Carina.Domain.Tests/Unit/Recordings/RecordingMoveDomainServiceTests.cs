@@ -1,0 +1,459 @@
+using Carina.Domain.Recordings;
+using Carina.TestSupport;
+
+namespace Carina.Domain.Tests.Unit.Recordings;
+
+[Trait("Category", "Unit")]
+public sealed class RecordingMoveDomainServiceTests
+{
+    private const long Gigabyte = 1_000_000_000;
+
+    private static readonly CancellationToken Cancel = CancellationToken.None;
+
+    private static readonly OutputRoot Bulk = new("bulk");
+
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
+
+    private static readonly OutputRoot Attic = new("attic-b-11223344");
+
+    private static readonly DateTime Now = RecordingFactory.Now;
+
+    private readonly HeldRecordingMoves moves = new();
+
+    private readonly ShelvedRecordings recordings = new();
+
+    private RecordingMoveDomainService Service => new(moves, recordings, new UnguardedWrites(), RecordingFactory.Clock);
+
+    [Fact(DisplayName = "7.1: one recording asked for gets one waiting row that says where it leaves, where it goes, how big it is and when it was asked")]
+    public async Task OneRecordingAskedForGetsOneWaitingRow()
+    {
+        MoveCandidate kept = Kept(Bulk, 3 * Gigabyte);
+
+        MoveAsked asked = await Service.AskAsync(MoveWish.These([kept.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), asked);
+        RecordingMove row = Assert.Single(moves.Rows);
+        Assert.Equal(
+            (kept.Id, Bulk, Shelf, RecordingMoveStep.Waiting, null, 3 * Gigabyte, Now, Now),
+            (row.RecordingId, row.From, row.To, row.Step, row.Reason, row.Bytes, row.AskedAt, row.ChangedAt));
+        Assert.Equal(1, moves.Turns);
+    }
+
+    [Fact(DisplayName = "7.1: chosen recordings may lie on different disks, and one already on the disk they go to is passed over and counted apart")]
+    public async Task ChosenRecordingsLieOnDifferentDisksAndOneAlreadyThereIsPassedOver()
+    {
+        MoveCandidate onBulk = Kept(Bulk, Gigabyte);
+        MoveCandidate onAttic = Kept(Attic, Gigabyte);
+        MoveCandidate alreadyThere = Kept(Shelf, Gigabyte);
+
+        MoveAsked asked = await Service.AskAsync(
+            MoveWish.These([onBulk.Id, onAttic.Id, alreadyThere.Id]),
+            Shelf,
+            [Room(Shelf, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(new MoveAsked(null, Shelf, 2, 1), asked);
+        Assert.Equal(
+            new[] { (onBulk.Id, Bulk), (onAttic.Id, Attic) }.OrderBy(row => row.Item1.Value),
+            moves.Rows.Select(row => (row.RecordingId, row.From)).OrderBy(row => row.RecordingId.Value));
+    }
+
+    [Fact(DisplayName = "7.1: a whole disk asked for gets a row for every recording on it and none for a recording elsewhere")]
+    public async Task AWholeDiskAskedForGetsARowForEveryRecordingOnIt()
+    {
+        MoveCandidate first = Kept(Bulk, Gigabyte);
+        MoveCandidate second = Kept(Bulk, Gigabyte);
+        Kept(Attic, Gigabyte);
+
+        MoveAsked asked = await Service.AskAsync(MoveWish.EverythingOn(Bulk), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(new MoveAsked(null, Shelf, 2, 0), asked);
+        Assert.Equal(
+            new[] { first.Id, second.Id }.OrderBy(id => id.Value),
+            moves.Rows.Select(row => row.RecordingId).OrderBy(id => id.Value));
+    }
+
+    [Fact(DisplayName = "7.1: the same asking arriving twice writes its rows once, and the second answer says it wrote none")]
+    public async Task TheSameAskingTwiceWritesItsRowsOnce()
+    {
+        MoveCandidate kept = Kept(Bulk, Gigabyte);
+        await Service.AskAsync(MoveWish.These([kept.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+        RecordingMove first = Assert.Single(moves.Rows);
+
+        MoveAsked again = await Service.AskAsync(MoveWish.These([kept.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(new MoveAsked(null, Shelf, 0, 0), again);
+        Assert.Same(first, Assert.Single(moves.Rows));
+    }
+
+    [Theory(DisplayName = "7.1: a recording whose last move is done or failed is asked for afresh, and the new row replaces the old one")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecordingWhoseLastMoveEndedIsAskedForAfresh(bool failed)
+    {
+        MoveCandidate kept = Kept(Bulk, Gigabyte);
+        RecordingMove copying = RecordingMove.Asked(kept.Id, Bulk, Attic, Gigabyte, Now.AddHours(-1)).Begun(Now.AddHours(-1));
+        moves.Hold(failed ? copying.GivenUp("copyFailed", Now.AddHours(-1)) : copying.InPlace(Now).Finished(Now));
+
+        MoveAsked asked = await Service.AskAsync(MoveWish.These([kept.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(1, asked.Total);
+        RecordingMove row = Assert.Single(moves.Rows);
+        Assert.Equal((RecordingMoveStep.Waiting, Shelf, Now), (row.Step, row.To, row.AskedAt));
+    }
+
+    [Fact(DisplayName = "7.2: the rows that say why recordings of a disk were not moved go when that disk is asked to be moved from again, and those of another disk stay")]
+    public async Task TheFailedRowsOfADiskGoWhenItIsAskedAgain()
+    {
+        MoveCandidate asked = Kept(Bulk, Gigabyte);
+        MoveCandidate failedBefore = Kept(Bulk, Gigabyte);
+        MoveCandidate failedElsewhere = Kept(Attic, Gigabyte);
+        moves.Hold(
+            RecordingMove.Asked(failedBefore.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now).GivenUp("copyFailed", Now),
+            RecordingMove.Asked(failedElsewhere.Id, Attic, Shelf, Gigabyte, Now).Begun(Now).GivenUp("copyFailed", Now));
+
+        await Service.AskAsync(MoveWish.These([asked.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(
+            new[] { (asked.Id, RecordingMoveStep.Waiting), (failedElsewhere.Id, RecordingMoveStep.Failed) }.OrderBy(row => row.Item1.Value),
+            moves.Rows.Select(row => (row.RecordingId, row.Step)).OrderBy(row => row.RecordingId.Value));
+    }
+
+    [Fact(DisplayName = "9.3: a recording the ledger does not hold refuses the whole asking, and no row is written")]
+    public async Task ARecordingTheLedgerDoesNotHoldRefusesTheWholeAsking()
+    {
+        MoveCandidate kept = Kept(Bulk, Gigabyte);
+
+        MoveAsked asked = await Service.AskAsync(
+            MoveWish.These([kept.Id, RecordingId.New()]),
+            Shelf,
+            [Room(Shelf, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(MoveRefusal.NoSuchRecording, asked.Refusal);
+        Assert.Empty(moves.Rows);
+    }
+
+    [Fact(DisplayName = "9.3: a disk that is not among those recordings may be moved to refuses the asking, and so does the disk the recordings are asked to leave")]
+    public async Task ADiskThatCannotBeUsedRefusesTheAsking()
+    {
+        MoveCandidate kept = Kept(Bulk, Gigabyte);
+
+        MoveAsked toAStranger = await Service.AskAsync(MoveWish.These([kept.Id]), Attic, [Room(Shelf, 10 * Gigabyte)], Cancel);
+        MoveAsked toItself = await Service.AskAsync(
+            MoveWish.EverythingOn(Bulk),
+            Bulk,
+            [Room(Bulk, 10 * Gigabyte), Room(Shelf, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(MoveRefusal.CannotBeUsed, toAStranger.Refusal);
+        Assert.Equal(MoveRefusal.CannotBeUsed, toItself.Refusal);
+        Assert.Empty(moves.Rows);
+        Assert.Equal(0, moves.Turns);
+    }
+
+    [Theory(DisplayName = "7.1: while recordings leave a disk for one target, that disk is not asked to be moved from to another, whichever step the move under way is at")]
+    [InlineData(RecordingMoveStep.Waiting)]
+    [InlineData(RecordingMoveStep.Copying)]
+    [InlineData(RecordingMoveStep.Switched)]
+    public async Task ADiskBeingMovedFromIsNotAskedForAnotherTarget(RecordingMoveStep step)
+    {
+        MoveCandidate leaving = Kept(Bulk, Gigabyte);
+        MoveCandidate onTheSameDisk = Kept(Bulk, Gigabyte);
+        MoveCandidate elsewhere = Kept(Shelf, Gigabyte);
+        moves.Hold(Reached(RecordingMove.Asked(leaving.Id, Bulk, Shelf, Gigabyte, Now), step));
+
+        MoveAsked asked = await Service.AskAsync(
+            MoveWish.These([onTheSameDisk.Id, elsewhere.Id]),
+            Attic,
+            [Room(Attic, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(MoveRefusal.AnotherTarget, asked.Refusal);
+        Assert.Equal(leaving.Id, Assert.Single(moves.Rows).RecordingId);
+    }
+
+    [Fact(DisplayName = "7.1: more recordings of a disk may be asked for the target the disk is being moved to already, and a move that ended binds the disk to nothing")]
+    public async Task MoreMayBeAskedForTheSameTargetAndAnEndedMoveBindsNothing()
+    {
+        MoveCandidate leaving = Kept(Bulk, Gigabyte);
+        MoveCandidate another = Kept(Bulk, Gigabyte);
+        MoveCandidate ended = Kept(Attic, Gigabyte);
+        MoveCandidate besideTheEnded = Kept(Attic, Gigabyte);
+        moves.Hold(
+            RecordingMove.Asked(leaving.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now),
+            RecordingMove.Asked(ended.Id, Attic, Bulk, Gigabyte, Now).Begun(Now).InPlace(Now).Finished(Now));
+
+        MoveAsked asked = await Service.AskAsync(
+            MoveWish.These([another.Id, besideTheEnded.Id]),
+            Shelf,
+            [Room(Shelf, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(new MoveAsked(null, Shelf, 2, 0), asked);
+    }
+
+    [Fact(DisplayName = "7.1: the asking is refused when what is asked for, what already waits to go to that disk and what the recordings being written there will still write do not fit in what is free")]
+    public async Task AnAskingThatDoesNotFitIsRefused()
+    {
+        MoveCandidate first = Kept(Bulk, 4 * Gigabyte);
+        MoveCandidate second = Kept(Bulk, 4 * Gigabyte);
+        MoveCandidate waiting = Kept(Bulk, 1 * Gigabyte);
+        moves.Hold(RecordingMove.Asked(waiting.Id, Bulk, Shelf, 1 * Gigabyte, Now));
+        MoveTarget shelf = new(Shelf, 10 * Gigabyte, Gigabyte + 1);
+
+        MoveAsked tooMuch = await Service.AskAsync(MoveWish.These([first.Id, second.Id]), Shelf, [shelf], Cancel);
+        MoveAsked fits = await Service.AskAsync(MoveWish.These([first.Id, second.Id]), Shelf, [shelf with { StillToBeWritten = Gigabyte }], Cancel);
+
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal(new MoveAsked(null, Shelf, 2, 0), fits);
+    }
+
+    [Fact(DisplayName = "7.1: a recording still being written counts as its whole window at the heaviest rate, and its row carries no size")]
+    public async Task ARecordingStillBeingWrittenCountsAsItsWholeWindow()
+    {
+        MoveCandidate written = new(RecordingId.New(), Bulk, null, true, Now.AddMinutes(-30), Now.AddMinutes(30));
+        moves.Keep(written);
+        long whole = MoveWeighing.Bytes([written]);
+
+        MoveAsked tooMuch = await Service.AskAsync(MoveWish.These([written.Id]), Shelf, [Room(Shelf, whole - 1)], Cancel);
+        MoveAsked fits = await Service.AskAsync(MoveWish.These([written.Id]), Shelf, [Room(Shelf, whole)], Cancel);
+
+        Assert.Equal(
+            (long)RecordingDemand.AtTheHeaviestRate(written.WindowStart, written.WindowEnd).HeaviestBytes(written.WindowStart),
+            whole);
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal(1, fits.Total);
+        Assert.Null(Assert.Single(moves.Rows).Bytes);
+    }
+
+    [Theory(DisplayName = "9.3: between one and a hundred recordings are asked for at once, each counted once however often it is named")]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(100, true)]
+    [InlineData(101, false)]
+    public void BetweenOneAndAHundredRecordingsAreAskedForAtOnce(int count, bool taken)
+    {
+        RecordingId[] ids = [.. Enumerable.Range(0, count).Select(_ => RecordingId.New())];
+
+        if (!taken)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => MoveWish.These(ids));
+
+            return;
+        }
+
+        Assert.Equal(count, MoveWish.These([.. ids, .. ids]).Recordings.Count);
+    }
+
+    [Fact(DisplayName = "9.3: the plan says, for every disk but the one being left, how many recordings would go there, how big they are and how much is short, and writes nothing")]
+    public async Task ThePlanSaysWhatWouldGoToEveryDiskAndWritesNothing()
+    {
+        Kept(Bulk, 4 * Gigabyte);
+        Kept(Bulk, 3 * Gigabyte);
+
+        MovePlan? plan = await Service.PlanAsync(
+            MoveWish.EverythingOn(Bulk),
+            [Room(Bulk, 100 * Gigabyte), Room(Shelf, 10 * Gigabyte), Room(Attic, 5 * Gigabyte)],
+            Cancel);
+
+        Assert.NotNull(plan);
+        Assert.Equal(2, plan.Asked);
+        Assert.Equal(
+            [
+                new MovePlanLine(Shelf, 10 * Gigabyte, 2, 7 * Gigabyte, 0),
+                new MovePlanLine(Attic, 5 * Gigabyte, 2, 7 * Gigabyte, 2 * Gigabyte),
+            ],
+            plan.Targets);
+        Assert.Empty(moves.Rows);
+        Assert.Equal(0, moves.Turns);
+    }
+
+    [Fact(DisplayName = "9.3: the plan of chosen recordings counts, for each disk, only those not on it already, and a recording the ledger does not hold leaves no plan")]
+    public async Task ThePlanOfChosenRecordingsCountsOnlyThoseNotAlreadyThere()
+    {
+        MoveCandidate onBulk = Kept(Bulk, 4 * Gigabyte);
+        MoveCandidate onShelf = Kept(Shelf, 3 * Gigabyte);
+
+        MovePlan? plan = await Service.PlanAsync(
+            MoveWish.These([onBulk.Id, onShelf.Id]),
+            [Room(Bulk, 100 * Gigabyte), Room(Shelf, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(
+            [
+                new MovePlanLine(Bulk, 100 * Gigabyte, 1, 3 * Gigabyte, 0),
+                new MovePlanLine(Shelf, 10 * Gigabyte, 1, 4 * Gigabyte, 0),
+            ],
+            plan?.Targets);
+        Assert.Null(await Service.PlanAsync(MoveWish.These([RecordingId.New()]), [Room(Shelf, Gigabyte)], Cancel));
+    }
+
+    [Fact(DisplayName = "7.4: stopping the moves of a disk takes its waiting rows away, tells the one being copied and the one switched to stop, and leaves another disk's rows and the ended ones alone")]
+    public async Task StoppingTakesTheWaitingRowsAwayAndTellsTheRestToStop()
+    {
+        RecordingMove waiting = RecordingMove.Asked(Kept(Bulk, Gigabyte).Id, Bulk, Shelf, Gigabyte, Now);
+        RecordingMove copying = RecordingMove.Asked(Kept(Bulk, Gigabyte).Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        RecordingMove switched = RecordingMove.Asked(Kept(Shelf, Gigabyte).Id, Bulk, Shelf, Gigabyte, Now).Begun(Now).InPlace(Now);
+        RecordingMove done = RecordingMove.Asked(Kept(Shelf, Gigabyte).Id, Bulk, Shelf, Gigabyte, Now).Begun(Now).InPlace(Now).Finished(Now);
+        RecordingMove elsewhere = RecordingMove.Asked(Kept(Attic, Gigabyte).Id, Attic, Shelf, Gigabyte, Now);
+        moves.Hold(waiting, copying, switched, done, elsewhere);
+
+        int stopped = await Service.StopAsync(Bulk, Cancel);
+
+        Assert.Equal(3, stopped);
+        Assert.Equal(
+            new[]
+            {
+                (copying.RecordingId, RecordingMoveStep.Copying, true),
+                (switched.RecordingId, RecordingMoveStep.Switched, true),
+                (done.RecordingId, RecordingMoveStep.Done, false),
+                (elsewhere.RecordingId, RecordingMoveStep.Waiting, false),
+            }.OrderBy(row => row.Item1.Value),
+            moves.Rows.Select(row => (row.RecordingId, row.Step, row.StopAsked)).OrderBy(row => row.RecordingId.Value));
+    }
+
+    [Fact(DisplayName = "7.4: the same stop arriving twice changes nothing the second time")]
+    public async Task TheSameStopTwiceChangesNothingTheSecondTime()
+    {
+        moves.Hold(RecordingMove.Asked(Kept(Bulk, Gigabyte).Id, Bulk, Shelf, Gigabyte, Now).Begun(Now));
+        await Service.StopAsync(Bulk, Cancel);
+        RecordingMove told = Assert.Single(moves.Rows);
+
+        Assert.Equal(0, await Service.StopAsync(Bulk, Cancel));
+        Assert.Same(told, Assert.Single(moves.Rows));
+    }
+
+    [Fact(DisplayName = "7.2 step 5: the row becomes switched and the recording's row names the disk it was copied to, in one write")]
+    public async Task TheRowIsSwitchedAndTheRecordingNamesItsNewDiskTogether()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+
+        Assert.True(await Service.SwitchAsync(copying, Cancel));
+
+        Assert.Equal(Shelf, recording.OutputRoot);
+        Assert.Equal([(recording.Id, Shelf)], recordings.Saved);
+        Assert.Equal(RecordingMoveStep.Switched, Assert.Single(moves.Rows).Step);
+    }
+
+    [Fact(DisplayName = "7.2 step 5: a stop asked while the copy was placed is carried over to the switched row")]
+    public async Task AStopAskedIsCarriedOverToTheSwitchedRow()
+    {
+        Recording recording = Ended();
+        RecordingMove told = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now).ToBeStopped(Now);
+        moves.Hold(told);
+
+        Assert.True(await Service.SwitchAsync(told, Cancel));
+
+        RecordingMove row = Assert.Single(moves.Rows);
+        Assert.Equal((RecordingMoveStep.Switched, true), (row.Step, row.StopAsked));
+    }
+
+    [Fact(DisplayName = "7.2 step 5: a row another wrote since it was read is not switched, and the recording stays on the disk it is on")]
+    public async Task ARowWrittenSinceItWasReadIsNotSwitched()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying.ToBeStopped(Now));
+
+        Assert.False(await Service.SwitchAsync(copying, Cancel));
+
+        Assert.Equal(Bulk, recording.OutputRoot);
+        Assert.Empty(recordings.Saved);
+        Assert.Equal(RecordingMoveStep.Copying, Assert.Single(moves.Rows).Step);
+    }
+
+    [Fact(DisplayName = "7.2 step 5: the same switch arriving twice moves the recording once and fails nothing")]
+    public async Task TheSameSwitchTwiceMovesTheRecordingOnce()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+        await Service.SwitchAsync(copying, Cancel);
+
+        Assert.False(await Service.SwitchAsync(copying, Cancel));
+
+        Assert.Single(recordings.Saved);
+        Assert.Equal(RecordingMoveStep.Switched, Assert.Single(moves.Rows).Step);
+    }
+
+    [Fact(DisplayName = "7.3: a recording that is on neither disk the row names is a case the table does not have, so the row fails and the recording is left as it is")]
+    public async Task ARecordingOnNeitherDiskFailsTheRow()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Attic, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+
+        Assert.False(await Service.SwitchAsync(copying, Cancel));
+
+        Assert.Equal(Bulk, recording.OutputRoot);
+        Assert.Empty(recordings.Saved);
+        Assert.Equal(RecordingMoveDomainService.NotWhereTheMoveLeftIt, Assert.Single(moves.Rows).WhyItFailed);
+    }
+
+    [Theory(DisplayName = "7.3: a switched recording whose file on the new disk is lost is read from the old disk again, and its row says why or goes, as asked")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASwitchedRecordingIsSwitchedBack(bool keepWhy)
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+        await Service.SwitchAsync(copying, Cancel);
+        RecordingMove switched = Assert.Single(moves.Rows);
+
+        Assert.True(await Service.SwitchBackAsync(switched, keepWhy, Cancel));
+
+        Assert.Equal(Bulk, recording.OutputRoot);
+        Assert.Equal([(recording.Id, Shelf), (recording.Id, Bulk)], recordings.Saved);
+        Assert.Equal(
+            keepWhy ? [RecordingMoveDomainService.TargetLost] : [],
+            moves.Rows.Select(row => row.WhyItFailed));
+    }
+
+    [Fact(DisplayName = "7.3: the same switch back arriving twice writes nothing the second time, and only a switched row is switched back")]
+    public async Task TheSameSwitchBackTwiceWritesNothingTheSecondTime()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+        await Service.SwitchAsync(copying, Cancel);
+        RecordingMove switched = Assert.Single(moves.Rows);
+        await Service.SwitchBackAsync(switched, keepWhy: true, Cancel);
+
+        Assert.False(await Service.SwitchBackAsync(switched, keepWhy: true, Cancel));
+        Assert.Equal(2, recordings.Saved.Count);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service.SwitchBackAsync(copying, keepWhy: true, Cancel));
+    }
+
+    private MoveCandidate Kept(OutputRoot disk, long bytes)
+    {
+        MoveCandidate kept = new(RecordingId.New(), disk, bytes, false, Now.AddHours(-2), Now.AddHours(-1));
+        moves.Keep(kept);
+
+        return kept;
+    }
+
+    private Recording Ended()
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.Note(RecordingFactory.Fault());
+        recording.Settle(RecordingOutcome.Truncated, Gigabyte, Now);
+        recordings.Rows.Add(recording);
+        moves.Keep(new MoveCandidate(recording.Id, recording.OutputRoot, Gigabyte, false, Now.AddHours(-2), Now.AddHours(-1)));
+
+        return recording;
+    }
+
+    private static MoveTarget Room(OutputRoot disk, long free) => new(disk, free, Int128.Zero);
+
+    private static RecordingMove Reached(RecordingMove waiting, RecordingMoveStep step)
+        => step switch
+        {
+            RecordingMoveStep.Waiting => waiting,
+            RecordingMoveStep.Copying => waiting.Begun(Now),
+            _ => waiting.Begun(Now).InPlace(Now),
+        };
+}

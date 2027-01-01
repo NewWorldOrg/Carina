@@ -21,6 +21,7 @@ public static class RecordingServices
         services.AddScoped<IRecordingDiskRepository, RecordingDiskRepository>();
         services.AddScoped<RecordingDiskDomainService>();
         services.AddScoped<IRecordingMoveRepository, RecordingMoveRepository>();
+        services.AddScoped<RecordingMoveDomainService>();
         services.AddScoped<IRecordingTitles, InFlightRecordingTitles>();
         services.AddScoped<ProgrammeEndDomainService>();
         services.AddScoped<RecordingSettlementDomainService>();
