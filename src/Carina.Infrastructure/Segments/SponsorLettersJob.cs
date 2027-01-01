@@ -1,6 +1,7 @@
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -45,6 +46,8 @@ public sealed class SponsorLettersJob(
             return new SponsorLettersLook(verdict);
         }
 
+        using HeldSource reading = next.Held;
+
         return await PlacesAsync(scope.ServiceProvider, next.Record, cancellationToken) is { } places
             ? await ReadAsync(scope.ServiceProvider.GetRequiredService<ISponsorSightingRepository>(), next, places, cancellationToken)
             : new SponsorLettersLook(verdict, next.Record.RecordingId);
@@ -83,10 +86,8 @@ public sealed class SponsorLettersJob(
     }
 
     private Awaited? Within(AwaitedSighting awaited)
-        => mounts.WhereIs(awaited.Recording.OutputRoot) is { } mounted
-           && Path.Combine(mounted, awaited.Recording.FileName.Value) is { } source
-           && File.Exists(source)
-            ? new Awaited(awaited.Record, awaited.DetectedAt, source)
+        => HeldSource.Of(mounts, awaited.Recording) is { } held
+            ? new Awaited(awaited.Record, awaited.DetectedAt, held.Path, held)
             : null;
 
     private async Task<IReadOnlyList<PlaceToSee>?> PlacesAsync(IServiceProvider services, LearningExtraction record, CancellationToken cancellationToken)
@@ -216,7 +217,7 @@ public sealed class SponsorLettersJob(
         return !stoppingToken.IsCancellationRequested;
     }
 
-    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source);
+    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source, HeldSource Held);
 
     private sealed class Failures(SponsorLettersRead first)
     {

@@ -217,7 +217,9 @@ public sealed class ThumbnailJob(
 
         try
         {
-            return await DrawAsync(worklist, subject, cancellationToken);
+            using RecordingRead reading = mounts.Reads.Begin(subject.Id, subject.Root);
+
+            return await DrawAsync(worklist, subject with { Root = reading.Root }, cancellationToken);
         }
         finally
         {

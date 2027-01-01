@@ -57,7 +57,8 @@ public sealed class EncodeJobRunner(
             return await RefuseAsync(job, EncodeFailure.SourceMissing, "the ledger holds no recording for this job", cancellationToken);
         }
 
-        RecordingSource found = await sources.FindAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        using RecordingRead reading = sources.Reads.Begin(recording.Id, recording.OutputRoot);
+        RecordingSource found = await sources.FindAsync(reading.Root, recording.FileName, cancellationToken);
 
         if (found.Standing is RecordingSourceStanding.OutOfReach)
         {

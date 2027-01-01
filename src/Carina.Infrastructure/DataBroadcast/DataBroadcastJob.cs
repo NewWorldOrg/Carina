@@ -127,7 +127,9 @@ public sealed class DataBroadcastJob(
                 break;
             }
 
-            tally = tally.Counting(await TakeAsync(worklist, subject, cancellationToken));
+            using RecordingRead held = mounts.Reads.Begin(subject.Id, subject.Root);
+
+            tally = tally.Counting(await TakeAsync(worklist, subject with { Root = held.Root }, cancellationToken));
         }
 
         return Finished(DataBroadcastPass.Of(

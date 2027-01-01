@@ -11,6 +11,8 @@ public sealed class HeldOutputRootMounts : IOutputRootMounts
 
     public List<OutputRoot> LookedAgainAt { get; } = [];
 
+    public RecordingReads Reads { get; } = new();
+
     public void Hold(params StorageRootPath[] mounted) => held = [.. mounted];
 
     public IReadOnlyList<StorageRootPath> All() => held;

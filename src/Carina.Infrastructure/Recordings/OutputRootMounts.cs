@@ -24,6 +24,8 @@ public sealed class OutputRootMounts : IOutputRootMounts
         this.found = found;
     }
 
+    public RecordingReads Reads { get; } = new();
+
     public IReadOnlyList<StorageRootPath> All()
         => found is null
             ? mounted

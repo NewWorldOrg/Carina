@@ -7,7 +7,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Carina.Infrastructure.Encodings;
 
-public sealed record EncodeQualitySource(string Path, ServiceId Service);
+public sealed record EncodeQualitySource(string Path, ServiceId Service, IDisposable? Reading = null) : IDisposable
+{
+    public void Dispose() => Reading?.Dispose();
+}
 
 public interface IEncodeQualitySamples
 {
@@ -38,13 +41,18 @@ public sealed class EncodeQualitySamples(CarinaDbContext context, EncodePlaces p
 
     private EncodeQualitySource? Located(Recording recording)
     {
-        if (places.WhereTheRecordingIs(recording.OutputRoot) is not { } mounted)
+        RecordingRead reading = places.Reads.Begin(recording.Id, recording.OutputRoot);
+        string? path = places.WhereTheRecordingIs(reading.Root) is { } mounted
+            ? Path.Combine(mounted, recording.FileName.Value)
+            : null;
+
+        if (path is not null && File.Exists(path))
         {
-            return null;
+            return new EncodeQualitySource(path, recording.ServiceId, reading);
         }
 
-        string path = Path.Combine(mounted, recording.FileName.Value);
+        reading.Dispose();
 
-        return File.Exists(path) ? new EncodeQualitySource(path, recording.ServiceId) : null;
+        return null;
     }
 }

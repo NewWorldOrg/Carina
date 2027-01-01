@@ -627,6 +627,42 @@ public sealed class ThumbnailJobTests
         Assert.All(worklist.Written, written => Assert.Equal((ThumbnailState.Failed, ThumbnailFault.SourceOutOfReach), (written.State, written.Fault)));
     }
 
+    [Fact(DisplayName = "a recording is marked as being read while its picture is drawn, and no longer once the pass has gone by")]
+    public async Task ARecordingIsMarkedAsBeingReadWhileItsPictureIsDrawn()
+    {
+        ThumbnailSubject subject = Subject(RecordingOutcome.Complete);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, "/srv/bulk"));
+        List<bool> markedWhileDrawing = [];
+        HeldRenderer renderer = new(_ =>
+        {
+            markedWhileDrawing.Add(mounts.Reads.IsBeingRead(subject.Id));
+
+            return ThumbnailRender.Drawn();
+        });
+        using ThumbnailJob job = Job(new HeldWorklist().Holding(subject), renderer, mounts: mounts);
+
+        await job.RunAsync(Cancel);
+
+        Assert.Equal([true], markedWhileDrawing);
+        Assert.False(mounts.Reads.IsBeingRead(subject.Id));
+    }
+
+    [Fact(DisplayName = "a recording moved after its row was read is drawn from the disk it is on now")]
+    public async Task ARecordingMovedAfterItsRowWasReadIsDrawnFromWhereItIsNow()
+    {
+        ThumbnailSubject subject = Subject(RecordingOutcome.Complete, root: Bulk);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, "/srv/bulk"), new StorageRootPath(Shelf, "/srv/shelf-a"));
+        mounts.Reads.Moved(subject.Id, Bulk, Shelf);
+        HeldRenderer renderer = new(_ => ThumbnailRender.Drawn());
+        using ThumbnailJob job = Job(new HeldWorklist().Holding(subject), renderer, mounts: mounts);
+
+        await job.RunAsync(Cancel);
+
+        Assert.Equal(Path.Combine("/srv/shelf-a", subject.FileName.Value), Assert.Single(renderer.Asked).Source);
+    }
+
     private static ThumbnailSettings Settings { get; } = new()
     {
         WrittenTo = "/srv/pictures",

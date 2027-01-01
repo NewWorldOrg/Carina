@@ -37,7 +37,9 @@ public sealed class Scrubber(
             return ScrubFrame.Refused(ScrubRefusal.StillBeingWritten);
         }
 
-        if (Mounted(recording.OutputRoot) is not { } root)
+        using RecordingRead reading = mounts.Reads.Begin(recording.Id, recording.OutputRoot);
+
+        if (Mounted(reading.Root) is not { } root)
         {
             return ScrubFrame.Refused(ScrubRefusal.SourceOutOfReach);
         }

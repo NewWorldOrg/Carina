@@ -43,6 +43,8 @@ public sealed class RecordingSources(IOutputRootMounts mounts, TimeProvider cloc
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> setAside = new(StringComparer.Ordinal);
 
+    public RecordingReads Reads => mounts.Reads;
+
     public IReadOnlyList<OutputRoot> WithinReach()
         => [.. mounts.All()
             .Where(mounted => !IsSetAside(mounted.Root) && Directory.Exists(mounted.Path))

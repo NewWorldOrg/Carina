@@ -3,6 +3,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Driver;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -119,19 +120,43 @@ public sealed class LearningFollowJob(
 
         foreach (Recording being in recording)
         {
-            if (follows.ContainsKey(being.Id) || Source(being) is not { } source || !File.Exists(source))
+            if (follows.ContainsKey(being.Id) || HeldSource.Of(mounts, being) is not { } held)
             {
                 continue;
             }
 
-            if (await FollowedFromTheHeadAsync(programmeEnds, being, cancellationToken))
-            {
-                Begin(being, source);
-                began++;
-            }
+            began += await BeganAsync(programmeEnds, being, held, cancellationToken) ? 1 : 0;
         }
 
         return began;
+    }
+
+    private async Task<bool> BeganAsync(
+        ProgrammeEndDomainService programmeEnds,
+        Recording being,
+        HeldSource held,
+        CancellationToken cancellationToken)
+    {
+        bool followed = false;
+
+        try
+        {
+            followed = await FollowedFromTheHeadAsync(programmeEnds, being, cancellationToken);
+
+            if (followed)
+            {
+                Begin(being, held);
+            }
+
+            return followed;
+        }
+        finally
+        {
+            if (!followed)
+            {
+                held.Dispose();
+            }
+        }
     }
 
     private async Task<bool> FollowedFromTheHeadAsync(
@@ -175,17 +200,19 @@ public sealed class LearningFollowJob(
         }
     }
 
-    private void Begin(Recording recording, string source)
+    private void Begin(Recording recording, HeldSource held)
     {
-        FollowedRecording followed = new(recording.Id, source, recording.ServiceId, ExtractionVersion.Current);
+        FollowedRecording followed = new(recording.Id, held.Path, recording.ServiceId, ExtractionVersion.Current);
         CancellationTokenSource stopping = new();
-        Task running = Task.Run(() => FollowToTheEndAsync(followed, stopping.Token), CancellationToken.None);
+        Task running = Task.Run(() => FollowToTheEndAsync(followed, held, stopping.Token), CancellationToken.None);
 
         follows[recording.Id] = new Follow(followed, stopping, running);
     }
 
-    private async Task FollowToTheEndAsync(FollowedRecording followed, CancellationToken cancellationToken)
+    private async Task FollowToTheEndAsync(FollowedRecording followed, HeldSource held, CancellationToken cancellationToken)
     {
+        using HeldSource reading = held;
+
         await follower.FollowAsync(followed, cancellationToken);
 
         if (!cancellationToken.IsCancellationRequested)
@@ -234,11 +261,6 @@ public sealed class LearningFollowJob(
         Recording recording,
         CancellationToken cancellationToken)
         => ProgrammeCopy.Of(recording, await programmeEnds.EndsAtAsync(recording, cancellationToken));
-
-    private string? Source(Recording recording)
-        => mounts.WhereIs(recording.OutputRoot) is { } mounted
-            ? Path.Combine(mounted, recording.FileName.Value)
-            : null;
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 

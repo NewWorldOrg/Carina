@@ -165,7 +165,9 @@ public sealed class CaptionJob(
                 return tally with { Yielded = true };
             }
 
-            tally = tally.Counting(await TakeAsync(worklist, subject, retaking, cancellationToken));
+            using RecordingRead held = mounts.Reads.Begin(subject.Id, subject.Root);
+
+            tally = tally.Counting(await TakeAsync(worklist, subject with { Root = held.Root }, retaking, cancellationToken));
         }
 
         return tally;

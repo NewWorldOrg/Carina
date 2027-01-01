@@ -4,6 +4,8 @@ namespace Carina.Domain.Recordings;
 
 public interface IOutputRootMounts
 {
+    RecordingReads Reads { get; }
+
     IReadOnlyList<StorageRootPath> All();
 
     string? WhereIs(OutputRoot root);

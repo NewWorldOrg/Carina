@@ -7,6 +7,8 @@ public sealed class EncodePlaces(IOutputRootMounts mounts, EncodeSettings settin
 {
     public bool WorksBesideTheArtefact => settings.WorkedIn is null;
 
+    public RecordingReads Reads => mounts.Reads;
+
     public IReadOnlyList<OutputRoot> Held => [.. settings.OutputRoots.Select(held => held.Root)];
 
     public string? WhereTheRecordingIs(OutputRoot root)
