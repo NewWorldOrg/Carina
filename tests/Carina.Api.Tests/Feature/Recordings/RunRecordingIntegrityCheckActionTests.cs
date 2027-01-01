@@ -64,6 +64,26 @@ public sealed class RunRecordingIntegrityCheckActionTests
         Assert.Single(feature.Checks.Saved);
     }
 
+    [Fact(DisplayName = "7.5: the half-written copy of a recording being moved, and the finished copy waiting for its row to be switched, are not listed as files nothing owns")]
+    public async Task TheFilesOfARecordingBeingMovedAreNotListedAsFilesNothingOwns()
+    {
+        RecordingId moved = RecordingId.New();
+        using var store = new RecordingStore();
+        store.Holding(RecordingMove.HalfWrittenPrefix + RecordingMove.FileOf(moved), 400);
+        store.Holding(RecordingMove.FileOf(moved), 400);
+        store.Holding("stray.m2ts", 400);
+        await using var feature = new IntegrityFeature(walking: store.Root);
+        feature.Moves.Hold(RecordingMove
+            .Asked(moved, IntegrityFeature.Bulk, IntegrityFeature.Primary, 400, IntegrityFeature.Noon)
+            .Begun(IntegrityFeature.Noon));
+
+        (HttpStatusCode status, JsonElement body) = await feature.PostAsync("/api/recordings/integrity/run");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(1, body.GetProperty("data").GetProperty("findings").GetInt32());
+        Assert.Equal(3, body.GetProperty("data").GetProperty("check").GetProperty("filesRead").GetInt32());
+    }
+
     [Fact]
     public async Task ASecondSweepAskedForTooSoonIsRefusedAndSaysWhenItMayBeAskedForAgain()
     {

@@ -15,6 +15,7 @@ using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
+using Carina.TestSupport;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -375,6 +376,7 @@ internal sealed class IntegrityFeature : IAsyncDisposable
                 services.AddScoped<IRecordingLedger>(_ => Ledger);
                 services.AddScoped<IEncodeWorkLedger>(_ => Working);
                 services.AddScoped<IIntegrityCheckRepository>(_ => Checks);
+                services.AddSingleton<IRecordingMoveRepository>(Moves);
                 services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
             }));
 
@@ -402,6 +404,8 @@ internal sealed class IntegrityFeature : IAsyncDisposable
     public HeldEncodeWorkFiles Working { get; } = new();
 
     public HeldIntegrityChecks Checks { get; } = new();
+
+    public HeldRecordingMoves Moves { get; } = new();
 
     public HeldInFlightRecordings Running { get; } = new();
 
