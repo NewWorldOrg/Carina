@@ -15,6 +15,7 @@ public sealed class RecordingRetries(
     IReservationOutcomeRepository outcomes,
     ICandidateChannelRepository candidates,
     IAnnouncedProgrammes programmes,
+    IRecordingDiskRepository diskRows,
     DiskPrecheckService disks,
     RecordingSettings settings,
     RetryPolicy policy,
@@ -31,7 +32,7 @@ public sealed class RecordingRetries(
         RecordingTick due,
         RetryHistory history,
         TuningResolution resolution,
-        IReadOnlyList<RecordingDemand> running,
+        IReadOnlyList<RootDemand> running,
         DateTime now,
         CancellationToken cancellationToken)
     {
@@ -151,19 +152,19 @@ public sealed class RecordingRetries(
     private async Task<bool> FoundNoRoomAsync(
         RecordingTick due,
         TuningParameters tuning,
-        IReadOnlyList<RecordingDemand> running,
+        IReadOnlyList<RootDemand> running,
         DateTime now,
         CancellationToken cancellationToken)
     {
         RecordingWindow window = RecordingWindow.Promised(due.EffectiveStartAt, due.EffectiveEndAt, settings.TuningLead);
 
-        DiskPrecheckVerdict verdict = await disks.WeighAsync(
-            settings.OutputRoot,
+        RecordingPlacement placement = await disks.ForARetryAsync(
+            await diskRows.ListAsync(cancellationToken),
             new RecordingDemand(tuning.Typed().Kind, window.Start, window.End),
             running,
             now,
             cancellationToken);
 
-        return !verdict.HasRoom;
+        return placement.EveryDiskIsMeasuredAndShort;
     }
 }

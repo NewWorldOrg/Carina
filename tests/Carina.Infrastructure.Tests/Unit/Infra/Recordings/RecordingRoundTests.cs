@@ -30,6 +30,12 @@ public sealed class RecordingRoundTests
 
     private const long RoomForItAndTheOneAlreadyRunning = 6_156_562_500L;
 
+    private const long Plenty = 900_000_000_000L;
+
+    private const string DiskA = "disk-a-0000000a";
+
+    private const string DiskB = "disk-b-0000000b";
+
     private static readonly RetryPolicy Policy = new(2, TimeSpan.FromMinutes(1));
 
     private static readonly DriverCall<SessionSnapshot> WouldNotLock =
@@ -216,6 +222,7 @@ public sealed class RecordingRoundTests
     [InlineData("noDeviceFree", RecordingRefusalKind.TunerContended)]
     [InlineData("deviceBusy", RecordingRefusalKind.TunerContended)]
     [InlineData("unknownOutputRoot", RecordingRefusalKind.DriverRefused)]
+    [InlineData("outputUnavailable", RecordingRefusalKind.DriverRefused)]
     [InlineData("draining", RecordingRefusalKind.DriverRefused)]
     public async Task ARefusalTheDriverNamedIsClassifiedByWhatItSaid(string title, RecordingRefusalKind expected)
     {
@@ -1308,6 +1315,467 @@ public sealed class RecordingRoundTests
         Assert.Empty(run.Followed);
     }
 
+    [Fact(DisplayName = "5.1: a recording goes to the disk in use with the most room, and its row names that disk")]
+    public async Task ARecordingGoesToTheDiskInUseWithTheMostRoomAndItsRowNamesThatDisk()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room("primary", Plenty), Room(DiskA, Plenty / 9), Room(DiskB, Plenty / 2)] };
+
+        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(), status: DiskPlacing.ADriverThatChoosesDisks())
+            .RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal(DiskB, Assert.Single(driver.Started).OutputRoot);
+        Assert.Equal(DiskB, written.OutputRoot.Value);
+        Assert.Empty(written.OutcomeDetail);
+    }
+
+    [Fact(DisplayName = "5.1 and 5.3: two recordings starting in one round use one answer about the disks and go to two disks alike")]
+    public async Task TwoRecordingsStartingInOneRoundUseOneAnswerAndGoToTwoDisksAlike()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty)] };
+
+        await Round(Holding(Due(1), Due(2)), recordings, driver, rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal([DiskA, DiskB], recordings.Rows.Select(row => row.OutputRoot.Value));
+        Assert.Single(driver.Log, entry => entry == "storage");
+    }
+
+    [Theory(DisplayName = "6: a disk the driver refuses as unknown or unavailable is followed by the next disk in the same round, and the row and its precheck are those of the disk that took it")]
+    [InlineData(SessionRefusalTitles.UnknownOutputRoot)]
+    [InlineData(SessionRefusalTitles.OutputUnavailable)]
+    public async Task ADiskTheDriverRefusesIsFollowedByTheNextInTheSameRound(string title)
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RefusalLedger ledger = new RefusalLedger().Knowing(due);
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, 1)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(title);
+
+        RecordingRun run = await Round(reservations, recordings, driver, ledger: ledger, rows: TwoDisks())
+            .RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Single(driver.Started.Select(asked => asked.SessionId).Distinct());
+        Assert.Single(driver.Started.Select(asked => asked.RecordingId).Distinct());
+        Assert.Equal(DiskB, written.OutputRoot.Value);
+        Assert.Equal([RecordingFault.RefusedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
+        Assert.Equal(written.Id, Assert.Single(run.Started));
+        Assert.Empty(run.Refused);
+        Assert.Empty(reservations.Released);
+        Assert.Empty(driver.Stopped);
+        Assert.Empty(ledger.Outcomes.Held);
+    }
+
+    [Theory(DisplayName = "6: a refusal that is not about the disk is not followed by another disk")]
+    [InlineData(SessionRefusalTitles.NoDeviceFree, RecordingRefusalKind.TunerContended)]
+    [InlineData(SessionRefusalTitles.NoLock, RecordingRefusalKind.DriverRefused)]
+    [InlineData(SessionRefusalTitles.DiskFull, RecordingRefusalKind.DriverRefused)]
+    public async Task ARefusalThatIsNotAboutTheDiskIsNotFollowedByAnotherDisk(string title, RecordingRefusalKind kind)
+    {
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(title);
+
+        RecordingRun run = await Round(Holding(Due(1)), new HeldRecordings(), driver, rows: TwoDisks())
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal(DiskA, Assert.Single(driver.Started).OutputRoot);
+        RecordingRefusal refusal = Assert.Single(run.Refused);
+
+        Assert.Equal(kind, refusal.Kind);
+        Assert.Null(refusal.Disk);
+    }
+
+    [Fact(DisplayName = "6: after a start the driver did not answer, no other disk is tried in that round, and a driver that holds no such session gets the claim back")]
+    public async Task AfterAStartTheDriverDidNotAnswerNoOtherDiskIsTriedInThatRound()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)], HoldsWhatItStarted = false };
+        driver.RefusesToStartOn[DiskA] = DriverCall<SessionSnapshot>.Unreachable("the answer never came");
+
+        RecordingRun run = await Round(reservations, recordings, driver, rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(DiskA, Assert.Single(driver.Started).OutputRoot);
+        Assert.Single(driver.Asked);
+        Assert.Empty(recordings.Rows);
+        Assert.Equal(due.Id, Assert.Single(reservations.Released));
+        Assert.Equal(RecordingRefusalKind.DriverUnreachable, Assert.Single(run.Refused).Kind);
+    }
+
+    [Fact(DisplayName = "the same start reaching the driver though its answer was lost is written down once, on the disk it was asked for")]
+    public async Task AStartWhoseAnswerWasLostIsWrittenDownOnceOnTheDiskItWasAskedFor()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)], HoldsWhatItStarted = true };
+        driver.RefusesToStartOn[DiskA] = DriverCall<SessionSnapshot>.Unreachable("the answer never came");
+
+        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(DiskA, Assert.Single(driver.Started).OutputRoot);
+        Assert.Equal(DiskA, Assert.Single(recordings.Rows).OutputRoot.Value);
+    }
+
+    [Fact(DisplayName = "6: when no disk in use takes the start, nothing is written, the claim is given back, the refusal is not a final one, and the next tick tries every disk again")]
+    public async Task WhenNoDiskTakesTheStartTheNextTickTriesAgain()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RefusalLedger ledger = new RefusalLedger().Knowing(due);
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+        driver.RefusesToStartOn[DiskB] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+        DiskPrecheckService placing = DiskPlacing.Service(driver, new HeldMoment(Airs));
+
+        RecordingRun refused = await Round(reservations, recordings, driver, ledger: ledger, rows: TwoDisks(), placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        RecordingRefusal refusal = Assert.Single(refused.Refused);
+
+        Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal(RecordingRefusalKind.DriverRefused, refusal.Kind);
+        Assert.Equal(DiskPassedOver.NotWritable, refusal.Disk);
+        Assert.Equal(SessionRefusalTitles.OutputUnavailable, refusal.Note);
+        Assert.Null(refusal.Reported);
+        Assert.Empty(recordings.Rows);
+        Assert.Equal(due.Id, Assert.Single(reservations.Released));
+        Assert.Empty(driver.Stopped);
+        Assert.Empty(ledger.Outcomes.Held);
+
+        driver.RefusesToStartOn.Remove(DiskB);
+
+        RecordingRun started = await Round(
+                reservations,
+                recordings,
+                driver,
+                at: Airs.AddSeconds(5),
+                ledger: ledger,
+                rows: TwoDisks(),
+                placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal([DiskA, DiskB, DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal(DiskB, Assert.Single(recordings.Rows).OutputRoot.Value);
+        Assert.Single(started.Started);
+        Assert.Empty(ledger.Outcomes.Held);
+    }
+
+    [Fact(DisplayName = "6: a disk the driver refused goes last the next time the reservation is tried, until the reservation has started")]
+    public async Task ADiskTheDriverRefusedGoesLastTheNextTimeTheReservationIsTried()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+        driver.RefusesToStartOn[DiskB] = TheDriverSaid(SessionRefusalTitles.NoDeviceFree);
+        DiskPrecheckService placing = DiskPlacing.Service(driver, new HeldMoment(Airs));
+
+        await Round(reservations, recordings, driver, rows: TwoDisks(), placing: placing).RunAsync(CancellationToken.None);
+
+        driver.RefusesToStartOn.Clear();
+
+        await Round(reservations, recordings, driver, at: Airs.AddSeconds(5), rows: TwoDisks(), placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal([DiskA, DiskB, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal(DiskB, Assert.Single(recordings.Rows).OutputRoot.Value);
+
+        RecordingTick next = Due(2);
+
+        await Round(Holding(next), recordings, driver, at: Airs.AddSeconds(10), rows: TwoDisks(), placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal(DiskA, driver.Started[^1].OutputRoot);
+    }
+
+    [Fact(DisplayName = "a process that stopped right after a disk refused remembers nothing, asks that disk again, and still ends on the next one")]
+    public async Task AProcessThatStoppedAfterARefusalAsksTheDiskAgainAndStillEndsOnTheNextOne()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+        driver.RefusesToStartOn[DiskB] = TheDriverSaid(SessionRefusalTitles.NoDeviceFree);
+
+        await Round(reservations, recordings, driver, rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        driver.RefusesToStartOn.Remove(DiskB);
+
+        await Round(reservations, recordings, driver, at: Airs.AddSeconds(5), rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        Assert.Equal([DiskA, DiskB, DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal(DiskB, Assert.Single(recordings.Rows).OutputRoot.Value);
+    }
+
+    [Fact(DisplayName = "a ledger that will not take the row after the second disk took the start stops that one session and gives the claim back")]
+    public async Task ALedgerThatWillNotTakeTheRowAfterTheSecondDiskTookTheStartStopsTheSession()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new() { RefusingToAdd = new InvalidOperationException("the ledger would not take it") };
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+
+        RecordingRun run = await Round(reservations, recordings, driver, rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, driver.Started.Count);
+        Assert.Equal(driver.Started[1].SessionId, Assert.Single(driver.Stopped));
+        Assert.Equal(due.Id, Assert.Single(reservations.Released));
+        Assert.Equal(RecordingRefusalKind.StartAbandoned, Assert.Single(run.Refused).Kind);
+    }
+
+    [Fact(DisplayName = "6: with every disk switched off, the configured root included, nothing is asked of the driver and the reservation stays to be tried")]
+    public async Task WithEveryDiskSwitchedOffNothingIsAskedOfTheDriver()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new();
+
+        RecordingRun run = await Round(reservations, recordings, driver, rows: [Switched("primary", on: false)])
+            .RunAsync(CancellationToken.None);
+
+        RecordingRefusal refusal = Assert.Single(run.Refused);
+
+        Assert.Empty(driver.Started);
+        Assert.Empty(driver.Stopped);
+        Assert.Empty(recordings.Rows);
+        Assert.Equal(due.Id, Assert.Single(reservations.Released));
+        Assert.Equal(RecordingRefusalKind.NoDiskInUse, refusal.Kind);
+        Assert.Null(refusal.Reported);
+    }
+
+    [Fact(DisplayName = "6: a driver from before disks were chosen records to the configured root whatever the switches and the fixed disk say, and a refusal of that root is not followed by another disk")]
+    public async Task AnOlderDriverRecordsToTheConfiguredRootWhateverTheSwitchesSay()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room("primary", 1), Room(DiskA, Plenty)] };
+        RecordingDisk[] rows = [Switched("primary", on: false), Switched(DiskA, isFixed: true)];
+
+        await Round(
+                Holding(Due(1)),
+                recordings,
+                driver,
+                rows: rows,
+                status: DiskPlacing.ADriverFromBeforeDisksWereChosen())
+            .RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal("primary", Assert.Single(driver.Started).OutputRoot);
+        Assert.Equal("primary", written.OutputRoot.Value);
+        Assert.Equal([RecordingFault.RefusedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
+
+        RecordingDriver refusing = new() { RefusesToStart = TheDriverSaid(SessionRefusalTitles.UnknownOutputRoot) };
+
+        RecordingRun run = await Round(
+                Holding(Due(2)),
+                new HeldRecordings(),
+                refusing,
+                rows: rows,
+                status: DiskPlacing.ADriverFromBeforeDisksWereChosen())
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal("primary", Assert.Single(refusing.Started).OutputRoot);
+        Assert.Equal(DiskPassedOver.NotFound, Assert.Single(run.Refused).Disk);
+    }
+
+    [Fact(DisplayName = "5.2: a fixed disk with room for the programme is recorded on though another has more room, and nothing is noted")]
+    public async Task AFixedDiskWithRoomIsRecordedOnThoughAnotherHasMoreRoom()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty / 9), Room(DiskB, Plenty)] };
+
+        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(fixedTo: DiskA)).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal(DiskA, written.OutputRoot.Value);
+        Assert.Empty(written.OutcomeDetail);
+    }
+
+    [Fact(DisplayName = "5.2: a fixed disk that could not be measured is passed over, the recording goes to another disk, and its row keeps why")]
+    public async Task AFixedDiskThatCouldNotBeMeasuredIsPassedOverAndTheRowKeepsWhy()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, 0, total: 0), Room(DiskB, Plenty)] };
+
+        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(fixedTo: DiskA)).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+        OutcomeDetail noted = Assert.Single(written.OutcomeDetail);
+
+        Assert.Equal(DiskB, Assert.Single(driver.Started).OutputRoot);
+        Assert.Equal(DiskB, written.OutputRoot.Value);
+        Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
+        Assert.Equal(nameof(DiskPassedOver.Unmeasured), noted.Note);
+        Assert.Equal(Airs, noted.NoticedAt);
+        Assert.Null(written.Outcome);
+    }
+
+    [Fact(DisplayName = "5.2: a fixed disk the driver refuses is followed by another disk, and the row keeps that the fixed one could not be written to")]
+    public async Task AFixedDiskTheDriverRefusesIsFollowedByAnotherAndTheRowKeepsWhy()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty)] };
+        driver.RefusesToStartOn[DiskA] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+
+        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(fixedTo: DiskA)).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+        OutcomeDetail noted = Assert.Single(written.OutcomeDetail);
+
+        Assert.Equal(DiskB, written.OutputRoot.Value);
+        Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
+        Assert.Equal(nameof(DiskPassedOver.NotWritable), noted.Note);
+    }
+
+    [Fact(DisplayName = "5.2: a fixed disk too small for the programme is still recorded on when it is the only disk in use, with the usual note of the precheck and nothing about the fixed disk")]
+    public async Task AFixedDiskTooSmallIsStillRecordedOnWhenItIsTheOnlyDiskInUse()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, 1)] };
+        RecordingDisk[] rows = [Switched("primary", on: false), Switched(DiskA, isFixed: true)];
+
+        await Round(Holding(Due(1)), recordings, driver, rows: rows).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal(DiskA, written.OutputRoot.Value);
+        Assert.Equal([RecordingFault.RefusedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
+    }
+
+    [Fact(DisplayName = "6: while the driver gives no answer about its disks a recording still starts, on the configured root when nothing was ever measured")]
+    public async Task WhileTheDriverGivesNoAnswerAboutItsDisksARecordingStillStarts()
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new()
+        {
+            StorageSays = DriverCall<IReadOnlyList<StorageRootDto>>.Unreachable("the socket was not there"),
+        };
+        RecordingDisk[] rows = [Switched(DiskA)];
+
+        await Round(Holding(Due(1)), recordings, driver, rows: rows).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal("primary", written.OutputRoot.Value);
+        Assert.Equal([RecordingFault.RefusedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
+    }
+
+    [Fact(DisplayName = "a recording weighs only on the disk it is kept on when the next one is placed")]
+    public async Task ARunningRecordingWeighsOnlyOnTheDiskItIsKeptOn()
+    {
+        HeldRecordings recordings = new();
+        recordings.Rows.Add(InFlight(Airs.AddMinutes(-5), Airs.AddHours(2)));
+        RecordingDriver driver = new() { Roots = [Room("primary", 2 * RoomForTheOneStarting), Room(DiskA, RoomForTheOneStarting)] };
+
+        await Round(Holding(Due(1)), recordings, driver, rows: [Switched(DiskA)]).RunAsync(CancellationToken.None);
+
+        Recording written = recordings.Rows[^1];
+
+        Assert.Equal(DiskA, written.OutputRoot.Value);
+        Assert.Empty(written.OutcomeDetail);
+    }
+
+    [Fact(DisplayName = "6: a retried start that no disk takes spends none of the attempts, writes no line of its own, and is tried again on the next tick")]
+    public async Task ARetriedStartThatNoDiskTakesSpendsNoAttempt()
+    {
+        Scene scene = new(Due(1));
+        scene.FailedEarlier(TuneFailureKind.NoData, Airs);
+        scene.Driver.RefusesToStart = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+
+        RecordingRun first = await scene.TickAsync(Airs.AddMinutes(1));
+        RecordingRun second = await scene.TickAsync(Airs.AddMinutes(1).AddSeconds(5));
+
+        Assert.Equal(2, scene.Driver.Started.Count);
+        Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(first.Refused).Disk);
+        Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(second.Refused).Disk);
+        Assert.Empty(first.Retried);
+        Assert.Empty(second.GaveUp);
+        Assert.Empty(scene.Lines(ReservationOutcomeKind.Retried));
+        Assert.Empty(scene.Lines(ReservationOutcomeKind.GaveUpRetrying));
+
+        scene.Driver.RefusesToStart = null;
+
+        RecordingRun third = await scene.TickAsync(Airs.AddMinutes(1).AddSeconds(10));
+
+        Assert.Single(third.Started);
+        Assert.Equal(RetryResult.Started, Assert.Single(scene.Lines(ReservationOutcomeKind.Retried)).RetryResult);
+    }
+
+    [Fact(DisplayName = "6: retrying is given up for want of room only when every disk in use was measured and every one is short")]
+    public async Task RetryingIsGivenUpForWantOfRoomOnlyWhenEveryDiskInUseIsMeasuredAndShort()
+    {
+        Scene everyDiskShort = new(Due(1));
+        everyDiskShort.Ledger.Disks.Hold(TwoDisks());
+        everyDiskShort.Driver.Roots = [Room(DiskA, 1), Room(DiskB, 0)];
+        everyDiskShort.FailedEarlier(TuneFailureKind.NoData, Airs);
+
+        RecordingRun gaveUp = await everyDiskShort.TickAsync(Airs.AddMinutes(2));
+
+        Assert.Equal([everyDiskShort.Due.Id], gaveUp.GaveUp);
+        Assert.Equal(
+            RetryGiveUp.PrecheckFailed,
+            Assert.Single(everyDiskShort.Lines(ReservationOutcomeKind.GaveUpRetrying)).GaveUpBecause);
+        Assert.Empty(everyDiskShort.Driver.Started);
+
+        Scene oneDiskUnmeasured = new(Due(2));
+        oneDiskUnmeasured.Ledger.Disks.Hold(TwoDisks());
+        oneDiskUnmeasured.Driver.Roots = [Room(DiskA, 1), Room(DiskB, 0, total: 0)];
+        oneDiskUnmeasured.FailedEarlier(TuneFailureKind.NoData, Airs);
+
+        RecordingRun retried = await oneDiskUnmeasured.TickAsync(Airs.AddMinutes(2));
+
+        Assert.Empty(retried.GaveUp);
+        Assert.Empty(oneDiskUnmeasured.Lines(ReservationOutcomeKind.GaveUpRetrying));
+        Assert.Equal(DiskA, Assert.Single(oneDiskUnmeasured.Recordings.Rows).OutputRoot.Value);
+    }
+
+    [Theory(DisplayName = "6: a disk that cannot be measured, is not named or cannot be written to no longer ends the retries as a disk without room did")]
+    [InlineData(0L, 0L, true, true)]
+    [InlineData(4_000_000_000_000L, 8_000_000_000_000L, false, true)]
+    [InlineData(4_000_000_000_000L, 8_000_000_000_000L, true, false)]
+    public async Task ADiskThatCannotBeMeasuredOrWrittenToNoLongerEndsTheRetries(long free, long total, bool writable, bool named)
+    {
+        Scene scene = new(Due(1));
+        scene.Driver.Roots = [Room(named ? "primary" : "another", free, total, writable)];
+        scene.FailedEarlier(TuneFailureKind.NoData, Airs);
+
+        RecordingRun run = await scene.TickAsync(Airs.AddMinutes(2));
+
+        Assert.Empty(run.GaveUp);
+        Assert.Single(run.Started);
+        Assert.Empty(scene.Lines(ReservationOutcomeKind.GaveUpRetrying));
+    }
+
+    private static DriverCall<SessionSnapshot> TheDriverSaid(string title)
+        => DriverCall<SessionSnapshot>.Refused(new DriverProblem(title, []));
+
+    private static StorageRootDto Room(string name, long free, long total = 8_000_000_000_000L, bool writable = true)
+        => DiskPlacing.Room(name, free, total, writable);
+
+    private static RecordingDisk Switched(string name, bool on = true, bool isFixed = false)
+        => RecordingDisk.Rehydrate(new OutputRoot(name), null, on, isFixed, Airs.AddDays(-1));
+
+    private static RecordingDisk[] TwoDisks(string? fixedTo = null)
+        =>
+        [
+            Switched("primary", on: false),
+            Switched(DiskA, isFixed: fixedTo == DiskA),
+            Switched(DiskB, isFixed: fixedTo == DiskB),
+        ];
+
     private static PlannedReservations Holding(params RecordingTick[] ticks)
         => new PlannedReservations().Holding(ticks);
 
@@ -1320,18 +1788,24 @@ public sealed class RecordingRoundTests
         RefusalLedger? ledger = null,
         IAnnouncedProgrammes? programmes = null,
         WrittenLines? log = null,
-        TroublesAlreadyTold? told = null)
+        TroublesAlreadyTold? told = null,
+        RecordingDisk[]? rows = null,
+        HeldDriverObservation? status = null,
+        DiskPrecheckService? placing = null)
     {
         var clock = new HeldMoment(at ?? Airs);
         IAnnouncedProgrammes held = programmes ?? new HeldProgrammes();
-        var disks = new DiskPrecheckService(new StorageMonitor(driver, clock, StorageMonitorSettings.Default));
         RefusalLedger kept = ledger ?? new RefusalLedger { Log = log };
+        DiskPrecheckService disks = placing ?? DiskPlacing.Service(driver, clock, status);
+
+        kept.Disks.Hold(rows ?? []);
 
         return new RecordingRound(
             reservations,
             recordings,
             held,
             new ResolvedTuning(resolution ?? Terrestrial),
+            kept.Disks,
             disks,
             driver,
             new ProgramExtensionFollower(
@@ -1626,6 +2100,13 @@ public sealed class RecordingRoundTests
 
         public HeldProgrammes Programmes { get; } = new();
 
+        public HeldDriverObservation Status { get; } = DiskPlacing.ADriverThatChoosesDisks();
+
+        public DiskPrecheckService? Remembering { get; set; }
+
+        public DiskPrecheckService Placing(TimeProvider clock)
+            => Remembering ?? DiskPlacing.Service(Driver, clock, Status);
+
         public IEnumerable<ReservationOutcome> Lines(ReservationOutcomeKind kind)
             => Ledger.Outcomes.Held.Where(line => line.Kind == kind);
 
@@ -1643,13 +2124,14 @@ public sealed class RecordingRoundTests
         public Task<RecordingRun> TickAsync(DateTime at)
         {
             var clock = new HeldMoment(at);
-            var disks = new DiskPrecheckService(new StorageMonitor(Driver, clock, StorageMonitorSettings.Default));
+            DiskPrecheckService disks = Placing(clock);
 
             return new RecordingRound(
                 Reservations,
                 Recordings,
                 Programmes,
                 new ResolvedTuning(resolution),
+                Ledger.Disks,
                 disks,
                 Driver,
                 new ProgramExtensionFollower(

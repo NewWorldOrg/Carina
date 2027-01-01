@@ -16,7 +16,13 @@ public sealed class RecordingDriver : IDriverClient
 
     public string RootName { get; set; } = "primary";
 
+    public IReadOnlyList<StorageRootDto>? Roots { get; set; }
+
+    public DriverCall<IReadOnlyList<StorageRootDto>>? StorageSays { get; set; }
+
     public DriverCall<SessionSnapshot>? RefusesToStart { get; set; }
+
+    public Dictionary<string, DriverCall<SessionSnapshot>> RefusesToStartOn { get; } = [];
 
     public DriverCall<SessionSnapshot>? RefusesToStop { get; set; }
 
@@ -73,6 +79,16 @@ public sealed class RecordingDriver : IDriverClient
             return Task.FromException<DriverCall<IReadOnlyList<StorageRootDto>>>(refusal);
         }
 
+        if (StorageSays is { } said)
+        {
+            return Task.FromResult(said);
+        }
+
+        if (Roots is { } roots)
+        {
+            return Task.FromResult(DriverCall<IReadOnlyList<StorageRootDto>>.Reached(roots));
+        }
+
         return Task.FromResult(DriverCall<IReadOnlyList<StorageRootDto>>.Reached(
         [
             new StorageRootDto
@@ -98,6 +114,11 @@ public sealed class RecordingDriver : IDriverClient
         if (ThrowingOnStart is { } thrown)
         {
             return Task.FromException<DriverCall<SessionSnapshot>>(thrown);
+        }
+
+        if (request.OutputRoot is { } root && RefusesToStartOn.TryGetValue(root, out DriverCall<SessionSnapshot>? refusal))
+        {
+            return Task.FromResult(refusal);
         }
 
         return Task.FromResult(RefusesToStart ?? DriverCall<SessionSnapshot>.Reached(

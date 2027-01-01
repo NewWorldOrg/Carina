@@ -19,4 +19,12 @@ public static class RecordingStartReading
             ? RecordingStartFailure.NoTunerWasFree
             : null;
     }
+
+    public static DiskPassedOver? DiskThatWouldNotTakeIt(DriverProblem? problem)
+        => problem?.Title switch
+        {
+            SessionRefusalTitles.UnknownOutputRoot => DiskPassedOver.NotFound,
+            SessionRefusalTitles.OutputUnavailable => DiskPassedOver.NotWritable,
+            _ => null,
+        };
 }
