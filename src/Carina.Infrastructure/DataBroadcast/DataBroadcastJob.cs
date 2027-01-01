@@ -20,6 +20,7 @@ public sealed class DataBroadcastJob(
     DataBroadcastShelf shelf,
     CaptionSettings settings,
     IOutputRootMounts mounts,
+    RecordingSources sources,
     RecordingReadTurn turn,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -101,7 +102,7 @@ public sealed class DataBroadcastJob(
         int requeued = caughtUp
                        + await worklist.RetryFailedAsync(cancellationToken)
                        + await RequeueLostAsync(scope.ServiceProvider.GetRequiredService<DataBroadcastRequeueDomainService>(), cancellationToken);
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.All().Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = sources.NotSetAside(mounts.All().Select(mounted => mounted.Root));
         IReadOnlyList<DataBroadcastSubject> awaiting = await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
         int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
         Tally tally = new();
@@ -236,12 +237,25 @@ public sealed class DataBroadcastJob(
                 subject.Root.Value);
         }
 
-        if (!File.Exists(source))
+        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
+
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
+        {
+            logger.LogWarning(
+                "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
+                + "this process, so the recording keeps its place in the queue and is not held to have lost its file.",
+                subject.Id.Wire,
+                subject.Root.Value);
+
+            return null;
+        }
+
+        if (found.File is not { } file)
         {
             return await WithoutItsFileAsync(worklist, subject.Id, cancellationToken);
         }
 
-        DataBroadcastTaking taking = await taker.TakeAsync(source, subject.Service, cancellationToken);
+        DataBroadcastTaking taking = await taker.TakeAsync(file.FullName, subject.Service, cancellationToken);
 
         if (taking.Fault is { } fault)
         {

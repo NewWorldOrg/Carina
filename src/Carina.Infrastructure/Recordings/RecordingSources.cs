@@ -2,9 +2,9 @@ using System.Collections.Concurrent;
 
 using Carina.Domain.Recordings;
 
-namespace Carina.Infrastructure.Encodings;
+namespace Carina.Infrastructure.Recordings;
 
-public enum EncodeSourceStanding
+public enum RecordingSourceStanding
 {
     Found = 1,
 
@@ -13,31 +13,31 @@ public enum EncodeSourceStanding
     OutOfReach = 3,
 }
 
-public sealed record EncodeSource
+public sealed record RecordingSource
 {
-    public static readonly EncodeSource NotThere = new(EncodeSourceStanding.NotThere, null);
+    public static readonly RecordingSource NotThere = new(RecordingSourceStanding.NotThere, null);
 
-    public static readonly EncodeSource OutOfReach = new(EncodeSourceStanding.OutOfReach, null);
+    public static readonly RecordingSource OutOfReach = new(RecordingSourceStanding.OutOfReach, null);
 
-    private EncodeSource(EncodeSourceStanding standing, FileInfo? file)
+    private RecordingSource(RecordingSourceStanding standing, FileInfo? file)
     {
         Standing = standing;
         File = file;
     }
 
-    public EncodeSourceStanding Standing { get; }
+    public RecordingSourceStanding Standing { get; }
 
     public FileInfo? File { get; }
 
-    public static EncodeSource At(FileInfo file)
+    public static RecordingSource At(FileInfo file)
     {
         ArgumentNullException.ThrowIfNull(file);
 
-        return new EncodeSource(EncodeSourceStanding.Found, file);
+        return new RecordingSource(RecordingSourceStanding.Found, file);
     }
 }
 
-public sealed class EncodeSources(IOutputRootMounts mounts, TimeProvider clock)
+public sealed class RecordingSources(IOutputRootMounts mounts, TimeProvider clock)
 {
     public static readonly TimeSpan SetAsideFor = TimeSpan.FromMinutes(1);
 
@@ -48,7 +48,14 @@ public sealed class EncodeSources(IOutputRootMounts mounts, TimeProvider clock)
             .Where(mounted => !IsSetAside(mounted.Root) && Directory.Exists(mounted.Path))
             .Select(mounted => mounted.Root)];
 
-    public async Task<EncodeSource> FindAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
+    public IReadOnlyList<OutputRoot> NotSetAside(IEnumerable<OutputRoot> roots)
+    {
+        ArgumentNullException.ThrowIfNull(roots);
+
+        return [.. roots.Where(root => !IsSetAside(root))];
+    }
+
+    public async Task<RecordingSource> FindAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(fileName);
@@ -63,7 +70,7 @@ public sealed class EncodeSources(IOutputRootMounts mounts, TimeProvider clock)
 
         if (held.Exists)
         {
-            return EncodeSource.At(held);
+            return RecordingSource.At(held);
         }
 
         if (!Directory.Exists(room))
@@ -75,34 +82,34 @@ public sealed class EncodeSources(IOutputRootMounts mounts, TimeProvider clock)
 
         return look.Standing switch
         {
-            SecondLookStanding.NotAsked => EncodeSource.NotThere,
+            SecondLookStanding.NotAsked => RecordingSource.NotThere,
             SecondLookStanding.Seen => Seen(root, room, look.Path!, fileName),
             _ => Away(root),
         };
     }
 
-    private EncodeSource Seen(OutputRoot root, string room, string seenAt, RecordingFileName fileName)
+    private RecordingSource Seen(OutputRoot root, string room, string seenAt, RecordingFileName fileName)
     {
         if (string.Equals(seenAt, room, StringComparison.Ordinal))
         {
-            return EncodeSource.NotThere;
+            return RecordingSource.NotThere;
         }
 
         FileInfo moved = new(Path.Combine(seenAt, fileName.Value));
 
         if (moved.Exists)
         {
-            return EncodeSource.At(moved);
+            return RecordingSource.At(moved);
         }
 
-        return Directory.Exists(seenAt) ? EncodeSource.NotThere : Away(root);
+        return Directory.Exists(seenAt) ? RecordingSource.NotThere : Away(root);
     }
 
-    private EncodeSource Away(OutputRoot root)
+    private RecordingSource Away(OutputRoot root)
     {
         setAside[root.Value] = clock.GetUtcNow();
 
-        return EncodeSource.OutOfReach;
+        return RecordingSource.OutOfReach;
     }
 
     private bool IsSetAside(OutputRoot root)

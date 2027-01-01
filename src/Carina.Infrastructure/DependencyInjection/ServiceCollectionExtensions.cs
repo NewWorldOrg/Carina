@@ -483,7 +483,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<EncodeSettings>(provider =>
             provider.GetRequiredService<IOptions<EncodingOptions>>().Value.Read());
         services.TryAddSingleton<EncodePlaces>();
-        services.TryAddSingleton<EncodeSources>();
+        services.TryAddSingleton<RecordingSources>();
         services.TryAddTransient(provider => LogStoragePlaces.Of(
         [
             .. provider.WhereRecordingsAreMounted(),

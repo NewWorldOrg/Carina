@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,6 +16,7 @@ public sealed class ThumbnailJob(
     IThumbnailRenderer renderer,
     ThumbnailSettings settings,
     IOutputRootMounts mounts,
+    RecordingSources sources,
     TimeProvider clock,
     ILogger<ThumbnailJob> logger) : BackgroundService, IThumbnailRemaker
 {
@@ -250,13 +252,10 @@ public sealed class ThumbnailJob(
                 return null;
             }
 
-            ThumbnailRender render = await renderer.RenderAsync(
-                new ThumbnailRequest(
-                    Path.Combine(source, subject.FileName.Value),
-                    Path.Combine(settings.WrittenTo!, subject.Id.Wire + Extension),
-                    subject.Service,
-                    plan.At),
-                cancellationToken);
+            if (await RenderedAsync(subject, source, plan, cancellationToken) is not { } render)
+            {
+                return null;
+            }
 
             if (render.Fault is { } fault)
             {
@@ -298,7 +297,46 @@ public sealed class ThumbnailJob(
         }
     }
 
-    private IReadOnlyList<OutputRoot> WithinReach() => [.. mounts.All().Select(mounted => mounted.Root)];
+    private async Task<ThumbnailRender?> RenderedAsync(
+        ThumbnailSubject subject,
+        string room,
+        ThumbnailPlan plan,
+        CancellationToken cancellationToken)
+    {
+        string held = Path.Combine(room, subject.FileName.Value);
+        ThumbnailRender render = await renderer.RenderAsync(Request(subject, held, plan), cancellationToken);
+
+        if (render.Fault is not ThumbnailFault.SourceOutOfReach)
+        {
+            return render;
+        }
+
+        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
+
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
+        {
+            logger.LogWarning(
+                "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
+                + "this process, so the recording keeps its place in the queue and is not given up on.",
+                subject.Id.Wire,
+                subject.Root.Value);
+
+            return null;
+        }
+
+        return found.File is { } moved && !string.Equals(moved.FullName, held, StringComparison.Ordinal)
+            ? await renderer.RenderAsync(Request(subject, moved.FullName, plan), cancellationToken)
+            : render;
+    }
+
+    private ThumbnailRequest Request(ThumbnailSubject subject, string source, ThumbnailPlan plan)
+        => new(
+            source,
+            Path.Combine(settings.WrittenTo!, subject.Id.Wire + Extension),
+            subject.Service,
+            plan.At);
+
+    private IReadOnlyList<OutputRoot> WithinReach() => sources.NotSetAside(mounts.All().Select(mounted => mounted.Root));
 
     private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 }

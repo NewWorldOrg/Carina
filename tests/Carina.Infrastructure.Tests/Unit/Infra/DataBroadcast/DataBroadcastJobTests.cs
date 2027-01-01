@@ -513,20 +513,66 @@ public sealed class DataBroadcastJobTests : IDisposable
         Assert.StartsWith("Taking the data broadcast of recording", told.Text, StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "a recording missing from a found disk the driver does not name or does not answer for keeps its place, though another disk's files sit in the folder last held for it, and nothing is written about it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingMissingFromADiskTheDriverDoesNotVouchForKeepsItsPlace(bool answered)
+    {
+        File.WriteAllBytes(Path.Combine(recordings, "another-disks.m2ts"), new byte[16]);
+        worklist.Awaiting.Add(Subject());
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, recordings));
+        mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
+
+        await Job(mounts: mounts).RunAsync(Cancel);
+        await Job(mounts: mounts).RunAsync(Cancel);
+
+        Assert.Empty(worklist.Written);
+        Assert.Empty(taker.Asked);
+    }
+
+    [Fact(DisplayName = "the data broadcast of a recording on a disk the driver now names in another folder is taken from that folder")]
+    public async Task TheDataBroadcastIsTakenFromTheFolderTheDriverNowNames()
+    {
+        string movedTo = Directory.CreateTempSubdirectory("carina-data-broadcast-moved-").FullName;
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(recordings, "another-disks.m2ts"), new byte[16]);
+            DataBroadcastSubject subject = Subject();
+            File.WriteAllBytes(Path.Combine(movedTo, subject.FileName.Value), new byte[16]);
+            worklist.Awaiting.Add(subject);
+            HeldOutputRootMounts mounts = new();
+            mounts.Hold(new StorageRootPath(Bulk, recordings));
+            mounts.SecondLook = _ => OutputRootSecondLook.Seen(movedTo);
+
+            await Job(mounts: mounts).RunAsync(Cancel);
+
+            Assert.Equal(Path.Combine(movedTo, subject.FileName.Value), Assert.Single(taker.Asked).Source);
+        }
+        finally
+        {
+            Directory.Delete(movedTo, recursive: true);
+        }
+    }
+
     private CaptionSettings Settings() => new() { WrittenTo = shelved };
 
     private DataBroadcastShelf Shelf() => new(Settings(), NullLogger<DataBroadcastShelf>.Instance);
 
-    private DataBroadcastJob Job(CaptionSettings? settings = null, string? mountedAt = null)
+    private DataBroadcastJob Job(CaptionSettings? settings = null, string? mountedAt = null, IOutputRootMounts? mounts = null)
     {
         CaptionSettings chosen = settings ?? Settings();
+        IOutputRootMounts known = mounts
+            ?? new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] });
 
         return new DataBroadcastJob(
             Scopes(chosen),
             taker,
             new DataBroadcastShelf(chosen, NullLogger<DataBroadcastShelf>.Instance),
             chosen,
-            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] }),
+            known,
+            new RecordingSources(known, new HeldClock(Now)),
             turn,
             events,
             new HeldClock(Now),

@@ -392,7 +392,8 @@ public sealed class CaptionJobTests : IDisposable
             transcriber,
             new CaptionShelf(Settings()),
             Settings(),
-            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, recordings), new StorageRootPath(Elsewhere, recordings)] }),
+            Both(),
+            new RecordingSources(Both(), TimeProvider.System),
             turn,
             events,
             TimeProvider.System,
@@ -675,18 +676,71 @@ public sealed class CaptionJobTests : IDisposable
         Assert.StartsWith("Taking the captions of recording", told.Text, StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "a recording missing from a found disk the driver does not name or does not answer for keeps its place, though another disk's files sit in the folder last held for it, and nothing is written about it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingMissingFromADiskTheDriverDoesNotVouchForKeepsItsPlace(bool answered)
+    {
+        File.WriteAllBytes(Path.Combine(recordings, "another-disks.ts"), new byte[16]);
+        worklist.Awaiting.Add(Subject());
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, recordings));
+        mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
+
+        CaptionPass first = await Job(mounts: mounts).RunAsync(Cancel);
+        CaptionPass again = await Job(mounts: mounts).RunAsync(Cancel);
+
+        Assert.Empty(worklist.Written);
+        Assert.Empty(transcriber.Asked);
+        Assert.Equal((1, 0, 1), (first.Read, first.Settled, first.LeftForNextTime));
+        Assert.Equal((1, 0, 1), (again.Read, again.Settled, again.LeftForNextTime));
+    }
+
+    [Fact(DisplayName = "the captions of a recording on a disk the driver now names in another folder are taken from that folder")]
+    public async Task TheCaptionsAreTakenFromTheFolderTheDriverNowNames()
+    {
+        string movedTo = Directory.CreateTempSubdirectory("carina-caption-moved-").FullName;
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(recordings, "another-disks.ts"), new byte[16]);
+            CaptionSubject subject = Subject();
+            File.WriteAllBytes(Path.Combine(movedTo, subject.FileName.Value), new byte[16]);
+            worklist.Awaiting.Add(subject);
+            transcriber.Answer = _ => CaptionTranscription.Transcribed(Record(1));
+            HeldOutputRootMounts mounts = new();
+            mounts.Hold(new StorageRootPath(Bulk, recordings));
+            mounts.SecondLook = _ => OutputRootSecondLook.Seen(movedTo);
+
+            await Job(mounts: mounts).RunAsync(Cancel);
+
+            Assert.Equal(Path.Combine(movedTo, subject.FileName.Value), Assert.Single(transcriber.Asked).Source);
+            Assert.Equal([(subject.Id, CaptionState.Ready, (int?)1)], worklist.Written);
+        }
+        finally
+        {
+            Directory.Delete(movedTo, recursive: true);
+        }
+    }
+
     private CaptionSettings Settings() => new() { WrittenTo = shelved };
 
-    private CaptionJob Job(CaptionSettings? settings = null, string? mountedAt = null)
+    private OutputRootMounts Both()
+        => new(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, recordings), new StorageRootPath(Elsewhere, recordings)] });
+
+    private CaptionJob Job(CaptionSettings? settings = null, string? mountedAt = null, IOutputRootMounts? mounts = null)
     {
         CaptionSettings chosen = settings ?? Settings();
+        IOutputRootMounts known = mounts
+            ?? new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] });
 
         return new CaptionJob(
             Scopes(),
             transcriber,
             new CaptionShelf(chosen),
             chosen,
-            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] }),
+            known,
+            new RecordingSources(known, TimeProvider.System),
             turn,
             events,
             TimeProvider.System,

@@ -20,6 +20,7 @@ public sealed class CaptionJob(
     CaptionShelf shelf,
     CaptionSettings settings,
     IOutputRootMounts mounts,
+    RecordingSources sources,
     RecordingReadTurn turn,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -96,7 +97,7 @@ public sealed class CaptionJob(
         CaptionRequeue requeued = await RequeueLostAsync(
             scope.ServiceProvider.GetRequiredService<CaptionRequeueDomainService>(),
             cancellationToken);
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.All().Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = sources.NotSetAside(mounts.All().Select(mounted => mounted.Root));
         IReadOnlyList<CaptionSubject> awaiting =
             await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
         int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
@@ -402,12 +403,25 @@ public sealed class CaptionJob(
                 subject.Root.Value);
         }
 
-        if (!File.Exists(source))
+        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
+
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
+        {
+            logger.LogWarning(
+                "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
+                + "this process, so the recording keeps its place in the queue and is not held to have no captions.",
+                subject.Id.Wire,
+                subject.Root.Value);
+
+            return null;
+        }
+
+        if (found.File is not { } file)
         {
             return await AbsentAsync(worklist, subject.Id, cancellationToken);
         }
 
-        CaptionTranscription transcription = await transcriber.TranscribeAsync(source, subject.Service, cancellationToken);
+        CaptionTranscription transcription = await transcriber.TranscribeAsync(file.FullName, subject.Service, cancellationToken);
 
         if (transcription.Fault is { } fault)
         {

@@ -12,6 +12,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
@@ -768,7 +769,7 @@ public sealed class EncodeJobRunnerTests
         EncodeJobStatus away = await harness.Runner.RunAsync(job, Cancel);
         IReadOnlyList<OutputRoot> reachWhileAway = harness.Sources.WithinReach();
         disks.Holding($"shelf-a/carina/{recording.FileName.Value}", Encoding.UTF8.GetBytes(EncodeHarness.Broadcast));
-        ((HandTurnedClock)harness.Clock).Turn(EncodeSources.SetAsideFor);
+        ((HandTurnedClock)harness.Clock).Turn(RecordingSources.SetAsideFor);
         IReadOnlyList<OutputRoot> reachOnceBack = harness.Sources.WithinReach();
         job.Start(EncodeHarness.Started.AddMinutes(2));
         EncodeJobStatus back = await harness.Runner.RunAsync(job, Cancel);
@@ -831,7 +832,7 @@ public sealed class EncodeJobRunnerTests
         EncodeJob claimedNext = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
         claimedNext.Cancel(EncodeHarness.Started.AddSeconds(1));
         EncodeClaim withinTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel);
-        ((HandTurnedClock)harness.Clock).Turn(EncodeSources.SetAsideFor);
+        ((HandTurnedClock)harness.Clock).Turn(RecordingSources.SetAsideFor);
         EncodeClaim afterTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel);
 
         Assert.Same(first, claimedFirst);

@@ -1,6 +1,7 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -16,7 +17,7 @@ public sealed class EncodeDispatch(
     IServiceScopeFactory scopes,
     EncodeSettings settings,
     EncodeQueueTurn turn,
-    EncodeSources sources,
+    RecordingSources sources,
     IAppEventPublisher events,
     TimeProvider clock,
     ILogger<EncodeDispatch> logger) : BackgroundService

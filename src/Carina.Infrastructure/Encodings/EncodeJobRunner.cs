@@ -6,6 +6,7 @@ using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.Logging;
 
@@ -15,7 +16,7 @@ public sealed class EncodeJobRunner(
     IEncodeJobRepository jobs,
     IEncodeProfileRepository profiles,
     IRecordingRepository recordings,
-    EncodeSources sources,
+    RecordingSources sources,
     EncodeScratchFiles scratch,
     EncodeArtefactPlacer placer,
     EncodeArtefactSuccession succession,
@@ -56,9 +57,9 @@ public sealed class EncodeJobRunner(
             return await RefuseAsync(job, EncodeFailure.SourceMissing, "the ledger holds no recording for this job", cancellationToken);
         }
 
-        EncodeSource found = await sources.FindAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        RecordingSource found = await sources.FindAsync(recording.OutputRoot, recording.FileName, cancellationToken);
 
-        if (found.Standing is EncodeSourceStanding.OutOfReach)
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
         {
             return await WaitForTheSourceAsync(job, recording, cancellationToken);
         }

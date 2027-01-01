@@ -1,13 +1,13 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
-using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
-namespace Carina.Infrastructure.Tests.Unit.Infra.Encodings;
+namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
 
 [Trait("Category", "Unit")]
-public sealed class EncodeSourcesTests : IDisposable
+public sealed class RecordingSourcesTests : IDisposable
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
@@ -35,7 +35,7 @@ public sealed class EncodeSourcesTests : IDisposable
     public void TheRootsWithinReachAreTheOnesWhoseFolderIsThere()
     {
         mounts.Hold(new StorageRootPath(Primary, primary.Root), new StorageRootPath(Shelf, RoomOf("shelf-a")));
-        EncodeSources sources = Sources();
+        RecordingSources sources = Sources();
 
         IReadOnlyList<OutputRoot> away = sources.WithinReach();
         disks.HoldingDirectory("shelf-a/carina");
@@ -51,9 +51,9 @@ public sealed class EncodeSourcesTests : IDisposable
         disks.Holding($"shelf-a/carina/{Kept.Value}", 4);
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
 
-        EncodeSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.Found, found.Standing);
+        Assert.Equal(RecordingSourceStanding.Found, found.Standing);
         Assert.Equal(Path.Combine(RoomOf("shelf-a"), Kept.Value), found.File!.FullName);
         Assert.Empty(mounts.LookedAgainAt);
     }
@@ -61,11 +61,11 @@ public sealed class EncodeSourcesTests : IDisposable
     [Fact(DisplayName = "a root nothing tells this process the place of is out of reach")]
     public async Task ARootWithNoPlaceIsOutOfReach()
     {
-        EncodeSources sources = Sources();
+        RecordingSources sources = Sources();
 
-        EncodeSource found = await sources.FindAsync(Shelf, Kept, Cancel);
+        RecordingSource found = await sources.FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.OutOfReach, found.Standing);
+        Assert.Equal(RecordingSourceStanding.OutOfReach, found.Standing);
         Assert.Null(found.File);
     }
 
@@ -75,9 +75,9 @@ public sealed class EncodeSourcesTests : IDisposable
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Seen(RoomOf("shelf-a"));
 
-        EncodeSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.OutOfReach, found.Standing);
+        Assert.Equal(RecordingSourceStanding.OutOfReach, found.Standing);
         Assert.Empty(mounts.LookedAgainAt);
     }
 
@@ -86,9 +86,9 @@ public sealed class EncodeSourcesTests : IDisposable
     {
         mounts.Hold(new StorageRootPath(Primary, primary.Root));
 
-        EncodeSource found = await Sources().FindAsync(Primary, Kept, Cancel);
+        RecordingSource found = await Sources().FindAsync(Primary, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.NotThere, found.Standing);
+        Assert.Equal(RecordingSourceStanding.NotThere, found.Standing);
         Assert.Equal([Primary], mounts.LookedAgainAt);
     }
 
@@ -100,9 +100,9 @@ public sealed class EncodeSourcesTests : IDisposable
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Seen(RoomOf("shelf-b"));
 
-        EncodeSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.Found, found.Standing);
+        Assert.Equal(RecordingSourceStanding.Found, found.Standing);
         Assert.Equal(Path.Combine(RoomOf("shelf-b"), Kept.Value), found.File!.FullName);
         Assert.Equal([Shelf], mounts.LookedAgainAt);
     }
@@ -114,9 +114,9 @@ public sealed class EncodeSourcesTests : IDisposable
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Seen(RoomOf("shelf-a"));
 
-        EncodeSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.NotThere, found.Standing);
+        Assert.Equal(RecordingSourceStanding.NotThere, found.Standing);
     }
 
     [Fact(DisplayName = "a disk the driver now names in another folder is not there when that folder is there without the file, and out of reach when this process cannot see that folder")]
@@ -126,13 +126,13 @@ public sealed class EncodeSourcesTests : IDisposable
         disks.HoldingDirectory("shelf-b/carina");
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Seen(RoomOf("shelf-b"));
-        EncodeSource seenEmpty = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource seenEmpty = await Sources().FindAsync(Shelf, Kept, Cancel);
         mounts.SecondLook = _ => OutputRootSecondLook.Seen(RoomOf("shelf-c"));
 
-        EncodeSource unseenFolder = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource unseenFolder = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.NotThere, seenEmpty.Standing);
-        Assert.Equal(EncodeSourceStanding.OutOfReach, unseenFolder.Standing);
+        Assert.Equal(RecordingSourceStanding.NotThere, seenEmpty.Standing);
+        Assert.Equal(RecordingSourceStanding.OutOfReach, unseenFolder.Standing);
     }
 
     [Theory(DisplayName = "a folder that is there without the file, on a disk the driver does not name or while the driver does not answer, is a disk out of reach and not a file that is lost")]
@@ -144,9 +144,9 @@ public sealed class EncodeSourcesTests : IDisposable
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
 
-        EncodeSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
+        RecordingSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(EncodeSourceStanding.OutOfReach, found.Standing);
+        Assert.Equal(RecordingSourceStanding.OutOfReach, found.Standing);
     }
 
     [Fact(DisplayName = "a root found out of reach is left out of the roots within reach for a minute, so the job behind is taken, and is offered again after it")]
@@ -155,17 +155,17 @@ public sealed class EncodeSourcesTests : IDisposable
         disks.HoldingDirectory("shelf-a/carina");
         mounts.Hold(new StorageRootPath(Primary, primary.Root), new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Unseen;
-        EncodeSources sources = Sources();
+        RecordingSources sources = Sources();
         IReadOnlyList<OutputRoot> before = sources.WithinReach();
 
         await sources.FindAsync(Shelf, Kept, Cancel);
         IReadOnlyList<OutputRoot> justAfter = sources.WithinReach();
-        clock.Turn(EncodeSources.SetAsideFor - TimeSpan.FromTicks(1));
+        clock.Turn(RecordingSources.SetAsideFor - TimeSpan.FromTicks(1));
         IReadOnlyList<OutputRoot> within = sources.WithinReach();
         clock.Turn(TimeSpan.FromTicks(1));
         IReadOnlyList<OutputRoot> after = sources.WithinReach();
 
-        Assert.Equal(TimeSpan.FromMinutes(1), EncodeSources.SetAsideFor);
+        Assert.Equal(TimeSpan.FromMinutes(1), RecordingSources.SetAsideFor);
         Assert.Equal([Primary, Shelf], before);
         Assert.Equal([Primary], justAfter);
         Assert.Equal([Primary], within);
@@ -179,17 +179,17 @@ public sealed class EncodeSourcesTests : IDisposable
         mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Unanswered;
         await Sources().FindAsync(Shelf, Kept, Cancel);
-        EncodeSources started = Sources();
+        RecordingSources started = Sources();
 
         IReadOnlyList<OutputRoot> offered = started.WithinReach();
-        EncodeSource again = await started.FindAsync(Shelf, Kept, Cancel);
+        RecordingSource again = await started.FindAsync(Shelf, Kept, Cancel);
 
         Assert.Equal([Shelf], offered);
-        Assert.Equal(EncodeSourceStanding.OutOfReach, again.Standing);
+        Assert.Equal(RecordingSourceStanding.OutOfReach, again.Standing);
         Assert.Empty(started.WithinReach());
     }
 
-    private EncodeSources Sources() => new(mounts, clock);
+    private RecordingSources Sources() => new(mounts, clock);
 
     private string RoomOf(string folder) => disks.Under(folder, "carina");
 }

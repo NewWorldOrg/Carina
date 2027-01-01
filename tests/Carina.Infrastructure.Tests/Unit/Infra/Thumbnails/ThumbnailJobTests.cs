@@ -24,6 +24,8 @@ public sealed class ThumbnailJobTests
 
     private static readonly OutputRoot Elsewhere = new("elsewhere");
 
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
+
     [Fact]
     public async Task ARecordingThatFailedIsSkippedAndNothingIsEverRun()
     {
@@ -553,6 +555,78 @@ public sealed class ThumbnailJobTests
         Assert.Equal(1, renderer.MostAtOnce);
     }
 
+    [Theory(DisplayName = "a recording the renderer does not find on a found disk the driver does not name or does not answer for is not failed: nothing is written, it is asked for again on the next pass, and for a minute the recordings of that disk are left for the ones of other roots")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingNotFoundOnADiskTheDriverDoesNotVouchForIsNotFailed(bool answered)
+    {
+        using var disks = new TempTree();
+        disks.Holding("shelf-a/carina/another-disks.m2ts", 7);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, "/srv/bulk"), new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
+        HeldWorklist worklist = new HeldWorklist().Holding(Subject(RecordingOutcome.Complete, root: Shelf));
+        HeldRenderer renderer = new(_ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "the recording is not where the ledger says it is"));
+        HandTurnedClock clock = new(new DateTimeOffset(2026, 8, 26, 4, 30, 0, TimeSpan.Zero));
+        using ThumbnailJob job = Job(worklist, renderer, clock: clock, mounts: mounts);
+
+        ThumbnailPass first = await job.RunAsync(Cancel);
+        ThumbnailPass setAside = await job.RunAsync(Cancel);
+        clock.Turn(RecordingSources.SetAsideFor);
+        ThumbnailPass again = await job.RunAsync(Cancel);
+
+        Assert.Empty(worklist.Written);
+        Assert.Equal((1, 0, 0), (first.Read, first.Drawn, first.Failed));
+        Assert.Equal((0, 1), (setAside.Read, setAside.OutOfReach));
+        Assert.Equal((1, 0, 0), (again.Read, again.Drawn, again.Failed));
+        Assert.Equal(2, renderer.Asked.Count);
+    }
+
+    [Fact(DisplayName = "a recording the renderer does not find where the table held its disk is drawn from the folder the driver now names")]
+    public async Task ARecordingIsDrawnFromTheFolderTheDriverNowNames()
+    {
+        using var disks = new TempTree();
+        ThumbnailSubject subject = Subject(RecordingOutcome.Complete, root: Shelf);
+        disks.Holding("shelf-a/carina/another-disks.m2ts", 7).Holding("shelf-b/carina/" + subject.FileName.Value, 7);
+        string movedTo = Path.Combine(disks.Under("shelf-b", "carina"), subject.FileName.Value);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(disks.Under("shelf-b", "carina"));
+        HeldWorklist worklist = new HeldWorklist().Holding(subject);
+        HeldRenderer renderer = new(request => request.Source == movedTo
+            ? ThumbnailRender.Drawn()
+            : ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "the recording is not where the ledger says it is"));
+        using ThumbnailJob job = Job(worklist, renderer, mounts: mounts);
+
+        ThumbnailPass pass = await job.RunAsync(Cancel);
+
+        Assert.Equal(ThumbnailState.Ready, Assert.Single(worklist.Written).State);
+        Assert.Equal((1, 1, 0), (pass.Read, pass.Drawn, pass.Failed));
+        Assert.Equal(movedTo, renderer.Asked.Last().Source);
+    }
+
+    [Fact(DisplayName = "a recording the renderer does not find on a disk that is there, or under a root nobody is asked about as beside an older driver, is failed as it always was")]
+    public async Task ARecordingNotFoundOnADiskThatIsThereIsFailed()
+    {
+        using var disks = new TempTree();
+        disks.Holding("shelf-a/carina/another.m2ts", 7).Holding("bulk/another.m2ts", 7);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, disks.Under("bulk")), new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = root => root.Equals(Shelf)
+            ? OutputRootSecondLook.Seen(disks.Under("shelf-a", "carina"))
+            : OutputRootSecondLook.NotAsked(mounts.WhereIs(root));
+        HeldWorklist worklist = new HeldWorklist().Holding(
+            Subject(RecordingOutcome.Complete, root: Shelf),
+            Subject(RecordingOutcome.Complete, root: Bulk));
+        HeldRenderer renderer = new(_ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "the recording is not where the ledger says it is"));
+        using ThumbnailJob job = Job(worklist, renderer, mounts: mounts);
+
+        ThumbnailPass pass = await job.RunAsync(Cancel);
+
+        Assert.Equal(2, pass.Failed);
+        Assert.All(worklist.Written, written => Assert.Equal((ThumbnailState.Failed, ThumbnailFault.SourceOutOfReach), (written.State, written.Fault)));
+    }
+
     private static ThumbnailSettings Settings { get; } = new()
     {
         WrittenTo = "/srv/pictures",
@@ -580,17 +654,22 @@ public sealed class ThumbnailJobTests
         IThumbnailRenderer renderer,
         ThumbnailSettings? settings = null,
         TimeProvider? clock = null,
-        ILogger<ThumbnailJob>? heard = null)
+        ILogger<ThumbnailJob>? heard = null,
+        IOutputRootMounts? mounts = null)
     {
         var services = new ServiceCollection();
         services.AddScoped<IThumbnailWorklist>(_ => worklist);
+        IOutputRootMounts known = mounts
+            ?? new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/srv/bulk")] });
+        TimeProvider told = clock ?? new StoppedClock(new DateTime(2026, 8, 26, 4, 30, 0, DateTimeKind.Utc));
 
         return new ThumbnailJob(
             services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             renderer,
             settings ?? Settings,
-            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/srv/bulk")] }),
-            clock ?? new StoppedClock(new DateTime(2026, 8, 26, 4, 30, 0, DateTimeKind.Utc)),
+            known,
+            new RecordingSources(known, told),
+            told,
             heard ?? NullLogger<ThumbnailJob>.Instance);
     }
 }

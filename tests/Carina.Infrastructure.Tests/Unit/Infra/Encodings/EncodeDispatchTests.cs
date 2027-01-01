@@ -1097,7 +1097,7 @@ public sealed class EncodeDispatchTests
                 machine,
                 new MachineSettings(),
                 scopes),
-            new EncodeSources(mounts ?? new OutputRootMounts(new IntegritySettings()), clock),
+            new RecordingSources(mounts ?? new OutputRootMounts(new IntegritySettings()), clock),
             events ?? new SilentEvents(),
             clock,
             heard is null ? NullLogger<EncodeDispatch>.Instance : heard);

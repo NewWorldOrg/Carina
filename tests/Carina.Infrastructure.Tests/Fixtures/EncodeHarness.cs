@@ -35,7 +35,7 @@ internal sealed class EncodeHarness : IDisposable
 
     public const string Broadcast = "the broadcast";
 
-    private EncodeSources? sources;
+    private RecordingSources? sources;
 
     public EncodeHarness(bool workingBeside = true)
     {
@@ -76,7 +76,7 @@ internal sealed class EncodeHarness : IDisposable
 
     public EncodePlaces Places => new(MountsAsSeen ?? new OutputRootMounts(Mounts), Settings);
 
-    public EncodeSources Sources => sources ??= new EncodeSources(MountsAsSeen ?? new OutputRootMounts(Mounts), Clock);
+    public RecordingSources Sources => sources ??= new RecordingSources(MountsAsSeen ?? new OutputRootMounts(Mounts), Clock);
 
     public TimeProvider Clock { get; set; }
 
