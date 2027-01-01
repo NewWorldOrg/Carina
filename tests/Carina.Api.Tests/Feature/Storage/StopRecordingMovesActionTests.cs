@@ -76,6 +76,36 @@ public sealed class StopRecordingMovesActionTests
         Assert.Empty(silent.Moves.Rows);
     }
 
+    [Fact(DisplayName = "9.3: with a driver from before disks were found the list is the configured root alone and names no move, and the moves the recordings still tell of are stopped by the ids of those recordings, and by the disk they leave although the list does not name it")]
+    public async Task WithAnOlderDriverTheMovesOfTheRecordingsNamedAreStopped()
+    {
+        await using var feature = new StorageDiskFeature();
+        RecordingMove copying = Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf).Begun(StorageDiskFeature.Noon);
+        RecordingMove switched = Asked(StorageDiskFeature.Shelf, StorageDiskFeature.Primary)
+            .Begun(StorageDiskFeature.Noon)
+            .InPlace(StorageDiskFeature.Noon);
+        feature.Moves.Hold(copying, switched);
+        feature.ADriverFromBeforeDisksWereFound();
+
+        (_, JsonElement listed) = await feature.GetAsync("/api/storage/disks");
+        (HttpStatusCode named, JsonElement namedBody) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            new { ids = new[] { copying.RecordingId.Wire } });
+        (HttpStatusCode left, JsonElement leftBody) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            new { from = StorageDiskFeature.Shelf.Value });
+
+        Assert.False(listed.Data().GetProperty("canFind").GetBoolean());
+        Assert.Equal(
+            [("primary", JsonValueKind.Null)],
+            listed.Data().GetProperty("disks").EnumerateArray().Select(disk => (disk.Text("name"), disk.GetProperty("move").ValueKind)));
+        Assert.Equal((HttpStatusCode.OK, 1), (named, namedBody.Data().GetProperty("stopped").GetInt32()));
+        Assert.Equal((HttpStatusCode.OK, 1), (left, leftBody.Data().GetProperty("stopped").GetInt32()));
+        Assert.All(feature.Moves.Rows, row => Assert.True(row.StopAsked));
+    }
+
     [Fact(DisplayName = "9.3: the moves of the recordings named are stopped and no other, and the answer names no disk")]
     public async Task TheMovesOfTheRecordingsNamedAreStopped()
     {
