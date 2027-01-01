@@ -157,6 +157,7 @@ internal sealed class LearningFollowHarness : IDisposable
             Finished,
             Store,
             new OutputRootMounts(Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             settings ?? LearningFollowSettings.Default,
             Signals,
             new StillClock(Now),

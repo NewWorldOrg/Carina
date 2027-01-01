@@ -16,6 +16,7 @@ public sealed class SponsorLettersJob(
     ISponsorLettersReader reader,
     LowestPriorityScheduler lowest,
     IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     SponsorLettersSettings settings,
     TimeProvider clock,
     ILogger<SponsorLettersJob> logger) : BackgroundService
@@ -74,7 +75,7 @@ public sealed class SponsorLettersJob(
         while (true)
         {
             IReadOnlyList<AwaitedSighting> page = await worklist.AwaitingAsync(SponsorLetters.Version, PassedOver, failures.Keys, looked, settings.AtMostALook, cancellationToken);
-            Awaited? found = page.Select(Within).FirstOrDefault(next => next is not null);
+            Awaited? found = await FirstWithinAsync(page, cancellationToken);
 
             if (found is not null || page.Count < settings.AtMostALook)
             {
@@ -85,10 +86,18 @@ public sealed class SponsorLettersJob(
         }
     }
 
-    private Awaited? Within(AwaitedSighting awaited)
-        => HeldSource.Of(mounts, awaited.Recording) is { } held
-            ? new Awaited(awaited.Record, awaited.DetectedAt, held.Path, held)
-            : null;
+    private async Task<Awaited?> FirstWithinAsync(IReadOnlyList<AwaitedSighting> page, CancellationToken cancellationToken)
+    {
+        foreach (AwaitedSighting awaited in page)
+        {
+            if (await HeldSource.OfAsync(mounts, reads, awaited.Recording, cancellationToken) is { } held)
+            {
+                return new Awaited(awaited.Record, awaited.DetectedAt, held.Path, held);
+            }
+        }
+
+        return null;
+    }
 
     private async Task<IReadOnlyList<PlaceToSee>?> PlacesAsync(IServiceProvider services, LearningExtraction record, CancellationToken cancellationToken)
     {

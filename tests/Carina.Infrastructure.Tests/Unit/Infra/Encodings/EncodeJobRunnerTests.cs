@@ -767,10 +767,10 @@ public sealed class EncodeJobRunnerTests
         EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
 
         EncodeJobStatus away = await harness.Runner.RunAsync(job, Cancel);
-        IReadOnlyList<OutputRoot> reachWhileAway = harness.Sources.WithinReach();
+        IReadOnlyList<OutputRoot> reachWhileAway = await harness.Sources.WithinReachAsync(Cancel);
         disks.Holding($"shelf-a/carina/{recording.FileName.Value}", Encoding.UTF8.GetBytes(EncodeHarness.Broadcast));
         ((HandTurnedClock)harness.Clock).Turn(RecordingSources.SetAsideFor);
-        IReadOnlyList<OutputRoot> reachOnceBack = harness.Sources.WithinReach();
+        IReadOnlyList<OutputRoot> reachOnceBack = await harness.Sources.WithinReachAsync(Cancel);
         job.Start(EncodeHarness.Started.AddMinutes(2));
         EncodeJobStatus back = await harness.Runner.RunAsync(job, Cancel);
 
@@ -827,13 +827,13 @@ public sealed class EncodeJobRunnerTests
         harness.Jobs.SourceRoots[onTheShelf.Id] = shelf;
         harness.Jobs.SourceRoots[onPrimary.Id] = EncodeHarness.Primary;
 
-        EncodeJob claimedFirst = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
+        EncodeJob claimedFirst = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, await harness.Sources.WithinReachAsync(Cancel), Cancel)).Job!;
         EncodeJobStatus ended = await harness.Runner.RunAsync(claimedFirst, Cancel);
-        EncodeJob claimedNext = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
+        EncodeJob claimedNext = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, await harness.Sources.WithinReachAsync(Cancel), Cancel)).Job!;
         claimedNext.Cancel(EncodeHarness.Started.AddSeconds(1));
-        EncodeClaim withinTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel);
+        EncodeClaim withinTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, await harness.Sources.WithinReachAsync(Cancel), Cancel);
         ((HandTurnedClock)harness.Clock).Turn(RecordingSources.SetAsideFor);
-        EncodeClaim afterTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel);
+        EncodeClaim afterTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, await harness.Sources.WithinReachAsync(Cancel), Cancel);
 
         Assert.Same(first, claimedFirst);
         Assert.Equal(EncodeJobStatus.Queued, ended);
@@ -1485,7 +1485,7 @@ public sealed class EncodeJobRunnerTests
             EncodeDestinationId.New(),
             EncodeHarness.Encodes,
             EncodeHarness.Queued));
-        EncodeJob job = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
+        EncodeJob job = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, await harness.Sources.WithinReachAsync(Cancel), Cancel)).Job!;
         EncodeJob? calledOff = null;
         harness.Jobs.WhenSaving = saved =>
         {

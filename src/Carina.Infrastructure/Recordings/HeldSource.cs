@@ -14,25 +14,47 @@ public sealed class HeldSource : IDisposable
 
     public string Path { get; }
 
-    public static HeldSource? Of(IOutputRootMounts mounts, Recording recording)
+    public static async Task<HeldSource?> OfAsync(
+        IOutputRootMounts mounts,
+        BoundedDiskReads reads,
+        Recording recording,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mounts);
+        ArgumentNullException.ThrowIfNull(reads);
         ArgumentNullException.ThrowIfNull(recording);
 
         RecordingRead reading = mounts.Reads.Begin(recording.Id, recording.OutputRoot);
-        string? held = mounts.WhereIs(reading.Root) is { } mounted
-            ? System.IO.Path.Combine(mounted, recording.FileName.Value)
-            : null;
+        HeldSource? held = null;
 
-        if (held is not null && File.Exists(held))
+        try
         {
-            return new HeldSource(reading, held);
+            string? path = mounts.WhereIs(reading.Root) is { } mounted
+                ? System.IO.Path.Combine(mounted, recording.FileName.Value)
+                : null;
+
+            if (path is not null && await IsThereAsync(reads, reading.Root, path, cancellationToken))
+            {
+                held = new HeldSource(reading, path);
+            }
+
+            return held;
         }
-
-        reading.Dispose();
-
-        return null;
+        finally
+        {
+            if (held is null)
+            {
+                reading.Dispose();
+            }
+        }
     }
 
     public void Dispose() => reading.Dispose();
+
+    private static async Task<bool> IsThereAsync(
+        BoundedDiskReads reads,
+        OutputRoot disk,
+        string path,
+        CancellationToken cancellationToken)
+        => await reads.ReadAsync(disk, () => File.Exists(path), cancellationToken) is { Answered: true, Value: true };
 }

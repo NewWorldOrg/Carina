@@ -869,7 +869,7 @@ public sealed class ThumbnailJobTests
             renderer,
             settings ?? Settings,
             known,
-            new RecordingSources(known, told),
+            new RecordingSources(known, new BoundedDiskReads(TimeProvider.System), told),
             told,
             heard ?? NullLogger<ThumbnailJob>.Instance);
     }

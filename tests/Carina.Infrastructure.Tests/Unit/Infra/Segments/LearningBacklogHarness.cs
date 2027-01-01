@@ -320,6 +320,7 @@ internal sealed class LearningBacklogHarness : IDisposable
             clock is null ? Store : new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), clock),
             Captions,
             new OutputRootMounts(Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             settings ?? LearningBacklogSettings.Default,
             clock ?? new StillClock(Now),
             Log);

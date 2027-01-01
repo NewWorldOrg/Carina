@@ -24,6 +24,7 @@ public sealed class LearningFollowJob(
     FollowedToTheEnd finished,
     LearningRecords records,
     IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     LearningFollowSettings settings,
     IDriverSignals signals,
     TimeProvider clock,
@@ -120,7 +121,8 @@ public sealed class LearningFollowJob(
 
         foreach (Recording being in recording)
         {
-            if (follows.ContainsKey(being.Id) || HeldSource.Of(mounts, being) is not { } held)
+            if (follows.ContainsKey(being.Id)
+                || await HeldSource.OfAsync(mounts, reads, being, cancellationToken) is not { } held)
             {
                 continue;
             }

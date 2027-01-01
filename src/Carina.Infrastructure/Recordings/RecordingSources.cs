@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 
+using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 
 namespace Carina.Infrastructure.Recordings;
@@ -37,7 +38,7 @@ public sealed record RecordingSource
     }
 }
 
-public sealed class RecordingSources(IOutputRootMounts mounts, TimeProvider clock)
+public sealed class RecordingSources(IOutputRootMounts mounts, BoundedDiskReads reads, TimeProvider clock)
 {
     public static readonly TimeSpan SetAsideFor = TimeSpan.FromMinutes(1);
 
@@ -45,10 +46,13 @@ public sealed class RecordingSources(IOutputRootMounts mounts, TimeProvider cloc
 
     public RecordingReads Reads => mounts.Reads;
 
-    public IReadOnlyList<OutputRoot> WithinReach()
-        => [.. mounts.All()
-            .Where(mounted => !IsSetAside(mounted.Root) && Directory.Exists(mounted.Path))
-            .Select(mounted => mounted.Root)];
+    public async Task<IReadOnlyList<OutputRoot>> WithinReachAsync(CancellationToken cancellationToken)
+    {
+        StorageRootPath[] offered = [.. mounts.All().Where(mounted => !IsSetAside(mounted.Root))];
+        bool[] there = await Task.WhenAll(offered.Select(mounted => IsThereAsync(mounted, cancellationToken)));
+
+        return [.. offered.Where((_, place) => there[place]).Select(mounted => mounted.Root)];
+    }
 
     public IReadOnlyList<OutputRoot> NotSetAside(IEnumerable<OutputRoot> roots)
     {
@@ -68,16 +72,11 @@ public sealed class RecordingSources(IOutputRootMounts mounts, TimeProvider cloc
             return Away(root);
         }
 
-        FileInfo held = new(Path.Combine(room, fileName.Value));
+        RecordingSource held = await LookInAsync(root, room, fileName, cancellationToken);
 
-        if (held.Exists)
+        if (held.Standing is not RecordingSourceStanding.NotThere)
         {
-            return RecordingSource.At(held);
-        }
-
-        if (!Directory.Exists(room))
-        {
-            return Away(root);
+            return held;
         }
 
         OutputRootSecondLook look = await mounts.LookAgainAsync(root, cancellationToken);
@@ -85,26 +84,50 @@ public sealed class RecordingSources(IOutputRootMounts mounts, TimeProvider cloc
         return look.Standing switch
         {
             SecondLookStanding.NotAsked => RecordingSource.NotThere,
-            SecondLookStanding.Seen => Seen(root, room, look.Path!, fileName),
+            SecondLookStanding.Seen when string.Equals(look.Path, room, StringComparison.Ordinal) => RecordingSource.NotThere,
+            SecondLookStanding.Seen => await LookInAsync(root, look.Path!, fileName, cancellationToken),
             _ => Away(root),
         };
     }
 
-    private RecordingSource Seen(OutputRoot root, string room, string seenAt, RecordingFileName fileName)
+    private async Task<bool> IsThereAsync(StorageRootPath mounted, CancellationToken cancellationToken)
     {
-        if (string.Equals(seenAt, room, StringComparison.Ordinal))
+        BoundedRead<bool> look = await reads.ReadAsync(mounted.Root, () => Directory.Exists(mounted.Path), cancellationToken);
+
+        if (!look.Answered)
         {
-            return RecordingSource.NotThere;
+            Away(mounted.Root);
         }
 
-        FileInfo moved = new(Path.Combine(seenAt, fileName.Value));
+        return look is { Answered: true, Value: true };
+    }
 
-        if (moved.Exists)
+    private async Task<RecordingSource> LookInAsync(
+        OutputRoot root,
+        string room,
+        RecordingFileName fileName,
+        CancellationToken cancellationToken)
+    {
+        BoundedRead<RecordingSource> look = await reads.ReadAsync(
+            root,
+            () => Look(room, Path.Combine(room, fileName.Value)),
+            cancellationToken);
+
+        return look is { Answered: true, Value: { Standing: not RecordingSourceStanding.OutOfReach } seen }
+            ? seen
+            : Away(root);
+    }
+
+    private static RecordingSource Look(string room, string path)
+    {
+        FileInfo held = new(path);
+
+        if (held.Exists)
         {
-            return RecordingSource.At(moved);
+            return RecordingSource.At(held);
         }
 
-        return Directory.Exists(seenAt) ? RecordingSource.NotThere : Away(root);
+        return Directory.Exists(room) ? RecordingSource.NotThere : RecordingSource.OutOfReach;
     }
 
     private RecordingSource Away(OutputRoot root)

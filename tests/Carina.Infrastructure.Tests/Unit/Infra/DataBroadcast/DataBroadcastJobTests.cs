@@ -687,7 +687,7 @@ public sealed class DataBroadcastJobTests : IDisposable
             new DataBroadcastShelf(chosen, NullLogger<DataBroadcastShelf>.Instance),
             chosen,
             known,
-            new RecordingSources(known, clock ?? new HeldClock(Now)),
+            new RecordingSources(known, new BoundedDiskReads(TimeProvider.System), clock ?? new HeldClock(Now)),
             turn,
             events,
             clock ?? new HeldClock(Now),

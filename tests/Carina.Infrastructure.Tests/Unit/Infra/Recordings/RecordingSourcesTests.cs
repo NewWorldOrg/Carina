@@ -1,6 +1,7 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
@@ -32,14 +33,14 @@ public sealed class RecordingSourcesTests : IDisposable
     }
 
     [Fact(DisplayName = "the roots within reach are the ones whose folder is there now: a disk that was taken away drops out, and is back as soon as its folder is")]
-    public void TheRootsWithinReachAreTheOnesWhoseFolderIsThere()
+    public async Task TheRootsWithinReachAreTheOnesWhoseFolderIsThere()
     {
         mounts.Hold(new StorageRootPath(Primary, primary.Root), new StorageRootPath(Shelf, RoomOf("shelf-a")));
         RecordingSources sources = Sources();
 
-        IReadOnlyList<OutputRoot> away = sources.WithinReach();
+        IReadOnlyList<OutputRoot> away = await sources.WithinReachAsync(Cancel);
         disks.HoldingDirectory("shelf-a/carina");
-        IReadOnlyList<OutputRoot> back = sources.WithinReach();
+        IReadOnlyList<OutputRoot> back = await sources.WithinReachAsync(Cancel);
 
         Assert.Equal([Primary], away);
         Assert.Equal([Primary, Shelf], back);
@@ -156,14 +157,14 @@ public sealed class RecordingSourcesTests : IDisposable
         mounts.Hold(new StorageRootPath(Primary, primary.Root), new StorageRootPath(Shelf, RoomOf("shelf-a")));
         mounts.SecondLook = _ => OutputRootSecondLook.Unseen;
         RecordingSources sources = Sources();
-        IReadOnlyList<OutputRoot> before = sources.WithinReach();
+        IReadOnlyList<OutputRoot> before = await sources.WithinReachAsync(Cancel);
 
         await sources.FindAsync(Shelf, Kept, Cancel);
-        IReadOnlyList<OutputRoot> justAfter = sources.WithinReach();
+        IReadOnlyList<OutputRoot> justAfter = await sources.WithinReachAsync(Cancel);
         clock.Turn(RecordingSources.SetAsideFor - TimeSpan.FromTicks(1));
-        IReadOnlyList<OutputRoot> within = sources.WithinReach();
+        IReadOnlyList<OutputRoot> within = await sources.WithinReachAsync(Cancel);
         clock.Turn(TimeSpan.FromTicks(1));
-        IReadOnlyList<OutputRoot> after = sources.WithinReach();
+        IReadOnlyList<OutputRoot> after = await sources.WithinReachAsync(Cancel);
 
         Assert.Equal(TimeSpan.FromMinutes(1), RecordingSources.SetAsideFor);
         Assert.Equal([Primary, Shelf], before);
@@ -181,15 +182,46 @@ public sealed class RecordingSourcesTests : IDisposable
         await Sources().FindAsync(Shelf, Kept, Cancel);
         RecordingSources started = Sources();
 
-        IReadOnlyList<OutputRoot> offered = started.WithinReach();
+        IReadOnlyList<OutputRoot> offered = await started.WithinReachAsync(Cancel);
         RecordingSource again = await started.FindAsync(Shelf, Kept, Cancel);
 
         Assert.Equal([Shelf], offered);
         Assert.Equal(RecordingSourceStanding.OutOfReach, again.Standing);
-        Assert.Empty(started.WithinReach());
+        Assert.Empty(await started.WithinReachAsync(Cancel));
     }
 
-    private RecordingSources Sources() => new(mounts, clock);
+    [Fact(DisplayName = "a disk that does not answer is out of reach and is set aside, and the disks that answer stay within reach")]
+    public async Task ADiskThatDoesNotAnswerIsOutOfReachAndTheOthersAreNot()
+    {
+        disks.Holding($"shelf-a/carina/{Kept.Value}", 4);
+        primary.Holding(Kept.Value, 4);
+        mounts.Hold(new StorageRootPath(Primary, primary.Root), new StorageRootPath(Shelf, RoomOf("shelf-a")));
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Shelf);
+        RecordingSources sources = new(mounts, silent.Reads, clock);
+
+        IReadOnlyList<OutputRoot> withinReach = await sources.WithinReachAsync(Cancel);
+
+        Assert.Equal([Primary], withinReach);
+        Assert.Equal([Primary], sources.NotSetAside([Primary, Shelf]));
+        Assert.Equal(RecordingSourceStanding.Found, (await sources.FindAsync(Primary, Kept, Cancel)).Standing);
+    }
+
+    [Fact(DisplayName = "a recording on a disk that does not answer is out of reach rather than not there, and the driver is not asked")]
+    public async Task ARecordingOnADiskThatDoesNotAnswerIsOutOfReach()
+    {
+        disks.Holding($"shelf-a/carina/{Kept.Value}", 4);
+        mounts.Hold(new StorageRootPath(Shelf, RoomOf("shelf-a")));
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Shelf);
+        RecordingSources sources = new(mounts, silent.Reads, clock);
+
+        RecordingSource found = await sources.FindAsync(Shelf, Kept, Cancel);
+
+        Assert.Equal(RecordingSourceStanding.OutOfReach, found.Standing);
+        Assert.Empty(mounts.LookedAgainAt);
+        Assert.Empty(sources.NotSetAside([Shelf]));
+    }
+
+    private RecordingSources Sources() => new(mounts, new BoundedDiskReads(TimeProvider.System), clock);
 
     private string RoomOf(string folder) => disks.Under(folder, "carina");
 }

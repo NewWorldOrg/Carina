@@ -86,6 +86,7 @@ internal sealed class SponsorLettersHarness : IDisposable
             Reader,
             Detection.Lowest,
             new OutputRootMounts(made.Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             Settings,
             new FixedClock(WordsHearingHarness.HeardAt),
             Log);

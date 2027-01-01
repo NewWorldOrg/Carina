@@ -6,6 +6,7 @@ using Carina.Domain.Streaming;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Streaming;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
@@ -95,6 +96,30 @@ public sealed class EncodeDispatchTests
         Assert.Equal((EncodeClaimStanding.Claimed, behind.Id), (whileAway.Standing, whileAway.Job));
         Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt, EncodeHarness.Queued), passedOver);
         Assert.Equal((EncodeClaimStanding.Claimed, onTheShelf.Id), (onceBack.Standing, onceBack.Job));
+    }
+
+    [Fact(DisplayName = "a job whose recording is on a disk that does not answer stays waiting, and the job behind it, on a disk that does, is claimed")]
+    public async Task AJobWhoseDiskDoesNotAnswerDoesNotKeepTheJobBehindItWaiting()
+    {
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        disks.HoldingDirectory("primary").HoldingDirectory("shelf-a");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(
+            new StorageRootPath(EncodeHarness.Primary, disks.Under("primary")),
+            new StorageRootPath(shelf, disks.Under("shelf-a")));
+        HeldEncodeJobs held = new();
+        EncodeJob onTheShelf = Waiting();
+        EncodeJob behind = EncodeJob.Queue(EncodeJobId.New(), RecordingId.New(), EncodeProfileId.New(), EncodeDestinationId.New(), EncodeHarness.Primary, EncodeHarness.Queued.AddMinutes(1));
+        held.Jobs.AddRange([onTheShelf, behind]);
+        held.SourceRoots[onTheShelf.RecordingId] = shelf;
+        held.SourceRoots[behind.RecordingId] = EncodeHarness.Primary;
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(shelf);
+
+        EncodeLook look = await Dispatch(held, new EncodeSettings { MostAttempts = 3 }, mounts: mounts, reads: silent.Reads).LookAsync(Cancel);
+
+        Assert.Equal((EncodeClaimStanding.Claimed, behind.Id), (look.Standing, look.Job));
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt), (onTheShelf.Status, onTheShelf.Attempt));
     }
 
     [Fact(DisplayName = "a queue whose every job waits for a disk starts nothing, tells the screens nothing, and says so once until the wait is over")]
@@ -1043,7 +1068,8 @@ public sealed class EncodeDispatchTests
         HeardOf<EncodeRestart>? restartHeard = null,
         EncodeEncoderChoice chosen = EncodeEncoderChoice.Auto,
         IOutputRootMounts? mounts = null,
-        HandTurnedClock? turned = null)
+        HandTurnedClock? turned = null,
+        BoundedDiskReads? reads = null)
     {
         HandTurnedClock clock = turned ?? new HandTurnedClock(new DateTimeOffset(Now));
         var services = new ServiceCollection();
@@ -1097,7 +1123,10 @@ public sealed class EncodeDispatchTests
                 machine,
                 new MachineSettings(),
                 scopes),
-            new RecordingSources(mounts ?? new OutputRootMounts(new IntegritySettings()), clock),
+            new RecordingSources(
+                mounts ?? new OutputRootMounts(new IntegritySettings()),
+                reads ?? new BoundedDiskReads(TimeProvider.System),
+                clock),
             events ?? new SilentEvents(),
             clock,
             heard is null ? NullLogger<EncodeDispatch>.Instance : heard);

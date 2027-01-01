@@ -29,6 +29,7 @@ public sealed class LearningBacklogJob(
     LearningRecords records,
     ICaptionRecords captions,
     IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     LearningBacklogSettings settings,
     TimeProvider clock,
     ILogger<LearningBacklogJob> logger) : BackgroundService
@@ -239,7 +240,7 @@ public sealed class LearningBacklogJob(
 
             foreach (BackloggedRecording next in page)
             {
-                if (HeldSource.Of(mounts, next.Recording) is not { } held)
+                if (await HeldSource.OfAsync(mounts, reads, next.Recording, cancellationToken) is not { } held)
                 {
                     outOfReach++;
 

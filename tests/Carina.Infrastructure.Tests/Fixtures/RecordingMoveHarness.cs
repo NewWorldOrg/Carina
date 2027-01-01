@@ -342,7 +342,7 @@ internal sealed class RecordingMoveHarness : IDisposable
         Driver.Disks.AddRange(disks.Select(disk => disk.Value));
         Driver.WhereTheAppLooks = disk => seenByTheApp.Under(disk);
         Mounts.Hold([.. disks.Select(disk => new StorageRootPath(disk, seenByTheApp.HoldingDirectory(disk.Value).Under(disk.Value)))]);
-        Sources = new RecordingSources(Mounts, Clock);
+        Sources = new RecordingSources(Mounts, DiskReads, Clock);
     }
 
     public HandTurnedClock Clock { get; } = new();
@@ -358,6 +358,8 @@ internal sealed class RecordingMoveHarness : IDisposable
     public EncodesUnderWay Encodes { get; } = new();
 
     public HeldOutputRootMounts Mounts { get; } = new();
+
+    public BoundedDiskReads DiskReads { get; } = new BoundedDiskReads(TimeProvider.System);
 
     public RecordingSources Sources { get; }
 

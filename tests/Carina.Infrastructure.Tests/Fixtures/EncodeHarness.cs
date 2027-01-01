@@ -76,7 +76,10 @@ internal sealed class EncodeHarness : IDisposable
 
     public EncodePlaces Places => new(MountsAsSeen ?? new OutputRootMounts(Mounts), Settings);
 
-    public RecordingSources Sources => sources ??= new RecordingSources(MountsAsSeen ?? new OutputRootMounts(Mounts), Clock);
+    public RecordingSources Sources => sources ??= new RecordingSources(
+        MountsAsSeen ?? new OutputRootMounts(Mounts),
+        new BoundedDiskReads(TimeProvider.System),
+        Clock);
 
     public TimeProvider Clock { get; set; }
 

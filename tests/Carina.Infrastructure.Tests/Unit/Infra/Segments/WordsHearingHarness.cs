@@ -101,6 +101,7 @@ internal sealed class WordsHearingHarness : IDisposable
             Listener,
             Detection.Lowest,
             new OutputRootMounts(Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             Settings,
             new FixedClock(HeardAt),
             Log);

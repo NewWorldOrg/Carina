@@ -1,5 +1,6 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
+using Carina.Domain.Recordings;
 using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Recordings;
 
@@ -128,7 +129,8 @@ public sealed class EncodeDispatch(
 
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IEncodeJobRepository jobs = scope.ServiceProvider.GetRequiredService<IEncodeJobRepository>();
-        EncodeClaim claim = await jobs.ClaimNextAsync(clock.GetUtcNow().UtcDateTime, sources.WithinReach(), cancellationToken);
+        IReadOnlyList<OutputRoot> withinReach = await sources.WithinReachAsync(cancellationToken);
+        EncodeClaim claim = await jobs.ClaimNextAsync(clock.GetUtcNow().UtcDateTime, withinReach, cancellationToken);
 
         if (claim.Job is not { } job)
         {
