@@ -208,7 +208,7 @@ public sealed class RecordingPlacementTests
         Assert.Equal([A, B], Order(placement));
         Assert.Equal(A, placement.Fixed);
         Assert.Null(placement.FixedPassedOver);
-        Assert.Null(placement.AboutTheFixedDisk(A, null, Noon));
+        Assert.Null(placement.WhyNotOnTheFixedDisk(A, null));
     }
 
     [Fact(DisplayName = "room for the programme on the fixed disk is what is left after the recordings running there")]
@@ -241,11 +241,17 @@ public sealed class RecordingPlacementTests
         Assert.Equal([B, A], Order(placement));
         Assert.Equal(because, placement.FixedPassedOver);
 
-        OutcomeDetail noted = Assert.IsType<OutcomeDetail>(placement.AboutTheFixedDisk(B, null, Noon));
+        Assert.Equal(because, placement.WhyNotOnTheFixedDisk(B, null));
+    }
+
+    [Fact(DisplayName = "5.2: what the row keeps about the fixed disk is the fault alone, at the time given, with no words of its own")]
+    public void WhatTheRowKeepsAboutTheFixedDiskIsTheFaultAlone()
+    {
+        OutcomeDetail noted = RecordingPlacement.KeptOffTheFixedDisk(Noon);
 
         Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
         Assert.Null(noted.TuneFailure);
-        Assert.Equal(because.ToString(), noted.Note);
+        Assert.Equal(string.Empty, noted.Note);
         Assert.Equal(Noon, noted.NoticedAt);
     }
 
@@ -280,7 +286,7 @@ public sealed class RecordingPlacementTests
         Assert.Equal(A, only.Root);
         Assert.Equal(DiskShortfall.ShortOfTheEstimate, only.Verdict.Shortfall);
         Assert.Null(placement.FixedPassedOver);
-        Assert.Null(placement.AboutTheFixedDisk(A, null, Noon));
+        Assert.Null(placement.WhyNotOnTheFixedDisk(A, null));
     }
 
     [Fact(DisplayName = "a fixed disk too small for the programme is still recorded on when the other disks have less room left")]
@@ -335,10 +341,7 @@ public sealed class RecordingPlacementTests
             Fixed(A, B),
             Answered(Room(A, 900 * Gigabyte), Room(B, 500 * Gigabyte)));
 
-        OutcomeDetail noted = Assert.IsType<OutcomeDetail>(placement.AboutTheFixedDisk(B, DiskPassedOver.NotWritable, Noon));
-
-        Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
-        Assert.Equal(nameof(DiskPassedOver.NotWritable), noted.Note);
+        Assert.Equal(DiskPassedOver.NotWritable, placement.WhyNotOnTheFixedDisk(B, DiskPassedOver.NotWritable));
     }
 
     [Fact(DisplayName = "a recording that ended up on the fixed disk after another was refused says nothing about the fixed disk")]
@@ -349,7 +352,7 @@ public sealed class RecordingPlacementTests
             Answered(Room(A, 1 * Gigabyte), Room(B, 500 * Gigabyte)));
 
         Assert.Equal(DiskPassedOver.ShortOfRoom, placement.FixedPassedOver);
-        Assert.Null(placement.AboutTheFixedDisk(A, null, Noon));
+        Assert.Null(placement.WhyNotOnTheFixedDisk(A, null));
     }
 
     [Fact(DisplayName = "with nothing fixed, nothing is said about a fixed disk wherever the recording started")]
@@ -358,7 +361,7 @@ public sealed class RecordingPlacementTests
         RecordingPlacement placement = Place(InUse(A, B), Answered(Room(A, 1 * Gigabyte), Room(B, 500 * Gigabyte)));
 
         Assert.Null(placement.Fixed);
-        Assert.Null(placement.AboutTheFixedDisk(A, DiskPassedOver.NotWritable, Noon));
+        Assert.Null(placement.WhyNotOnTheFixedDisk(A, DiskPassedOver.NotWritable));
     }
 
     [Fact(DisplayName = "every disk in use is measured and short only when each was measured and has no room for what it would hold")]

@@ -32,6 +32,55 @@ public sealed class RecordingTickJobTests
 
     private static readonly Uri Watched = new("/api/live/32736-1024/stream", UriKind.Relative);
 
+    [Fact(DisplayName = "5.2: with the fixed disk one the driver does not have, the recording is written on the disk the driver has and its row says the fixed disk was not used")]
+    public async Task ARecordingWhoseFixedDiskTheDriverDoesNotHaveIsWrittenOnTheDiskItHas()
+    {
+        await using AppSwapFeature feature = await AppSwapFeature.StartAsync();
+        DateTime switched = feature.Clock.GetUtcNow().UtcDateTime.AddDays(-1);
+
+        feature.Disks.Hold(
+            RecordingDisk.Rehydrate(new OutputRoot(SyntheticDriverHost.RootName), null, true, false, switched),
+            RecordingDisk.Rehydrate(new OutputRoot("away-0000000a"), new DiskFolder("away"), true, true, switched));
+
+        RecordingId started = Assert.Single((await feature.App.TickAsync()).Started);
+
+        await feature.UntilTheFileGrowsPast(feature.FileOf(started), 0);
+
+        Recording written = Assert.Single(feature.Recordings.Rows);
+
+        Assert.Equal(SyntheticDriverHost.RootName, written.OutputRoot.Value);
+        Assert.Equal([RecordingFault.FixedDiskNotUsed], written.OutcomeDetail.Select(detail => detail.Fault));
+        Assert.True(written.IsInFlight);
+    }
+
+    [Fact(DisplayName = "6: with the only disk in use one the driver does not have, the driver refuses the start, nothing is written, and the recording starts once a disk the driver has is switched on")]
+    public async Task ARecordingTheDriverRefusesForItsDiskStartsOnceADiskTheDriverHasIsSwitchedOn()
+    {
+        await using AppSwapFeature feature = await AppSwapFeature.StartAsync();
+        DateTime switched = feature.Clock.GetUtcNow().UtcDateTime.AddDays(-1);
+
+        feature.Disks.Hold(
+            RecordingDisk.Rehydrate(new OutputRoot(SyntheticDriverHost.RootName), null, false, false, switched),
+            RecordingDisk.Rehydrate(new OutputRoot("away-0000000a"), new DiskFolder("away"), true, false, switched));
+
+        RecordingRun refused = await feature.App.TickAsync();
+
+        Assert.Empty(refused.Started);
+        Assert.Equal(DiskPassedOver.NotFound, Assert.Single(refused.Refused).Disk);
+        Assert.Empty(feature.Recordings.Rows);
+        Assert.Empty(feature.FilesWritten());
+        Assert.Empty(feature.Outcomes.Held);
+
+        feature.Disks.Hold(
+            RecordingDisk.Rehydrate(new OutputRoot(SyntheticDriverHost.RootName), null, true, false, switched));
+
+        RecordingId started = Assert.Single((await feature.App.TickAsync()).Started);
+
+        await feature.UntilTheFileGrowsPast(feature.FileOf(started), 0);
+
+        Assert.Equal(SyntheticDriverHost.RootName, Assert.Single(feature.Recordings.Rows).OutputRoot.Value);
+    }
+
     [Fact]
     public async Task ARecordingOutlivesTheAppThatStartedIt()
     {

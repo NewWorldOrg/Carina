@@ -149,7 +149,7 @@ public sealed class RecordingRoundTests(MigratedRepositoryDatabase database)
         Assert.True(written.IsInFlight);
     }
 
-    [Fact(DisplayName = "5.2: a recording that went to another disk than the fixed one is a row the database takes, on the disk that took it, with why")]
+    [Fact(DisplayName = "5.2: a recording that went to another disk than the fixed one is a row the database takes, on the disk that took it")]
     public async Task ARecordingThatWentToAnotherDiskThanTheFixedOneIsARowTheDatabaseTakes()
     {
         await Clear();
@@ -190,7 +190,7 @@ public sealed class RecordingRoundTests(MigratedRepositoryDatabase database)
         Assert.Equal("disk-b-0000000b", written.OutputRoot.Value);
         Assert.Equal("disk-b-0000000b", Assert.Single(driver.Started).OutputRoot);
         Assert.Equal(RecordingFault.FixedDiskNotUsed, reason.Fault);
-        Assert.Equal(nameof(DiskPassedOver.Unmeasured), reason.Note);
+        Assert.Equal(string.Empty, reason.Note);
         Assert.True(written.IsInFlight);
     }
 

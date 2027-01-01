@@ -411,9 +411,11 @@ public sealed class RecordingRound(
 
             recording.Prechecked(on.Verdict, now);
 
-            if (placement.AboutTheFixedDisk(on.Root, tried.FixedRefused, now) is { } notOnTheFixedDisk)
+            DiskPassedOver? offTheFixedDisk = placement.WhyNotOnTheFixedDisk(on.Root, tried.FixedRefused);
+
+            if (offTheFixedDisk is not null)
             {
-                recording.Note(notOnTheFixedDisk);
+                recording.Note(RecordingPlacement.KeptOffTheFixedDisk(now));
             }
 
             await recordings.AddAsync(recording, cancellationToken);
@@ -448,6 +450,18 @@ public sealed class RecordingRound(
                 recording.TunerDeviceId?.Value ?? TunerNotNamed,
                 recording.ExpectedWindowEnd,
                 recording.OutputRoot.Value);
+
+            if (offTheFixedDisk is { } because)
+            {
+                logger.LogWarning(
+                    "Recording {Recording} of reservation {Reservation} is kept on {Disk} and not on the fixed disk "
+                    + "{Fixed}, which was passed over as {Reason}.",
+                    id.Wire,
+                    due.Id.Value,
+                    recording.OutputRoot.Value,
+                    placement.Fixed?.Value,
+                    because);
+            }
         }
         catch (Exception failure)
         {

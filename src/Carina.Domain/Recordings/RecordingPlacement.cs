@@ -92,7 +92,10 @@ public sealed record RecordingPlacement
                 : Aside(setAside, pinned.Root)?.Because ?? WhyNot(pinned, readings));
     }
 
-    public OutcomeDetail? AboutTheFixedDisk(OutputRoot startedOn, DiskPassedOver? refusedJustNow, DateTime at)
+    public static OutcomeDetail KeptOffTheFixedDisk(DateTime at)
+        => new(RecordingFault.FixedDiskNotUsed, null, string.Empty, at);
+
+    public DiskPassedOver? WhyNotOnTheFixedDisk(OutputRoot startedOn, DiskPassedOver? refusedJustNow)
     {
         ArgumentNullException.ThrowIfNull(startedOn);
 
@@ -101,13 +104,11 @@ public sealed record RecordingPlacement
             return null;
         }
 
-        DiskPassedOver because = refusedJustNow
+        return refusedJustNow
             ?? FixedPassedOver
             ?? throw new InvalidOperationException(
                 "A recording starts on another disk than the fixed one only after the fixed one was passed over or "
                 + "refused, so one of the two says why.");
-
-        return new OutcomeDetail(RecordingFault.FixedDiskNotUsed, null, because.ToString(), at);
     }
 
     private static Weighed Weigh(

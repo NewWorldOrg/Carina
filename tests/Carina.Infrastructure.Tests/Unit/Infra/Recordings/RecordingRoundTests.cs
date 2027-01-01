@@ -1595,22 +1595,27 @@ public sealed class RecordingRoundTests
     {
         HeldRecordings recordings = new();
         RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty / 9), Room(DiskB, Plenty)] };
+        WrittenLines log = new();
 
-        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(fixedTo: DiskA)).RunAsync(CancellationToken.None);
+        await Round(Holding(Due(1)), recordings, driver, log: log, rows: TwoDisks(fixedTo: DiskA))
+            .RunAsync(CancellationToken.None);
 
         Recording written = Assert.Single(recordings.Rows);
 
         Assert.Equal(DiskA, written.OutputRoot.Value);
         Assert.Empty(written.OutcomeDetail);
+        Assert.Empty(log.Saying("and not on the fixed disk"));
     }
 
-    [Fact(DisplayName = "5.2: a fixed disk that could not be measured is passed over, the recording goes to another disk, and its row keeps why")]
-    public async Task AFixedDiskThatCouldNotBeMeasuredIsPassedOverAndTheRowKeepsWhy()
+    [Fact(DisplayName = "5.2: a fixed disk that could not be measured is passed over, the recording goes to another disk, its row keeps that the fixed disk was not used, and the log says why")]
+    public async Task AFixedDiskThatCouldNotBeMeasuredIsPassedOverAndTheLogSaysWhy()
     {
         HeldRecordings recordings = new();
         RecordingDriver driver = new() { Roots = [Room(DiskA, 0, total: 0), Room(DiskB, Plenty)] };
+        WrittenLines log = new();
 
-        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(fixedTo: DiskA)).RunAsync(CancellationToken.None);
+        await Round(Holding(Due(1)), recordings, driver, log: log, rows: TwoDisks(fixedTo: DiskA))
+            .RunAsync(CancellationToken.None);
 
         Recording written = Assert.Single(recordings.Rows);
         OutcomeDetail noted = Assert.Single(written.OutcomeDetail);
@@ -1618,26 +1623,36 @@ public sealed class RecordingRoundTests
         Assert.Equal(DiskB, Assert.Single(driver.Started).OutputRoot);
         Assert.Equal(DiskB, written.OutputRoot.Value);
         Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
-        Assert.Equal(nameof(DiskPassedOver.Unmeasured), noted.Note);
+        Assert.Equal(string.Empty, noted.Note);
         Assert.Equal(Airs, noted.NoticedAt);
         Assert.Null(written.Outcome);
+
+        WrittenLine told = Assert.Single(log.Saying("and not on the fixed disk"));
+
+        Assert.Equal(LogLevel.Warning, told.Level);
+        Assert.Equal(DiskB, told.Value("Disk"));
+        Assert.Equal(DiskA, told.Value("Fixed"));
+        Assert.Equal(DiskPassedOver.Unmeasured, told.Value("Reason"));
     }
 
-    [Fact(DisplayName = "5.2: a fixed disk the driver refuses is followed by another disk, and the row keeps that the fixed one could not be written to")]
-    public async Task AFixedDiskTheDriverRefusesIsFollowedByAnotherAndTheRowKeepsWhy()
+    [Fact(DisplayName = "5.2: a fixed disk the driver refuses is followed by another disk, the row keeps that the fixed disk was not used, and the log says it could not be written to")]
+    public async Task AFixedDiskTheDriverRefusesIsFollowedByAnotherAndTheLogSaysWhy()
     {
         HeldRecordings recordings = new();
         RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty)] };
         driver.RefusesToStartOn[DiskA] = TheDriverSaid(SessionRefusalTitles.OutputUnavailable);
+        WrittenLines log = new();
 
-        await Round(Holding(Due(1)), recordings, driver, rows: TwoDisks(fixedTo: DiskA)).RunAsync(CancellationToken.None);
+        await Round(Holding(Due(1)), recordings, driver, log: log, rows: TwoDisks(fixedTo: DiskA))
+            .RunAsync(CancellationToken.None);
 
         Recording written = Assert.Single(recordings.Rows);
         OutcomeDetail noted = Assert.Single(written.OutcomeDetail);
 
         Assert.Equal(DiskB, written.OutputRoot.Value);
         Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
-        Assert.Equal(nameof(DiskPassedOver.NotWritable), noted.Note);
+        Assert.Equal(string.Empty, noted.Note);
+        Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
     }
 
     [Fact(DisplayName = "5.2: a fixed disk too small for the programme is still recorded on when it is the only disk in use, with the usual note of the precheck and nothing about the fixed disk")]
