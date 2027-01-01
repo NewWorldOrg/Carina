@@ -155,8 +155,15 @@ public sealed class RecordingMoveRound(
     {
         RecordingId id = switched.RecordingId;
 
-        if (around.CheckRunning || sources.Reads.IsBeingRead(id) || await encodes.AnyUnderWayAsync(id, cancellationToken))
+        if (around.CheckRunning)
         {
+            return;
+        }
+
+        if (sources.Reads.IsBeingRead(id) || await encodes.AnyUnderWayAsync(id, cancellationToken))
+        {
+            await StopWhileItIsUsedAsync(switched, cancellationToken);
+
             return;
         }
 
@@ -217,6 +224,14 @@ public sealed class RecordingMoveRound(
             switched.To.Value);
     }
 
+    private async Task StopWhileItIsUsedAsync(RecordingMove switched, CancellationToken cancellationToken)
+    {
+        if (switched.StopAsked && !await StandsAtItsTargetAsync(switched, cancellationToken))
+        {
+            await StopWaitingForADiskAsync(switched, cancellationToken);
+        }
+    }
+
     private async Task StopWaitingForADiskAsync(RecordingMove switched, CancellationToken cancellationToken)
     {
         DriverCall<IReadOnlyList<StorageRootDto>> answer = await driver.GetStorageAsync(cancellationToken);
@@ -229,16 +244,29 @@ public sealed class RecordingMoveRound(
         bool sourceIsThere = IsThere(roots, switched.From);
         bool targetIsThere = IsThere(roots, switched.To);
 
-        if (!sourceIsThere && targetIsThere && await moves.RemoveAsync(switched, cancellationToken))
+        if (!sourceIsThere && targetIsThere)
         {
-            run = run with { Removed = run.Removed + 1 };
-
-            return;
+            await LeaveWhereItsFileIsAsync(switched, cancellationToken);
         }
 
         if (sourceIsThere && !targetIsThere)
         {
             await PutBackWhereItsFileStillIsAsync(switched, cancellationToken);
+        }
+    }
+
+    private async Task LeaveWhereItsFileIsAsync(RecordingMove switched, CancellationToken cancellationToken)
+    {
+        RecordingSource placed = await sources.FindAsync(switched.To, FileOf(switched), cancellationToken);
+
+        if (placed.Standing is RecordingSourceStanding.Found && await moves.RemoveAsync(switched, cancellationToken))
+        {
+            run = run with { Removed = run.Removed + 1 };
+        }
+
+        if (placed.Standing is RecordingSourceStanding.NotThere)
+        {
+            await SwitchedBackAsync(switched, keepWhy: true, cancellationToken);
         }
     }
 
@@ -284,8 +312,8 @@ public sealed class RecordingMoveRound(
         await ApplyAsync(copying, reading, cancellationToken);
     }
 
-    private async Task<bool> StandsAtItsTargetAsync(RecordingMove copying, CancellationToken cancellationToken)
-        => (await sources.FindAsync(copying.To, FileOf(copying), cancellationToken)).Standing is RecordingSourceStanding.Found;
+    private async Task<bool> StandsAtItsTargetAsync(RecordingMove row, CancellationToken cancellationToken)
+        => (await sources.FindAsync(row.To, FileOf(row), cancellationToken)).Standing is RecordingSourceStanding.Found;
 
     private async Task StopAsync(RecordingMove copying, bool toBeThrownAway, CancellationToken cancellationToken)
     {
