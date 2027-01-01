@@ -1174,25 +1174,6 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.True(moving.Driver.Has(Bulk, recording.Id) && moving.Driver.Has(Shelf, recording.Id));
     }
 
-    [Fact(DisplayName = "7.4 stop: a stop carried through the wait for a recording still ends the switched row without waiting for a source disk that goes away afterwards")]
-    public async Task AStopCarriedThroughTheWaitStillEndsTheSwitchedRow()
-    {
-        Recording recording = moving.Kept(Bulk);
-        moving.Asked(recording, Shelf);
-        await moving.TickAsync();
-        moving.Driver.Places();
-        moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
-        Recording written = moving.BeingWritten(Shelf);
-        await moving.TickAsync();
-        moving.Recordings.Rows.Remove(written);
-        moving.Clock.Turn(PastTheRest);
-        await moving.TickAsync();
-        moving.Driver.Places();
-        await moving.TickAsync();
-
-        Assert.Equal((RecordingMoveStep.Switched, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
-
     [Fact(DisplayName = "7.4 stop: a row told to stop that waits with its copy in place does not wait for an encode that itself waits for the source disk — it is taken away, and the recording stays on the disk its row names")]
     public async Task ARowToldToStopDoesNotWaitForAnEncodeThatWaitsForItsSource()
     {
@@ -1221,6 +1202,25 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.False(run.ChangedSomething);
         Assert.Equal((RecordingMoveStep.Waiting, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
     }
+
+    [Fact(DisplayName = "7.4 stop: a stop carried through the wait for a recording still ends the switched row without waiting for a source disk that goes away afterwards")]
+    public async Task AStopCarriedThroughTheWaitStillEndsTheSwitchedRow()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        moving.Driver.StartsAgain();
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        Recording written = moving.BeingWritten(Shelf);
+        await moving.TickAsync();
+        moving.Recordings.Rows.Remove(written);
+        moving.Clock.Turn(PastTheRest);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        await moving.TickAsync();
+
+        Assert.Equal((RecordingMoveStep.Switched, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
 
         moving.Driver.Away.Add(Bulk.Value);
         await moving.TickAsync();
@@ -1399,7 +1399,6 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.False(run.ChangedSomething);
         Assert.Equal(0, moving.Driver.Listings);
     }
-}
 
     private async Task BackToWaitingWithItsCopyInPlaceAsync(Recording recording)
     {
@@ -1414,3 +1413,4 @@ public sealed class RecordingMoveRoundTests : IDisposable
 
         Assert.Equal((RecordingMoveStep.Waiting, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
     }
+}
