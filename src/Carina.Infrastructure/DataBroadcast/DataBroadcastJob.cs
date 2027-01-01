@@ -12,6 +12,8 @@ using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
+using Worked = Carina.Infrastructure.Recordings.RecordingWorked<Carina.Domain.DataBroadcast.DataBroadcastState>;
+
 namespace Carina.Infrastructure.DataBroadcast;
 
 public sealed class DataBroadcastJob(
@@ -102,44 +104,81 @@ public sealed class DataBroadcastJob(
         int requeued = caughtUp
                        + await worklist.RetryFailedAsync(cancellationToken)
                        + await RequeueLostAsync(scope.ServiceProvider.GetRequiredService<DataBroadcastRequeueDomainService>(), cancellationToken);
-        IReadOnlyList<OutputRoot> withinReach = sources.NotSetAside(mounts.All().Select(mounted => mounted.Root));
-        IReadOnlyList<DataBroadcastSubject> awaiting = await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
-        int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
-        Tally tally = new();
+        IReadOnlyList<OutputRoot> known = [.. mounts.All().Select(mounted => mounted.Root)];
+        RecordingPassTally<DataBroadcastState> tally = new();
+        bool aDiskWentAway = true;
 
-        foreach (DataBroadcastSubject subject in awaiting)
+        while (aDiskWentAway && !tally.GaveWay && tally.Read < settings.AtMostAPass)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            int disksAwayBefore = tally.DisksAway;
+            IReadOnlyList<DataBroadcastSubject> queued = await worklist.AwaitingAsync(
+                tally.StillWithinReach(sources.NotSetAside(known)),
+                settings.AtMostAPass,
+                cancellationToken);
 
-            if (await BusyAsync(busyness, cancellationToken))
-            {
-                tally = tally with { Yielded = true };
+            await TakeEachAsync(
+                worklist,
+                busyness,
+                [.. queued.Where(subject => tally.IsStillToTake(subject.Id, subject.Root)).Take(settings.AtMostAPass - tally.Read)],
+                tally,
+                cancellationToken);
 
-                break;
-            }
-
-            using IDisposable reading = await turn.TakeAsync(cancellationToken);
-
-            if (await BusyAsync(busyness, cancellationToken))
-            {
-                tally = tally with { Yielded = true };
-
-                break;
-            }
-
-            using RecordingRead held = mounts.Reads.Begin(subject.Id, subject.Root);
-
-            tally = tally.Counting(await TakeAsync(worklist, subject with { Root = held.Root }, cancellationToken));
+            aDiskWentAway = tally.DisksAway > disksAwayBefore;
         }
 
         return Finished(DataBroadcastPass.Of(
-            awaiting.Count,
-            tally.Made,
-            tally.Missing,
-            tally.Failed,
-            outOfReach,
-            tally.Yielded,
+            tally.Read,
+            tally.TalliedAs(DataBroadcastState.Made),
+            tally.TalliedAs(DataBroadcastState.Missing),
+            tally.TalliedAs(DataBroadcastState.Failed),
+            await worklist.WaitingOutOfReachAsync(tally.StillWithinReach(sources.NotSetAside(known)), cancellationToken),
+            tally.GaveWay,
             requeued));
+    }
+
+    private async Task TakeEachAsync(
+        IDataBroadcastWorklist worklist,
+        IBusynessReader busyness,
+        IReadOnlyList<DataBroadcastSubject> subjects,
+        RecordingPassTally<DataBroadcastState> tally,
+        CancellationToken cancellationToken)
+    {
+        foreach (DataBroadcastSubject subject in subjects.Where(subject => tally.IsStillToTake(subject.Id, subject.Root)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (await TakenInTurnAsync(worklist, busyness, subject, cancellationToken) is not { } worked)
+            {
+                tally.GiveWay(subjects.Count(left => tally.IsStillToTake(left.Id, left.Root)));
+
+                return;
+            }
+
+            tally.Count(subject.Id, worked);
+        }
+    }
+
+    private async Task<Worked?> TakenInTurnAsync(
+        IDataBroadcastWorklist worklist,
+        IBusynessReader busyness,
+        DataBroadcastSubject subject,
+        CancellationToken cancellationToken)
+    {
+        if (await BusyAsync(busyness, cancellationToken))
+        {
+            return null;
+        }
+
+        using IDisposable reading = await turn.TakeAsync(cancellationToken);
+
+        if (await BusyAsync(busyness, cancellationToken))
+        {
+            return null;
+        }
+
+        using RecordingRead held = mounts.Reads.Begin(subject.Id, subject.Root);
+
+        return await TakeAsync(worklist, subject with { Root = held.Root }, cancellationToken);
     }
 
     private DataBroadcastPass Finished(DataBroadcastPass pass)
@@ -175,7 +214,7 @@ public sealed class DataBroadcastJob(
         return Idleness.Judge(await busyness.ReadAsync(now, cancellationToken), now) is not IdleVerdict.Idle;
     }
 
-    private async Task<DataBroadcastState?> TakeAsync(
+    private async Task<Worked> TakeAsync(
         IDataBroadcastWorklist worklist,
         DataBroadcastSubject subject,
         CancellationToken cancellationToken)
@@ -209,7 +248,7 @@ public sealed class DataBroadcastJob(
         }
     }
 
-    private async Task<DataBroadcastState?> TakenAsync(
+    private async Task<Worked> TakenAsync(
         IDataBroadcastWorklist worklist,
         DataBroadcastSubject subject,
         CancellationToken cancellationToken)
@@ -222,14 +261,21 @@ public sealed class DataBroadcastJob(
                 subject.Root.Value,
                 subject.Id.Wire);
 
-            return null;
+            return Worked.LeftAsItWas;
         }
 
         string source = Path.Combine(root, subject.FileName.Value);
 
         if (!File.Exists(source) && LostOutputRoots.Look(root) is { HoldsAnything: false } look)
         {
-            return LostMount(subject, look.Unreadable);
+            return await HoldingNothingAsync(subject, look.Unreadable, cancellationToken);
+        }
+
+        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
+
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
+        {
+            return DiskAway(subject);
         }
 
         if (lostRoots.CameBack(subject.Root))
@@ -237,19 +283,6 @@ public sealed class DataBroadcastJob(
             logger.LogInformation(
                 "Output root {Root} holds files again; the recordings that waited under it are read from now on.",
                 subject.Root.Value);
-        }
-
-        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
-
-        if (found.Standing is RecordingSourceStanding.OutOfReach)
-        {
-            logger.LogWarning(
-                "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
-                + "this process, so the recording keeps its place in the queue and is not held to have lost its file.",
-                subject.Id.Wire,
-                subject.Root.Value);
-
-            return null;
         }
 
         if (found.File is not { } file)
@@ -270,7 +303,7 @@ public sealed class DataBroadcastJob(
             return await SettledAsync(worklist.FailedAsync(subject.Id, cancellationToken), subject.Id, DataBroadcastState.Failed, false);
         }
 
-        DataBroadcastState? settled = await KeptAsync(worklist, subject.Id, taking.Record, cancellationToken);
+        Worked kept = await KeptAsync(worklist, subject.Id, taking.Record, cancellationToken);
 
         foreach (DroppedCarousel dropped in taking.Dropped)
         {
@@ -281,10 +314,10 @@ public sealed class DataBroadcastJob(
                 dropped.Reason);
         }
 
-        return settled;
+        return kept;
     }
 
-    private async Task<DataBroadcastState?> KeptAsync(
+    private async Task<Worked> KeptAsync(
         IDataBroadcastWorklist worklist,
         RecordingId id,
         DataBroadcastRecord? record,
@@ -302,7 +335,7 @@ public sealed class DataBroadcastJob(
         return await SettledAsync(worklist.TakenAsync(id, record.Modules, cancellationToken), id, DataBroadcastState.Made, true);
     }
 
-    private async Task<DataBroadcastState?> WithoutItsFileAsync(
+    private async Task<Worked> WithoutItsFileAsync(
         IDataBroadcastWorklist worklist,
         RecordingId id,
         CancellationToken cancellationToken)
@@ -319,11 +352,11 @@ public sealed class DataBroadcastJob(
         return await SettledAsync(worklist.TakenAsync(id, 0, cancellationToken), id, DataBroadcastState.Missing, false);
     }
 
-    private async Task<DataBroadcastState?> SettledAsync(Task<bool> keeping, RecordingId id, DataBroadcastState state, bool written)
+    private async Task<Worked> SettledAsync(Task<bool> keeping, RecordingId id, DataBroadcastState state, bool written)
     {
         if (await keeping)
         {
-            return state;
+            return Worked.Settling(state);
         }
 
         logger.LogInformation(
@@ -335,10 +368,33 @@ public sealed class DataBroadcastJob(
             shelf.Forget(id);
         }
 
-        return null;
+        return Worked.LeftAsItWas;
     }
 
-    private DataBroadcastState? LostMount(DataBroadcastSubject subject, Exception? unreadable)
+    private async Task<Worked> HoldingNothingAsync(
+        DataBroadcastSubject subject,
+        Exception? unreadable,
+        CancellationToken cancellationToken)
+    {
+        OutputRootSecondLook look = await mounts.LookAgainAsync(subject.Root, cancellationToken);
+
+        return look.Standing is SecondLookStanding.Unseen or SecondLookStanding.Unanswered
+            ? DiskAway(subject)
+            : LostMount(subject, unreadable);
+    }
+
+    private Worked DiskAway(DataBroadcastSubject subject)
+    {
+        logger.LogInformation(
+            "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
+            + "this process, so the recording keeps its place in the queue and is not held to have lost its file.",
+            subject.Id.Wire,
+            subject.Root.Value);
+
+        return Worked.FindingAway(subject.Root);
+    }
+
+    private Worked LostMount(DataBroadcastSubject subject, Exception? unreadable)
     {
         LogLevel level = lostRoots.IsNews(subject.Root, unreadable) ? LogLevel.Warning : LogLevel.Debug;
 
@@ -351,7 +407,7 @@ public sealed class DataBroadcastJob(
                 subject.Root.Value,
                 subject.Id.Wire);
 
-            return null;
+            return Worked.FindingAway(subject.Root);
         }
 
         logger.Log(
@@ -361,7 +417,7 @@ public sealed class DataBroadcastJob(
             subject.Root.Value,
             subject.Id.Wire);
 
-        return null;
+        return Worked.FindingAway(subject.Root);
     }
 
     private void Told(DataBroadcastPass pass)
@@ -402,16 +458,4 @@ public sealed class DataBroadcastJob(
            && before.Requeued == pass.Requeued;
 
     private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
-
-    private sealed record Tally(int Made = 0, int Missing = 0, int Failed = 0, bool Yielded = false)
-    {
-        public Tally Counting(DataBroadcastState? settled)
-            => settled switch
-            {
-                DataBroadcastState.Made => this with { Made = Made + 1 },
-                DataBroadcastState.Missing => this with { Missing = Missing + 1 },
-                DataBroadcastState.Failed => this with { Failed = Failed + 1 },
-                _ => this,
-            };
-    }
 }
