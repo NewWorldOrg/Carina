@@ -115,6 +115,22 @@ public static class MoveReadings
         return new SourceReading(WhereTheSourceStands(why), why);
     }
 
+    public static bool ADiskTurnedItAway(CopyReading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        return reading is { Standing: CopyStanding.ToWait, Reason: { } why }
+            && (DiskIsAway.Contains(why) || string.Equals(why, MoveProblems.DiskIsRecording, StringComparison.Ordinal));
+    }
+
+    public static bool AnotherMoveTurnedItAway(CopyReading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        return reading.Standing is CopyStanding.ToWait
+            && string.Equals(reading.Reason, MoveProblems.MoveUnderWay, StringComparison.Ordinal);
+    }
+
     private static SourceStanding WhereTheSourceStands(string why)
     {
         if (DiskIsAway.Contains(why))

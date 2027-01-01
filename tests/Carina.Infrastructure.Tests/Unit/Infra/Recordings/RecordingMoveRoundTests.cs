@@ -266,6 +266,100 @@ public sealed class RecordingMoveRoundTests : IDisposable
             (moving.Row(toTheShelf).Step, moving.Row(toTheAttic).Step));
     }
 
+    [Theory(DisplayName = "7.3 row 4: rows whose disk is away never hold up a move between two disks that are there, however many of them were asked for first: one of them is tried, and the same round begins the other")]
+    [InlineData(SessionRefusalTitles.OutputUnavailable)]
+    [InlineData(SessionRefusalTitles.UnknownOutputRoot)]
+    [InlineData(MoveProblems.DiskIsRecording)]
+    public async Task RowsWhoseDiskIsAwayNeverHoldUpTheOthersHoweverMany(string said)
+    {
+        Recording[] away = [.. Enumerable.Range(0, 20).Select(_ => moving.Kept(Attic))];
+        Recording free = moving.Kept(Bulk);
+
+        foreach (Recording recording in away)
+        {
+            moving.Asked(recording, Shelf);
+        }
+
+        moving.Asked(free, Shelf);
+        moving.Driver.Away.Add(Attic.Value);
+        moving.Driver.AwayAnswer = said;
+
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(free).Step);
+        Assert.All(away, recording => Assert.Equal(RecordingMoveStep.Waiting, moving.Row(recording).Step));
+        Assert.Equal([Attic.Value, Bulk.Value], moving.Driver.Begun.Select(asked => asked.From));
+        Assert.True(run.ChangedSomething);
+    }
+
+    [Fact(DisplayName = "7.3 row 4: while every row waits for a disk that is away, the driver is asked for that disk once a minute, and no round says that something changed")]
+    public async Task RowsThatOnlyWaitForADiskSayNothingChanged()
+    {
+        foreach (Recording recording in Enumerable.Range(0, 20).Select(_ => moving.Kept(Attic)).ToArray())
+        {
+            moving.Asked(recording, Shelf);
+        }
+
+        moving.Driver.Away.Add(Attic.Value);
+        List<bool> changed = [];
+
+        for (int round = 0; round < 24; round++)
+        {
+            changed.Add((await moving.TickAsync()).ChangedSomething);
+            moving.Clock.Turn(RecordingMoveSettings.Default.BetweenTicks);
+        }
+
+        Assert.DoesNotContain(true, changed);
+        Assert.Equal(2, moving.Driver.Begun.Count);
+        Assert.All(moving.Moves.Rows, row => Assert.Equal(RecordingMoveStep.Waiting, row.Step));
+    }
+
+    [Fact(DisplayName = "7.3 row 4: once a disk was away, its rows are tried after the rows of disks nothing was wrong with, so a disk that keeps the driver waiting is not asked for first every minute, and they move once it is back")]
+    public async Task RowsOfADiskThatWasAwayAreTriedAfterTheOthers()
+    {
+        Recording away = moving.Kept(Attic);
+        moving.Asked(away, Shelf);
+        moving.Driver.Away.Add(Attic.Value);
+        await moving.TickAsync();
+        Recording free = moving.Kept(Bulk);
+        moving.Asked(free, Shelf);
+        moving.Clock.Turn(PastTheRest);
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(free).Step);
+        Assert.Equal([Attic.Value, Bulk.Value], moving.Driver.Begun.Select(asked => asked.From));
+
+        moving.Driver.Away.Clear();
+        moving.Driver.Places();
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(away).Step);
+    }
+
+    [Fact(DisplayName = "7.3 row 4: a copy ended by its disk going away says that something changed, and the next row between the same two disks is not tried until the disks have rested")]
+    public async Task ACopyEndedByADiskGoingAwayLetsItsDisksRest()
+    {
+        Recording first = moving.Kept(Attic);
+        Recording second = moving.Kept(Attic);
+        moving.Asked(first, Shelf);
+        moving.Asked(second, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Fails(SessionRefusalTitles.OutputUnavailable);
+        moving.Driver.Away.Add(Attic.Value);
+
+        RecordingMoveRun ended = await moving.TickAsync();
+
+        Assert.True(ended.ChangedSomething);
+        Assert.Equal((0, 1), (ended.Begun, ended.PutBack));
+        Assert.Single(moving.Driver.Begun);
+
+        moving.Clock.Turn(PastTheRest);
+        await moving.TickAsync();
+
+        Assert.Equal(2, moving.Driver.Begun.Count);
+    }
+
     [Fact(DisplayName = "7.3 row 5 (switched, both files there): an app that stopped before the source was removed asks for the removal again")]
     public async Task ASwitchedRowHasItsSourceRemovedAfterTheAppStopped()
     {

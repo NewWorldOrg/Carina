@@ -32,6 +32,21 @@ public sealed class MoveReadingsTests
     public void AStartRefusedForNowWaits(string title)
         => Assert.Equal(new CopyReading(CopyStanding.ToWait, title), MoveReadings.OfAStart(Refused<RecordingMoveDto>(title)));
 
+    [Theory(DisplayName = "a start turned away is read by what turned it away: one of its two disks, so that another pair of disks may be tried at once, or another move, so that nothing else is")]
+    [InlineData(SessionRefusalTitles.UnknownOutputRoot, true, false)]
+    [InlineData(SessionRefusalTitles.OutputUnavailable, true, false)]
+    [InlineData(MoveProblems.DiskIsRecording, true, false)]
+    [InlineData(MoveProblems.MoveUnderWay, false, true)]
+    [InlineData(SessionRefusalTitles.RecordingInProgress, false, false)]
+    [InlineData(MoveProblems.SourceMissing, false, false)]
+    public void AStartTurnedAwayIsReadByWhatTurnedItAway(string title, bool byADisk, bool byAnotherMove)
+    {
+        CopyReading reading = MoveReadings.OfAStart(Refused<RecordingMoveDto>(title));
+
+        Assert.Equal(byADisk, MoveReadings.ADiskTurnedItAway(reading));
+        Assert.Equal(byAnotherMove, MoveReadings.AnotherMoveTurnedItAway(reading));
+    }
+
     [Theory(DisplayName = "a start refused for what waiting does not mend is a failure that keeps the driver's word")]
     [InlineData(MoveProblems.SourceMissing)]
     [InlineData(MoveProblems.TargetHoldsAnotherFile)]

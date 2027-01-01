@@ -15,7 +15,10 @@ public sealed record RecordingMoveRun(int Begun, int Switched, int Finished, int
 {
     public static readonly RecordingMoveRun Idle = new(0, 0, 0, 0, 0, 0);
 
-    public bool ChangedSomething => this != Idle;
+    public int PutBackAtOnce { get; init; }
+
+    public bool ChangedSomething
+        => this with { Begun = Begun - PutBackAtOnce, PutBack = PutBack - PutBackAtOnce, PutBackAtOnce = 0 } != Idle;
 }
 
 public sealed class RecordingMoveRound(
@@ -39,7 +42,7 @@ public sealed class RecordingMoveRound(
         IReadOnlyList<RecordingMove> rows = await moves.ListAsync(cancellationToken);
         RecordingMove[] underWay = [.. rows.Where(row => row.IsUnderWay)];
 
-        memory.KeepOnly(underWay.Select(row => row.RecordingId).ToHashSet());
+        memory.KeepOnly(underWay);
         await TidyAsync(rows, cancellationToken);
 
         if (underWay.Length is 0)
@@ -349,7 +352,7 @@ public sealed class RecordingMoveRound(
 
                 break;
             case CopyStanding.ToWait:
-                await PutBackAsync(copying, cancellationToken);
+                await PutBackAsync(copying, reading, cancellationToken);
 
                 break;
             case CopyStanding.Failed:
@@ -358,6 +361,10 @@ public sealed class RecordingMoveRound(
                 break;
             case CopyStanding.OutOfRoom:
                 await OutOfRoomAsync(copying, cancellationToken);
+
+                break;
+            case CopyStanding.UnderWay:
+                memory.TookACopy(copying);
 
                 break;
             default:
@@ -373,12 +380,18 @@ public sealed class RecordingMoveRound(
         }
 
         sources.Reads.Moved(copying.RecordingId, copying.From, copying.To);
+        memory.TookACopy(copying);
         memory.NoLongerCopied(copying.RecordingId);
         run = run with { Switched = run.Switched + 1 };
     }
 
-    private async Task PutBackAsync(RecordingMove copying, CancellationToken cancellationToken)
+    private async Task PutBackAsync(RecordingMove copying, CopyReading reading, CancellationToken cancellationToken)
     {
+        if (MoveReadings.ADiskTurnedItAway(reading))
+        {
+            memory.TurnedAway(copying, clock.GetUtcNow());
+        }
+
         if (await moves.StepAsync(copying, copying.PutBack(Now()), cancellationToken))
         {
             memory.PutBack(copying.RecordingId, clock.GetUtcNow());
@@ -422,16 +435,16 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        foreach (RecordingMove waiting in rows.Where(row => row.Step is RecordingMoveStep.Waiting))
+        foreach (RecordingMove waiting in rows.Where(row => row.Step is RecordingMoveStep.Waiting).OrderBy(memory.WasTurnedAway))
         {
-            if (await BegunAsync(waiting, around, cancellationToken))
+            if (await TookTheTurnAsync(waiting, around, cancellationToken))
             {
                 return;
             }
         }
     }
 
-    private async Task<bool> BegunAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
+    private async Task<bool> TookTheTurnAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
     {
         if (!await MayBeCopiedAsync(waiting, around, cancellationToken)
             || await service.BeginAsync(waiting, cancellationToken) is not { } copying)
@@ -439,23 +452,39 @@ public sealed class RecordingMoveRound(
             return false;
         }
 
-        run = run with { Begun = run.Begun + 1 };
-        await UndisturbedAsync(async () => await ApplyAsync(copying, await AskAsync(copying, cancellationToken), cancellationToken), copying);
+        int putBackBefore = run.PutBack;
+        CopyReading reading = await AskAsync(copying, cancellationToken);
 
-        return true;
+        run = run with { Begun = run.Begun + 1 };
+        await UndisturbedAsync(() => ApplyAsync(copying, reading, cancellationToken), copying);
+
+        if (run.PutBack == putBackBefore)
+        {
+            return true;
+        }
+
+        run = run with { PutBackAtOnce = run.PutBackAtOnce + 1 };
+
+        return MoveReadings.AnotherMoveTurnedItAway(reading);
     }
 
     private async Task<bool> MayBeCopiedAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
     {
         RecordingId id = waiting.RecordingId;
+        DateTimeOffset now = clock.GetUtcNow();
+
+        if (memory.LetsItsDisksRest(waiting, now, settings.RestAfterBeingPutBack)
+            || memory.IsResting(id, now, settings.RestAfterBeingPutBack))
+        {
+            return false;
+        }
 
         if (around.Holds(waiting) || around.BeingWritten.Contains(id) || sources.Reads.IsBeingRead(id))
         {
             return false;
         }
 
-        return !memory.IsResting(id, clock.GetUtcNow(), settings.RestAfterBeingPutBack)
-            && !await encodes.AnyUnderWayAsync(id, cancellationToken);
+        return !await encodes.AnyUnderWayAsync(id, cancellationToken);
     }
 
     private static bool BoundForTheSameDisk(RecordingMove row, RecordingMove full)
