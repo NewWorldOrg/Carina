@@ -1431,6 +1431,10 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             ],
             Fields(schemas, "StorageDiskResponder"));
         Assert.Equal(["to", "total", "done", "failed", "state", "stopping"], Fields(schemas, "StorageDiskMoveResponder"));
+        Assert.All(
+            (string[])["state", "stopping"],
+            field => Assert.False(string.IsNullOrWhiteSpace(
+                (string?)schemas["StorageDiskMoveResponder"]!["properties"]![field]!["description"])));
         Assert.Equal(["fixed", "next"], Fields(schemas, "StorageDestinationResponder"));
         Assert.Equal(["asked", "targets"], Fields(schemas, "RecordingMovePlanResponder"));
         Assert.Equal(["name", "folder", "freeBytes", "count", "bytes", "shortBytes"], Fields(schemas, "RecordingMoveTargetResponder"));

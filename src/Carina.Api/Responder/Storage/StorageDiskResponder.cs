@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Carina.Api.Services;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
@@ -9,8 +11,18 @@ public sealed record StorageDiskMoveResponder(
     int Total,
     int Done,
     int Failed,
-    DiskMoveState State,
-    bool Stopping);
+    [property: Description(StorageDiskMoveResponder.WhatTheMoveIsDoing)] DiskMoveState State,
+    [property: Description(StorageDiskMoveResponder.WhenItIsStopping)] bool Stopping)
+{
+    public const string WhatTheMoveIsDoing =
+        "Moving while a recording of the disk is being copied or its old file removed, or can be at the next look. "
+        + "Otherwise the one thing that the recording nearest to going on waits for: a disk that is away, a programme "
+        + "being recorded on either disk, the recording being encoded or played, a programme about to start, a ledger "
+        + "check, or the copy of a recording of another disk. Ended once only failures are left.";
+
+    public const string WhenItIsStopping =
+        "Whether every recording of the disk whose move is not finished was asked to stop and is still being put away.";
+}
 
 public sealed record StorageDiskResponder(
     string? Name,
