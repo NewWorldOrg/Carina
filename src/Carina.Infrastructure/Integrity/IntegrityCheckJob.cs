@@ -15,7 +15,7 @@ public sealed class IntegrityCheckJob(
     IOutputRootMounts mounts,
     IntegritySettings settings,
     TimeProvider clock,
-    ILogger<IntegrityCheckJob> logger) : BackgroundService
+    ILogger<IntegrityCheckJob> logger) : BackgroundService, IIntegrityCheckWatch
 {
     private readonly JobRounds rounds = new(logger, clock, "A ledger check");
 
@@ -35,6 +35,8 @@ public sealed class IntegrityCheckJob(
             }
         }
     }
+
+    public bool IsRunning => RunningCheck is not null;
 
     public async Task<IntegrityRun> RunAsync(CancellationToken cancellationToken)
     {

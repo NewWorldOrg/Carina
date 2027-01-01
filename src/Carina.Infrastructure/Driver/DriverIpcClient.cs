@@ -14,7 +14,8 @@ using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Driver;
 
-public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReader, ICardReaderStatusReader, IDisposable
+public sealed class DriverIpcClient
+    : IDriverClient, IRecordingMoveDriver, IConditionalAccessCardReader, ICardReaderStatusReader, IDisposable
 {
     public static readonly TimeSpan RequestPatience = TimeSpan.FromSeconds(10);
 
@@ -485,6 +486,95 @@ public sealed class DriverIpcClient : IDriverClient, IConditionalAccessCardReade
         catch (Exception error) when (IsTransport(error, cancellationToken))
         {
             return DriverCall<StrayFileErasedDto>.Unreachable(WhyUnreachable(error), error);
+        }
+    }
+
+    public async Task<DriverCall<RecordingMoveDto>> BeginMoveAsync(
+        RecordingMoveRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (await UndeclaredAsync(DriverCapabilities.RecordingDisks, cancellationToken) is { } undeclared)
+        {
+            return DriverCall<RecordingMoveDto>.Refused(undeclared);
+        }
+
+        try
+        {
+            using CancellationTokenSource patience = Patience(cancellationToken);
+            using JsonContent body = JsonContent.Create(request, DriverJson.Context.RecordingMoveRequest);
+            using HttpResponseMessage response = await http.PostAsync(DriverEndpoints.Moves, body, patience.Token);
+
+            return await ReadAsync(response, DriverJson.Context.RecordingMoveDto, bodyRequired: true, patience.Token);
+        }
+        catch (Exception error) when (IsTransport(error, cancellationToken))
+        {
+            return DriverCall<RecordingMoveDto>.Unreachable(WhyUnreachable(error), error);
+        }
+    }
+
+    public Task<DriverCall<IReadOnlyList<RecordingMoveDto>>> GetMovesAsync(CancellationToken cancellationToken)
+        => DeclaredGetAsync(
+            DriverCapabilities.RecordingDisks,
+            DriverEndpoints.Moves,
+            DriverJson.Context.IReadOnlyListRecordingMoveDto,
+            cancellationToken);
+
+    public async Task<DriverCall<IReadOnlyList<RecordingMoveDto>>> StopMovesAsync(CancellationToken cancellationToken)
+    {
+        if (await UndeclaredAsync(DriverCapabilities.RecordingDisks, cancellationToken) is { } undeclared)
+        {
+            return DriverCall<IReadOnlyList<RecordingMoveDto>>.Refused(undeclared);
+        }
+
+        try
+        {
+            using CancellationTokenSource patience = Patience(cancellationToken);
+            using HttpResponseMessage response = await http.DeleteAsync(DriverEndpoints.Moves, patience.Token);
+
+            return await ReadAsync(
+                response,
+                DriverJson.Context.IReadOnlyListRecordingMoveDto,
+                bodyRequired: true,
+                patience.Token);
+        }
+        catch (Exception error) when (IsTransport(error, cancellationToken))
+        {
+            return DriverCall<IReadOnlyList<RecordingMoveDto>>.Unreachable(WhyUnreachable(error), error);
+        }
+    }
+
+    public async Task<DriverCall<RecordingErasedDto>> EraseMoveSourceAsync(
+        string recordingId,
+        string from,
+        string to,
+        CancellationToken cancellationToken)
+    {
+        if (new[] { recordingId, from, to }.FirstOrDefault(name => !WireName.IsUsable(name)) is { } unusable)
+        {
+            return DriverCall<RecordingErasedDto>.Refused(new DriverProblem(
+                SessionRefusalTitles.Rejected,
+                [$"A recording and a disk are each named by {WireName.Description}; '{unusable}' is not."]));
+        }
+
+        if (await UndeclaredAsync(DriverCapabilities.RecordingDisks, cancellationToken) is { } undeclared)
+        {
+            return DriverCall<RecordingErasedDto>.Refused(undeclared);
+        }
+
+        try
+        {
+            using CancellationTokenSource patience = Patience(cancellationToken);
+            using HttpResponseMessage response = await http.DeleteAsync(
+                DriverEndpoints.MoveSource(recordingId, from, to),
+                patience.Token);
+
+            return await ReadAsync(response, DriverJson.Context.RecordingErasedDto, bodyRequired: true, patience.Token);
+        }
+        catch (Exception error) when (IsTransport(error, cancellationToken))
+        {
+            return DriverCall<RecordingErasedDto>.Unreachable(WhyUnreachable(error), error);
         }
     }
 

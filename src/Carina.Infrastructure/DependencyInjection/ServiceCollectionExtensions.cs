@@ -391,6 +391,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDriverStatusReader, MonitoredDriverStatusReader>();
         services.AddSingleton<DriverIpcClient>();
         services.AddSingleton<IDriverClient>(provider => provider.GetRequiredService<DriverIpcClient>());
+        services.AddSingleton<IRecordingMoveDriver>(provider => provider.GetRequiredService<DriverIpcClient>());
         services.AddSingleton<IConditionalAccessCardReader>(provider => provider.GetRequiredService<DriverIpcClient>());
         services.AddSingleton<ICardReaderStatusReader>(provider => provider.GetRequiredService<DriverIpcClient>());
         services.AddSingleton<DriverConnectionMonitor>();
@@ -423,6 +424,7 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<MachineSettings>(),
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IntegrityCheckJob>();
+        services.AddSingleton<IIntegrityCheckWatch>(provider => provider.GetRequiredService<IntegrityCheckJob>());
         services.TryAddSingleton<ThumbnailSettings>(provider =>
             provider.GetRequiredService<IOptions<ThumbnailOptions>>().Value.Read());
         services.TryAddSingleton<IThumbnailRenderer, FfmpegThumbnailRenderer>();

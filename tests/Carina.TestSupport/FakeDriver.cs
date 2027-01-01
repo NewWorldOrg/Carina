@@ -46,6 +46,18 @@ public sealed class FakeDriver : IAsyncDisposable
 
     public IReadOnlyList<StorageRootDto> Storage { get; set; } = [];
 
+    public IReadOnlyList<RecordingMoveDto> Moves { get; set; } = [];
+
+    public IReadOnlyList<RecordingMoveDto> MovesOnceStopped { get; set; } = [];
+
+    public RecordingMoveDto Move { get; set; } = new();
+
+    public RecordingMoveRequest? LastMoveRequest { get; private set; }
+
+    public bool SourceWasThere { get; set; } = true;
+
+    public string? LastSourceErased { get; private set; }
+
     public ConditionalAccessCardDto Card { get; set; } = new();
 
     public CardReaderDto CardReader { get; set; } = new();
@@ -152,6 +164,14 @@ public sealed class FakeDriver : IAsyncDisposable
             driver.CannedAsync(context, driver.Storage, DriverJson.Context.IReadOnlyListStorageRootDto));
         app.MapGet(DriverEndpoints.Disks, context =>
             driver.CannedAsync(context, driver.Disks, DriverJson.Context.IReadOnlyListStorageDiskDto));
+        app.MapGet(DriverEndpoints.Moves, context =>
+            driver.CannedAsync(context, driver.Moves, DriverJson.Context.IReadOnlyListRecordingMoveDto));
+        app.MapPost(DriverEndpoints.Moves, driver.BeginMoveAsync);
+        app.MapDelete(DriverEndpoints.Moves, context =>
+            driver.CannedAsync(context, driver.MovesOnceStopped, DriverJson.Context.IReadOnlyListRecordingMoveDto));
+        app.MapDelete(
+            $"{DriverEndpoints.Moves}/{{recordingId}}/{DriverEndpoints.MoveSourceSegment}",
+            driver.EraseMoveSourceAsync);
         app.MapGet(DriverEndpoints.ConditionalAccessCard, context =>
             driver.CannedAsync(context, driver.Card, DriverJson.Context.ConditionalAccessCardDto));
         app.MapGet(DriverEndpoints.CardReader, context =>
@@ -382,6 +402,38 @@ public sealed class FakeDriver : IAsyncDisposable
             context.RequestAborted);
 
         await WriteAsync(context, StatusCodes.Status200OK, Ledger, DriverJson.Context.TunerLedgerDto);
+    }
+
+    private async Task BeginMoveAsync(HttpContext context)
+    {
+        if (await HandledAsync(context))
+        {
+            return;
+        }
+
+        LastMoveRequest = await context.Request.ReadFromJsonAsync(
+            DriverJson.Context.RecordingMoveRequest,
+            context.RequestAborted);
+
+        await WriteAsync(context, StatusCodes.Status202Accepted, Move, DriverJson.Context.RecordingMoveDto);
+    }
+
+    private async Task EraseMoveSourceAsync(HttpContext context)
+    {
+        if (await HandledAsync(context))
+        {
+            return;
+        }
+
+        string recordingId = context.Request.RouteValues["recordingId"] as string ?? string.Empty;
+
+        LastSourceErased = $"{recordingId} {context.Request.Query[DriverEndpoints.FromQuery]} {context.Request.Query[DriverEndpoints.ToQuery]}";
+
+        await WriteAsync(
+            context,
+            StatusCodes.Status200OK,
+            new RecordingErasedDto { RecordingId = recordingId, FileRemoved = SourceWasThere },
+            DriverJson.Context.RecordingErasedDto);
     }
 
     private async Task ToggleTunerAsync(HttpContext context)
