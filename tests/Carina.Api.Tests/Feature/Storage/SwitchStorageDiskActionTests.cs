@@ -144,6 +144,38 @@ public sealed class SwitchStorageDiskActionTests
         Assert.Equal(0, feature.Disks.Saves);
     }
 
+    [Theory(DisplayName = "9.3 cannotBeUsed: a disk that is not connected and is on the list only because a move names it is not switched on — the disk the move leaves, the one it goes to, or the configured root — and nothing is written")]
+    [InlineData("shelf-a-0a1b2c3d", "attic-b-11223344")]
+    [InlineData("attic-b-11223344", "shelf-a-0a1b2c3d")]
+    [InlineData("shelf-a-0a1b2c3d", "primary")]
+    [InlineData("primary", "shelf-a-0a1b2c3d")]
+    public async Task ADiskListedOnlyForItsMoveIsNotSwitchedOn(string away, string other)
+    {
+        await using var feature = new StorageDiskFeature();
+        OutputRoot third = new("third-c-55667788");
+        feature.Disks.Hold(
+            StorageDiskFeature.Row(new OutputRoot(away), away == "primary" ? null : "folder-of-it", inUse: false),
+            StorageDiskFeature.Row(third, "third-c", inUse: true));
+        feature.Driver.Roots = [StorageDiskFeature.Room(third, 700 * StorageDiskFeature.Terabyte, "third-c")];
+        feature.Driver.Disks = [StorageDiskFeature.Disk("third-c", 700 * StorageDiskFeature.Terabyte, third)];
+        feature.Moves.Hold(
+            RecordingMove.Asked(RecordingId.New(), new OutputRoot(away), new OutputRoot(other), 900, StorageDiskFeature.Noon),
+            RecordingMove.Asked(RecordingId.New(), new OutputRoot(other), new OutputRoot(away), 900, StorageDiskFeature.Noon));
+        int written = feature.Disks.Saves;
+
+        (_, JsonElement listed) = await feature.GetAsync("/api/storage/disks");
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(HttpMethod.Put, $"/api/storage/disks/{away}", On);
+
+        Assert.Equal(
+            (false, "missing", null),
+            listed.Data().GetProperty("disks").EnumerateArray()
+                .Where(disk => disk.Text("name") == away)
+                .Select(disk => (disk.GetProperty("inUse").GetBoolean(), disk.Text("state"), disk.Text("reason")))
+                .Single());
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (status, body.Refusal()));
+        Assert.Equal(written, feature.Disks.Saves);
+    }
+
     [Fact(DisplayName = "9.3 lastOne only: a disk is switched off while the driver does not answer, and the answer is told by the table alone")]
     public async Task ADiskIsSwitchedOffWhileTheDriverDoesNotAnswer()
     {

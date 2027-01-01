@@ -154,11 +154,18 @@ public sealed class StorageDiskService(
             return Refused(StorageRefusals.Of(read.Standing), read.Said!);
         }
 
-        if (standing.Disks.FirstOrDefault(line => disk.Equals(line.Name)) is not { } line)
+        DiskLine? line = standing.Disks.FirstOrDefault(listed => disk.Equals(listed.Name));
+
+        if (line is null && !await board.KnowsAsync(disk, cancellationToken))
         {
-            return await board.KnowsAsync(disk, cancellationToken)
-                ? Refused(StorageRefusal.CannotBeUsed, $"The disk {disk.Value} is not connected, so it cannot be recorded to.")
-                : Refused(StorageRefusal.NoSuchDisk, Said(DiskChangeRefusal.NoSuchDisk, disk));
+            return Refused(StorageRefusal.NoSuchDisk, Said(DiskChangeRefusal.NoSuchDisk, disk));
+        }
+
+        if (line is null or { InUse: false, State: DiskState.Missing })
+        {
+            return Refused(
+                StorageRefusal.CannotBeUsed,
+                $"The disk {disk.Value} is not connected, so it cannot be recorded to.");
         }
 
         return line is { InUse: false, Reason: { } reason }
