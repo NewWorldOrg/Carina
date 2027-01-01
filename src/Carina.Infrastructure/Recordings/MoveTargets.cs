@@ -28,6 +28,7 @@ public sealed class MoveTargets(
     IRecordingDiskRepository disks,
     IRecordingRepository recordings,
     IOutputRootMounts mounts,
+    IDiskFolderSight sight,
     RecordingSettings settings,
     TimeProvider clock)
 {
@@ -53,18 +54,29 @@ public sealed class MoveTargets(
         IReadOnlyList<Recording> written = await recordings.ListInFlightAsync(cancellationToken);
         DateTime now = clock.GetUtcNow().UtcDateTime;
 
-        return new MoveTargetsRead(
-            MoveTargetsStanding.Read,
-            [.. inUse.Roots.Select(disk => Target(disk, measured, written, now)).OfType<MoveTarget>()]);
+        List<MoveTarget> targets = [];
+
+        foreach (OutputRoot disk in inUse.Roots)
+        {
+            if (await TargetAsync(disk, measured, written, now, cancellationToken) is { } target)
+            {
+                targets.Add(target);
+            }
+        }
+
+        return new MoveTargetsRead(MoveTargetsStanding.Read, targets);
     }
 
-    private MoveTarget? Target(
+    private async Task<MoveTarget?> TargetAsync(
         OutputRoot disk,
         IReadOnlyList<StorageRootDto> measured,
         IReadOnlyList<Recording> written,
-        DateTime now)
+        DateTime now,
+        CancellationToken cancellationToken)
     {
-        if (StorageRoots.Find(measured, disk.Value) is not { Writable: true, TotalBytes: > 0 } room || mounts.WhereIs(disk) is null)
+        if (StorageRoots.Find(measured, disk.Value) is not { Writable: true, TotalBytes: > 0 } room
+            || mounts.WhereIs(disk) is null
+            || !await IsSeenAsync(room, cancellationToken))
         {
             return null;
         }
@@ -79,5 +91,16 @@ public sealed class MoveTargets(
         }
 
         return new MoveTarget(disk, room.FreeBytes, stillToBeWritten);
+    }
+
+    private async Task<bool> IsSeenAsync(StorageRootDto room, CancellationToken cancellationToken)
+    {
+        if (room.Folder is null)
+        {
+            return true;
+        }
+
+        return DiskFolder.IsUsable(room.Folder)
+            && await sight.SeesAsync(new DiskFolder(room.Folder), prepared: true, cancellationToken);
     }
 }

@@ -29,6 +29,20 @@ public sealed class PlanRecordingMovesActionTests
             body.Data().GetRawText());
     }
 
+    [Fact(DisplayName = "9.3: a disk in use whose folder this process cannot see is not among the disks a move is weighed against")]
+    public async Task ADiskTheAppCannotSeeIsNotWeighedAgainst()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        feature.Moves.Keep(StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 900));
+        feature.Sight.Hidden.Add(StorageDiskFeature.ShelfFolder);
+
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(HttpMethod.Post, Path, new { from = "primary" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("""{"asked":1,"targets":[]}""", body.Data().GetRawText());
+    }
+
     [Fact(DisplayName = "9.3: moving chosen recordings is weighed against every disk in use, and a recording already on a disk is not counted for it")]
     public async Task MovingChosenRecordingsDoesNotCountTheOnesAlreadyThere()
     {

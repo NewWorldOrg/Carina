@@ -99,6 +99,32 @@ public sealed class AskRecordingMovesActionTests
         Assert.Empty(feature.Moves.Rows);
     }
 
+    [Fact(DisplayName = "9.3 cannotBeUsed: recordings are not moved to a disk in use whose folder this process cannot see, whether a disk or ids are named, and are once the folder is seen again; nothing is written meanwhile")]
+    public async Task RecordingsAreNotMovedToADiskTheAppCannotSee()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        MoveCandidate recorded = StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 900);
+        feature.Moves.Keep(recorded);
+        feature.Sight.Hidden.Add(StorageDiskFeature.ShelfFolder);
+
+        (HttpStatusCode everything, JsonElement everythingBody) = await feature.SendAsync(HttpMethod.Post, Path, FromPrimaryToTheShelf);
+        (HttpStatusCode chosen, JsonElement chosenBody) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            new { ids = new[] { recorded.Id.Wire }, to = StorageDiskFeature.Shelf.Value });
+
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (everything, everythingBody.Refusal()));
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (chosen, chosenBody.Refusal()));
+        Assert.Empty(feature.Moves.Rows);
+
+        feature.Sight.Hidden.Clear();
+        (HttpStatusCode seen, _) = await feature.SendAsync(HttpMethod.Post, Path, FromPrimaryToTheShelf);
+
+        Assert.Equal(HttpStatusCode.Accepted, seen);
+        Assert.Single(feature.Moves.Rows);
+    }
+
     [Fact(DisplayName = "9.3 noRoom: recordings that do not fit on the disk are not asked to move, and nothing is written")]
     public async Task RecordingsThatDoNotFitAreNotAskedToMove()
     {

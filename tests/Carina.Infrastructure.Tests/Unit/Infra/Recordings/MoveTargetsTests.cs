@@ -31,6 +31,8 @@ public sealed class MoveTargetsTests
 
     private readonly HeldOutputRootMounts mounts = new();
 
+    private readonly HeldDiskFolderSight sight = new();
+
     private readonly HandTurnedClock clock = new();
 
     private MoveTargets Targets => new(
@@ -39,6 +41,7 @@ public sealed class MoveTargetsTests
         disks,
         recordings,
         mounts,
+        sight,
         RecordingTickFixture.Settings,
         clock);
 
@@ -72,6 +75,30 @@ public sealed class MoveTargetsTests
         Assert.Equal(
             [new MoveTarget(Shelf, 70, Int128.Zero), new MoveTarget(Configured, 40, Int128.Zero)],
             read.Targets);
+    }
+
+    [Fact(DisplayName = "9.3 cannotBeUsed: a found disk in use whose folder this process does not see now is no target, though the table still says where it was and the driver can write to it; a disk written in the settings has no folder to ask about")]
+    public async Task ADiskWhoseFolderTheAppDoesNotSeeIsNoTarget()
+    {
+        disks.Hold(
+            RecordingDiskShelf.Row(Shelf.Value, "shelf", inUse: true),
+            RecordingDiskShelf.Row(Attic.Value, "attic", inUse: true));
+        driver.Roots =
+        [
+            DiskPlacing.Room(Configured.Value, 40),
+            DiskPlacing.Room(Shelf.Value, 70) with { Folder = "shelf" },
+            DiskPlacing.Room(Attic.Value, 90) with { Folder = "attic" },
+        ];
+        mounts.Hold(
+            new StorageRootPath(Configured, "/made-up/primary"),
+            new StorageRootPath(Shelf, "/made-up/disks/shelf/carina"),
+            new StorageRootPath(Attic, "/made-up/disks/attic/carina"));
+        sight.Hidden.Add("shelf");
+
+        MoveTargetsRead read = await Targets.ReadAsync(Cancel);
+
+        Assert.Equal([new MoveTarget(Attic, 90, Int128.Zero), new MoveTarget(Configured, 40, Int128.Zero)], read.Targets);
+        Assert.Equal([("attic", true), ("shelf", true)], sight.Asked.Order());
     }
 
     [Fact(DisplayName = "7.1: what a programme being recorded on a disk will still write, at the heaviest rate until its window ends, is told with that disk")]
