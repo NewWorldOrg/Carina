@@ -767,7 +767,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.False(moving.Driver.Has(Bulk, recording.Id));
     }
 
-    [Fact(DisplayName = "7.4 stop: a copy that was renamed into place before the driver started again is not thrown away by a stop — the row is kept and the driver is not told to stop, it is asked again and checks the two files, and that one recording is moved to the end")]
+    [Fact(DisplayName = "7.4 stop: a copy that was renamed into place before the driver started again is not thrown away by a stop — the row is kept and the driver is not told to stop, it is asked again and checks the two files, an app that stops while it checks asks the same again, and that one recording is moved to the end")]
     public async Task AStopDoesNotThrowAwayACopyInPlaceThatTheDriverForgot()
     {
         Recording recording = moving.Kept(Bulk);
@@ -777,6 +777,13 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Driver.StartsAgain();
         await moving.Service.StopAsync(Bulk, CancellationToken.None);
 
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.RowOrNone(recording)?.Step);
+        Assert.Equal((0, MoveStates.Verifying), (moving.Driver.Stops, moving.Driver.Last?.State));
+        Assert.Single(moving.Driver.Copies);
+
+        moving.TheAppStartsAgain();
         await moving.TickAsync();
 
         Assert.Equal(RecordingMoveStep.Copying, moving.RowOrNone(recording)?.Step);
