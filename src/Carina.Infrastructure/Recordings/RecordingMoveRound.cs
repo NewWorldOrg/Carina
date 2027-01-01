@@ -498,7 +498,12 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        foreach (RecordingMove waiting in rows.Where(row => row.Step is RecordingMoveStep.Waiting).OrderBy(memory.WasTurnedAway))
+        IEnumerable<RecordingMove> inTurn = rows
+            .Where(row => row.Step is RecordingMoveStep.Waiting)
+            .OrderBy(memory.WasTurnedAway)
+            .ThenBy(memory.LastTurnedAway);
+
+        foreach (RecordingMove waiting in inTurn)
         {
             if (await TookTheTurnAsync(waiting, around, cancellationToken))
             {

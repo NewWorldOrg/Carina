@@ -12,6 +12,8 @@ public sealed class RecordingMoveMemory
 
     private readonly Dictionary<(OutputRoot From, OutputRoot To), DateTimeOffset> turnedAwayAt = [];
 
+    private readonly Dictionary<RecordingId, DateTimeOffset> lastTurnedAway = [];
+
     public bool WasAsked(RecordingMove copying)
     {
         ArgumentNullException.ThrowIfNull(copying);
@@ -72,6 +74,7 @@ public sealed class RecordingMoveMemory
         lock (gate)
         {
             turnedAwayAt[DisksOf(row)] = at;
+            lastTurnedAway[row.RecordingId] = at;
         }
     }
 
@@ -95,6 +98,16 @@ public sealed class RecordingMoveMemory
         }
     }
 
+    public DateTimeOffset? LastTurnedAway(RecordingMove row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        lock (gate)
+        {
+            return lastTurnedAway.TryGetValue(row.RecordingId, out DateTimeOffset at) ? at : null;
+        }
+    }
+
     public bool LetsItsDisksRest(RecordingMove row, DateTimeOffset now, TimeSpan rest)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -114,13 +127,16 @@ public sealed class RecordingMoveMemory
 
         lock (gate)
         {
-            foreach (RecordingId gone in asked.Keys.Concat(putBackAt.Keys).Where(known => !moving.Contains(known)).ToArray())
+            RecordingId[] known = [.. asked.Keys, .. putBackAt.Keys, .. lastTurnedAway.Keys];
+
+            foreach (RecordingId gone in known.Where(recording => !moving.Contains(recording)))
             {
                 asked.Remove(gone);
                 putBackAt.Remove(gone);
+                lastTurnedAway.Remove(gone);
             }
 
-            foreach ((OutputRoot From, OutputRoot To) gone in turnedAwayAt.Keys.Where(known => !disks.Contains(known)).ToArray())
+            foreach ((OutputRoot From, OutputRoot To) gone in turnedAwayAt.Keys.Where(pair => !disks.Contains(pair)).ToArray())
             {
                 turnedAwayAt.Remove(gone);
             }

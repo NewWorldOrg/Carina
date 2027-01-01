@@ -360,6 +360,39 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal(2, moving.Driver.Begun.Count);
     }
 
+    [Fact(DisplayName = "7.3 row 4: recordings the driver answers for as if their disk were away, while the other recordings between the same two disks can be copied, are tried last, so each of them holds the others up for one rest and no longer")]
+    public async Task RecordingsRefusedOnTheirOwnDoNotHoldUpTheOthersOfTheirDisks()
+    {
+        Recording[] refused = [moving.Kept(Bulk), moving.Kept(Bulk)];
+        Recording[] free = [moving.Kept(Bulk), moving.Kept(Bulk)];
+
+        foreach (Recording recording in refused.Concat(free))
+        {
+            moving.Asked(recording, Shelf);
+        }
+
+        moving.Driver.UnreadableRecordings.UnionWith(refused.Select(recording => recording.Id.Wire));
+        await moving.TickAsync();
+        List<RecordingMoveStep> first = [];
+        List<RecordingMoveStep> second = [];
+
+        for (int rest = 0; rest < 2; rest++)
+        {
+            moving.Clock.Turn(PastTheRest);
+            await moving.TickAsync();
+            first.Add(moving.Row(free[0]).Step);
+            second.Add(moving.Row(free[1]).Step);
+        }
+
+        moving.Driver.Places();
+        await moving.TickAsync();
+
+        Assert.Equal([RecordingMoveStep.Waiting, RecordingMoveStep.Copying], first);
+        Assert.Equal([RecordingMoveStep.Waiting, RecordingMoveStep.Waiting], second);
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(free[1]).Step);
+        Assert.All(refused, recording => Assert.Equal(RecordingMoveStep.Waiting, moving.Row(recording).Step));
+    }
+
     [Fact(DisplayName = "7.3 row 5 (switched, both files there): an app that stopped before the source was removed asks for the removal again")]
     public async Task ASwitchedRowHasItsSourceRemovedAfterTheAppStopped()
     {

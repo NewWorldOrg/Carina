@@ -33,6 +33,8 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
     public string? RefusingToBegin { get; set; }
 
+    public HashSet<string> UnreadableRecordings { get; } = [];
+
     public string? RefusingToErase { get; set; }
 
     public bool StopAnswersLate { get; set; }
@@ -92,7 +94,7 @@ internal sealed class MovingDriver : IRecordingMoveDriver
             return Task.FromResult(Refused<RecordingMoveDto>(refusal));
         }
 
-        if (Away.Contains(request.From) || Away.Contains(request.To))
+        if (Away.Contains(request.From) || Away.Contains(request.To) || UnreadableRecordings.Contains(request.RecordingId))
         {
             return Task.FromResult(Refused<RecordingMoveDto>(AwayAnswer));
         }
