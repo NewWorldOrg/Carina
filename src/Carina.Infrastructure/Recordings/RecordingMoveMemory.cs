@@ -14,6 +14,10 @@ public sealed class RecordingMoveMemory
 
     private readonly Dictionary<RecordingId, DateTimeOffset> lastTurnedAway = [];
 
+    private readonly HashSet<RecordingId> oldFileStays = [];
+
+    private readonly Dictionary<RecordingId, DateTimeOffset> withoutEitherDisk = [];
+
     public bool WasAsked(RecordingMove copying)
     {
         ArgumentNullException.ThrowIfNull(copying);
@@ -36,13 +40,73 @@ public sealed class RecordingMoveMemory
         }
     }
 
-    public void NoLongerCopied(RecordingId recording)
+    public void MovedOn(RecordingId recording)
     {
         ArgumentNullException.ThrowIfNull(recording);
 
         lock (gate)
         {
             asked.Remove(recording);
+            oldFileStays.Remove(recording);
+            withoutEitherDisk.Remove(recording);
+        }
+    }
+
+    public void HeardOfTheOldFile(RecordingId recording, SourceReading answer)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        ArgumentNullException.ThrowIfNull(answer);
+
+        lock (gate)
+        {
+            oldFileStays.Remove(recording);
+
+            if (MoveReadings.TheOldFileStays(answer))
+            {
+                oldFileStays.Add(recording);
+            }
+
+            if (answer.Standing is not SourceStanding.DiskAway)
+            {
+                withoutEitherDisk.Remove(recording);
+            }
+        }
+    }
+
+    public bool TheOldFileStays(RecordingId recording)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+
+        lock (gate)
+        {
+            return oldFileStays.Contains(recording);
+        }
+    }
+
+    public TimeSpan WithoutEitherDiskFor(RecordingId recording, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+
+        lock (gate)
+        {
+            if (withoutEitherDisk.TryGetValue(recording, out DateTimeOffset since))
+            {
+                return now - since;
+            }
+
+            withoutEitherDisk[recording] = now;
+
+            return TimeSpan.Zero;
+        }
+    }
+
+    public void FoundADisk(RecordingId recording)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+
+        lock (gate)
+        {
+            withoutEitherDisk.Remove(recording);
         }
     }
 
@@ -122,13 +186,22 @@ public sealed class RecordingMoveMemory
 
         lock (gate)
         {
-            RecordingId[] known = [.. asked.Keys, .. putBackAt.Keys, .. lastTurnedAway.Keys];
+            RecordingId[] known =
+            [
+                .. asked.Keys,
+                .. putBackAt.Keys,
+                .. lastTurnedAway.Keys,
+                .. oldFileStays,
+                .. withoutEitherDisk.Keys,
+            ];
 
             foreach (RecordingId gone in known.Where(recording => !moving.Contains(recording)))
             {
                 asked.Remove(gone);
                 putBackAt.Remove(gone);
                 lastTurnedAway.Remove(gone);
+                oldFileStays.Remove(gone);
+                withoutEitherDisk.Remove(gone);
             }
 
             foreach ((OutputRoot From, OutputRoot To) gone in turnedAwayAt.Keys.Where(pair => !disks.Contains(pair)).ToArray())

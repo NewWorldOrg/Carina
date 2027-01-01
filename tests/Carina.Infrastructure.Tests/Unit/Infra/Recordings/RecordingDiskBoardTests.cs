@@ -239,6 +239,8 @@ public sealed class RecordingDiskBoardTests
     [InlineData("switched and encoded", DiskMoveState.WaitingForUse)]
     [InlineData("switched and source away", DiskMoveState.WaitingForDisk)]
     [InlineData("switched and source unmeasured", DiskMoveState.WaitingForDisk)]
+    [InlineData("switched and old file kept", DiskMoveState.WaitingForDisk)]
+    [InlineData("switched and old file kept until now", DiskMoveState.Moving)]
     public async Task TheBoardSaysMovingExactlyWhenTheRoundGoesOn(string scene, DiskMoveState state)
     {
         using RecordingMoveHarness harness = new();
@@ -463,6 +465,24 @@ public sealed class RecordingDiskBoardTests
         {
             harness.Driver.Places();
             await harness.TickAsync();
+        }
+
+        if (scene.Contains("old file kept", StringComparison.Ordinal))
+        {
+            await TheOldFileIsKeptAsync(harness, scene.EndsWith("until now", StringComparison.Ordinal));
+        }
+    }
+
+    private static async Task TheOldFileIsKeptAsync(RecordingMoveHarness harness, bool untilNow)
+    {
+        harness.Driver.RefusingToErase = SessionRefusalTitles.FileLeftBehind;
+        await harness.TickAsync();
+
+        if (untilNow)
+        {
+            harness.Driver.RefusingToErase = SessionRefusalTitles.RecordingInProgress;
+            await harness.TickAsync();
+            harness.Driver.RefusingToErase = null;
         }
     }
 

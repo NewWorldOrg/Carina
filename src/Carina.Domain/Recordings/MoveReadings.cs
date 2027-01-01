@@ -115,6 +115,13 @@ public static class MoveReadings
         return new SourceReading(WhereTheSourceStands(why), why);
     }
 
+    public static bool TheOldFileStays(SourceReading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        return string.Equals(reading.Reason, SessionRefusalTitles.FileLeftBehind, StringComparison.Ordinal);
+    }
+
     public static bool ADiskTurnedItAway(CopyReading reading)
     {
         ArgumentNullException.ThrowIfNull(reading);

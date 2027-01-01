@@ -140,6 +140,15 @@ public sealed class MoveReadingsTests
     public void ASourceNotRemovedIsReadByWhy(string title, SourceStanding standing)
         => Assert.Equal(new SourceReading(standing, title), MoveReadings.OfTheSource(Refused<RecordingErasedDto>(title)));
 
+    [Theory(DisplayName = "7.4: of the reasons a source is not removed, only the one that says its disk would not let go of the file means that the file stays")]
+    [InlineData(SessionRefusalTitles.FileLeftBehind, true)]
+    [InlineData(SessionRefusalTitles.RecordingInProgress, false)]
+    [InlineData(SessionRefusalTitles.CapabilityMissing, false)]
+    [InlineData(SessionRefusalTitles.OutputUnavailable, false)]
+    [InlineData(MoveProblems.TargetNotInPlace, false)]
+    public void OnlyADiskThatKeepsTheFileMeansThatItStays(string title, bool stays)
+        => Assert.Equal(stays, MoveReadings.TheOldFileStays(MoveReadings.OfTheSource(Refused<RecordingErasedDto>(title))));
+
     [Fact(DisplayName = "a source the driver did not answer about is asked about again later")]
     public void ASourceNotAnsweredAboutIsForLater()
         => Assert.Equal(

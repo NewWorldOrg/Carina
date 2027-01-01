@@ -35,6 +35,8 @@ public sealed class RecordingMoveRound(
     TimeProvider clock,
     ILogger<RecordingMoveRound> logger)
 {
+    public static readonly TimeSpan WaitForEitherDisk = TimeSpan.FromMinutes(1);
+
     private RecordingMoveRun run = RecordingMoveRun.Idle;
 
     public async Task<RecordingMoveRun> RunAsync(CancellationToken cancellationToken)
@@ -169,6 +171,8 @@ public sealed class RecordingMoveRound(
         SourceReading reading = MoveReadings.OfTheSource(
             await driver.EraseMoveSourceAsync(id.Wire, switched.From.Value, switched.To.Value, cancellationToken));
 
+        memory.HeardOfTheOldFile(id, reading);
+
         switch (reading.Standing)
         {
             case SourceStanding.Gone:
@@ -185,6 +189,10 @@ public sealed class RecordingMoveRound(
                 break;
             case SourceStanding.DiskAway when switched.StopAsked:
                 await StopWaitingForADiskAsync(switched, targetIsSeen: true, cancellationToken);
+
+                break;
+            case SourceStanding.Later when switched.StopAsked && MoveReadings.TheOldFileStays(reading):
+                await LeaveWhereItsFileIsAsync(switched, cancellationToken);
 
                 break;
             default:
@@ -232,12 +240,16 @@ public sealed class RecordingMoveRound(
 
         RecordingSource placed = await sources.FindAsync(switched.To, FileOf(switched), cancellationToken);
 
-        if (placed.Standing is not RecordingSourceStanding.Found)
+        if (placed.Standing is RecordingSourceStanding.Found)
         {
-            bool targetIsSeen = placed.Standing is RecordingSourceStanding.NotThere;
+            memory.FoundADisk(switched.RecordingId);
 
-            await StopWaitingForADiskAsync(switched, targetIsSeen, cancellationToken);
+            return;
         }
+
+        bool targetIsSeen = placed.Standing is RecordingSourceStanding.NotThere;
+
+        await StopWaitingForADiskAsync(switched, targetIsSeen, cancellationToken);
     }
 
     private async Task StopWaitingForADiskAsync(
@@ -253,7 +265,18 @@ public sealed class RecordingMoveRound(
         }
 
         bool sourceIsThere = MoveSurroundings.IsThere(roots, switched.From);
-        bool targetIsThere = targetIsSeen && MoveSurroundings.IsThere(roots, switched.To);
+        bool targetIsMeasured = MoveSurroundings.IsThere(roots, switched.To);
+
+        if (!sourceIsThere && !targetIsMeasured)
+        {
+            await StopWaitingForEitherDiskAsync(switched, cancellationToken);
+
+            return;
+        }
+
+        memory.FoundADisk(switched.RecordingId);
+
+        bool targetIsThere = targetIsSeen && targetIsMeasured;
 
         if (!sourceIsThere && targetIsThere)
         {
@@ -266,13 +289,21 @@ public sealed class RecordingMoveRound(
         }
     }
 
+    private async Task StopWaitingForEitherDiskAsync(RecordingMove switched, CancellationToken cancellationToken)
+    {
+        if (memory.WithoutEitherDiskFor(switched.RecordingId, clock.GetUtcNow()) >= WaitForEitherDisk)
+        {
+            await StoppedWithoutWaitingForADiskAsync(switched, cancellationToken);
+        }
+    }
+
     private async Task LeaveWhereItsFileIsAsync(RecordingMove switched, CancellationToken cancellationToken)
     {
         RecordingSource placed = await sources.FindAsync(switched.To, FileOf(switched), cancellationToken);
 
-        if (placed.Standing is RecordingSourceStanding.Found && await moves.RemoveAsync(switched, cancellationToken))
+        if (placed.Standing is RecordingSourceStanding.Found)
         {
-            run = run with { Removed = run.Removed + 1 };
+            await StoppedWithoutWaitingForADiskAsync(switched, cancellationToken);
         }
 
         if (placed is { Standing: RecordingSourceStanding.NotThere, DiskIsConfirmed: true })
@@ -366,7 +397,7 @@ public sealed class RecordingMoveRound(
             return false;
         }
 
-        memory.NoLongerCopied(stopped.RecordingId);
+        memory.MovedOn(stopped.RecordingId);
         run = run with { Removed = run.Removed + 1 };
 
         return true;
@@ -384,14 +415,14 @@ public sealed class RecordingMoveRound(
         if (await encodes.AnyUnderWayAsync(stopped.RecordingId, cancellationToken)
             && await IsOutOfReachAtItsSourceAsync(stopped, cancellationToken))
         {
-            await StoppedByADiskAwayAsync(stopped, cancellationToken);
+            await StoppedWithoutWaitingForADiskAsync(stopped, cancellationToken);
         }
     }
 
     private async Task<bool> IsOutOfReachAtItsSourceAsync(RecordingMove row, CancellationToken cancellationToken)
         => (await sources.FindAsync(row.From, FileOf(row), cancellationToken)).Standing is RecordingSourceStanding.OutOfReach;
 
-    private async Task StoppedByADiskAwayAsync(RecordingMove stopped, CancellationToken cancellationToken)
+    private async Task StoppedWithoutWaitingForADiskAsync(RecordingMove stopped, CancellationToken cancellationToken)
     {
         if (!await RemovedAsync(stopped, cancellationToken))
         {
@@ -399,9 +430,9 @@ public sealed class RecordingMoveRound(
         }
 
         logger.LogWarning(
-            "The move of recording {Recording} from {From} to {To} was told to stop and one of the two disks is away, so "
-            + "the move does not wait for it: the recording stays where its row says, and a file the move left on the other "
-            + "disk is listed by the ledger check.",
+            "The move of recording {Recording} from {From} to {To} was told to stop and does not wait for a disk that is "
+            + "away or keeps its file: the recording stays where its row says, and a file the move left on the other disk "
+            + "is listed by the ledger check.",
             stopped.RecordingId.Wire,
             stopped.From.Value,
             stopped.To.Value);
@@ -435,7 +466,7 @@ public sealed class RecordingMoveRound(
 
                 break;
             case CopyStanding.ToWait when copying.StopAsked && MoveReadings.ADiskIsAway(reading):
-                await StoppedByADiskAwayAsync(copying, cancellationToken);
+                await StoppedWithoutWaitingForADiskAsync(copying, cancellationToken);
 
                 break;
             case CopyStanding.ToWait:
@@ -468,7 +499,7 @@ public sealed class RecordingMoveRound(
 
         sources.Reads.Moved(copying.RecordingId, copying.From, copying.To);
         memory.TookACopy(copying);
-        memory.NoLongerCopied(copying.RecordingId);
+        memory.MovedOn(copying.RecordingId);
         run = run with { Switched = run.Switched + 1 };
     }
 
@@ -495,7 +526,7 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        memory.NoLongerCopied(row.RecordingId);
+        memory.MovedOn(row.RecordingId);
         run = run with { Failed = run.Failed + 1 };
         logger.LogWarning(
             "Recording {Recording} was not moved from {From} to {To}: {Reason}. It stays where its row says it is.",

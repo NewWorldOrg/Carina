@@ -19,6 +19,14 @@ public sealed class RecordingMoveRoundTests : IDisposable
 
     public void Dispose() => moving.Dispose();
 
+    private void BothDisksGo()
+    {
+        moving.Driver.Away.Add(Bulk.Value);
+        moving.Driver.Away.Add(Shelf.Value);
+        moving.TheAppLosesSightOf(Bulk);
+        moving.TheAppLosesSightOf(Shelf);
+    }
+
     [Fact(DisplayName = "7.2: a recording asked for is copied, its row is switched with the recording's, the file it left is removed and the row is done, one step a round")]
     public async Task ARecordingIsCopiedSwitchedAndItsSourceRemoved()
     {
@@ -425,6 +433,72 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal(2, moving.Driver.ErasuresAsked.Count);
     }
 
+    [Theory(DisplayName = "7.4 stop: a stop does not wait for a disk that will not let go of the old file — the row is taken away, the recording stays on the disk it was moved to, and the old file is left for the ledger check, whether the stop came before the first refusal or after it")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStopDoesNotWaitForADiskThatKeepsTheOldFile(bool refusedBefore)
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        moving.Driver.RefusingToErase = SessionRefusalTitles.FileLeftBehind;
+
+        if (refusedBefore)
+        {
+            await moving.TickAsync();
+        }
+
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.Null(moving.RowOrNone(recording));
+        Assert.Equal((Shelf, 1, 0), (recording.OutputRoot, run.Removed, run.Failed));
+        Assert.True(moving.Driver.Has(Bulk, recording.Id) && moving.Driver.Has(Shelf, recording.Id));
+    }
+
+    [Fact(DisplayName = "7.4 stop: with the old file kept by its disk, a stop changes nothing while this process does not see the disk the recording was moved to, and takes the row away once it does")]
+    public async Task AStopWithTheOldFileKeptWaitsUntilTheTargetIsSeen()
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        moving.Driver.RefusingToErase = SessionRefusalTitles.FileLeftBehind;
+        moving.TheAppLosesSightOf(Shelf);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.False(run.ChangedSomething);
+        Assert.Equal((Shelf, RecordingMoveStep.Switched), (recording.OutputRoot, moving.Row(recording).Step));
+
+        moving.TheAppSeesAgain(Shelf, recording.Id);
+        await moving.TickAsync();
+
+        Assert.Null(moving.RowOrNone(recording));
+        Assert.Equal(Shelf, recording.OutputRoot);
+    }
+
+    [Theory(DisplayName = "7.4 stop: a stop waits for an old file the driver cannot remove only for now — the recording is being written, or the driver gave no answer — and the file is removed once it can be")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStopWaitsForAnOldFileKeptOnlyForNow(bool refused)
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        moving.Driver.RefusingToErase = refused ? SessionRefusalTitles.RecordingInProgress : null;
+        moving.Driver.Unreachable = !refused;
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+
+        await moving.TickAsync();
+
+        Assert.Equal((RecordingMoveStep.Switched, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
+
+        moving.Driver.RefusingToErase = null;
+        moving.Driver.Unreachable = false;
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Done, moving.Row(recording).Step);
+        Assert.False(moving.Driver.Has(Bulk, recording.Id));
+    }
+
     [Fact(DisplayName = "7.3 row 6 (switched, source already gone): the driver says nothing was there to remove, and the row is done")]
     public async Task ASourceAlreadyGoneMakesTheRowDone()
     {
@@ -665,6 +739,108 @@ public sealed class RecordingMoveRoundTests : IDisposable
 
         Assert.Equal(RecordingMoveStep.Switched, moving.Row(recording).Step);
         Assert.Equal(Shelf, recording.OutputRoot);
+    }
+
+    [Theory(DisplayName = "7.3 rows 7 and 8: a stop waits a minute for either of two disks that are both gone, and then the row is taken away with the recording left on the disk its row names, an encode or a read that waits for that disk or not")]
+    [InlineData("nothing")]
+    [InlineData("encoded")]
+    [InlineData("read")]
+    public async Task AStopWithBothDisksGoneForGoodTakesTheRowAway(string because)
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        using RecordingRead? reading = because == "read" ? moving.Mounts.Reads.Begin(recording.Id, Shelf) : null;
+
+        if (because == "encoded")
+        {
+            moving.Encodes.UnderWay.Add(recording.Id);
+        }
+
+        BothDisksGo();
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+
+        await moving.TickAsync();
+        moving.Clock.Turn(RecordingMoveRound.WaitForEitherDisk - TimeSpan.FromSeconds(1));
+        RecordingMoveRun waited = await moving.TickAsync();
+
+        Assert.False(waited.ChangedSomething);
+        Assert.Equal((RecordingMoveStep.Switched, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
+
+        moving.Clock.Turn(TimeSpan.FromSeconds(1));
+        RecordingMoveRun ended = await moving.TickAsync();
+
+        Assert.Null(moving.RowOrNone(recording));
+        Assert.Equal((Shelf, 1, 0), (recording.OutputRoot, ended.Removed, ended.Failed));
+    }
+
+    [Fact(DisplayName = "7.3 rows 7 and 8: without a stop, a row whose two disks are both gone waits for them however long it takes")]
+    public async Task WithoutAStopARowWaitsForBothDisksHoweverLong()
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        BothDisksGo();
+
+        await moving.TickAsync();
+        moving.Clock.Turn(TimeSpan.FromDays(1));
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.False(run.ChangedSomething);
+        Assert.Equal((Shelf, RecordingMoveStep.Switched), (recording.OutputRoot, moving.Row(recording).Step));
+    }
+
+    [Theory(DisplayName = "7.3 rows 7 and 8: the minute a stop waits for either of two disks is counted from the last time one of them answered, so a disk that answered in between, or an app that started again, starts it over")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheMinuteForEitherDiskStartsOverOnceOneAnswered(bool oneAnswered)
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        BothDisksGo();
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+        await moving.TickAsync();
+        moving.Clock.Turn(RecordingMoveRound.WaitForEitherDisk);
+
+        if (oneAnswered)
+        {
+            moving.Driver.Away.Clear();
+            moving.Driver.RefusingToErase = SessionRefusalTitles.RecordingInProgress;
+            await moving.TickAsync();
+            moving.Driver.RefusingToErase = null;
+            moving.Driver.Away.Add(Bulk.Value);
+            moving.Driver.Away.Add(Shelf.Value);
+        }
+        else
+        {
+            moving.TheAppStartsAgain();
+        }
+
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.False(run.ChangedSomething);
+        Assert.Equal((Shelf, RecordingMoveStep.Switched), (recording.OutputRoot, moving.Row(recording).Step));
+
+        moving.Clock.Turn(RecordingMoveRound.WaitForEitherDisk);
+        await moving.TickAsync();
+
+        Assert.Null(moving.RowOrNone(recording));
+    }
+
+    [Fact(DisplayName = "7.3 row 8: when only the disk the recording left comes back within the minute, a stop puts the recording back on it")]
+    public async Task ADiskBackWithinTheMinuteGetsTheRecordingBack()
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        BothDisksGo();
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+        await moving.TickAsync();
+
+        moving.Clock.Turn(RecordingMoveRound.WaitForEitherDisk - TimeSpan.FromSeconds(1));
+        moving.Driver.Away.Remove(Bulk.Value);
+        moving.TheAppSeesAgain(Bulk, recording.Id);
+        await moving.TickAsync();
+
+        Assert.Null(moving.RowOrNone(recording));
+        Assert.Equal(Bulk, recording.OutputRoot);
     }
 
     [Fact(DisplayName = "7.3 row 9 (switched, file at the target lost): the driver keeps the source and says targetNotInPlace, the recording is read from the disk it left again and the row fails")]

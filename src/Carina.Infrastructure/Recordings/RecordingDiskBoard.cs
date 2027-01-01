@@ -177,16 +177,24 @@ public sealed class RecordingDiskBoard(
         DateTimeOffset now = clock.GetUtcNow();
         Dictionary<RecordingId, MoveHold> resting = [];
 
-        foreach (RecordingMove waiting in underWay.Where(row => row.Step is RecordingMoveStep.Waiting))
+        foreach (RecordingMove row in underWay)
         {
-            if (memory.WhyItRests(waiting, now, moving.RestAfterBeingPutBack) is { } why)
+            if (WhyItRests(row, now) is { } why)
             {
-                resting[waiting.RecordingId] = why;
+                resting[row.RecordingId] = why;
             }
         }
 
         return resting;
     }
+
+    private MoveHold? WhyItRests(RecordingMove row, DateTimeOffset now)
+        => row.Step switch
+        {
+            RecordingMoveStep.Waiting => memory.WhyItRests(row, now, moving.RestAfterBeingPutBack),
+            RecordingMoveStep.Switched when memory.TheOldFileStays(row.RecordingId) => MoveHold.Disk,
+            _ => null,
+        };
 
     private static IEnumerable<OutputRoot> Touched(IReadOnlyList<RecordingMove> underWay)
         => underWay.SelectMany(row => (OutputRoot[])[row.From, row.To]).Distinct();

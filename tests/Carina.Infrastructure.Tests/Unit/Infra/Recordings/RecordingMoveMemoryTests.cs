@@ -1,6 +1,8 @@
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
 
+using Puppis.Contracts;
+
 namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
 
 [Trait("Category", "Unit")]
@@ -41,6 +43,55 @@ public sealed class RecordingMoveMemoryTests
         memory.TookACopy(turnedAway);
 
         Assert.Null(memory.WhyItRests(Row(Shelf, Attic), Noon, Rest));
+    }
+
+    [Fact(DisplayName = "7.4: an old file its disk would not let go of is remembered until the driver answers otherwise, the row moves on or the row is gone")]
+    public void AnOldFileThatStaysIsRememberedUntilSomethingElseIsHeard()
+    {
+        RecordingMove row = Row(Shelf, Attic);
+        SourceReading kept = new(SourceStanding.Later, SessionRefusalTitles.FileLeftBehind);
+
+        memory.HeardOfTheOldFile(row.RecordingId, kept);
+        memory.KeepOnly([row]);
+        Assert.True(memory.TheOldFileStays(row.RecordingId));
+        Assert.False(memory.TheOldFileStays(RecordingId.New()));
+
+        memory.HeardOfTheOldFile(row.RecordingId, new SourceReading(SourceStanding.Later, null));
+        Assert.False(memory.TheOldFileStays(row.RecordingId));
+
+        memory.HeardOfTheOldFile(row.RecordingId, kept);
+        memory.MovedOn(row.RecordingId);
+        Assert.False(memory.TheOldFileStays(row.RecordingId));
+
+        memory.HeardOfTheOldFile(row.RecordingId, kept);
+        memory.KeepOnly([]);
+        Assert.False(memory.TheOldFileStays(row.RecordingId));
+    }
+
+    [Fact(DisplayName = "7.3 rows 7 and 8: how long a row has been without either disk is counted from when that was first seen, and starts over once a disk was found, the driver answered about the file, the row moved on or the row is gone")]
+    public void HowLongARowIsWithoutEitherDiskStartsOverOnceADiskWasFound()
+    {
+        RecordingMove row = Row(Shelf, Attic);
+        RecordingId id = row.RecordingId;
+        Action[] startingOver =
+        [
+            () => memory.FoundADisk(id),
+            () => memory.HeardOfTheOldFile(id, new SourceReading(SourceStanding.Later, SessionRefusalTitles.RecordingInProgress)),
+            () => memory.MovedOn(id),
+            () => memory.KeepOnly([]),
+        ];
+
+        foreach (Action startOver in startingOver)
+        {
+            Assert.Equal(TimeSpan.Zero, memory.WithoutEitherDiskFor(id, Noon));
+            memory.HeardOfTheOldFile(id, new SourceReading(SourceStanding.DiskAway, SessionRefusalTitles.OutputUnavailable));
+            memory.KeepOnly([row]);
+            Assert.Equal(Rest, memory.WithoutEitherDiskFor(id, Noon + Rest));
+
+            startOver();
+        }
+
+        Assert.Equal(TimeSpan.Zero, memory.WithoutEitherDiskFor(id, Noon + Rest));
     }
 
     private static RecordingMove Row(OutputRoot from, OutputRoot to)
