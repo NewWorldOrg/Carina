@@ -131,6 +131,20 @@ public sealed class ListStorageDisksActionTests
         Assert.Equal(("primary", "primary"), (body.Data().Text("fixed"), body.Data().Text("next")));
     }
 
+    [Fact(DisplayName = "9.3: a disk in use this process does not see is not where the next recording goes, though it is the fixed one and has the most room")]
+    public async Task ADiskThisProcessDoesNotSeeIsNotWhereTheNextRecordingGoes()
+    {
+        await using var feature = new StorageDiskFeature();
+        feature.Disks.Hold(RecordingDisk.Configured(StorageDiskFeature.Primary, inUse: true, StorageDiskFeature.Noon));
+        await feature.TheShelfIsInUseAsync();
+        feature.Disks.Hold(StorageDiskFeature.Row(StorageDiskFeature.Shelf, StorageDiskFeature.ShelfFolder, inUse: true, isFixed: true));
+        feature.Sight.Hidden.Add(StorageDiskFeature.ShelfFolder);
+
+        (_, JsonElement body) = await feature.GetAsync(Path);
+
+        Assert.Equal((StorageDiskFeature.Shelf.Value, "primary"), (body.Data().Text("fixed"), body.Data().Text("next")));
+    }
+
     [Fact(DisplayName = "9.3 canFind false: with a driver from before disks were found, only the configured root is recorded to whatever the table says, and the driver is not asked for its disks")]
     public async Task WithAnOlderDriverOnlyTheConfiguredRootIsRecordedTo()
     {

@@ -395,15 +395,88 @@ public sealed class RecordingPlacementTests
         Assert.False(Place(InUse(A), answered: null).EveryDiskIsMeasuredAndShort);
     }
 
+    [Fact(DisplayName = "a disk this process does not see is not recorded on while another disk in use has room for the programme, however much more room it has")]
+    public void ADiskOutOfSightIsNotRecordedOnWhileAnotherHasRoom()
+    {
+        RecordingPlacement placement = Place(
+            InUse(A, B, C),
+            Answered(Room(A, 900 * Gigabyte), Room(B, TerrestrialHour), Room(C, 2 * TerrestrialHour)),
+            hidden: [A]);
+
+        Assert.Equal([C, B, A], Order(placement));
+        Assert.True(Verdict(placement, A).HasRoom);
+    }
+
+    [Fact(DisplayName = "a disk this process does not see but with room for the programme goes before a seen disk that would lose the end of it, and before a disk that cannot be used")]
+    public void ADiskOutOfSightWithRoomGoesBeforeASeenDiskThatIsTooSmall()
+    {
+        RecordingPlacement placement = Place(
+            InUse(A, B, C),
+            Answered(Room(A, 900 * Gigabyte), Room(B, TerrestrialHour - 1), Room(C, 0, total: 0)),
+            lastMeasured: [Room(C, 2_000 * Gigabyte)],
+            hidden: [A]);
+
+        Assert.Equal([A, B, C], Order(placement));
+    }
+
+    [Fact(DisplayName = "when this process sees no disk in use, a recording is still started, on the one with the most room left")]
+    public void WhenEveryDiskIsOutOfSightTheOneWithTheMostRoomIsRecordedOn()
+    {
+        RecordingPlacement placement = Place(
+            InUse(A, B),
+            Answered(Room(A, 300 * Gigabyte), Room(B, 900 * Gigabyte)),
+            hidden: [A, B]);
+
+        Assert.Equal([B, A], Order(placement));
+    }
+
+    [Fact(DisplayName = "when the driver gives no answer, a disk this process does not see goes after every seen disk that was measured before")]
+    public void WithNoAnswerADiskOutOfSightGoesAfterTheSeenOnesMeasuredBefore()
+    {
+        RecordingPlacement placement = Place(
+            InUse(A, B, C),
+            answered: null,
+            lastMeasured: [Room(A, 900 * Gigabyte), Room(B, 2 * Gigabyte)],
+            hidden: [A]);
+
+        Assert.Equal([B, A, C], Order(placement));
+    }
+
+    [Fact(DisplayName = "a fixed disk this process does not see is passed over as not found though it has room for the programme")]
+    public void AFixedDiskOutOfSightIsPassedOverAsNotFound()
+    {
+        RecordingPlacement placement = Place(
+            Fixed(A, B),
+            Answered(Room(A, 900 * Gigabyte), Room(B, TerrestrialHour)),
+            hidden: [A]);
+
+        Assert.Equal([B, A], Order(placement));
+        Assert.Equal(DiskPassedOver.NotFound, placement.FixedPassedOver);
+        Assert.Equal(DiskPassedOver.NotFound, placement.WhyNotOnTheFixedDisk(B, null));
+    }
+
+    [Fact(DisplayName = "a fixed disk this process does not see is still recorded on when it is the only disk in use, and nothing says it was passed over")]
+    public void AFixedDiskOutOfSightIsStillUsedWhenItIsTheOnlyOne()
+    {
+        RecordingPlacement placement = Place(Fixed(A), Answered(Room(A, 900 * Gigabyte)), hidden: [A]);
+
+        Assert.Equal([A], Order(placement));
+        Assert.Null(placement.FixedPassedOver);
+    }
+
     private static RecordingPlacement Place(
         DisksInUse disks,
         IReadOnlyList<StorageRootDto>? answered,
         IReadOnlyList<StorageRootDto>? lastMeasured = null,
         IReadOnlyList<RootDemand>? running = null,
-        IReadOnlyList<DiskSetAside>? setAside = null)
+        IReadOnlyList<DiskSetAside>? setAside = null,
+        IReadOnlyList<OutputRoot>? hidden = null)
         => RecordingPlacement.Of(
             disks,
-            new DiskReadings(answered, lastMeasured ?? []),
+            new DiskReadings(
+                answered,
+                lastMeasured ?? [],
+                (hidden ?? []).Select(FolderOf).ToHashSet(StringComparer.Ordinal)),
             running ?? [],
             Starting(),
             Noon,
@@ -428,7 +501,16 @@ public sealed class RecordingPlacementTests
     private static IReadOnlyList<StorageRootDto> Answered(params StorageRootDto[] roots) => roots;
 
     private static StorageRootDto Room(OutputRoot root, long free, long total = 4_000 * Gigabyte, bool writable = true)
-        => new() { Name = root.Value, FreeBytes = free, TotalBytes = total, Writable = writable };
+        => new()
+        {
+            Name = root.Value,
+            Folder = root.Equals(Primary) ? null : FolderOf(root),
+            FreeBytes = free,
+            TotalBytes = total,
+            Writable = writable,
+        };
+
+    private static string FolderOf(OutputRoot root) => $"folder-of-{root.Value}";
 
     private static RecordingDemand Starting() => new(TunerKind.Terrestrial, Noon, Noon.AddHours(1));
 

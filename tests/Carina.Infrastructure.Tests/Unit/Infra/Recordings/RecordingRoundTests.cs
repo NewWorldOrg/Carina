@@ -1468,6 +1468,39 @@ public sealed class RecordingRoundTests
         Assert.Empty(ledger.Outcomes.Held);
     }
 
+    [Theory(DisplayName = "a recording fixed to a disk this process does not see is started on another disk in use and says the fixed one was not found, and is started on it only when no disk in use is seen")]
+    [InlineData(false, DiskB, RecordingFault.FixedDiskNotFound)]
+    [InlineData(true, DiskA, null)]
+    public async Task ARecordingIsNotStartedOnADiskThisProcessDoesNotSee(bool everyDiskHidden, string on, RecordingFault? said)
+    {
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new()
+        {
+            Roots =
+            [
+                DiskPlacing.Room(DiskA, Plenty, folder: "shelf-a"),
+                DiskPlacing.Room(DiskB, Plenty / 2, folder: "shelf-b"),
+            ],
+        };
+        HeldDiskFolderSight sight = new();
+        sight.Hidden.UnionWith(everyDiskHidden ? ["shelf-a", "shelf-b"] : ["shelf-a"]);
+        DiskPrecheckService placing = DiskPlacing.Service(driver, new HeldMoment(Airs), sight: sight);
+        RecordingDisk[] rows =
+        [
+            Switched("primary", on: false),
+            Switched(DiskA, isFixed: true).SeenIn(new DiskFolder("shelf-a"), Airs.AddDays(-1)),
+            Switched(DiskB).SeenIn(new DiskFolder("shelf-b"), Airs.AddDays(-1)),
+        ];
+
+        await Round(Holding(Due(1)), recordings, driver, rows: rows, placing: placing).RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal(on, Assert.Single(driver.Started).OutputRoot);
+        Assert.Equal(on, written.OutputRoot.Value);
+        Assert.Equal(said, written.OutcomeDetail.SingleOrDefault()?.Fault);
+    }
+
     [Fact(DisplayName = "6: a disk the driver refused goes last the next time the reservation is tried, until the reservation has started")]
     public async Task ADiskTheDriverRefusedGoesLastTheNextTimeTheReservationIsTried()
     {

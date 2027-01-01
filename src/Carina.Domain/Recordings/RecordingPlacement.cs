@@ -17,17 +17,28 @@ public enum DiskPassedOver
 
 public sealed record DiskSetAside(OutputRoot Root, DiskPassedOver Because);
 
-public sealed record DiskReadings(IReadOnlyList<StorageRootDto>? Answered, IReadOnlyList<StorageRootDto> LastMeasured);
+public sealed record DiskReadings(
+    IReadOnlyList<StorageRootDto>? Answered,
+    IReadOnlyList<StorageRootDto> LastMeasured,
+    IReadOnlySet<string> FoldersOutOfSight);
 
 public sealed record PlacedDisk(OutputRoot Root, DiskPrecheckVerdict Verdict);
 
 public sealed record RecordingPlacement
 {
-    private const int CanBeUsed = 0;
+    private const int HoldsTheProgramme = 0;
 
-    private const int MeasuredBefore = 1;
+    private const int HoldsTheProgrammeOutOfSight = 1;
 
-    private const int NeverMeasured = 2;
+    private const int ShortOfRoom = 2;
+
+    private const int ShortOfRoomOutOfSight = 3;
+
+    private const int MeasuredBefore = 4;
+
+    private const int MeasuredBeforeOutOfSight = 5;
+
+    private const int NeverMeasured = 6;
 
     private RecordingPlacement(IReadOnlyList<PlacedDisk> inOrder, OutputRoot? pinned, DiskPassedOver? fixedPassedOver)
     {
@@ -74,7 +85,7 @@ public sealed record RecordingPlacement
 
         Weighed? pinned = disks.Fixed is { } named ? byRoom.FirstOrDefault(weighed => weighed.Root.Equals(named)) : null;
 
-        if (pinned is { Standing: CanBeUsed } && pinned.RoomLeft >= starting.HeaviestBytes(asOf))
+        if (pinned is { Standing: HoldsTheProgramme })
         {
             byRoom.Remove(pinned);
             byRoom.Insert(0, pinned);
@@ -129,13 +140,33 @@ public sealed record RecordingPlacement
 
         if (declared is { TotalBytes: > 0, Writable: true })
         {
-            return new Weighed(root, CanBeUsed, declared.FreeBytes - committed, onIt.Count, 1, verdict, declared);
+            Int128 left = declared.FreeBytes - committed;
+            int standing = Standing(left >= starting.HeaviestBytes(asOf), IsOutOfSight(declared, readings));
+
+            return new Weighed(root, standing, left, onIt.Count, 1, verdict, declared);
         }
 
-        return StorageRoots.Find(readings.LastMeasured, root.Value) is { TotalBytes: > 0 } before
-            ? new Weighed(root, MeasuredBefore, before.FreeBytes - committed, onIt.Count, 1, verdict, declared)
-            : new Weighed(root, NeverMeasured, Int128.Zero, 0, afterTheConfigured, verdict, declared);
+        if (StorageRoots.Find(readings.LastMeasured, root.Value) is not { TotalBytes: > 0 } before)
+        {
+            return new Weighed(root, NeverMeasured, Int128.Zero, 0, afterTheConfigured, verdict, declared);
+        }
+
+        int measuredBefore = IsOutOfSight(before, readings) ? MeasuredBeforeOutOfSight : MeasuredBefore;
+
+        return new Weighed(root, measuredBefore, before.FreeBytes - committed, onIt.Count, 1, verdict, declared);
     }
+
+    private static int Standing(bool holdsTheProgramme, bool outOfSight)
+        => (holdsTheProgramme, outOfSight) switch
+        {
+            (true, false) => HoldsTheProgramme,
+            (true, true) => HoldsTheProgrammeOutOfSight,
+            (false, false) => ShortOfRoom,
+            (false, true) => ShortOfRoomOutOfSight,
+        };
+
+    private static bool IsOutOfSight(StorageRootDto measured, DiskReadings readings)
+        => measured.Folder is { } folder && readings.FoldersOutOfSight.Contains(folder);
 
     private static DiskSetAside? Aside(IReadOnlyList<DiskSetAside> setAside, OutputRoot root)
         => setAside.FirstOrDefault(aside => aside.Root.Equals(root));
@@ -157,7 +188,12 @@ public sealed record RecordingPlacement
             return DiskPassedOver.Unmeasured;
         }
 
-        return declared.Writable ? DiskPassedOver.ShortOfRoom : DiskPassedOver.NotWritable;
+        if (!declared.Writable)
+        {
+            return DiskPassedOver.NotWritable;
+        }
+
+        return IsOutOfSight(declared, readings) ? DiskPassedOver.NotFound : DiskPassedOver.ShortOfRoom;
     }
 
     private sealed record Weighed(

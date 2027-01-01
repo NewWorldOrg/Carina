@@ -404,6 +404,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(DriverSupervisionSettings.Default);
         services.TryAddSingleton(StorageMonitorSettings.Default);
         services.TryAddSingleton<StorageMonitor>();
+        services.TryAddSingleton<DiskFolderLooks>();
         services.TryAddSingleton<DiskPrecheckService>();
         services.TryAddSingleton<RecordingSettings>(provider =>
             provider.GetRequiredService<IOptions<RecordingOptions>>().Value.Read());

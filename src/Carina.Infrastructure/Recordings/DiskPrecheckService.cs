@@ -7,9 +7,15 @@ using Puppis.Contracts;
 
 namespace Carina.Infrastructure.Recordings;
 
-public sealed class DiskPrecheckService(StorageMonitor storage, IDriverStatusReader status, RecordingSettings settings)
+public sealed class DiskPrecheckService(
+    StorageMonitor storage,
+    DiskFolderLooks folders,
+    IDriverStatusReader status,
+    RecordingSettings settings)
 {
     public static readonly TimeSpan FreshForAStart = TimeSpan.FromSeconds(5);
+
+    private static readonly IReadOnlySet<string> NoneLookedAt = new HashSet<string>(StringComparer.Ordinal);
 
     private readonly Lock gate = new();
 
@@ -25,9 +31,16 @@ public sealed class DiskPrecheckService(StorageMonitor storage, IDriverStatusRea
     {
         ArgumentNullException.ThrowIfNull(reservation);
 
+        DisksInUse inUse = await InUseAsync(rows, cancellationToken);
+        Task<DriverCall<IReadOnlyList<StorageRootDto>>> measuring =
+            storage.ReadNoOlderThanAsync(FreshForAStart, cancellationToken);
+        Task<IReadOnlySet<string>> looking = folders.OutOfSightAsync(FoldersOf(inUse, rows), cancellationToken);
+
+        await Task.WhenAll(measuring, looking);
+
         return RecordingPlacement.Of(
-            await InUseAsync(rows, cancellationToken),
-            Read(await storage.ReadNoOlderThanAsync(FreshForAStart, cancellationToken)),
+            inUse,
+            Read(await measuring, await looking),
             running,
             starting,
             asOf,
@@ -42,7 +55,7 @@ public sealed class DiskPrecheckService(StorageMonitor storage, IDriverStatusRea
         CancellationToken cancellationToken)
         => RecordingPlacement.Of(
             await InUseAsync(rows, cancellationToken),
-            Read(await storage.ReadAsync(cancellationToken)),
+            Read(await storage.ReadAsync(cancellationToken), NoneLookedAt),
             running,
             starting,
             asOf,
@@ -97,8 +110,14 @@ public sealed class DiskPrecheckService(StorageMonitor storage, IDriverStatusRea
         }
     }
 
-    private DiskReadings Read(DriverCall<IReadOnlyList<StorageRootDto>> answer)
-        => new(answer.TryGetValue(out IReadOnlyList<StorageRootDto>? roots) ? roots : null, storage.LastMeasured);
+    private static IReadOnlyList<DiskFolder> FoldersOf(DisksInUse inUse, IReadOnlyList<RecordingDisk> rows)
+        => [.. rows.Where(row => inUse.Roots.Contains(row.Name)).Select(row => row.Folder).OfType<DiskFolder>()];
+
+    private DiskReadings Read(DriverCall<IReadOnlyList<StorageRootDto>> answer, IReadOnlySet<string> foldersOutOfSight)
+        => new(
+            answer.TryGetValue(out IReadOnlyList<StorageRootDto>? roots) ? roots : null,
+            storage.LastMeasured,
+            foldersOutOfSight);
 
     private async Task<DisksInUse> InUseAsync(IReadOnlyList<RecordingDisk> rows, CancellationToken cancellationToken)
     {

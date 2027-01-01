@@ -246,6 +246,65 @@ public sealed class DiskPrecheckServiceTests
         Assert.All(placement.InOrder, placed => Assert.Equal(DiskShortfall.RootsUnknown, placed.Verdict.Shortfall));
     }
 
+    [Fact(DisplayName = "a start does not go to a disk whose folder this process does not see while another disk in use has room, and looks at the folders of the disks in use alone")]
+    public async Task AStartDoesNotGoToADiskThisProcessDoesNotSee()
+    {
+        ScriptedDriverClient client = new()
+        {
+            StorageAnswer = Answering(
+                Named(DiskA, 900_000_000_000L) with { Folder = "shelf-a" },
+                Named(DiskB, 100_000_000_000L) with { Folder = "shelf-b" }),
+        };
+        HeldDiskFolderSight sight = new();
+        sight.Hidden.Add("shelf-a");
+        RecordingDisk[] rows =
+        [
+            Row("recorded", inUse: false),
+            Row(DiskA, inUse: true, folder: "shelf-a"),
+            Row(DiskB, inUse: true, folder: "shelf-b"),
+            Row("disk-c-0000000c", inUse: false, folder: "shelf-c"),
+        ];
+
+        RecordingPlacement placement = await StartAsync(Serving(client, sight: sight), rows);
+
+        Assert.Equal([DiskB, DiskA], Order(placement));
+        Assert.Equal([("shelf-a", true), ("shelf-b", true)], sight.Asked.Order());
+    }
+
+    [Fact(DisplayName = "5.3: a folder that does not answer holds a start up for three seconds at most, counts as not seen, and is not waited for again by the next start of the same round")]
+    public async Task AFolderThatDoesNotAnswerHoldsAStartUpForThreeSecondsAtMost()
+    {
+        ScriptedDriverClient client = new()
+        {
+            StorageAnswer = Answering(
+                Named(DiskA, 900_000_000_000L) with { Folder = "shelf-a" },
+                Named(DiskB, 100_000_000_000L) with { Folder = "shelf-b" }),
+        };
+        HeldDiskFolderSight sight = new();
+        sight.Silent.Add("shelf-a");
+        HandTurnedClock clock = new();
+        DiskPrecheckService service = DiskPlacing.Service(client, clock, settings: Settings, sight: sight);
+        RecordingDisk[] rows =
+        [
+            Row("recorded", inUse: false),
+            Row(DiskA, inUse: true, folder: "shelf-a"),
+            Row(DiskB, inUse: true, folder: "shelf-b"),
+        ];
+
+        Task<RecordingPlacement> waiting = StartAsync(service, rows);
+        await Eventually.Happens(() => clock.Pending is 1, "the start never waited for the folder that does not answer");
+        bool startedBeforeTheLimit = waiting.IsCompleted;
+        clock.Turn(DiskFolderLooks.Longest);
+        RecordingPlacement first = await waiting;
+        RecordingPlacement second = await StartAsync(service, rows);
+
+        Assert.Equal(TimeSpan.FromSeconds(3), DiskFolderLooks.Longest);
+        Assert.False(startedBeforeTheLimit);
+        Assert.Equal([DiskB, DiskA], Order(first));
+        Assert.Equal([DiskB, DiskA], Order(second));
+        Assert.Equal(1, sight.Asked.Count(asked => asked.Folder == "shelf-a"));
+    }
+
     private static string[] Order(RecordingPlacement placement) => [.. placement.InOrder.Select(placed => placed.Root.Value)];
 
     private static async Task<DiskPrecheckVerdict> Weighing(
@@ -273,11 +332,17 @@ public sealed class DiskPrecheckServiceTests
     private static DiskPrecheckService Serving(
         ScriptedDriverClient client,
         WoundClock? clock = null,
-        HeldDriverObservation? status = null)
-        => DiskPlacing.Service(client, clock ?? new WoundClock(DateTimeOffset.UnixEpoch), status, Settings);
+        HeldDriverObservation? status = null,
+        HeldDiskFolderSight? sight = null)
+        => DiskPlacing.Service(client, clock ?? new WoundClock(DateTimeOffset.UnixEpoch), status, Settings, sight);
 
-    private static RecordingDisk Row(string name, bool inUse, bool isFixed = false)
-        => RecordingDisk.Rehydrate(new OutputRoot(name), null, inUse, isFixed, Noon.AddDays(-1));
+    private static RecordingDisk Row(string name, bool inUse, bool isFixed = false, string? folder = null)
+        => RecordingDisk.Rehydrate(
+            new OutputRoot(name),
+            folder is null ? null : new DiskFolder(folder),
+            inUse,
+            isFixed,
+            Noon.AddDays(-1));
 
     private static RecordingDemand Starting()
         => new(TunerKind.Terrestrial, Noon, Noon.AddHours(1));

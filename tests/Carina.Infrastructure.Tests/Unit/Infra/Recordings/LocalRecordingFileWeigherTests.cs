@@ -191,6 +191,27 @@ public sealed class LocalRecordingFileWeigherTests : IDisposable
         Assert.Equal([ShelfA], sameFolder.LookedAgainAt);
     }
 
+    [Theory(DisplayName = "a file on a disk the driver sees and this process does not is unanswered rather than not there, whether or not the table already says where the disk is")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFileOnADiskHiddenFromThisProcessIsUnanswered(bool inTheTable)
+    {
+        string hidden = Path.Combine(root, "shelf-a", "carina");
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => OutputRootSecondLook.Seen(hidden) };
+
+        if (inTheTable)
+        {
+            mounts.Hold(new StorageRootPath(ShelfA, hidden));
+        }
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(ShelfA, Named(), Cancel);
+        DateTime? lastWritten = await Weigher(mounts).LastWrittenAsync(ShelfA, Named(), Cancel);
+
+        Assert.True(weighing.IsUnanswered);
+        Assert.Null(weighing.Bytes);
+        Assert.Null(lastWritten);
+    }
+
     [Fact(DisplayName = "6: a file missing where the table says, on a disk the driver does not answer about, is unanswered rather than not there, so nothing is concluded from a table that may be out of date")]
     public async Task AFileMissingOnADiskTheDriverDoesNotAnswerAboutIsUnanswered()
     {

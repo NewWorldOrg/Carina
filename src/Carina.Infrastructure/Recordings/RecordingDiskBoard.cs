@@ -112,12 +112,13 @@ public sealed class RecordingDiskBoard(
         [
             .. (await reservations.DueAtAsync(now, NextStartWithin, cancellationToken)).Where(tick => !tick.InFlight),
         ];
+        IReadOnlySet<string> seen = await SeenAsync(found, cancellationToken);
         DiskSights sights = new(
             rows,
             Configured(measured),
             measured,
             found,
-            await SeenAsync(found, cancellationToken),
+            seen,
             await disks.TallyAsync(cancellationToken),
             canFind ? await moves.ListAsync(cancellationToken) : [],
             new MoveSurroundings(
@@ -129,7 +130,7 @@ public sealed class RecordingDiskBoard(
             : DisksInUse.OnlyTheConfigured(settings.OutputRoot);
         RecordingPlacement placed = RecordingPlacement.Of(
             inUse,
-            new DiskReadings(measured, storage.LastMeasured),
+            new DiskReadings(measured, storage.LastMeasured, OutOfSight(found, seen)),
             [.. written.Select(OnItsDisk)],
             Starting(ahead, now),
             now,
@@ -148,6 +149,9 @@ public sealed class RecordingDiskBoard(
 
         return asked.Where((_, index) => seen[index]).Select(disk => disk.Folder).ToHashSet(StringComparer.Ordinal);
     }
+
+    private static IReadOnlySet<string> OutOfSight(IReadOnlyList<StorageDiskDto> found, IReadOnlySet<string> seen)
+        => found.Select(disk => disk.Folder).Where(folder => !seen.Contains(folder)).ToHashSet(StringComparer.Ordinal);
 
     private ConfiguredRoots Configured(IReadOnlyList<StorageRootDto> measured)
         => new(

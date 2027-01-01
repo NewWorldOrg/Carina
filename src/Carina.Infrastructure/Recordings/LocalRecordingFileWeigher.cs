@@ -69,6 +69,18 @@ public sealed class LocalRecordingFileWeigher(
             return default;
         }
 
+        if (look is { Standing: SecondLookStanding.Seen, Path: { } placed }
+            && !await IsSeenFromHereAsync(root, placed, cancellationToken))
+        {
+            logger.LogDebug(
+                "The driver sees the disk of output root {Root} and this process does not see its folder, so the file "
+                + "{File} is read as unanswered rather than as not there.",
+                root.Value,
+                fileName.Value);
+
+            return default;
+        }
+
         if (look.Path is { } now && !string.Equals(now, lookedUnder, StringComparison.Ordinal))
         {
             return await ReadUnderAsync(root, fileName, now, reading, cancellationToken);
@@ -84,6 +96,13 @@ public sealed class LocalRecordingFileWeigher(
         }
 
         return new BoundedRead<T?>(true, null);
+    }
+
+    private async Task<bool> IsSeenFromHereAsync(OutputRoot root, string folder, CancellationToken cancellationToken)
+    {
+        BoundedRead<bool> seen = await reads.ReadAsync(root, () => Directory.Exists(folder), cancellationToken);
+
+        return seen is { Answered: true, Value: true };
     }
 
     private async Task<BoundedRead<T?>> ReadUnderAsync<T>(
