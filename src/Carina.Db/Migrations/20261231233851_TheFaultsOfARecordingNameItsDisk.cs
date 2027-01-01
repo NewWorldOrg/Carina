@@ -60,14 +60,28 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
             WHERE interruptions @> '[{"fault": "StorageUnavailable"}]'::jsonb;
 
             UPDATE recording
-            SET outcome_detail = COALESCE((
-                SELECT jsonb_agg(
-                    CASE WHEN held.entry ->> 'fault' = 'StorageUnavailable'
-                         THEN jsonb_set(held.entry, '{fault}', '"DriverLost"'::jsonb)
-                         ELSE held.entry END
-                    ORDER BY held.position)
-                FROM jsonb_array_elements(outcome_detail) WITH ORDINALITY AS held(entry, position)
-                WHERE held.entry ->> 'fault' <> ALL (ARRAY[{{OffTheFixedDisk}}])), '[]'::jsonb)
+            SET outcome_detail = COALESCE(
+                (
+                    SELECT jsonb_agg(
+                        CASE WHEN held.entry ->> 'fault' = 'StorageUnavailable'
+                             THEN jsonb_set(
+                                 held.entry,
+                                 '{fault}',
+                                 CASE WHEN recording.tuner_device_id IS NULL
+                                      THEN '"StoppedUnasked"'::jsonb
+                                      ELSE '"DriverLost"'::jsonb END)
+                             ELSE held.entry END
+                        ORDER BY held.position)
+                    FROM jsonb_array_elements(recording.outcome_detail) WITH ORDINALITY AS held(entry, position)
+                    WHERE held.entry ->> 'fault' <> ALL (ARRAY[{{OffTheFixedDisk}}])),
+                CASE WHEN recording.recording_outcome IS NULL OR recording.recording_outcome = 'Complete'
+                     THEN '[]'::jsonb
+                     ELSE (
+                         SELECT jsonb_build_array(jsonb_set(held.entry, '{fault}', '"RefusedByDiskPrecheck"'::jsonb))
+                         FROM jsonb_array_elements(recording.outcome_detail) WITH ORDINALITY AS held(entry, position)
+                         ORDER BY held.position
+                         LIMIT 1)
+                END)
             WHERE recording_reasons_name_any(outcome_detail, ARRAY['StorageUnavailable', {{OffTheFixedDisk}}]);
 
             UPDATE reservation_outcome

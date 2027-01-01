@@ -25,7 +25,24 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
     private const string BrokenByTheDriver =
         """[{"fault": "DriverLost", "occurredAt": "2026-08-24T20:10:00Z", "resumedAt": "2026-08-24T20:10:05Z"}, {"fault": "TunerContended", "occurredAt": "2026-08-24T20:20:00Z", "resumedAt": "2026-08-24T20:20:05Z"}]""";
 
+    private const string StillBrokenByTheDisk =
+        """[{"fault": "StorageUnavailable", "occurredAt": "2026-08-24T20:10:00Z", "resumedAt": null}]""";
+
+    private const string StillBrokenByTheDriver =
+        """[{"fault": "DriverLost", "occurredAt": "2026-08-24T20:10:00Z", "resumedAt": null}]""";
+
+    private const string ByHand =
+        """{"fault": "StoppedByHand", "tuneFailure": null, "note": "made up by somebody", "noticedAt": "2026-08-24T20:30:00Z"}""";
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
+
+    private static readonly string[] OffTheFixedDisk =
+    [
+        "FixedDiskNotFound",
+        "FixedDiskUnmeasured",
+        "FixedDiskNotWritable",
+        "FixedDiskShortOfRoom",
+    ];
 
     [Fact(DisplayName = "the three lists take the two faults of a disk once the migration is applied, and refused them before it")]
     public async Task TheThreeListsTakeTheTwoFaultsOnceTheMigrationIsApplied()
@@ -132,6 +149,125 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
         await context.Database.EnsureDeletedAsync(Cancel);
     }
 
+    [Fact(DisplayName = "9.1: going back does not fail on a recording that names no tuner: a write that failed stays a lost driver where it broke the recording, and among the reasons, which the older application ties to a tuner, it becomes a stop nobody asked for")]
+    public async Task GoingBackDoesNotFailOnARecordingThatNamesNoTuner()
+    {
+        Guid withoutATuner = Guid.NewGuid();
+        Guid withATuner = Guid.NewGuid();
+        string rest = string.Empty;
+
+        await ThereAndBackAsync(
+            async writing =>
+            {
+                await RecordAsync(
+                    writing,
+                    withoutATuner,
+                    4121,
+                    StillBrokenByTheDisk,
+                    Reasons("StorageUnavailable", "ShortOfTheWindow"),
+                    tuner: null);
+                await RecordAsync(writing, withATuner, 4122, StillBrokenByTheDisk, Reasons("StorageUnavailable"));
+                rest = await RestAsync(writing, "recording", withoutATuner, "interruptions", "outcome_detail");
+            },
+            async back =>
+            {
+                Assert.True(await HoldsAsync(back, "recording", withoutATuner, "interruptions", StillBrokenByTheDriver));
+                Assert.True(await HoldsAsync(back, "recording", withoutATuner, "outcome_detail", Reasons("StoppedUnasked", "ShortOfTheWindow")));
+                Assert.Equal(rest, await RestAsync(back, "recording", withoutATuner, "interruptions", "outcome_detail"));
+                Assert.True(await HoldsAsync(back, "recording", withATuner, "outcome_detail", Reasons("DriverLost")));
+            });
+    }
+
+    [Fact(DisplayName = "9.1: going back does not fail on a recording that did not come out whole and whose only reason is the fixed disk: each of the four stays as the one reason about a disk the older application has")]
+    public async Task GoingBackDoesNotFailOnARecordingWhoseOnlyReasonIsTheFixedDisk()
+    {
+        Guid[] onlyTheFixedDisk = [.. OffTheFixedDisk.Select(_ => Guid.NewGuid())];
+        Guid twice = Guid.NewGuid();
+
+        await ThereAndBackAsync(
+            async writing =>
+            {
+                for (int index = 0; index < OffTheFixedDisk.Length; index++)
+                {
+                    await RecordAsync(writing, onlyTheFixedDisk[index], 4130 + index, "[]", Reasons(OffTheFixedDisk[index]), tuner: null);
+                }
+
+                await RecordAsync(writing, twice, 4135, "[]", Reasons("FixedDiskNotFound", "FixedDiskShortOfRoom"), outcome: "Failed");
+            },
+            async back =>
+            {
+                foreach (Guid kept in onlyTheFixedDisk)
+                {
+                    Assert.True(await HoldsAsync(back, "recording", kept, "outcome_detail", Reasons("RefusedByDiskPrecheck")));
+                }
+
+                Assert.True(await HoldsAsync(back, "recording", twice, "outcome_detail", Reasons("RefusedByDiskPrecheck")));
+            });
+    }
+
+    [Fact(DisplayName = "9.1: going back drops the note of the fixed disk from a recording still running, one that came out whole, one stopped by hand and one that has another reason, and from a line that named nothing else, and going forward again takes what was left")]
+    public async Task GoingBackDropsTheNoteOfTheFixedDiskWhereSomethingElseExplainsTheRow()
+    {
+        Guid running = Guid.NewGuid();
+        Guid whole = Guid.NewGuid();
+        Guid byHand = Guid.NewGuid();
+        Guid shortAsWell = Guid.NewGuid();
+        Guid lineOfTheDiskAlone = Guid.NewGuid();
+        Guid lineOfTheWrite = Guid.NewGuid();
+
+        await ThereAndBackAsync(
+            async writing =>
+            {
+                await RecordAsync(writing, running, 4141, "[]", Reasons("FixedDiskNotFound"), outcome: null, tuner: null);
+                await RecordAsync(writing, whole, 4142, "[]", Reasons("FixedDiskUnmeasured"), outcome: "Complete");
+                await RecordAsync(writing, byHand, 4143, "[]", $"[{Reason("FixedDiskNotWritable")}, {ByHand}]");
+                await RecordAsync(writing, shortAsWell, 4144, "[]", Reasons("RefusedByDiskPrecheck", "FixedDiskShortOfRoom"));
+                await LineAsync(writing, lineOfTheDiskAlone, """["FixedDiskNotFound", "FixedDiskShortOfRoom"]""");
+                await LineAsync(writing, lineOfTheWrite, """["StorageUnavailable"]""");
+            },
+            async back =>
+            {
+                Assert.True(await HoldsAsync(back, "recording", running, "outcome_detail", "[]"));
+                Assert.True(await HoldsAsync(back, "recording", whole, "outcome_detail", "[]"));
+                Assert.True(await HoldsAsync(back, "recording", byHand, "outcome_detail", $"[{ByHand}]"));
+                Assert.True(await HoldsAsync(back, "recording", shortAsWell, "outcome_detail", Reasons("RefusedByDiskPrecheck")));
+                Assert.True(await HoldsAsync(back, "reservation_outcome", lineOfTheDiskAlone, "faults", "[]"));
+                Assert.True(await HoldsAsync(back, "reservation_outcome", lineOfTheWrite, "faults", """["DriverLost"]"""));
+            });
+    }
+
+    private static async Task ThereAndBackAsync(Func<NpgsqlConnection, Task> writes, Func<NpgsqlConnection, Task> reads)
+    {
+        await using CarinaDbContext context = CarinaDbContextFactory.Create(Scratch());
+        await context.Database.EnsureDeletedAsync(Cancel);
+        IMigrator migrator = context.GetService<IMigrator>();
+        await migrator.MigrateAsync(cancellationToken: Cancel);
+        string written;
+
+        await using (NpgsqlConnection writing = await OpenAsync())
+        {
+            await writes(writing);
+            written = (await ScalarAsync(writing, "SELECT count(*)::text FROM recording"))!;
+        }
+
+        await migrator.MigrateAsync(BeforeTheFaultsNamedTheDisk, Cancel);
+
+        await using (NpgsqlConnection back = await OpenAsync())
+        {
+            await reads(back);
+        }
+
+        await migrator.MigrateAsync(cancellationToken: Cancel);
+
+        await using (NpgsqlConnection again = await OpenAsync())
+        {
+            Assert.Equal(written, await ScalarAsync(again, "SELECT count(*)::text FROM recording"));
+            await RecordAsync(again, Guid.NewGuid(), 4199, StillBrokenByTheDisk, Reasons("FixedDiskNotWritable"), tuner: null);
+        }
+
+        await context.Database.EnsureDeletedAsync(Cancel);
+    }
+
     private static string Broken(string fault)
         => $$"""[{"fault": "{{fault}}", "occurredAt": "2026-08-24T20:10:00Z", "resumedAt": "2026-08-24T20:10:05Z"}]""";
 
@@ -158,7 +294,9 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
         Guid id,
         int eventId,
         string interruptions,
-        string detail)
+        string detail,
+        string? outcome = "Truncated",
+        string? tuner = "made-up-0")
     {
         int resumes = interruptions.Split("\"resumedAt\": \"").Length - 1;
 
@@ -180,20 +318,23 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
             VALUES (
                 '{id}', NULL, 47101, 1024, {eventId}, {Airs},
                 'bulk', '{id:N}.m2ts', 1000, {Ends},
-                {Airs}, {Ends}, {Ends},
+                {Airs}, {(outcome is null ? "NULL" : Ends)}, {Ends},
                 0, {resumes}, '{interruptions}'::jsonb,
                 {Airs}, {Ends}, {Ends},
-                'Truncated', '{detail}'::jsonb,
+                {Quoted(outcome)}, '{detail}'::jsonb,
                 0, 0, NULL,
                 'A programme', 'What it is about', '', '[]'::jsonb, 'Undetermined', 0, {Airs},
                 NULL, 'Standalone',
                 false, NULL, NULL,
-                NULL, '[]'::jsonb, '[]'::jsonb, 'made-up-0', 'Pending')
+                NULL, '[]'::jsonb, '[]'::jsonb, {Quoted(tuner)}, 'Pending')
             """,
             connection);
 
         await writing.ExecuteNonQueryAsync(Cancel);
     }
+
+    private static string Quoted(string? value)
+        => value is null ? "NULL" : $"'{value}'";
 
     private static async Task LineAsync(NpgsqlConnection connection, Guid id, string faults)
     {
