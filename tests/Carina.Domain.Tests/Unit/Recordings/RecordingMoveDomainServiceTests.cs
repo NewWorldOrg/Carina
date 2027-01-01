@@ -229,6 +229,58 @@ public sealed class RecordingMoveDomainServiceTests
         Assert.Null(Assert.Single(moves.Rows).Bytes);
     }
 
+    [Fact(DisplayName = "7.1: a recording still being written that already waits to go to a disk counts as its whole window there, so a second one asked for separately does not fit where there is room for one")]
+    public async Task ARecordingStillBeingWrittenThatAlreadyWaitsCountsAsItsWholeWindow()
+    {
+        MoveCandidate first = new(RecordingId.New(), Bulk, null, true, Now.AddMinutes(-30), Now.AddMinutes(30));
+        MoveCandidate second = new(RecordingId.New(), Bulk, null, true, Now.AddMinutes(-30), Now.AddMinutes(30));
+        moves.Keep(first, second);
+        long one = MoveWeighing.Bytes([first]);
+        MoveTarget roomForOne = Room(Shelf, (2 * one) - 1);
+
+        MoveAsked fits = await Service.AskAsync(MoveWish.These([first.Id]), Shelf, [roomForOne], Cancel);
+        MoveAsked tooMuch = await Service.AskAsync(MoveWish.These([second.Id]), Shelf, [roomForOne], Cancel);
+        MovePlan? plan = await Service.PlanAsync(MoveWish.These([second.Id]), [roomForOne], Cancel);
+
+        Assert.Equal(1, fits.Total);
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal([first.Id], moves.Rows.Select(row => row.RecordingId));
+        Assert.Equal([new MovePlanLine(Shelf, (2 * one) - 1, 1, one, 1)], plan?.Targets);
+    }
+
+    [Fact(DisplayName = "7.1: a recording asked for while it was written and ended since counts as the size it was observed at, whichever step its move is at")]
+    public async Task ARecordingThatEndedSinceItWasAskedForCountsAsItsObservedSize()
+    {
+        MoveCandidate written = new(RecordingId.New(), Bulk, null, true, Now.AddMinutes(-30), Now.AddMinutes(30));
+        moves.Keep(written);
+        await Service.AskAsync(MoveWish.These([written.Id]), Shelf, [Room(Shelf, long.MaxValue)], Cancel);
+        moves.Keep(written with { Bytes = 6 * Gigabyte, InFlight = false });
+        MoveCandidate next = Kept(Bulk, 4 * Gigabyte);
+
+        MoveAsked tooMuch = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, (10 * Gigabyte) - 1)], Cancel);
+        moves.Hold(moves.Rows.Single().Begun(Now));
+        MoveAsked stillTooMuch = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, (10 * Gigabyte) - 1)], Cancel);
+        MoveAsked fits = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal(MoveRefusal.NoRoom, stillTooMuch.Refusal);
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), fits);
+    }
+
+    [Fact(DisplayName = "7.1: a move on its way whose size nothing says — no size on its row and no recording to weigh — is never counted as nothing, so nothing more is asked to that disk, and another disk is not held up by it")]
+    public async Task AMoveWhoseSizeNothingSaysIsNeverCountedAsNothing()
+    {
+        moves.Hold(RecordingMove.Asked(RecordingId.New(), Bulk, Shelf, null, Now));
+        MoveCandidate kept = Kept(Bulk, 1);
+
+        MoveAsked toTheSame = await Service.AskAsync(MoveWish.These([kept.Id]), Shelf, [Room(Shelf, long.MaxValue)], Cancel);
+        MovePlan? plan = await Service.PlanAsync(MoveWish.These([kept.Id]), [Room(Shelf, long.MaxValue), Room(Attic, Gigabyte)], Cancel);
+
+        Assert.Equal(MoveRefusal.NoRoom, toTheSame.Refusal);
+        Assert.True(plan?.Targets[0].ShortBytes > 0);
+        Assert.Equal(0, plan?.Targets[1].ShortBytes);
+    }
+
     [Theory(DisplayName = "9.3: between one and a hundred recordings are asked for at once, each counted once however often it is named")]
     [InlineData(0, false)]
     [InlineData(1, true)]

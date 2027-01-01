@@ -24,10 +24,11 @@ public sealed class RecordingMoveDomainService(
         }
 
         IReadOnlyList<RecordingMove> rows = await moves.ListAsync(cancellationToken);
+        IReadOnlyList<MoveCandidate> weighedSince = await WeighedSinceAsync(rows, cancellationToken);
 
         return new MovePlan(
             asked.Count,
-            [.. targets.Where(target => !target.Disk.Equals(wish.From)).Select(target => Line(target, asked, rows))]);
+            [.. targets.Where(target => !target.Disk.Equals(wish.From)).Select(target => Line(target, asked, rows, weighedSince))]);
     }
 
     public async Task<MoveAsked> AskAsync(
@@ -191,7 +192,7 @@ public sealed class RecordingMoveDomainService(
             return MoveAsked.Refused(MoveRefusal.BeingThrownAway, target.Disk);
         }
 
-        if (MoveWeighing.Short(target, MoveWeighing.Bytes(fresh), rows) > 0)
+        if (MoveWeighing.Short(target, fresh, rows, await WeighedSinceAsync(rows, writing)) > 0)
         {
             return MoveAsked.Refused(MoveRefusal.NoRoom, target.Disk);
         }
@@ -240,12 +241,25 @@ public sealed class RecordingMoveDomainService(
         return !row.StopAsked && await moves.StepAsync(row, row.ToBeStopped(Now()), writing);
     }
 
-    private static MovePlanLine Line(MoveTarget target, IReadOnlyList<MoveCandidate> asked, IReadOnlyList<RecordingMove> rows)
+    private async Task<IReadOnlyList<MoveCandidate>> WeighedSinceAsync(IReadOnlyList<RecordingMove> rows, CancellationToken cancellationToken)
+        => MoveWeighing.Unweighed(rows) is { Count: > 0 } unweighed
+            ? await moves.CandidatesAsync(unweighed, cancellationToken)
+            : [];
+
+    private static MovePlanLine Line(
+        MoveTarget target,
+        IReadOnlyList<MoveCandidate> asked,
+        IReadOnlyList<RecordingMove> rows,
+        IReadOnlyList<MoveCandidate> weighedSince)
     {
         IReadOnlyList<MoveCandidate> fresh = MoveWeighing.NotYetAsked(MoveWeighing.LeavingFor(asked, target.Disk), rows);
-        long bytes = MoveWeighing.Bytes(fresh);
 
-        return new MovePlanLine(target.Disk, target.FreeBytes, fresh.Count, bytes, MoveWeighing.Short(target, bytes, rows));
+        return new MovePlanLine(
+            target.Disk,
+            target.FreeBytes,
+            fresh.Count,
+            MoveWeighing.Bytes(fresh),
+            MoveWeighing.Short(target, fresh, rows, weighedSince));
     }
 
     private DateTime Now() => timeProvider.GetUtcNow().UtcDateTime;

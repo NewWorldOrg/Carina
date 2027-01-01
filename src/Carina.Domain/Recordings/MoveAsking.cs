@@ -65,6 +65,8 @@ public sealed record MoveAsked(MoveRefusal? Refusal, OutputRoot To, int Total, i
 
 public static class MoveWeighing
 {
+    private static readonly Int128 MoreThanAnyDiskHolds = (Int128)long.MaxValue + 1;
+
     public static IReadOnlyList<MoveCandidate> LeavingFor(IReadOnlyList<MoveCandidate> asked, OutputRoot to)
     {
         ArgumentNullException.ThrowIfNull(asked);
@@ -101,34 +103,60 @@ public static class MoveWeighing
     {
         ArgumentNullException.ThrowIfNull(moved);
 
+        return Capped(Weight(moved));
+    }
+
+    public static IReadOnlyList<RecordingId> Unweighed(IReadOnlyList<RecordingMove> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+
+        return [.. rows.Where(row => IsOnItsWay(row) && row.Bytes is null).Select(row => row.RecordingId)];
+    }
+
+    public static long Short(
+        MoveTarget target,
+        IReadOnlyList<MoveCandidate> fresh,
+        IReadOnlyList<RecordingMove> rows,
+        IReadOnlyList<MoveCandidate> weighedSince)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(fresh);
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(weighedSince);
+
+        Dictionary<RecordingId, MoveCandidate> since = weighedSince.ToDictionary(candidate => candidate.Id);
+        Int128 needed = Weight(fresh) + target.StillToBeWritten;
+
+        foreach (RecordingMove row in rows.Where(row => row.To.Equals(target.Disk) && IsOnItsWay(row)))
+        {
+            needed += row.Bytes ?? Weight(since.GetValueOrDefault(row.RecordingId));
+        }
+
+        return needed > target.FreeBytes ? Capped(needed - target.FreeBytes) : 0;
+    }
+
+    private static bool IsOnItsWay(RecordingMove row) => row.Step is RecordingMoveStep.Waiting or RecordingMoveStep.Copying;
+
+    private static Int128 Weight(IReadOnlyList<MoveCandidate> moved)
+    {
         Int128 bytes = Int128.Zero;
 
         foreach (MoveCandidate candidate in moved)
         {
-            bytes += candidate.InFlight
-                ? RecordingDemand.AtTheHeaviestRate(candidate.WindowStart, candidate.WindowEnd).HeaviestBytes(candidate.WindowStart)
-                : candidate.Bytes ?? 0;
+            bytes += Weight(candidate);
         }
 
-        return Capped(bytes);
+        return bytes;
     }
 
-    public static long Short(MoveTarget target, long bytes, IReadOnlyList<RecordingMove> rows)
+    private static Int128 Weight(MoveCandidate? candidate) => candidate switch
     {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(rows);
-
-        Int128 onItsWay = Int128.Zero;
-
-        foreach (RecordingMove row in rows.Where(row => row.To.Equals(target.Disk) && row.Step is RecordingMoveStep.Waiting or RecordingMoveStep.Copying))
-        {
-            onItsWay += row.Bytes ?? 0;
-        }
-
-        Int128 needed = bytes + onItsWay + target.StillToBeWritten;
-
-        return needed > target.FreeBytes ? Capped(needed - target.FreeBytes) : 0;
-    }
+        { InFlight: true } => RecordingDemand
+            .AtTheHeaviestRate(candidate.WindowStart, candidate.WindowEnd)
+            .HeaviestBytes(candidate.WindowStart),
+        { Bytes: { } observed } => observed,
+        _ => MoreThanAnyDiskHolds,
+    };
 
     private static long Capped(Int128 bytes) => bytes > long.MaxValue ? long.MaxValue : (long)bytes;
 }
