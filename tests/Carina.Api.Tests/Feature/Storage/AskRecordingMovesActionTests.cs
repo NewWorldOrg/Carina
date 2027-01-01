@@ -2,7 +2,10 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.Events;
 using Carina.Domain.Recordings;
+
+using Puppis.Contracts;
 
 namespace Carina.Api.Tests.Feature.Storage;
 
@@ -63,6 +66,21 @@ public sealed class AskRecordingMovesActionTests
 
         Assert.Equal((HttpStatusCode.Accepted, 0), (status, body.Data().GetProperty("total").GetInt32()));
         Assert.Equal(2, feature.Moves.Rows.Count);
+    }
+
+    [Fact(DisplayName = "a move asked for is told to the pages that are open, and asking again for what is already asked tells nothing")]
+    public async Task AMoveAskedForIsToldOnce()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        feature.Moves.Keep(StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 900));
+
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimaryToTheShelf);
+        AppEventName[] first = [.. feature.Events.Signalled];
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimaryToTheShelf);
+
+        Assert.Equal([AppEventName.Recordings], first);
+        Assert.Equal(first, feature.Events.Signalled);
     }
 
     [Fact(DisplayName = "a process that stopped right after the rows were written leaves them waiting, and the list of disks says the disk is being moved off")]

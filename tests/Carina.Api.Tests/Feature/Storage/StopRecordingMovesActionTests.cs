@@ -2,7 +2,10 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.Events;
 using Carina.Domain.Recordings;
+
+using Puppis.Contracts;
 
 namespace Carina.Api.Tests.Feature.Storage;
 
@@ -40,6 +43,21 @@ public sealed class StopRecordingMovesActionTests
         await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
 
         Assert.Equal([elsewhere.RecordingId], feature.Moves.Rows.Select(row => row.RecordingId));
+    }
+
+    [Fact(DisplayName = "moves that are stopped are told to the pages that are open, and a stop that stops nothing tells nothing")]
+    public async Task AStopIsToldOnce()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        feature.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf));
+
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+        AppEventName[] first = [.. feature.Events.Signalled];
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+
+        Assert.Equal([AppEventName.Recordings], first);
+        Assert.Equal(first, feature.Events.Signalled);
     }
 
     [Fact(DisplayName = "the same stop arriving twice stops each move once: the second is answered 200 with nothing stopped")]

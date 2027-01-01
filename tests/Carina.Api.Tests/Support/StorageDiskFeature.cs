@@ -7,6 +7,7 @@ using Carina.Domain.Base;
 using Carina.Domain.Driver;
 using Carina.Domain.DriverStatus;
 using Carina.Domain.Encodings;
+using Carina.Domain.Events;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
@@ -69,6 +70,7 @@ internal sealed class StorageDiskFeature : IAsyncDisposable
                 services.AddSingleton<IReservationRecordingContract>(Reservations);
                 services.AddSingleton<IDiskFolderSight>(Sight);
                 services.AddSingleton<IAtomicWrite, UnguardedWrites>();
+                services.AddSingleton<IAppEventPublisher>(Events);
             }))
             .WithTestScheme();
 
@@ -99,6 +101,8 @@ internal sealed class StorageDiskFeature : IAsyncDisposable
     public HeldReservationTicks Reservations { get; } = new();
 
     public HeldDiskFolderSight Sight { get; } = new();
+
+    public SilentEvents Events { get; } = new();
 
     public static StorageRootDto Room(OutputRoot name, long free, string? folder = null, bool writable = true)
         => new() { Name = name.Value, Folder = folder, FreeBytes = free, TotalBytes = 800 * Terabyte, Writable = writable };

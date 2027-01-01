@@ -2,7 +2,10 @@ using System.Net;
 using System.Text.Json;
 
 using Carina.Api.Tests.Support;
+using Carina.Domain.Events;
 using Carina.Domain.Recordings;
+
+using Puppis.Contracts;
 
 namespace Carina.Api.Tests.Feature.Storage;
 
@@ -58,6 +61,20 @@ public sealed class ForgetRecordingMovesActionTests
         Assert.Equal(
             new[] { waiting.RecordingId, other.RecordingId }.OrderBy(id => id.Value),
             feature.Moves.Rows.Select(row => row.RecordingId).OrderBy(id => id.Value));
+    }
+
+    [Fact(DisplayName = "failures that are forgotten are told to the pages that are open, and forgetting nothing tells nothing")]
+    public async Task AForgettingIsToldOnce()
+    {
+        await using var feature = new StorageDiskFeature();
+        feature.Moves.Hold(Failed(StorageDiskFeature.Primary));
+
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+        AppEventName[] first = [.. feature.Events.Signalled];
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+
+        Assert.Equal([AppEventName.Recordings], first);
+        Assert.Equal(first, feature.Events.Signalled);
     }
 
     [Fact(DisplayName = "9.3: once its failures are forgotten a disk says nothing of a move any more")]

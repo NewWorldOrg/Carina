@@ -1,6 +1,9 @@
 using Carina.Api.Common;
+using Carina.Domain.Events;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
+
+using Puppis.Contracts;
 
 namespace Carina.Api.Services;
 
@@ -15,7 +18,8 @@ public sealed class RecordingMoveService(
     RecordingMoveDomainService moves,
     RecordingDiskBoard board,
     IRecordingDiskRepository disks,
-    IRecordingMoveRepository rows)
+    IRecordingMoveRepository rows,
+    IAppEventPublisher events)
 {
     public async Task<ServiceResult<RecordingMovesPlanned, StorageRefusal>> PlanAsync(
         MoveWish wish,
@@ -73,6 +77,8 @@ public sealed class RecordingMoveService(
 
         MoveAsked asked = await moves.AskAsync(wish, to, read.Targets, cancellationToken);
 
+        TellWhenChanged(asked.Total);
+
         return asked.Refusal is { } refusal
             ? ServiceResult<MoveAsked, StorageRefusal>.Failure(Said(refusal), Of(refusal))
             : ServiceResult<MoveAsked, StorageRefusal>.Success(asked);
@@ -85,6 +91,8 @@ public sealed class RecordingMoveService(
         ArgumentNullException.ThrowIfNull(wish);
 
         int stopped = await moves.StopAsync(wish, cancellationToken);
+
+        TellWhenChanged(stopped);
 
         return stopped is 0 && await NotThereAsync<RecordingMovesStopped>(wish, cancellationToken) is { } refused
             ? refused
@@ -99,9 +107,19 @@ public sealed class RecordingMoveService(
 
         int forgotten = await moves.ForgetAsync(wish, cancellationToken);
 
+        TellWhenChanged(forgotten);
+
         return forgotten is 0 && await NotThereAsync<RecordingMovesForgotten>(wish, cancellationToken) is { } refused
             ? refused
             : ServiceResult<RecordingMovesForgotten, StorageRefusal>.Success(new RecordingMovesForgotten(wish.From, forgotten));
+    }
+
+    private void TellWhenChanged(int rowsChanged)
+    {
+        if (rowsChanged > 0)
+        {
+            events.Signal(AppEventName.Recordings);
+        }
     }
 
     private async Task<ServiceResult<T, StorageRefusal>?> NotThereAsync<T>(MoveWish wish, CancellationToken cancellationToken)
