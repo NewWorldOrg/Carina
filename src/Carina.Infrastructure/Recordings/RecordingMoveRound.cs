@@ -130,13 +130,13 @@ public sealed class RecordingMoveRound(
     private async Task<Surroundings> LookAroundAsync(CancellationToken cancellationToken)
     {
         DateTime now = Now();
-        IReadOnlyList<Recording> written = await recordings.ListInFlightAsync(cancellationToken);
+        IReadOnlyList<Recording> inFlight = await recordings.ListInFlightAsync(cancellationToken);
         IReadOnlyList<RecordingTick> due = await reservations.DueAtAsync(now, settings.ClearOfAStart, cancellationToken);
 
         return new Surroundings(
             due.Any(tick => !tick.InFlight),
-            written.Select(recording => recording.OutputRoot).ToHashSet(),
-            written.Select(recording => recording.Id).ToHashSet(),
+            inFlight.Where(recording => recording.MayStillBeWritten(now)).Select(recording => recording.OutputRoot).ToHashSet(),
+            inFlight.Select(recording => recording.Id).ToHashSet(),
             checks.IsRunning);
     }
 
@@ -575,7 +575,7 @@ public sealed class RecordingMoveRound(
             return false;
         }
 
-        if (around.Holds(waiting) || around.BeingWritten.Contains(id) || sources.Reads.IsBeingRead(id))
+        if (around.Holds(waiting) || around.NotYetConcluded.Contains(id) || sources.Reads.IsBeingRead(id))
         {
             return false;
         }
@@ -596,7 +596,7 @@ public sealed class RecordingMoveRound(
     private sealed record Surroundings(
         bool StartIsNear,
         IReadOnlySet<OutputRoot> WrittenTo,
-        IReadOnlySet<RecordingId> BeingWritten,
+        IReadOnlySet<RecordingId> NotYetConcluded,
         bool CheckRunning)
     {
         public bool Holds(RecordingMove row) => StartIsNear || WrittenTo.Contains(row.From) || WrittenTo.Contains(row.To);

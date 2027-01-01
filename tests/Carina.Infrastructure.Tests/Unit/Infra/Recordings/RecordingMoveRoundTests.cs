@@ -802,6 +802,25 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.True(written.IsInFlight);
     }
 
+    [Theory(DisplayName = "7.4: a recording that is over and only waits for its file to be weighed, on a disk this process does not see, writes to no disk any more, so it holds no move of another recording from or to that disk")]
+    [InlineData("bulk")]
+    [InlineData("shelf-a-0a1b2c3d")]
+    public async Task ARecordingThatOnlyWaitsToBeWeighedHoldsNoMove(string recordedOn)
+    {
+        Recording unweighed = moving.OverAndUnweighed(new OutputRoot(recordedOn));
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(recording).Step);
+
+        await moving.TickAsync();
+
+        Assert.Equal((RecordingMoveStep.Copying, 0), (moving.Row(recording).Step, moving.Driver.Stops));
+        Assert.True(unweighed.IsInFlight);
+    }
+
     [Fact(DisplayName = "7.4: a copy already placed when the round would stop it for a recording is switched, so a checked copy is never thrown away")]
     public async Task ACopyPlacedWhenItWouldBeStoppedIsSwitched()
     {

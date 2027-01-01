@@ -10,6 +10,8 @@ namespace Carina.Domain.Recordings;
 
 public sealed class Recording
 {
+    public static readonly TimeSpan WindingUp = TimeSpan.FromMinutes(2);
+
     private List<Interruption> interruptions = [];
 
     private List<RecordingGap> gaps = [];
@@ -196,6 +198,8 @@ public sealed class Recording
     public TimeSpan Written => TimeSpan.FromMilliseconds(WrittenDurationMs);
 
     public bool IsOver(DateTime now) => AbortedAt is not null || ExpectedWindowEnd <= now;
+
+    public bool MayStillBeWritten(DateTime now) => IsInFlight && now < (AbortedAt ?? ExpectedWindowEnd) + WindingUp;
 
     public bool IsDueToStop(DateTime now) => AbortedAt is null && ExpectedWindowEnd <= now;
 

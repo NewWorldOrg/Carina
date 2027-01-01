@@ -157,6 +157,20 @@ public sealed class RecordingDiskBoardTests
         Assert.Equal(DiskMoveState.WaitingForRecording, board.Disks[0].Move?.State);
     }
 
+    [Fact(DisplayName = "7.4: a move is not said to wait for a recording that is over and only waits for its file to be weighed, since no programme is recorded to the disk any more")]
+    public async Task AMoveIsNotSaidToWaitForARecordingThatOnlyWaitsToBeWeighed()
+    {
+        driver.Roots = [DiskPlacing.Room(Configured.Value, 40), Found(Shelf, "shelf-a", 70)];
+        driver.Disks = [Disk("shelf-a", 70, Shelf.Value)];
+        disks.Hold(RecordingDiskShelf.Row(Shelf.Value, "shelf-a", inUse: true));
+        moves.Hold(RecordingMove.Asked(RecordingId.New(), Configured, Shelf, 1_000, Now));
+        recordings.Rows.Add(RecordingTickFixture.InFlight(Now.AddMinutes(-40), Now.AddMinutes(-10)));
+
+        DiskBoard board = (await Board.ReadAsync(Cancel)).Board!;
+
+        Assert.Equal(DiskMoveState.Moving, board.Disks[0].Move?.State);
+    }
+
     [Fact(DisplayName = "9.3 canFind false: with a driver from before disks were found the board is the configured roots, only the configured one in use, whatever the table says, and the driver is not asked for disks")]
     public async Task WithAnOlderDriverTheBoardIsTheConfiguredRoots()
     {

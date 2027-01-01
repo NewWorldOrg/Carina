@@ -426,11 +426,19 @@ internal sealed class RecordingMoveHarness : IDisposable
     public Recording BeingWritten(OutputRoot disk)
     {
         Recording recording = RecordingMatrix.Started(disk, 4002);
+        recording.Extend(Now.AddHours(1));
 
+        return InFlight(recording);
+    }
+
+    public Recording OverAndUnweighed(OutputRoot disk) => InFlight(RecordingMatrix.Started(disk, 4003));
+
+    private Recording InFlight(Recording recording)
+    {
         Recordings.Rows.Add(recording);
         Moves.Keep(new MoveCandidate(
             recording.Id,
-            disk,
+            recording.OutputRoot,
             null,
             true,
             recording.ExpectedWindowStart,

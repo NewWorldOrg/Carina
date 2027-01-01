@@ -123,7 +123,7 @@ public sealed class RecordingDiskBoard(
             canFind ? await moves.ListAsync(cancellationToken) : [],
             new MoveSurroundings(
                 ahead.Any(tick => tick.EffectiveStartAt <= now + moving.ClearOfAStart),
-                written.Select(recording => recording.OutputRoot).ToHashSet()),
+                written.Where(recording => recording.MayStillBeWritten(now)).Select(recording => recording.OutputRoot).ToHashSet()),
             reserved);
         DisksInUse inUse = canFind
             ? DisksInUse.Of(rows, settings.OutputRoot)

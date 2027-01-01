@@ -1873,6 +1873,28 @@ public sealed class RecordingTests
         Assert.True(recording.IsOver(recording.ExpectedWindowStart));
     }
 
+    [Fact(DisplayName = "a recording may still be written until its session has had time to wind up after its window closed or after it was asked to stop, and not after that, though nothing has concluded it")]
+    public void ARecordingMayStillBeWrittenUntilItsSessionHasWoundUp()
+    {
+        Recording left = RecordingFactory.Started();
+        Recording stopped = RecordingFactory.Started();
+        DateTime closed = left.ExpectedWindowEnd;
+        DateTime asked = Now.AddMinutes(10);
+        stopped.Abort(asked);
+
+        Assert.Equal(
+            (true, true, false),
+            (left.MayStillBeWritten(Now), left.MayStillBeWritten(closed), left.MayStillBeWritten(closed + Recording.WindingUp)));
+        Assert.Equal(
+            (true, false),
+            (stopped.MayStillBeWritten(asked), stopped.MayStillBeWritten(asked + Recording.WindingUp)));
+        Assert.True(left.IsInFlight && stopped.IsInFlight);
+    }
+
+    [Fact(DisplayName = "a recording that was concluded is written no more, whatever its window says")]
+    public void AConcludedRecordingIsWrittenNoMore()
+        => Assert.False(SettledWithScramblingUnresolved().MayStillBeWritten(Now));
+
     [Fact(DisplayName = "BR-KD-009: a recording that follows its programme later is over when the later end comes")]
     public void ARecordingThatFollowsItsProgrammeIsOverWhenTheLaterEndComes()
     {
@@ -2072,7 +2094,7 @@ public sealed class RecordingTests
     [Fact]
     public void ARecordingAnswersTheseQuestionsAndNothingElse()
         => Assert.Equal(
-            ["Follows", "IsDueToStop", "IsOver", "KeepsCountingAt", "StoppedWritingAt"],
+            ["Follows", "IsDueToStop", "IsOver", "KeepsCountingAt", "MayStillBeWritten", "StoppedWritingAt"],
             Named(Declared(BindingFlags.Public | BindingFlags.Instance).Where(method => !Changes(method))));
 
     [Fact]
@@ -2086,6 +2108,7 @@ public sealed class RecordingTests
             _ = recording.IsDueToStop(AnHourLater);
             _ = recording.IsOver(AnHourLater);
             _ = recording.KeepsCountingAt(AnHourLater);
+            _ = recording.MayStillBeWritten(AnHourLater);
             _ = recording.StoppedWritingAt(Now, AnHourLater);
 
             Assert.Equal(before, Read(recording));
