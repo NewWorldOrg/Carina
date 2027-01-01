@@ -25,7 +25,7 @@ public sealed class RecordingMoveRound(
     IRecordingRepository recordings,
     IReservationRecordingContract reservations,
     IRecordingEncodes encodes,
-    IOutputRootMounts mounts,
+    RecordingSources sources,
     IIntegrityCheckWatch checks,
     RecordingMoveMemory memory,
     RecordingMoveSettings settings,
@@ -51,6 +51,8 @@ public sealed class RecordingMoveRound(
 
         if (!heard.TryGetValue(out _))
         {
+            await EndWhatADriverThatMovesNothingWasToldToStopAsync(underWay, heard, cancellationToken);
+
             return run;
         }
 
@@ -84,6 +86,41 @@ public sealed class RecordingMoveRound(
         }
     }
 
+    private async Task EndWhatADriverThatMovesNothingWasToldToStopAsync(
+        RecordingMove[] underWay,
+        DriverCall<IReadOnlyList<RecordingMoveDto>> heard,
+        CancellationToken cancellationToken)
+    {
+        if (!MoveReadings.SaysTheDriverMovesNothing(heard))
+        {
+            return;
+        }
+
+        foreach (RecordingMove stopped in underWay.Where(row => row.StopAsked))
+        {
+            await UndisturbedAsync(() => EndedUnfinishedAsync(stopped, cancellationToken), stopped);
+        }
+    }
+
+    private async Task EndedUnfinishedAsync(RecordingMove stopped, CancellationToken cancellationToken)
+    {
+        if (!await moves.RemoveAsync(stopped, cancellationToken))
+        {
+            return;
+        }
+
+        memory.NoLongerCopied(stopped.RecordingId);
+        run = run with { Removed = run.Removed + 1 };
+        logger.LogWarning(
+            "The move of recording {Recording} from {From} to {To} was told to stop at '{Step}' and this driver moves "
+            + "nothing, so the move ends here: the recording stays where its row says, and a file the move left on the "
+            + "other disk is listed by the ledger check.",
+            stopped.RecordingId.Wire,
+            stopped.From.Value,
+            stopped.To.Value,
+            RecordingMoveSteps.Word(stopped.Step));
+    }
+
     private async Task<Surroundings> LookAroundAsync(CancellationToken cancellationToken)
     {
         DateTime now = Now();
@@ -115,7 +152,7 @@ public sealed class RecordingMoveRound(
     {
         RecordingId id = switched.RecordingId;
 
-        if (around.CheckRunning || mounts.Reads.IsBeingRead(id) || await encodes.AnyUnderWayAsync(id, cancellationToken))
+        if (around.CheckRunning || sources.Reads.IsBeingRead(id) || await encodes.AnyUnderWayAsync(id, cancellationToken))
         {
             return;
         }
@@ -168,7 +205,7 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        mounts.Reads.Moved(switched.RecordingId, switched.To, switched.From);
+        sources.Reads.Moved(switched.RecordingId, switched.To, switched.From);
         run = keepWhy ? run with { Failed = run.Failed + 1 } : run with { Removed = run.Removed + 1 };
         logger.LogWarning(
             "Recording {Recording} is read from {From} again, because its file on {To} is not there to be read.",
@@ -198,7 +235,22 @@ public sealed class RecordingMoveRound(
 
         if (sourceIsThere && !targetIsThere)
         {
+            await PutBackWhereItsFileStillIsAsync(switched, cancellationToken);
+        }
+    }
+
+    private async Task PutBackWhereItsFileStillIsAsync(RecordingMove switched, CancellationToken cancellationToken)
+    {
+        RecordingSource left = await sources.FindAsync(switched.From, FileOf(switched), cancellationToken);
+
+        if (left.Standing is RecordingSourceStanding.Found)
+        {
             await SwitchedBackAsync(switched, keepWhy: false, cancellationToken);
+        }
+
+        if (left.Standing is RecordingSourceStanding.NotThere)
+        {
+            await GivenUpAsync(switched, MoveProblems.SourceMissing, cancellationToken);
         }
     }
 
@@ -208,9 +260,11 @@ public sealed class RecordingMoveRound(
         Surroundings around,
         CancellationToken cancellationToken)
     {
-        if (copying.StopAsked || around.Holds(copying))
+        bool toBeThrownAway = copying.StopAsked && !await StandsAtItsTargetAsync(copying, cancellationToken);
+
+        if (toBeThrownAway || around.Holds(copying))
         {
-            await StopAsync(copying, cancellationToken);
+            await StopAsync(copying, toBeThrownAway, cancellationToken);
 
             return;
         }
@@ -227,7 +281,10 @@ public sealed class RecordingMoveRound(
         await ApplyAsync(copying, reading, cancellationToken);
     }
 
-    private async Task StopAsync(RecordingMove copying, CancellationToken cancellationToken)
+    private async Task<bool> StandsAtItsTargetAsync(RecordingMove copying, CancellationToken cancellationToken)
+        => (await sources.FindAsync(copying.To, FileOf(copying), cancellationToken)).Standing is RecordingSourceStanding.Found;
+
+    private async Task StopAsync(RecordingMove copying, bool toBeThrownAway, CancellationToken cancellationToken)
     {
         CopyReading reading = MoveReadings.OfTheList(copying, await driver.StopMovesAsync(cancellationToken));
 
@@ -243,7 +300,7 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        if (copying.StopAsked)
+        if (toBeThrownAway)
         {
             await RemovedAsync(copying, cancellationToken);
 
@@ -315,7 +372,7 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        mounts.Reads.Moved(copying.RecordingId, copying.From, copying.To);
+        sources.Reads.Moved(copying.RecordingId, copying.From, copying.To);
         memory.NoLongerCopied(copying.RecordingId);
         run = run with { Switched = run.Switched + 1 };
     }
@@ -393,7 +450,7 @@ public sealed class RecordingMoveRound(
     {
         RecordingId id = waiting.RecordingId;
 
-        if (around.Holds(waiting) || around.BeingWritten.Contains(id) || mounts.Reads.IsBeingRead(id))
+        if (around.Holds(waiting) || around.BeingWritten.Contains(id) || sources.Reads.IsBeingRead(id))
         {
             return false;
         }
@@ -404,6 +461,8 @@ public sealed class RecordingMoveRound(
 
     private static bool BoundForTheSameDisk(RecordingMove row, RecordingMove full)
         => row.Step is RecordingMoveStep.Waiting && row.To.Equals(full.To);
+
+    private static RecordingFileName FileOf(RecordingMove row) => new(RecordingMove.FileOf(row.RecordingId));
 
     private static bool IsThere(IReadOnlyList<StorageRootDto> roots, OutputRoot disk)
         => StorageRoots.Find(roots, disk.Value) is { TotalBytes: > 0 };

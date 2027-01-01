@@ -4,6 +4,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,6 +21,8 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
     private bool stopInForce;
 
+    public Func<string, string>? WhereTheAppLooks { get; set; }
+
     public bool DeclaresMoves { get; set; } = true;
 
     public bool Unreachable { get; set; }
@@ -34,6 +37,8 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
     public bool StopAnswersLate { get; set; }
 
+    public bool PlacesJustBeforeItIsToldToStop { get; set; }
+
     public List<RecordingMoveRequest> Begun { get; } = [];
 
     public List<RecordingMoveRequest> Copies { get; } = [];
@@ -46,9 +51,9 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
     public RecordingMoveDto? Last => last;
 
-    public void Holds(OutputRoot disk, RecordingId recording, long bytes) => files[(disk.Value, recording.Wire)] = bytes;
+    public void Holds(OutputRoot disk, RecordingId recording, long bytes) => Put(disk.Value, recording.Wire, bytes);
 
-    public void Loses(OutputRoot disk, RecordingId recording) => files.Remove((disk.Value, recording.Wire));
+    public void Loses(OutputRoot disk, RecordingId recording) => Take(disk.Value, recording.Wire);
 
     public bool Has(OutputRoot disk, RecordingId recording) => files.ContainsKey((disk.Value, recording.Wire));
 
@@ -56,7 +61,7 @@ internal sealed class MovingDriver : IRecordingMoveDriver
     {
         RecordingMoveDto working = Working() ?? throw new InvalidOperationException("No copy is under way to be placed.");
 
-        files[(working.To, working.RecordingId)] = files[(working.From, working.RecordingId)];
+        Put(working.To, working.RecordingId, files[(working.From, working.RecordingId)]);
         last = working with { State = MoveStates.Placed, BytesCopied = working.BytesTotal };
     }
 
@@ -109,6 +114,11 @@ internal sealed class MovingDriver : IRecordingMoveDriver
         if (Unanswering<IReadOnlyList<RecordingMoveDto>>() is { } unanswered)
         {
             return Task.FromResult(unanswered);
+        }
+
+        if (PlacesJustBeforeItIsToldToStop && Working() is not null)
+        {
+            Places();
         }
 
         if (StopAnswersLate && Working() is not null)
@@ -176,7 +186,7 @@ internal sealed class MovingDriver : IRecordingMoveDriver
             return Refused<RecordingErasedDto>(MoveProblems.TargetNotInPlace);
         }
 
-        files.Remove((from, recordingId));
+        Take(from, recordingId);
 
         return DriverCall<RecordingErasedDto>.Reached(new RecordingErasedDto { FileRemoved = true });
     }
@@ -226,6 +236,31 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
         return DriverCall<RecordingMoveDto>.Reached(last);
     }
+
+    private void Put(string disk, string recording, long bytes)
+    {
+        files[(disk, recording)] = bytes;
+
+        if (SeenByTheApp(disk, recording) is { } seen)
+        {
+            File.WriteAllBytes(seen, []);
+        }
+    }
+
+    private void Take(string disk, string recording)
+    {
+        files.Remove((disk, recording));
+
+        if (SeenByTheApp(disk, recording) is { } seen)
+        {
+            File.Delete(seen);
+        }
+    }
+
+    private string? SeenByTheApp(string disk, string recording)
+        => WhereTheAppLooks?.Invoke(disk) is { } room && Directory.Exists(room)
+            ? Path.Combine(room, RecordingFile.Of(recording))
+            : null;
 
     private void Stop()
     {
@@ -288,7 +323,7 @@ internal sealed class CheckWatch : IIntegrityCheckWatch
     public bool IsRunning { get; set; }
 }
 
-internal sealed class RecordingMoveHarness
+internal sealed class RecordingMoveHarness : IDisposable
 {
     public static readonly OutputRoot Bulk = RecordingMatrix.Bulk;
 
@@ -298,9 +333,16 @@ internal sealed class RecordingMoveHarness
 
     public const long Size = 1_000;
 
+    private readonly TempTree seenByTheApp = new();
+
     public RecordingMoveHarness()
     {
-        Driver.Disks.AddRange([Bulk.Value, Shelf.Value, Attic.Value]);
+        OutputRoot[] disks = [Bulk, Shelf, Attic];
+
+        Driver.Disks.AddRange(disks.Select(disk => disk.Value));
+        Driver.WhereTheAppLooks = disk => seenByTheApp.Under(disk);
+        Mounts.Hold([.. disks.Select(disk => new StorageRootPath(disk, seenByTheApp.HoldingDirectory(disk.Value).Under(disk.Value)))]);
+        Sources = new RecordingSources(Mounts, Clock);
     }
 
     public HandTurnedClock Clock { get; } = new();
@@ -316,6 +358,8 @@ internal sealed class RecordingMoveHarness
     public EncodesUnderWay Encodes { get; } = new();
 
     public HeldOutputRootMounts Mounts { get; } = new();
+
+    public RecordingSources Sources { get; }
 
     public CheckWatch Checks { get; } = new();
 
@@ -333,7 +377,7 @@ internal sealed class RecordingMoveHarness
             Recordings,
             Reservations,
             Encodes,
-            Mounts,
+            Sources,
             Checks,
             Memory,
             RecordingMoveSettings.Default,
@@ -341,6 +385,20 @@ internal sealed class RecordingMoveHarness
             NullLogger<RecordingMoveRound>.Instance).RunAsync(CancellationToken.None);
 
     public void TheAppStartsAgain() => Memory = new RecordingMoveMemory();
+
+    public void TheAppLosesSightOf(OutputRoot disk) => Directory.Delete(seenByTheApp.Under(disk.Value), recursive: true);
+
+    public void TheAppSeesAgain(OutputRoot disk, params RecordingId[] held)
+    {
+        seenByTheApp.HoldingDirectory(disk.Value);
+
+        foreach (RecordingId recording in held.Where(recording => Driver.Has(disk, recording)))
+        {
+            seenByTheApp.Holding($"{disk.Value}/{RecordingMove.FileOf(recording)}", []);
+        }
+    }
+
+    public void Dispose() => seenByTheApp.Dispose();
 
     public Recording Kept(OutputRoot disk)
     {

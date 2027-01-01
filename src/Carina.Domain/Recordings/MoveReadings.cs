@@ -89,6 +89,13 @@ public static class MoveReadings
             : new CopyReading(CopyStanding.Unheard, null);
     }
 
+    public static bool SaysTheDriverMovesNothing<T>(DriverCall<T> call)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+
+        return string.Equals(call.Problem?.Title, SessionRefusalTitles.CapabilityMissing, StringComparison.Ordinal);
+    }
+
     public static SourceReading OfTheSource(DriverCall<RecordingErasedDto> call)
     {
         ArgumentNullException.ThrowIfNull(call);

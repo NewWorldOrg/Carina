@@ -131,6 +131,19 @@ public sealed class MoveReadingsTests
             SourceStanding.Later,
             MoveReadings.OfTheSource(DriverCall<RecordingErasedDto>.Unreachable("no answer in time")).Standing);
 
+    [Fact(DisplayName = "only a driver that does not declare the capability is read as one that moves nothing: one that did not answer, one that refused for another reason and one that answered may all be copying")]
+    public void OnlyADriverWithoutTheCapabilityMovesNothing()
+    {
+        Assert.True(MoveReadings.SaysTheDriverMovesNothing(
+            Refused<IReadOnlyList<RecordingMoveDto>>(SessionRefusalTitles.CapabilityMissing)));
+        Assert.False(MoveReadings.SaysTheDriverMovesNothing(
+            DriverCall<IReadOnlyList<RecordingMoveDto>>.Unreachable("no answer in time")));
+        Assert.False(MoveReadings.SaysTheDriverMovesNothing(
+            Refused<IReadOnlyList<RecordingMoveDto>>(SessionRefusalTitles.OutputUnavailable)));
+        Assert.False(MoveReadings.SaysTheDriverMovesNothing(
+            DriverCall<IReadOnlyList<RecordingMoveDto>>.Reached([])));
+    }
+
     [Fact(DisplayName = "a word of the driver longer than the table keeps is cut, and an empty one becomes the plain word for a refusal")]
     public void AReasonFitsTheTable()
     {

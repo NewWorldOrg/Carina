@@ -13,13 +13,15 @@ using static Carina.Infrastructure.Tests.Fixtures.Recordings.RecordingMoveHarnes
 namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
 
 [Trait("Category", "Unit")]
-public sealed class RecordingMoveJobTests
+public sealed class RecordingMoveJobTests : IDisposable
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     private readonly RecordingMoveHarness moving = new();
 
     private readonly RecordingAppEvents events = new();
+
+    public void Dispose() => moving.Dispose();
 
     [Fact(DisplayName = "a round that moved a recording on tells the screens the recordings changed, and one that changed nothing tells them nothing")]
     public async Task ARoundThatChangedSomethingTellsTheScreens()
@@ -80,7 +82,7 @@ public sealed class RecordingMoveJobTests
             moving.Recordings,
             moving.Reservations,
             moving.Encodes,
-            moving.Mounts,
+            moving.Sources,
             moving.Checks,
             moving.Memory,
             RecordingMoveSettings.Default,

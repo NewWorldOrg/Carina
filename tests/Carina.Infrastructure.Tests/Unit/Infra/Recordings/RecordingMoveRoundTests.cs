@@ -11,11 +11,13 @@ using static Carina.Infrastructure.Tests.Fixtures.Recordings.RecordingMoveHarnes
 namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
 
 [Trait("Category", "Unit")]
-public sealed class RecordingMoveRoundTests
+public sealed class RecordingMoveRoundTests : IDisposable
 {
     private static readonly TimeSpan PastTheRest = RecordingMoveSettings.Default.RestAfterBeingPutBack + TimeSpan.FromSeconds(1);
 
     private readonly RecordingMoveHarness moving = new();
+
+    public void Dispose() => moving.Dispose();
 
     [Fact(DisplayName = "7.2: a recording asked for is copied, its row is switched with the recording's, the file it left is removed and the row is done, one step a round")]
     public async Task ARecordingIsCopiedSwitchedAndItsSourceRemoved()
@@ -348,6 +350,51 @@ public sealed class RecordingMoveRoundTests
         Assert.Equal(Bulk, recording.OutputRoot);
         Assert.Equal(Bulk, moving.Mounts.Reads.Now(recording.Id, Shelf));
         Assert.True(moving.Driver.Has(Bulk, recording.Id));
+    }
+
+    [Fact(DisplayName = "7.3 (switched, source already removed, target disk gone): the removal the app never heard the answer of took the file, so a stop does not put the recording back on a disk that no longer holds it — the row fails with sourceMissing, the recording stays on the disk it was moved to, and the same stop again changes nothing")]
+    public async Task AStopDoesNotPutARecordingBackWhereItsFileIsGone()
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        moving.Driver.Loses(Bulk, recording.Id);
+        moving.Driver.Away.Add(Shelf.Value);
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.Equal(Shelf, recording.OutputRoot);
+        Assert.Equal(MoveProblems.SourceMissing, moving.Row(recording).WhyItFailed);
+        Assert.Equal((1, 0), (run.Failed, run.Removed));
+
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        RecordingMoveRun again = await moving.TickAsync();
+
+        Assert.False(again.ChangedSomething);
+        Assert.Equal(Shelf, recording.OutputRoot);
+        Assert.Equal(MoveProblems.SourceMissing, moving.Row(recording).WhyItFailed);
+    }
+
+    [Fact(DisplayName = "7.3 row 8: while this process does not see the disk the recording left, it cannot tell whether the file is still there, so a stop neither puts the recording back nor fails the row; once the disk is seen again the recording is put back")]
+    public async Task AStopWaitsWhileTheDiskTheRecordingLeftIsOutOfSight()
+    {
+        Recording recording = moving.Kept(Bulk);
+        await moving.SwitchedAsync(recording, Shelf);
+        moving.Driver.Away.Add(Shelf.Value);
+        moving.TheAppLosesSightOf(Bulk);
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.False(run.ChangedSomething);
+        Assert.Equal((RecordingMoveStep.Switched, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
+        Assert.Equal(Shelf, recording.OutputRoot);
+
+        moving.TheAppSeesAgain(Bulk, recording.Id);
+        await moving.TickAsync();
+
+        Assert.Null(moving.RowOrNone(recording));
+        Assert.Equal(Bulk, recording.OutputRoot);
     }
 
     [Fact(DisplayName = "7.3 rows 7 and 8: with both disks gone, or the driver not saying which is there, a stop changes nothing yet")]
@@ -720,6 +767,94 @@ public sealed class RecordingMoveRoundTests
         Assert.False(moving.Driver.Has(Bulk, recording.Id));
     }
 
+    [Fact(DisplayName = "7.4 stop: a copy that was renamed into place before the driver started again is not thrown away by a stop — the row is kept and the driver is not told to stop, it is asked again and checks the two files, and that one recording is moved to the end")]
+    public async Task AStopDoesNotThrowAwayACopyInPlaceThatTheDriverForgot()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        moving.Driver.StartsAgain();
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.RowOrNone(recording)?.Step);
+        Assert.Equal((0, MoveStates.Verifying), (moving.Driver.Stops, moving.Driver.Last?.State));
+        Assert.Single(moving.Driver.Copies);
+
+        moving.Driver.Places();
+        await moving.TickAsync();
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Done, moving.Row(recording).Step);
+        Assert.Equal(Shelf, recording.OutputRoot);
+        Assert.False(moving.Driver.Has(Bulk, recording.Id));
+        Assert.True(moving.Driver.Has(Shelf, recording.Id));
+    }
+
+    [Fact(DisplayName = "7.4 stop: the same copy in place while a programme is recorded on one of its disks is neither thrown away nor checked yet — the row goes back to waiting, and it is checked and moved once the disk is free")]
+    public async Task ACopyInPlaceToldToStopWaitsForARecordingToEnd()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        moving.Driver.StartsAgain();
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        Recording written = moving.BeingWritten(Shelf);
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Waiting, moving.RowOrNone(recording)?.Step);
+        Assert.True(moving.Driver.Has(Shelf, recording.Id));
+
+        moving.Recordings.Rows.Remove(written);
+        moving.Clock.Turn(PastTheRest);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        await moving.TickAsync();
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Done, moving.Row(recording).Step);
+        Assert.Equal(Shelf, recording.OutputRoot);
+    }
+
+    [Fact(DisplayName = "7.4 stop: a copy the driver renames into place after this process looked at the target and before the stop reaches it is answered with placed, so the row is not taken away and that one recording is moved to the end")]
+    public async Task ACopyPlacedBetweenTheLookAndTheStopIsNotTakenAway()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.PlacesJustBeforeItIsToldToStop = true;
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+
+        await moving.TickAsync();
+
+        Assert.Equal((1, RecordingMoveStep.Switched), (moving.Driver.Stops, moving.Row(recording).Step));
+        Assert.Equal(Shelf, recording.OutputRoot);
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Done, moving.Row(recording).Step);
+        Assert.False(moving.Driver.Has(Bulk, recording.Id));
+    }
+
+    [Fact(DisplayName = "7.4 stop: a file of another size standing at the target under the recording's name is not left without a word either — the stop does not take the row away, the driver refuses with targetHoldsAnotherFile, the row fails and both files stay")]
+    public async Task AStopDoesNotHideAnotherFileAtTheTarget()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Moves.Hold(moving.Asked(recording, Shelf).Begun(moving.Now).ToBeStopped(moving.Now));
+        moving.Driver.Holds(Shelf, recording.Id, Size + 1);
+
+        await moving.TickAsync();
+
+        Assert.Equal(MoveProblems.TargetHoldsAnotherFile, moving.Row(recording).WhyItFailed);
+        Assert.Equal(Bulk, recording.OutputRoot);
+        Assert.True(moving.Driver.Has(Bulk, recording.Id) && moving.Driver.Has(Shelf, recording.Id));
+        Assert.Equal(0, moving.Driver.Stops);
+    }
+
     [Fact(DisplayName = "as built: a stop the driver answers with 503 stays in force, so the row is kept until a later answer says the copy has stopped")]
     public async Task AStopAnsweredLateKeepsTheRowUntilTheCopyHasStopped()
     {
@@ -775,6 +910,37 @@ public sealed class RecordingMoveRoundTests
         Assert.Equal(
             (RecordingMoveStep.Waiting, RecordingMoveStep.Copying, RecordingMoveStep.Switched),
             (moving.Row(waiting).Step, moving.Row(copying).Step, moving.Row(switched).Step));
+        Assert.Equal(begunBefore, moving.Driver.Begun.Count);
+        Assert.Empty(moving.Driver.ErasuresAsked);
+        Assert.Equal(0, moving.Driver.Stops);
+    }
+
+    [Theory(DisplayName = "9.2: a stop is not left waiting for a driver that moves nothing — with one that does not declare recordingDisks the copying and switched rows told to stop are taken away, each recording stays where its row says and the driver is asked for nothing; with one that does not answer, which may still be copying, they stay")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStopIsNotLeftWaitingForAnOlderDriver(bool older)
+    {
+        Recording copying = moving.Kept(Bulk);
+        Recording switched = moving.Kept(Attic);
+        await moving.SwitchedAsync(switched, Shelf);
+        RecordingRead reading = moving.Mounts.Reads.Begin(switched.Id, Shelf);
+        moving.Asked(copying, Shelf);
+        await moving.TickAsync();
+        reading.Dispose();
+        int begunBefore = moving.Driver.Begun.Count;
+        moving.Driver.DeclaresMoves = !older;
+        moving.Driver.Unreachable = !older;
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(Attic, CancellationToken.None);
+
+        RecordingMoveRun run = await moving.TickAsync();
+        RecordingMoveRun again = await moving.TickAsync();
+
+        Assert.Equal(older ? 0 : 2, moving.Moves.Rows.Count);
+        Assert.Equal(older ? 2 : 0, run.Removed);
+        Assert.False(again.ChangedSomething);
+        Assert.Equal((Bulk, Shelf), (copying.OutputRoot, switched.OutputRoot));
+        Assert.True(moving.Driver.Has(Attic, switched.Id));
         Assert.Equal(begunBefore, moving.Driver.Begun.Count);
         Assert.Empty(moving.Driver.ErasuresAsked);
         Assert.Equal(0, moving.Driver.Stops);
