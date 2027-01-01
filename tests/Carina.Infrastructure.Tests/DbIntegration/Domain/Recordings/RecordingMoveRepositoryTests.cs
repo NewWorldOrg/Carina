@@ -64,6 +64,23 @@ public sealed class RecordingMoveRepositoryTests(MigratedRepositoryDatabase data
         Assert.Null(await WithAsync(moves => moves.FindAsync(OnSpare.Id, Cancel)));
     }
 
+    [Fact(DisplayName = "9.3: the moves of the recordings named are read together, each under its recording, and one that has no move is not among them")]
+    public async Task TheMovesOfTheRecordingsNamedAreReadTogether()
+    {
+        RecordingMove copying = await ReachedAsync(OnBulk, RecordingMoveStep.Copying);
+        RecordingMove failed = await ReachedAsync(OnSpare, RecordingMoveStep.Failed);
+
+        IReadOnlyDictionary<RecordingId, RecordingMove> read =
+            await WithAsync(moves => moves.FindEachAsync([OnBulk.Id, AlsoOnBulk.Id, OnSpare.Id], Cancel));
+
+        Assert.Equal(
+            new[] { OnBulk.Id, OnSpare.Id }.OrderBy(id => id.Value),
+            read.Keys.OrderBy(id => id.Value));
+        Assert.Equal((Read(copying), Read(failed)), (Read(read[OnBulk.Id]), Read(read[OnSpare.Id])));
+        Assert.Equal([OnSpare.Id], (await WithAsync(moves => moves.FindEachAsync([OnSpare.Id], Cancel))).Keys);
+        Assert.Empty(await WithAsync(moves => moves.FindEachAsync([], Cancel)));
+    }
+
     [Theory(DisplayName = "asking again for a recording whose move is under way writes nothing, and the move stays as it was")]
     [InlineData(RecordingMoveStep.Waiting)]
     [InlineData(RecordingMoveStep.Copying)]

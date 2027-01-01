@@ -29,6 +29,20 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
             .FirstOrDefaultAsync(move => move.RecordingId == recording, cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<RecordingId, RecordingMove>> FindEachAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        List<RecordingId> asked = [.. recordings];
+
+        return await context.Set<RecordingMove>()
+            .AsNoTracking()
+            .Where(move => asked.Contains(move.RecordingId))
+            .ToDictionaryAsync(move => move.RecordingId, cancellationToken);
+    }
+
     public async Task<int> AskAsync(IReadOnlyList<RecordingMove> asked, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(asked);

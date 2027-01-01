@@ -538,6 +538,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "abortedAt", "expectedWindow", "promisedWindowEnd", "writtenDurationMs", "resumeCount", "fileSizeBytes",
                 "observedAt", "outputRoot", "fileName", "tunerDeviceId", "drops", "thumbnail", "broadcastGroup", "encode",
                 "unfinishedDeletion", "leftScrambled", "descrambledAt", "gaps", "missedMs", "watchedPositionSec",
+                "move",
             ],
             properties.AsObject().Select(entry => entry.Key).ToArray());
         string[] watchedTypes = [.. properties["watchedPositionSec"]!["type"]!.AsArray().Select(type => type!.GetValue<string>())];
@@ -1473,7 +1474,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             ["recording", "reconciliation", "interruptions", "positions", "move"],
             Fields(schemas, "RecordingDetailResponder"));
-        Assert.Equal(["to", "state", "reason"], Fields(schemas, "RecordingMoveResponder"));
+        Assert.Equal(["to", "state", "reason", "from", "stopping"], Fields(schemas, "RecordingMoveResponder"));
+        Assert.Equal(["to", "state"], Fields(schemas, "RecordingMoveMarkResponder"));
         Assert.Equal(["waiting", "moving", "failed"], Values(schemas, "RecordingMoveState"));
         Assert.Equal(
             [

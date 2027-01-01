@@ -19,6 +19,10 @@ public interface IRecordingMoveRepository
 
     Task<RecordingMove?> FindAsync(RecordingId recording, CancellationToken cancellationToken);
 
+    Task<IReadOnlyDictionary<RecordingId, RecordingMove>> FindEachAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken);
+
     Task<int> AskAsync(IReadOnlyList<RecordingMove> asked, CancellationToken cancellationToken);
 
     Task<bool> StepAsync(RecordingMove before, RecordingMove after, CancellationToken cancellationToken);

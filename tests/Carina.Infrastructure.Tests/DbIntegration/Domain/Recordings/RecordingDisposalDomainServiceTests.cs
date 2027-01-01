@@ -421,6 +421,11 @@ public sealed class RecordingDisposalDomainServiceTests : IClassFixture<Migrated
             return await inner.FindAsync(recording, cancellationToken);
         }
 
+        public Task<IReadOnlyDictionary<RecordingId, RecordingMove>> FindEachAsync(
+            IReadOnlyCollection<RecordingId> recordings,
+            CancellationToken cancellationToken)
+            => inner.FindEachAsync(recordings, cancellationToken);
+
         public async Task<int> AskAsync(IReadOnlyList<RecordingMove> asked, CancellationToken cancellationToken)
         {
             await halt.PassAsync(Halt.Asking);

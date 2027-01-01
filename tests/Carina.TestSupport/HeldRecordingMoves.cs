@@ -12,6 +12,8 @@ public sealed class HeldRecordingMoves : IRecordingMoveRepository
 
     public int Turns { get; private set; }
 
+    public List<int> EachAsked { get; } = [];
+
     public Func<RecordingMove, RecordingMove, bool>? BeforeStep { get; set; }
 
     public IReadOnlyList<RecordingMove> Rows
@@ -79,6 +81,21 @@ public sealed class HeldRecordingMoves : IRecordingMoveRepository
         lock (gate)
         {
             return Task.FromResult(held.GetValueOrDefault(recording));
+        }
+    }
+
+    public Task<IReadOnlyDictionary<RecordingId, RecordingMove>> FindEachAsync(
+        IReadOnlyCollection<RecordingId> asked,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+
+        lock (gate)
+        {
+            EachAsked.Add(asked.Count);
+
+            return Task.FromResult<IReadOnlyDictionary<RecordingId, RecordingMove>>(
+                held.Values.Where(move => asked.Contains(move.RecordingId)).ToDictionary(move => move.RecordingId));
         }
     }
 

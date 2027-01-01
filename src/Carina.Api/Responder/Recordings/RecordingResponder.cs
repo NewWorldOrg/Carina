@@ -88,6 +88,12 @@ public sealed record RecordingGapResponder(DateTime From, DateTime Until, double
     }
 }
 
+public sealed record RecordingMoveMarkResponder(string To, RecordingMoveState State)
+{
+    public static RecordingMoveMarkResponder? Of(RecordingMoveStanding? move)
+        => move is null ? null : new RecordingMoveMarkResponder(move.To.Value, move.State);
+}
+
 public sealed record RecordingResponder(
     string Id,
     Guid? ReservationId,
@@ -116,11 +122,16 @@ public sealed record RecordingResponder(
     DateTime? DescrambledAt,
     IReadOnlyList<RecordingGapResponder> Gaps,
     long MissedMs,
-    [property: Description(RecordingResponder.HowFarTheViewerWatched)] double? WatchedPositionSec)
+    [property: Description(RecordingResponder.HowFarTheViewerWatched)] double? WatchedPositionSec,
+    [property: Description(RecordingResponder.WhereItIsBeingMoved)] RecordingMoveMarkResponder? Move)
 {
     public const string HowFarTheViewerWatched =
         "How many seconds into the recording the signed-in viewer got to, as the position a player reports keeps it "
         + "and as the playback plan's resumeAtSec gives it back. Null for a recording this viewer has not watched.";
+
+    public const string WhereItIsBeingMoved =
+        "The disk this recording is being moved to, and whether that move waits, is under way or failed. Null for a "
+        + "recording nobody asked to move and for one whose move is done.";
 
     public static RecordingResponder Of(RecordingSeen seen)
     {
@@ -185,7 +196,8 @@ public sealed record RecordingResponder(
             recording.DescrambledAt,
             RecordingGapResponder.Of(recording),
             recording.MissedMs,
-            seen.Watched?.Position.TotalSeconds);
+            seen.Watched?.Position.TotalSeconds,
+            RecordingMoveMarkResponder.Of(seen.Move));
     }
 
     internal static RecordingWindowResponder Window(Recording recording)
@@ -216,9 +228,8 @@ public sealed record RecordingListResponder(
                         recording,
                         page.Encoding.For(recording.Id),
                         page.Quality,
-                        page.Watched is not null && page.Watched.TryGetValue(recording.Id, out PlaybackPosition? watched)
-                            ? watched
-                            : null))),
+                        page.Watched?.GetValueOrDefault(recording.Id),
+                        RecordingMoveStanding.Of(page.Moves?.GetValueOrDefault(recording.Id))))),
             ],
             found.Total,
             found.CurrentPage,

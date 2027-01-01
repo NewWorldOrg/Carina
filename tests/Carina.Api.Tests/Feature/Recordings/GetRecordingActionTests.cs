@@ -850,7 +850,7 @@ public sealed class GetRecordingActionTests
         Assert.Equal(JsonValueKind.Null, second.GetProperty("data").GetProperty("move").ValueKind);
     }
 
-    [Fact(DisplayName = "9.3: a recording being moved answers where to and whether the move waits or is under way, as values")]
+    [Fact(DisplayName = "9.3: a recording being moved answers where to, where from and whether the move waits or is under way, as values")]
     public async Task ARecordingBeingMovedAnswersWhereToAndHowFar()
     {
         await using var feature = new RecordingFeature();
@@ -867,10 +867,41 @@ public sealed class GetRecordingActionTests
         (_, JsonElement third) = await feature.GetAsync($"/api/recordings/{switched.Id.Wire}");
 
         Assert.Equal(
-            """{"to":"shelf-a-0a1b2c3d","state":"waiting","reason":null}""",
+            $$"""{"to":"shelf-a-0a1b2c3d","state":"waiting","reason":null,"from":"{{waiting.OutputRoot.Value}}","stopping":false}""",
             first.GetProperty("data").GetProperty("move").GetRawText());
         Assert.Equal("moving", second.GetProperty("data").GetProperty("move").GetProperty("state").GetString());
         Assert.Equal("moving", third.GetProperty("data").GetProperty("move").GetProperty("state").GetString());
+    }
+
+    [Fact(DisplayName = "9.3: a recording whose move was asked to stop answers that it is stopping for as long as the move is there, and one whose move was not answers that it is not")]
+    public async Task ARecordingWhoseMoveWasAskedToStopAnswersThatItIsStopping()
+    {
+        await using var feature = new RecordingFeature();
+        Recording copying = feature.Held(eventId: 4001);
+        Recording putBack = feature.Held(eventId: 4002);
+        Recording going = feature.Held(eventId: 4003);
+        RecordingMove told = MoveOf(copying).Begun(RecordingFeature.Noon).ToBeStopped(RecordingFeature.Noon);
+        feature.Moves.Hold(
+            told,
+            MoveOf(putBack).Begun(RecordingFeature.Noon).ToBeStopped(RecordingFeature.Noon).PutBack(RecordingFeature.Noon),
+            MoveOf(going).Begun(RecordingFeature.Noon));
+
+        Assert.Equal(("moving", true), await StoppingAsync(feature, copying));
+        Assert.Equal(("waiting", true), await StoppingAsync(feature, putBack));
+        Assert.Equal(("moving", false), await StoppingAsync(feature, going));
+
+        await feature.Moves.RemoveAsync(told, CancellationToken.None);
+        (_, JsonElement body) = await feature.GetAsync($"/api/recordings/{copying.Id.Wire}");
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("data").GetProperty("move").ValueKind);
+    }
+
+    private static async Task<(string? State, bool Stopping)> StoppingAsync(RecordingFeature feature, Recording recording)
+    {
+        (_, JsonElement body) = await feature.GetAsync($"/api/recordings/{recording.Id.Wire}");
+        JsonElement move = body.GetProperty("data").GetProperty("move");
+
+        return (move.GetProperty("state").GetString(), move.GetProperty("stopping").GetBoolean());
     }
 
     [Theory(DisplayName = "9.3: a recording whose move failed answers why as the driver's own word, and a word this version does not know as other")]

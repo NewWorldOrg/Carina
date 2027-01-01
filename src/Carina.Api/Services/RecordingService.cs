@@ -104,7 +104,8 @@ public sealed record RecordingPage(
     EncodeStandingBoard Encoding,
     QualityBands Quality,
     RecordingCursor? Next = null,
-    IReadOnlyDictionary<RecordingId, PlaybackPosition>? Watched = null);
+    IReadOnlyDictionary<RecordingId, PlaybackPosition>? Watched = null,
+    IReadOnlyDictionary<RecordingId, RecordingMove>? Moves = null);
 
 public sealed record RecordingStopAsked(RecordingSeen Seen, RecordingStopReason Reason, DateTime AskedAt);
 
@@ -138,9 +139,12 @@ public sealed class RecordingService(
         IReadOnlyDictionary<RecordingId, PlaybackPosition> watched = viewer is null || ids.Count == 0
             ? new Dictionary<RecordingId, PlaybackPosition>()
             : await positions.FindEachAsync(ids, viewer, cancellationToken);
+        IReadOnlyDictionary<RecordingId, RecordingMove>? moving = ids.Count == 0
+            ? null
+            : await moves.FindEachAsync(ids, cancellationToken);
 
         return ServiceResult<RecordingPage>.Success(
-            new RecordingPage(listed.Found, standings, bands, listed.Next, watched));
+            new RecordingPage(listed.Found, standings, bands, listed.Next, watched, moving));
     }
 
     public async Task<ServiceResult<RecordingSeen, RecordingFailure>> DetailAsync(

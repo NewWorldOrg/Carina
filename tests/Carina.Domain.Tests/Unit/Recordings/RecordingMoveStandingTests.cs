@@ -17,6 +17,8 @@ public sealed class RecordingMoveStandingTests
 
     private static RecordingMove Asked => RecordingMove.Asked(RecordingId.New(), Primary, Shelf, 1_000, Noon);
 
+    private static RecordingMoveStanding Standing(RecordingMoveState state) => new(Shelf, state, null, Primary, false);
+
     [Fact(DisplayName = "9.3: a recording nobody asked to move, and one whose move is done, say nothing of a move")]
     public void ARecordingWithNoMoveOrAFinishedOneSaysNothing()
     {
@@ -24,21 +26,25 @@ public sealed class RecordingMoveStandingTests
         Assert.Null(RecordingMoveStanding.Of(Asked.Begun(Noon).InPlace(Noon).Finished(Noon)));
     }
 
-    [Fact(DisplayName = "9.3: a move that waits says waiting, and one being copied or already switched says moving, each with where it goes")]
+    [Fact(DisplayName = "9.3: a move that waits says waiting, and one being copied or already switched says moving, each with where it goes and where it leaves")]
     public void AMoveSaysWhetherItWaitsOrMoves()
     {
-        Assert.Equal(new RecordingMoveStanding(Shelf, RecordingMoveState.Waiting, null), RecordingMoveStanding.Of(Asked));
-        Assert.Equal(new RecordingMoveStanding(Shelf, RecordingMoveState.Moving, null), RecordingMoveStanding.Of(Asked.Begun(Noon)));
+        Assert.Equal(Standing(RecordingMoveState.Waiting), RecordingMoveStanding.Of(Asked));
+        Assert.Equal(Standing(RecordingMoveState.Moving), RecordingMoveStanding.Of(Asked.Begun(Noon)));
         Assert.Equal(
-            new RecordingMoveStanding(Shelf, RecordingMoveState.Moving, null),
+            Standing(RecordingMoveState.Moving),
             RecordingMoveStanding.Of(Asked.Begun(Noon).InPlace(Noon)));
     }
 
-    [Fact(DisplayName = "9.3: a move that was told to stop and has not been put away yet still says what it was doing, without a reason")]
+    [Fact(DisplayName = "9.3: a move that was told to stop and has not been put away yet still says what it was doing, without a reason, and says it is stopping, also once it was put back to wait")]
     public void AMoveToldToStopStillSaysWhatItWasDoing()
-        => Assert.Equal(
-            new RecordingMoveStanding(Shelf, RecordingMoveState.Moving, null),
-            RecordingMoveStanding.Of(Asked.Begun(Noon).ToBeStopped(Noon)));
+    {
+        RecordingMove told = Asked.Begun(Noon).ToBeStopped(Noon);
+
+        Assert.Equal(Standing(RecordingMoveState.Moving) with { Stopping = true }, RecordingMoveStanding.Of(told));
+        Assert.Equal(Standing(RecordingMoveState.Moving) with { Stopping = true }, RecordingMoveStanding.Of(told.InPlace(Noon)));
+        Assert.Equal(Standing(RecordingMoveState.Waiting) with { Stopping = true }, RecordingMoveStanding.Of(told.PutBack(Noon)));
+    }
 
     [Theory(DisplayName = "9.3: a move that failed says why in one of the values the screen knows, and a word it does not know as other")]
     [InlineData(MoveProblems.NoRoomLeft, RecordingMoveFailure.NoRoomLeft)]
@@ -53,7 +59,7 @@ public sealed class RecordingMoveStandingTests
     [InlineData("a-word-from-a-newer-driver", RecordingMoveFailure.Other)]
     public void AMoveThatFailedSaysWhy(string reason, RecordingMoveFailure expected)
         => Assert.Equal(
-            new RecordingMoveStanding(Shelf, RecordingMoveState.Failed, expected),
+            Standing(RecordingMoveState.Failed) with { Reason = expected },
             RecordingMoveStanding.Of(Asked.Begun(Noon).GivenUp(reason, Noon)));
 
     [Fact(DisplayName = "9.3: each reason a move failed for is spelled on the wire exactly as the word written in its row")]

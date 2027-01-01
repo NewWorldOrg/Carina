@@ -1212,6 +1212,62 @@ public sealed class ListRecordingsActionTests(TestingWebApplicationFactory facto
         Assert.Equal(0, feature.Positions.ReadsOfOne);
     }
 
+    [Fact(DisplayName = "9.3: every row of the library says where its recording is being moved and how the move stands, and a recording nobody asked to move or whose move is done says none")]
+    public async Task EveryRowOfTheLibrarySaysWhereItsRecordingIsBeingMoved()
+    {
+        await using var feature = new RecordingFeature();
+        Recording waiting = EndedAfterAnHour(feature, eventId: 1);
+        Recording copying = EndedAfterAnHour(feature, eventId: 2);
+        Recording switched = EndedAfterAnHour(feature, eventId: 3);
+        Recording failed = EndedAfterAnHour(feature, eventId: 4);
+        Recording done = EndedAfterAnHour(feature, eventId: 5);
+        Recording untouched = EndedAfterAnHour(feature, eventId: 6);
+        feature.Moves.Hold(
+            MoveOf(waiting),
+            MoveOf(copying).Begun(RecordingFeature.Noon),
+            MoveOf(switched).Begun(RecordingFeature.Noon).InPlace(RecordingFeature.Noon),
+            MoveOf(failed).Begun(RecordingFeature.Noon).GivenUp("copyFailed", RecordingFeature.Noon),
+            MoveOf(done).Begun(RecordingFeature.Noon).InPlace(RecordingFeature.Noon).Finished(RecordingFeature.Noon));
+
+        (HttpStatusCode status, JsonElement body) = await feature.GetAsync("/api/recordings");
+        Dictionary<string, string> moves = body
+            .GetProperty("data")
+            .GetProperty("items")
+            .EnumerateArray()
+            .ToDictionary(row => row.GetProperty("id").GetString()!, row => row.GetProperty("move").GetRawText(), StringComparer.Ordinal);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"waiting"}""", moves[waiting.Id.Wire]);
+        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"moving"}""", moves[copying.Id.Wire]);
+        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"moving"}""", moves[switched.Id.Wire]);
+        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"failed"}""", moves[failed.Id.Wire]);
+        Assert.Equal("null", moves[done.Id.Wire]);
+        Assert.Equal("null", moves[untouched.Id.Wire]);
+    }
+
+    [Fact(DisplayName = "9.3: the moves of a whole page are read in one question, however many rows it has, and an empty library asks none")]
+    public async Task TheMovesOfAWholePageAreReadInOneQuestion()
+    {
+        await using var feature = new RecordingFeature();
+
+        await feature.GetAsync("/api/recordings");
+
+        Assert.Empty(feature.Moves.EachAsked);
+
+        foreach (int eventId in Enumerable.Range(10, 5))
+        {
+            feature.Moves.Hold(MoveOf(EndedAfterAnHour(feature, eventId)));
+        }
+
+        (HttpStatusCode status, _) = await feature.GetAsync("/api/recordings");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal([5], feature.Moves.EachAsked);
+    }
+
+    private static RecordingMove MoveOf(Recording recording)
+        => RecordingMove.Asked(recording.Id, recording.OutputRoot, new OutputRoot("shelf-a-0a1b2c3d"), 4_000, RecordingFeature.Noon);
+
     [Fact(DisplayName = "a place a player has just sent is the place the library shows")]
     public async Task APlaceAPlayerHasJustSentIsThePlaceTheLibraryShows()
     {

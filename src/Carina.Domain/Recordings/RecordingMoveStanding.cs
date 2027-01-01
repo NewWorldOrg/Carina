@@ -34,17 +34,24 @@ public enum RecordingMoveFailure
     Other = 10,
 }
 
-public sealed record RecordingMoveStanding(OutputRoot To, RecordingMoveState State, RecordingMoveFailure? Reason)
+public sealed record RecordingMoveStanding(
+    OutputRoot To,
+    RecordingMoveState State,
+    RecordingMoveFailure? Reason,
+    OutputRoot From,
+    bool Stopping)
 {
     public static RecordingMoveStanding? Of(RecordingMove? row)
         => row?.Step switch
         {
-            RecordingMoveStep.Waiting => new RecordingMoveStanding(row.To, RecordingMoveState.Waiting, null),
-            RecordingMoveStep.Copying or RecordingMoveStep.Switched
-                => new RecordingMoveStanding(row.To, RecordingMoveState.Moving, null),
-            RecordingMoveStep.Failed => new RecordingMoveStanding(row.To, RecordingMoveState.Failed, FailureOf(row.WhyItFailed)),
+            RecordingMoveStep.Waiting => At(row, RecordingMoveState.Waiting),
+            RecordingMoveStep.Copying or RecordingMoveStep.Switched => At(row, RecordingMoveState.Moving),
+            RecordingMoveStep.Failed => At(row, RecordingMoveState.Failed) with { Reason = FailureOf(row.WhyItFailed) },
             _ => null,
         };
+
+    private static RecordingMoveStanding At(RecordingMove row, RecordingMoveState state)
+        => new(row.To, state, null, row.From, row.StopAsked);
 
     public static RecordingMoveFailure FailureOf(string? reason)
         => reason switch
