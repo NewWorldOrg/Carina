@@ -46,7 +46,7 @@ public sealed class MoveSurroundingsTests
         Assert.Equal(told, left.HoldOn(Row(RecordingMoveStep.Waiting), isUsed: ended < 3));
     }
 
-    [Theory(DisplayName = "7.4: a copy under way is stopped by a programme being recorded, by a start close by and by a disk that is away, and goes on through a use of the recording and a ledger check")]
+    [Theory(DisplayName = "7.4: a copy under way goes no further for a programme being recorded, for a start close by and for a disk the driver no longer lists, and goes on through a use of the recording and a ledger check")]
     [InlineData(MoveHold.Disk, MoveHold.Disk)]
     [InlineData(MoveHold.Recording, MoveHold.Recording)]
     [InlineData(MoveHold.ComingStart, MoveHold.ComingStart)]
@@ -55,6 +55,17 @@ public sealed class MoveSurroundingsTests
     [InlineData(MoveHold.AnotherMove, null)]
     public void ACopyUnderWayIsHeldByLess(MoveHold around, MoveHold? told)
         => Assert.Equal(told, Only(around).HoldOn(Row(RecordingMoveStep.Copying), around is MoveHold.Use));
+
+    [Theory(DisplayName = "9.3: a disk the driver lists without having measured it in time holds a move that waits or has its old file left, and not a copy under way, which the driver goes on with")]
+    [InlineData(RecordingMoveStep.Waiting, MoveHold.Disk)]
+    [InlineData(RecordingMoveStep.Copying, null)]
+    [InlineData(RecordingMoveStep.Switched, MoveHold.Disk)]
+    public void ADiskNotMeasuredInTimeHoldsNoCopyUnderWay(RecordingMoveStep step, MoveHold? told)
+    {
+        MoveSurroundings slow = MoveSurroundings.Clear with { Away = Of(Attic) };
+
+        Assert.Equal(told, slow.HoldOn(Row(step), isUsed: false));
+    }
 
     [Theory(DisplayName = "7.4: the file left behind is kept by a use of the recording, by a ledger check and by a disk that is away, and by no recording or start")]
     [InlineData(MoveHold.Disk, MoveHold.Disk)]
@@ -126,6 +137,7 @@ public sealed class MoveSurroundingsTests
             CheckIsRunning = hold is MoveHold.LedgerCheck,
             ACopyIsUnderWay = hold is MoveHold.AnotherMove,
             Away = hold is MoveHold.Disk ? Of(Attic) : Of(),
+            Unlisted = hold is MoveHold.Disk ? Of(Attic) : Of(),
         };
 
     private static RecordingMove Row(RecordingMoveStep step)

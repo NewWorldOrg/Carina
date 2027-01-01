@@ -31,6 +31,8 @@ public sealed record MoveSurroundings(bool StartIsNear, IReadOnlySet<OutputRoot>
 
     public IReadOnlySet<OutputRoot> Away { get; init; } = new HashSet<OutputRoot>();
 
+    public IReadOnlySet<OutputRoot> Unlisted { get; init; } = new HashSet<OutputRoot>();
+
     public IReadOnlySet<OutputRoot> OutOfSight { get; init; } = new HashSet<OutputRoot>();
 
     public static MoveSurroundings Of(
@@ -58,6 +60,14 @@ public sealed record MoveSurroundings(bool StartIsNear, IReadOnlySet<OutputRoot>
         return StorageRoots.Find(measured, disk.Value) is { TotalBytes: > 0 };
     }
 
+    public static bool IsListed(IReadOnlyList<StorageRootDto> measured, OutputRoot disk)
+    {
+        ArgumentNullException.ThrowIfNull(measured);
+        ArgumentNullException.ThrowIfNull(disk);
+
+        return StorageRoots.Find(measured, disk.Value) is not null;
+    }
+
     public MoveHold? HoldOn(RecordingMove row, bool isUsed)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -66,8 +76,9 @@ public sealed record MoveSurroundings(bool StartIsNear, IReadOnlySet<OutputRoot>
         bool waiting = row.Step is RecordingMoveStep.Waiting;
         bool used = isUsed && !copying;
         bool notConcluded = waiting && NotYetConcluded.Contains(row.RecordingId);
+        bool away = Touches(copying ? Unlisted : Away, row);
 
-        if (Touches(Away, row) || ((used || notConcluded) && OutOfSight.Contains(WhereItIsRead(row))))
+        if (away || ((used || notConcluded) && OutOfSight.Contains(WhereItIsRead(row))))
         {
             return MoveHold.Disk;
         }

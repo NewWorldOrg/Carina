@@ -220,6 +220,7 @@ public sealed class RecordingDiskBoardTests
     [InlineData("read", DiskMoveState.WaitingForUse)]
     [InlineData("source away", DiskMoveState.WaitingForDisk)]
     [InlineData("target away", DiskMoveState.WaitingForDisk)]
+    [InlineData("target unmeasured", DiskMoveState.WaitingForDisk)]
     [InlineData("target just back", DiskMoveState.WaitingForDisk)]
     [InlineData("target back and rested", DiskMoveState.Moving)]
     [InlineData("another copied", DiskMoveState.WaitingForAnotherMove)]
@@ -228,11 +229,16 @@ public sealed class RecordingDiskBoardTests
     [InlineData("copied and read", DiskMoveState.Moving)]
     [InlineData("copied and start near", DiskMoveState.WaitingForAStart)]
     [InlineData("copied and target written", DiskMoveState.WaitingForRecording)]
+    [InlineData("copied and source away", DiskMoveState.WaitingForDisk)]
+    [InlineData("copied and target away", DiskMoveState.WaitingForDisk)]
+    [InlineData("copied and source unmeasured", DiskMoveState.Moving)]
+    [InlineData("copied and target unmeasured", DiskMoveState.Moving)]
     [InlineData("switched", DiskMoveState.Moving)]
     [InlineData("switched and start near", DiskMoveState.Moving)]
     [InlineData("switched and checked", DiskMoveState.WaitingForCheck)]
     [InlineData("switched and encoded", DiskMoveState.WaitingForUse)]
     [InlineData("switched and source away", DiskMoveState.WaitingForDisk)]
+    [InlineData("switched and source unmeasured", DiskMoveState.WaitingForDisk)]
     public async Task TheBoardSaysMovingExactlyWhenTheRoundGoesOn(string scene, DiskMoveState state)
     {
         using RecordingMoveHarness harness = new();
@@ -480,9 +486,23 @@ public sealed class RecordingDiskBoardTests
             harness.Driver.Away.Add(RecordingMoveHarness.Bulk.Value);
         }
 
-        if (scene == "target away")
+        if (scene.EndsWith("target away", StringComparison.Ordinal))
         {
             harness.Driver.Away.Add(RecordingMoveHarness.Shelf.Value);
+        }
+
+        if (scene is "copied and source away" or "copied and target away")
+        {
+            harness.Driver.Fails(SessionRefusalTitles.OutputUnavailable);
+        }
+
+        if (scene.EndsWith("unmeasured", StringComparison.Ordinal))
+        {
+            OutputRoot unmeasured = scene.EndsWith("source unmeasured", StringComparison.Ordinal)
+                ? RecordingMoveHarness.Bulk
+                : RecordingMoveHarness.Shelf;
+
+            harness.Driver.Unmeasured.Add(unmeasured.Value);
         }
     }
 
@@ -491,7 +511,13 @@ public sealed class RecordingDiskBoardTests
         OutputRoot[] all = [RecordingMoveHarness.Bulk, RecordingMoveHarness.Shelf, RecordingMoveHarness.Attic];
         RecordingDriver measured = new()
         {
-            Roots = [.. all.Where(disk => !harness.Driver.Away.Contains(disk.Value)).Select(disk => DiskPlacing.Room(disk.Value, 90))],
+            Roots =
+            [
+                .. all.Where(disk => !harness.Driver.Away.Contains(disk.Value)).Select(disk => DiskPlacing.Room(disk.Value, 90) with
+                {
+                    TotalBytes = harness.Driver.Unmeasured.Contains(disk.Value) ? 0 : 90,
+                }),
+            ],
             Disks = [],
         };
 

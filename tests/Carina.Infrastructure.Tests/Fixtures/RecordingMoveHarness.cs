@@ -29,6 +29,8 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
     public HashSet<string> Away { get; } = [];
 
+    public HashSet<string> Unmeasured { get; } = [];
+
     public string AwayAnswer { get; set; } = SessionRefusalTitles.OutputUnavailable;
 
     public string? RefusingToBegin { get; set; }
@@ -94,7 +96,7 @@ internal sealed class MovingDriver : IRecordingMoveDriver
             return Task.FromResult(Refused<RecordingMoveDto>(refusal));
         }
 
-        if (Away.Contains(request.From) || Away.Contains(request.To) || UnreadableRecordings.Contains(request.RecordingId))
+        if (KeepsSilent(request.From) || KeepsSilent(request.To) || UnreadableRecordings.Contains(request.RecordingId))
         {
             return Task.FromResult(Refused<RecordingMoveDto>(AwayAnswer));
         }
@@ -144,7 +146,7 @@ internal sealed class MovingDriver : IRecordingMoveDriver
                 {
                     Name = disk,
                     FreeBytes = 1_000_000,
-                    TotalBytes = 2_000_000,
+                    TotalBytes = Unmeasured.Contains(disk) ? 0 : 2_000_000,
                     Writable = true,
                 })]));
 
@@ -163,7 +165,7 @@ internal sealed class MovingDriver : IRecordingMoveDriver
             return Task.FromResult(unanswered);
         }
 
-        if (Away.Contains(from) || Away.Contains(to))
+        if (KeepsSilent(from) || KeepsSilent(to))
         {
             return Task.FromResult(Refused<RecordingErasedDto>(AwayAnswer));
         }
@@ -175,6 +177,8 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
         return Task.FromResult(EraseHere(recordingId, from, to));
     }
+
+    private bool KeepsSilent(string disk) => Away.Contains(disk) || Unmeasured.Contains(disk);
 
     private DriverCall<RecordingErasedDto> EraseHere(string recordingId, string from, string to)
     {

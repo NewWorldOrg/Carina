@@ -133,6 +133,7 @@ public sealed class RecordingDiskBoard(
                 CheckIsRunning = checks.IsRunning,
                 ACopyIsUnderWay = underWay.Any(row => row.Step is RecordingMoveStep.Copying),
                 Away = Touched(underWay).Where(disk => !MoveSurroundings.IsThere(measured, disk)).ToHashSet(),
+                Unlisted = Touched(underWay).Where(disk => !MoveSurroundings.IsListed(measured, disk)).ToHashSet(),
                 OutOfSight = Touched(underWay).Where(disk => !IsSeen(disk, found, seen)).ToHashSet(),
             },
             reserved)
