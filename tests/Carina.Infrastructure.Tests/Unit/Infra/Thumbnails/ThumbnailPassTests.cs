@@ -49,6 +49,24 @@ public sealed class ThumbnailPassTests
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => ThumbnailPass.Of(read, drawn, skipped, failed, 0)).ParamName);
 
+    [Fact(DisplayName = "a pass tells the recordings left unread on a disk that is away for now from the ones under a root nothing names")]
+    public void APassTellsTheRecordingsOnADiskAwayFromTheOnesUnderARootNothingNames()
+    {
+        ThumbnailPass both = ThumbnailPass.Of(read: 1, drawn: 1, skipped: 0, failed: 0, outOfReach: 5, onDisksAway: 2);
+        ThumbnailPass unsaid = ThumbnailPass.Of(read: 0, drawn: 0, skipped: 0, failed: 0, outOfReach: 4);
+
+        Assert.Equal((5, 2, 3), (both.OutOfReach, both.OnDisksAway, both.UnderRootsNothingNames));
+        Assert.Equal((4, 0, 4), (unsaid.OutOfReach, unsaid.OnDisksAway, unsaid.UnderRootsNothingNames));
+    }
+
+    [Theory(DisplayName = "a pass cannot have left more recordings on disks away than it left out of reach, nor fewer than none")]
+    [InlineData(-1)]
+    [InlineData(3)]
+    public void APassCannotHaveLeftMoreOnDisksAwayThanItLeftOutOfReach(int onDisksAway)
+        => Assert.Equal(
+            "onDisksAway",
+            Assert.Throws<ArgumentOutOfRangeException>(() => ThumbnailPass.Of(0, 0, 0, 0, 2, onDisksAway)).ParamName);
+
     [Fact]
     public void SettlingExactlyWhatWasReadIsAccepted()
         => Assert.Equal(0, ThumbnailPass.Of(3, 1, 1, 1, 0).LeftForNextTime);

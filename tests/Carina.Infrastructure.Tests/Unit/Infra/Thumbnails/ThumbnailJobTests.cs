@@ -372,6 +372,50 @@ public sealed class ThumbnailJobTests
             said => said.Contains("2 recording(s) are waiting for a picture", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "a pass counts the recordings of a disk it knows and has set aside apart from the ones under a root nothing tells it where to find")]
+    public async Task APassCountsTheRecordingsOfADiskSetAsideApartFromTheOnesUnderARootNothingNames()
+    {
+        using var disks = new TempTree();
+        using ThumbnailJob job = Job(OneOnADiskAwayAndTwoNowhere(), NeverFindsTheSource(), mounts: WithTheShelfAway(disks));
+
+        ThumbnailPass first = await job.RunAsync(Cancel);
+        ThumbnailPass setAside = await job.RunAsync(Cancel);
+
+        Assert.Equal((1, 2, 0, 2), (first.Read, first.OutOfReach, first.OnDisksAway, first.UnderRootsNothingNames));
+        Assert.Equal((0, 3, 1, 2), (setAside.Read, setAside.OutOfReach, setAside.OnDisksAway, setAside.UnderRootsNothingNames));
+    }
+
+    [Fact(DisplayName = "the loop says of the recordings on a disk it knows and does not find now that the disk is away, at information, and keeps the warning that nothing tells it where to find a root for the recordings that is true of")]
+    public async Task TheLoopSaysADiskIsAwayApartFromARootNothingNames()
+    {
+        using var disks = new TempTree();
+        HeldWorklist worklist = OneOnADiskAwayAndTwoNowhere();
+        HeardOf<ThumbnailJob> heard = new();
+        using ThumbnailJob job = Job(
+            worklist,
+            NeverFindsTheSource(),
+            clock: new HurriedClock(),
+            heard: heard,
+            mounts: WithTheShelfAway(disks));
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Eventually.Happens(() => worklist.Reads >= 3, "the loop never passed a third time");
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
+
+        HeardLine away = heard.Saying("this process knows and does not find now")[0];
+
+        Assert.Equal(LogLevel.Information, away.Level);
+        Assert.StartsWith("1 recording(s) are waiting for a picture under an output root", away.Text, StringComparison.Ordinal);
+        Assert.NotEmpty(heard.Saying("nothing tells this process where to find"));
+        Assert.All(
+            heard.Saying("nothing tells this process where to find"),
+            nowhere => Assert.Equal(
+                (LogLevel.Warning, true),
+                (nowhere.Level, nowhere.Text.StartsWith("2 recording(s) are waiting for a picture", StringComparison.Ordinal))));
+    }
+
     [Fact]
     public async Task TheLoopSaysNothingOfTheSortWhenEveryRecordingWasSettledAndNoneWereOutOfReach()
     {
@@ -683,6 +727,24 @@ public sealed class ThumbnailJobTests
             new ServiceId(1032),
             outcome,
             written ?? TimeSpan.FromHours(2));
+    }
+
+    private static HeldWorklist OneOnADiskAwayAndTwoNowhere()
+        => new HeldWorklist().Holding(
+            Subject(RecordingOutcome.Complete, root: Shelf),
+            Subject(RecordingOutcome.Complete, root: Elsewhere),
+            Subject(RecordingOutcome.Complete, root: Elsewhere));
+
+    private static HeldRenderer NeverFindsTheSource()
+        => new(_ => ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "the recording is not where the ledger says it is"));
+
+    private static HeldOutputRootMounts WithTheShelfAway(TempTree disks)
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, "/srv/bulk"), new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => OutputRootSecondLook.Unseen;
+
+        return mounts;
     }
 
     private static ThumbnailJob Job(

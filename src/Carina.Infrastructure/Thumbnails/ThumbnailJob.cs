@@ -153,12 +153,20 @@ public sealed class ThumbnailJob(
                 pass.Read);
         }
 
-        if (pass.OutOfReach > 0)
+        if (pass.OnDisksAway > 0)
+        {
+            logger.LogInformation(
+                "{Away} recording(s) are waiting for a picture under an output root this process knows and does not "
+                + "find now, as when its disk is not attached, so they are left unread and tried again once it is back.",
+                pass.OnDisksAway);
+        }
+
+        if (pass.UnderRootsNothingNames > 0)
         {
             logger.LogWarning(
                 "{OutOfReach} recording(s) are waiting for a picture under an output root nothing tells this process "
                 + "where to find, so they are not read at all until it is mounted.",
-                pass.OutOfReach);
+                pass.UnderRootsNothingNames);
         }
     }
 
@@ -166,10 +174,14 @@ public sealed class ThumbnailJob(
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IThumbnailWorklist worklist = scope.ServiceProvider.GetRequiredService<IThumbnailWorklist>();
-        IReadOnlyList<OutputRoot> withinReach = WithinReach();
+        IReadOnlyList<OutputRoot> known = [.. mounts.All().Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = sources.NotSetAside(known);
         IReadOnlyList<ThumbnailSubject> awaiting =
             await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
         int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
+        int nowhere = withinReach.Count == known.Count
+            ? outOfReach
+            : Math.Min(outOfReach, await worklist.WaitingOutOfReachAsync(known, cancellationToken));
 
         int drawn = 0;
         int skipped = 0;
@@ -205,7 +217,7 @@ public sealed class ThumbnailJob(
             failed,
             outOfReach);
 
-        return ThumbnailPass.Of(awaiting.Count, drawn, skipped, failed, outOfReach);
+        return ThumbnailPass.Of(awaiting.Count, drawn, skipped, failed, outOfReach, outOfReach - nowhere);
     }
 
     private async Task<ThumbnailState?> WorkOnAsync(
@@ -337,8 +349,6 @@ public sealed class ThumbnailJob(
             Path.Combine(settings.WrittenTo!, subject.Id.Wire + Extension),
             subject.Service,
             plan.At);
-
-    private IReadOnlyList<OutputRoot> WithinReach() => sources.NotSetAside(mounts.All().Select(mounted => mounted.Root));
 
     private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 }
