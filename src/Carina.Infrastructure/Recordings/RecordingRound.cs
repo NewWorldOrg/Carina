@@ -518,9 +518,15 @@ public sealed class RecordingRound(
 
             tried = tried with { Standing = standing, Session = session, Answer = answer, On = disk };
 
-            if (standing is not SessionStanding.NothingStarted
-                || RecordingStartReading.DiskThatWouldNotTakeIt(answer.Problem) is not { } because)
+            if (standing is not SessionStanding.NothingStarted)
             {
+                return tried;
+            }
+
+            if (RecordingStartReading.DiskThatWouldNotTakeIt(answer.Problem) is not { } because)
+            {
+                SetAsideWhenTheStartWasNotAnswered(due.Id, disk.Root, answer);
+
                 return tried;
             }
 
@@ -531,6 +537,31 @@ public sealed class RecordingRound(
         }
 
         return tried;
+    }
+
+    private void SetAsideWhenTheStartWasNotAnswered(
+        ReservationId reservation,
+        OutputRoot disk,
+        DriverCall<SessionSnapshot> answer)
+    {
+        if (answer.Outcome is not DriverCallOutcome.Unreachable)
+        {
+            return;
+        }
+
+        disks.Refused(reservation, disk, DiskPassedOver.NotWritable);
+
+        logger.Log(
+            told.IsNews(ADiskThatRefused, reservation.Value, $"{disk.Value}|{Why(answer)}")
+                ? LogLevel.Warning
+                : LogLevel.Debug,
+            answer.Cause,
+            "The driver did not answer the start of the recording of reservation {Reservation} on disk {Disk} "
+            + "({Reason}) and holds no session for it; it may have begun writing there, so no other disk is tried "
+            + "within this tick, and this disk goes last the next time.",
+            reservation.Value,
+            disk.Value,
+            Why(answer));
     }
 
     private void DiskRefused(ReservationId reservation, OutputRoot disk, DriverCall<SessionSnapshot> answer)

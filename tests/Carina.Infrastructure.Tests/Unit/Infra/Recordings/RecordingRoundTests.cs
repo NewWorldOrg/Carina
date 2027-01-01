@@ -1497,6 +1497,49 @@ public sealed class RecordingRoundTests
         Assert.Equal(DiskA, driver.Started[^1].OutputRoot);
     }
 
+    [Fact(DisplayName = "6: a disk on which the driver did not answer the start goes last the next time the reservation is tried, so the next tick starts on another disk")]
+    public async Task ADiskOnWhichTheDriverDidNotAnswerTheStartGoesLastTheNextTime()
+    {
+        RecordingTick due = Due(1);
+        PlannedReservations reservations = Holding(due);
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)], HoldsWhatItStarted = false };
+        driver.RefusesToStartOn[DiskA] = DriverCall<SessionSnapshot>.Unreachable("the answer never came");
+        DiskPrecheckService placing = DiskPlacing.Service(driver, new HeldMoment(Airs));
+
+        await Round(reservations, recordings, driver, rows: TwoDisks(), placing: placing).RunAsync(CancellationToken.None);
+
+        Assert.Equal(DiskA, Assert.Single(driver.Started).OutputRoot);
+        Assert.Empty(recordings.Rows);
+
+        RecordingRun next = await Round(reservations, recordings, driver, at: Airs.AddSeconds(5), rows: TwoDisks(), placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal(DiskB, Assert.Single(recordings.Rows).OutputRoot.Value);
+        Assert.Single(next.Started);
+
+        await Round(Holding(Due(2)), recordings, driver, at: Airs.AddSeconds(10), rows: TwoDisks(), placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal(DiskA, driver.Started[^1].OutputRoot);
+    }
+
+    [Fact(DisplayName = "a process that stopped right after a start the driver did not answer remembers nothing and asks the same disk first again")]
+    public async Task AProcessThatStoppedAfterAStartTheDriverDidNotAnswerAsksTheSameDiskFirstAgain()
+    {
+        PlannedReservations reservations = Holding(Due(1));
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty / 2)], HoldsWhatItStarted = false };
+        driver.RefusesToStartOn[DiskA] = DriverCall<SessionSnapshot>.Unreachable("the answer never came");
+
+        await Round(reservations, recordings, driver, rows: TwoDisks()).RunAsync(CancellationToken.None);
+        await Round(reservations, recordings, driver, at: Airs.AddSeconds(5), rows: TwoDisks()).RunAsync(CancellationToken.None);
+
+        Assert.Equal([DiskA, DiskA], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Empty(recordings.Rows);
+    }
+
     [Fact(DisplayName = "a process that stopped right after a disk refused remembers nothing, asks that disk again, and still ends on the next one")]
     public async Task AProcessThatStoppedAfterARefusalAsksTheDiskAgainAndStillEndsOnTheNextOne()
     {
@@ -1652,6 +1695,29 @@ public sealed class RecordingRoundTests
         Assert.Equal(DiskB, written.OutputRoot.Value);
         Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
         Assert.Equal(string.Empty, noted.Note);
+        Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
+    }
+
+    [Fact(DisplayName = "5.2: a fixed disk on which the driver did not answer the start is passed over the next time, the row keeps that the fixed disk was not used, and the log says it could not be written to")]
+    public async Task AFixedDiskOnWhichTheDriverDidNotAnswerTheStartIsPassedOverTheNextTime()
+    {
+        PlannedReservations reservations = Holding(Due(1));
+        HeldRecordings recordings = new();
+        RecordingDriver driver = new() { Roots = [Room(DiskA, Plenty), Room(DiskB, Plenty)], HoldsWhatItStarted = false };
+        driver.RefusesToStartOn[DiskA] = DriverCall<SessionSnapshot>.Unreachable("the answer never came");
+        DiskPrecheckService placing = DiskPlacing.Service(driver, new HeldMoment(Airs));
+        WrittenLines log = new();
+
+        await Round(reservations, recordings, driver, rows: TwoDisks(fixedTo: DiskA), placing: placing)
+            .RunAsync(CancellationToken.None);
+        await Round(reservations, recordings, driver, at: Airs.AddSeconds(5), log: log, rows: TwoDisks(fixedTo: DiskA), placing: placing)
+            .RunAsync(CancellationToken.None);
+
+        Recording written = Assert.Single(recordings.Rows);
+
+        Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
+        Assert.Equal(DiskB, written.OutputRoot.Value);
+        Assert.Equal(RecordingFault.FixedDiskNotUsed, Assert.Single(written.OutcomeDetail).Fault);
         Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
     }
 
