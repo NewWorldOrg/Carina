@@ -93,10 +93,10 @@ public sealed class RecordingMove
     }
 
     public RecordingMove Begun(DateTime at)
-        => After(RecordingMoveStep.Waiting, "copied").At(RecordingMoveStep.Copying, null, at);
+        => After(RecordingMoveStep.Waiting, "copied").At(RecordingMoveStep.Copying, Reason, at);
 
     public RecordingMove PutBack(DateTime at)
-        => After(RecordingMoveStep.Copying, "put back to wait").At(RecordingMoveStep.Waiting, null, at);
+        => After(RecordingMoveStep.Copying, "put back to wait").At(RecordingMoveStep.Waiting, Reason, at);
 
     public RecordingMove InPlace(DateTime at)
         => After(RecordingMoveStep.Copying, "switched to the disk it was copied to").At(RecordingMoveStep.Switched, Reason, at);
@@ -140,15 +140,15 @@ public sealed class RecordingMove
         bool fits = step switch
         {
             RecordingMoveStep.Failed => !string.IsNullOrWhiteSpace(reason) && !stopping,
-            RecordingMoveStep.Copying or RecordingMoveStep.Switched => reason is null || stopping,
-            _ => reason is null,
+            RecordingMoveStep.Done => reason is null,
+            _ => reason is null || stopping,
         };
 
         return fits
             ? reason
             : throw new ArgumentException(
                 $"A move at '{RecordingMoveSteps.Word(step)}' does not carry '{reason}': only a failure says why, "
-                + "and only a move being copied or switched is told to stop.",
+                + "and only a move under way is told to stop.",
                 nameof(reason));
     }
 }

@@ -133,6 +133,23 @@ public sealed class RecordingMoveRepositoryTests(MigratedRepositoryDatabase data
         Assert.Empty(await WithAsync(moves => moves.ListAsync(Cancel)));
     }
 
+    [Fact(DisplayName = "7.4 stop: a copy told to stop that is put back to wait is read back as told to stop, and is begun again as such")]
+    public async Task AStopIsKeptOnAMovePutBackToWait()
+    {
+        RecordingMove copying = await ReachedAsync(OnBulk, RecordingMoveStep.Copying);
+        RecordingMove stopping = copying.ToBeStopped(Noon.AddMinutes(5));
+        RecordingMove putBack = stopping.PutBack(Noon.AddMinutes(6));
+        await WithAsync(moves => moves.StepAsync(copying, stopping, Cancel));
+
+        Assert.True(await WithAsync(moves => moves.StepAsync(stopping, putBack, Cancel)));
+
+        RecordingMove waiting = (await WithAsync(moves => moves.FindAsync(OnBulk.Id, Cancel)))!;
+
+        Assert.Equal((RecordingMoveStep.Waiting, true), (waiting.Step, waiting.StopAsked));
+        Assert.True(await WithAsync(moves => moves.StepAsync(waiting, waiting.Begun(Noon.AddMinutes(7)), Cancel)));
+        Assert.True((await WithAsync(moves => moves.FindAsync(OnBulk.Id, Cancel)))!.StopAsked);
+    }
+
     [Fact(DisplayName = "a waiting move is withdrawn once, and one already being copied or switched is not withdrawn")]
     public async Task OnlyAWaitingMoveIsWithdrawn()
     {

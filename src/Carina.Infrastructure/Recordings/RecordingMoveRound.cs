@@ -71,6 +71,11 @@ public sealed class RecordingMoveRound(
             await UndisturbedAsync(() => FollowAsync(copying, heard, around, cancellationToken), copying);
         }
 
+        foreach (RecordingMove stopped in underWay.Where(row => row is { Step: RecordingMoveStep.Waiting, StopAsked: true }))
+        {
+            await UndisturbedAsync(() => EndWithoutANewCopyAsync(stopped, cancellationToken), stopped);
+        }
+
         await BeginNextAsync(around, cancellationToken);
 
         return run;
@@ -107,13 +112,11 @@ public sealed class RecordingMoveRound(
 
     private async Task EndedUnfinishedAsync(RecordingMove stopped, CancellationToken cancellationToken)
     {
-        if (!await moves.RemoveAsync(stopped, cancellationToken))
+        if (!await RemovedAsync(stopped, cancellationToken))
         {
             return;
         }
 
-        memory.NoLongerCopied(stopped.RecordingId);
-        run = run with { Removed = run.Removed + 1 };
         logger.LogWarning(
             "The move of recording {Recording} from {From} to {To} was told to stop at '{Step}' and this driver moves "
             + "nothing, so the move ends here: the recording stays where its row says, and a file the move left on the "
@@ -343,13 +346,41 @@ public sealed class RecordingMoveRound(
         await ApplyAsync(copying, saidOfThisCopy ? reading : new CopyReading(CopyStanding.ToWait, null), cancellationToken);
     }
 
-    private async Task RemovedAsync(RecordingMove copying, CancellationToken cancellationToken)
+    private async Task<bool> RemovedAsync(RecordingMove stopped, CancellationToken cancellationToken)
     {
-        if (await moves.RemoveAsync(copying, cancellationToken))
+        if (!await moves.RemoveAsync(stopped, cancellationToken))
         {
-            memory.NoLongerCopied(copying.RecordingId);
-            run = run with { Removed = run.Removed + 1 };
+            return false;
         }
+
+        memory.NoLongerCopied(stopped.RecordingId);
+        run = run with { Removed = run.Removed + 1 };
+
+        return true;
+    }
+
+    private async Task EndWithoutANewCopyAsync(RecordingMove stopped, CancellationToken cancellationToken)
+    {
+        if (!await StandsAtItsTargetAsync(stopped, cancellationToken))
+        {
+            await RemovedAsync(stopped, cancellationToken);
+        }
+    }
+
+    private async Task StoppedByADiskAwayAsync(RecordingMove stopped, CancellationToken cancellationToken)
+    {
+        if (!await RemovedAsync(stopped, cancellationToken))
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            "The move of recording {Recording} from {From} to {To} was told to stop and one of the two disks is away, so "
+            + "the move does not wait for it: the recording stays where its row says, and a file the move left on the other "
+            + "disk is listed by the ledger check.",
+            stopped.RecordingId.Wire,
+            stopped.From.Value,
+            stopped.To.Value);
     }
 
     private async Task<CopyReading> AskAsync(RecordingMove copying, CancellationToken cancellationToken)
@@ -377,6 +408,10 @@ public sealed class RecordingMoveRound(
         {
             case CopyStanding.Placed:
                 await SwitchedAsync(copying, cancellationToken);
+
+                break;
+            case CopyStanding.ToWait when copying.StopAsked && MoveReadings.ADiskIsAway(reading):
+                await StoppedByADiskAwayAsync(copying, cancellationToken);
 
                 break;
             case CopyStanding.ToWait:

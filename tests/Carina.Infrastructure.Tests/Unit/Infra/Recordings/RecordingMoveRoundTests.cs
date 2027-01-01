@@ -1057,6 +1057,77 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal(Shelf, recording.OutputRoot);
     }
 
+    [Fact(DisplayName = "7.4 stop: a stop is not forgotten while the row waits for a recording to end — when the copy in place is lost meanwhile, no new copy is made and the row is taken away")]
+    public async Task AStopIsNotForgottenWhileTheRowWaitsForARecordingToEnd()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        moving.Driver.StartsAgain();
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        Recording written = moving.BeingWritten(Shelf);
+
+        await moving.TickAsync();
+
+        Assert.Equal((RecordingMoveStep.Waiting, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
+        Assert.Equal(0, await moving.Service.StopAsync(Bulk, CancellationToken.None));
+
+        moving.Driver.Loses(Shelf, recording.Id);
+        moving.Recordings.Rows.Remove(written);
+        moving.TheAppStartsAgain();
+        moving.Clock.Turn(PastTheRest);
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.Empty(moving.Moves.Rows);
+        Assert.Single(moving.Driver.Copies);
+        Assert.Equal((Bulk, 1), (recording.OutputRoot, run.Removed));
+    }
+
+    [Fact(DisplayName = "7.4 stop: a row told to stop that waits with its copy in place does not wait for a disk that is away either — it is taken away, and the recording stays on the disk its row names")]
+    public async Task ARowToldToStopDoesNotWaitForADiskThatIsAway()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        moving.Driver.StartsAgain();
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        moving.Driver.Away.Add(Bulk.Value);
+
+        RecordingMoveRun run = await moving.TickAsync();
+
+        Assert.Empty(moving.Moves.Rows);
+        Assert.Equal((Bulk, 1), (recording.OutputRoot, run.Removed));
+        Assert.True(moving.Driver.Has(Bulk, recording.Id) && moving.Driver.Has(Shelf, recording.Id));
+    }
+
+    [Fact(DisplayName = "7.4 stop: a stop carried through the wait for a recording still ends the switched row without waiting for a source disk that goes away afterwards")]
+    public async Task AStopCarriedThroughTheWaitStillEndsTheSwitchedRow()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        moving.Driver.StartsAgain();
+        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        Recording written = moving.BeingWritten(Shelf);
+        await moving.TickAsync();
+        moving.Recordings.Rows.Remove(written);
+        moving.Clock.Turn(PastTheRest);
+        await moving.TickAsync();
+        moving.Driver.Places();
+        await moving.TickAsync();
+
+        Assert.Equal((RecordingMoveStep.Switched, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
+
+        moving.Driver.Away.Add(Bulk.Value);
+        await moving.TickAsync();
+
+        Assert.Empty(moving.Moves.Rows);
+        Assert.Equal(Shelf, recording.OutputRoot);
+    }
+
     [Fact(DisplayName = "7.4 stop: a copy the driver renames into place after this process looked at the target and before the stop reaches it is answered with placed, so the row is not taken away and that one recording is moved to the end")]
     public async Task ACopyPlacedBetweenTheLookAndTheStopIsNotTakenAway()
     {

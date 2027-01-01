@@ -418,6 +418,16 @@ public sealed class RecordingMoveDomainServiceTests
         Assert.Same(told, Assert.Single(moves.Rows));
     }
 
+    [Fact(DisplayName = "7.4: a stop arriving again at a move that was put back to wait with its stop changes nothing, so the copy it left in place is not forgotten")]
+    public async Task AStopAgainLeavesAMovePutBackWithItsStopAlone()
+    {
+        RecordingMove putBack = RecordingMove.Asked(Kept(Bulk, Gigabyte).Id, Bulk, Shelf, Gigabyte, Now).Begun(Now).ToBeStopped(Now).PutBack(Now);
+        moves.Hold(putBack);
+
+        Assert.Equal(0, await Service.StopAsync(Bulk, Cancel));
+        Assert.Same(putBack, Assert.Single(moves.Rows));
+    }
+
     [Fact(DisplayName = "7.2 step 5: the row becomes switched and the recording's row names the disk it was copied to, in one write")]
     public async Task TheRowIsSwitchedAndTheRecordingNamesItsNewDiskTogether()
     {

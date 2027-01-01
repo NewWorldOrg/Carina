@@ -119,17 +119,25 @@ public static class MoveReadings
     {
         ArgumentNullException.ThrowIfNull(reading);
 
-        return reading is { Standing: CopyStanding.ToWait, Reason: { } why }
-            && (DiskIsAway.Contains(why) || string.Equals(why, MoveProblems.DiskIsRecording, StringComparison.Ordinal));
+        return ADiskIsAway(reading) || Waits(reading, MoveProblems.DiskIsRecording);
+    }
+
+    public static bool ADiskIsAway(CopyReading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        return reading is { Standing: CopyStanding.ToWait, Reason: { } why } && DiskIsAway.Contains(why);
     }
 
     public static bool AnotherMoveTurnedItAway(CopyReading reading)
     {
         ArgumentNullException.ThrowIfNull(reading);
 
-        return reading.Standing is CopyStanding.ToWait
-            && string.Equals(reading.Reason, MoveProblems.MoveUnderWay, StringComparison.Ordinal);
+        return Waits(reading, MoveProblems.MoveUnderWay);
     }
+
+    private static bool Waits(CopyReading reading, string why)
+        => reading.Standing is CopyStanding.ToWait && string.Equals(reading.Reason, why, StringComparison.Ordinal);
 
     private static SourceStanding WhereTheSourceStands(string why)
     {

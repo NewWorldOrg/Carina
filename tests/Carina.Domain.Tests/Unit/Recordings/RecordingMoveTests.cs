@@ -94,12 +94,18 @@ public sealed class RecordingMoveTests
         Assert.True(reached is RecordingMoveStep.Switched || stopping.InPlace(Noon.AddHours(2)).StopAsked);
     }
 
-    [Fact(DisplayName = "a waiting move is never told to stop, because it is removed instead")]
-    public void AStopIsNotKeptOnAWaitingMove()
+    [Fact(DisplayName = "a move that waits for its turn is never told to stop, because it is removed instead")]
+    public void AMoveThatWaitsForItsTurnIsNotToldToStop()
+        => Assert.Throws<InvalidOperationException>(() => At(RecordingMoveStep.Waiting).ToBeStopped(Noon));
+
+    [Fact(DisplayName = "a move told to stop while it was copied keeps that through being put back to wait and being begun again")]
+    public void AMovePutBackRemembersThatItWasToldToStop()
     {
-        Assert.Throws<InvalidOperationException>(() => At(RecordingMoveStep.Waiting).ToBeStopped(Noon));
-        Assert.Throws<ArgumentException>(
-            () => Rehydrated(RecordingMoveStep.Waiting, At(RecordingMoveStep.Copying).ToBeStopped(Noon).Reason));
+        RecordingMove putBack = At(RecordingMoveStep.Copying).ToBeStopped(Noon.AddHours(1)).PutBack(Noon.AddHours(2));
+
+        Assert.Equal((RecordingMoveStep.Waiting, true, null), (putBack.Step, putBack.StopAsked, putBack.WhyItFailed));
+        Assert.True(Rehydrated(RecordingMoveStep.Waiting, putBack.Reason).StopAsked);
+        Assert.True(putBack.Begun(Noon.AddHours(3)).StopAsked);
     }
 
     [Theory(DisplayName = "a step is only taken from the step before it")]

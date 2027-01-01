@@ -233,12 +233,14 @@ public sealed class RecordingMoveDomainService(
 
     private async Task<bool> StoppedAsync(RecordingMove row, CancellationToken writing)
     {
-        if (row.Step is RecordingMoveStep.Waiting)
+        if (row.StopAsked)
         {
-            return await moves.RemoveAsync(row, writing);
+            return false;
         }
 
-        return !row.StopAsked && await moves.StepAsync(row, row.ToBeStopped(Now()), writing);
+        return row.Step is RecordingMoveStep.Waiting
+            ? await moves.RemoveAsync(row, writing)
+            : await moves.StepAsync(row, row.ToBeStopped(Now()), writing);
     }
 
     private async Task<IReadOnlyList<MoveCandidate>> WeighedSinceAsync(IReadOnlyList<RecordingMove> rows, CancellationToken cancellationToken)
