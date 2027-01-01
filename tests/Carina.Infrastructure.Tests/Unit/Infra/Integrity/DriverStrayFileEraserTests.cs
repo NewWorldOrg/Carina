@@ -131,7 +131,10 @@ public sealed class DriverStrayFileEraserTests : IDisposable
         IntegrityFinding finding = Found("leftover.tmp");
         var unmounted = new DriverStrayFileEraser(
             driver,
-            new LocalRecordingFileSurvey(new OutputRootMounts(new IntegritySettings()), NullLogger<LocalRecordingFileSurvey>.Instance),
+            new LocalRecordingFileSurvey(
+                new OutputRootMounts(new IntegritySettings()),
+                new BoundedDiskReads(TimeProvider.System),
+                NullLogger<LocalRecordingFileSurvey>.Instance),
             NullLogger<DriverStrayFileEraser>.Instance);
 
         StrayFileErasure refused = await unmounted.EraseAsync(finding, Cancel);
@@ -275,6 +278,7 @@ public sealed class DriverStrayFileEraserTests : IDisposable
             driver,
             new LocalRecordingFileSurvey(
                 new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, root)] }),
+                new BoundedDiskReads(TimeProvider.System),
                 NullLogger<LocalRecordingFileSurvey>.Instance),
             (log ?? new WrittenLines()).For<DriverStrayFileEraser>());
 

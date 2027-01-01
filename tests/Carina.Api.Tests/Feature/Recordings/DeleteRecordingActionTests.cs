@@ -808,6 +808,7 @@ public sealed class DeleteRecordingActionTests
                 Driver,
                 new LocalRecordingFileSurvey(
                     new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), root)] }),
+                    new BoundedDiskReads(TimeProvider.System),
                     NullLogger<LocalRecordingFileSurvey>.Instance),
                 new ThumbnailSettings { WrittenTo = gallery },
                 new CaptionSettings(),

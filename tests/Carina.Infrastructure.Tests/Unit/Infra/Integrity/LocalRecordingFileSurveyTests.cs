@@ -2,6 +2,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
@@ -300,11 +301,54 @@ public sealed class LocalRecordingFileSurveyTests
         Assert.False(unplaced.Reachable);
     }
 
-    private static LocalRecordingFileSurvey Survey(IOutputRootMounts mounts)
-        => new(mounts, NullLogger<LocalRecordingFileSurvey>.Instance);
+    [Fact(DisplayName = "a disk that does not answer is out of reach within the time one reading of a disk is given, and the other disks are walked as before")]
+    public async Task ADiskThatDoesNotAnswerIsOutOfReach()
+    {
+        using var silentDisk = new TempTree();
+        using var other = new TempTree();
+        silentDisk.Holding("one.ts", 100);
+        other.Holding("two.ts", 100);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Primary, silentDisk.Root), new StorageRootPath(Bulk, other.Root));
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Primary);
+        LocalRecordingFileSurvey survey = Survey(mounts, silent.Reads);
+
+        RootListing unanswered = await survey.ListAsync(Primary, Cancel);
+        RootListing walked = await survey.ListAsync(Bulk, Cancel);
+
+        Assert.False(unanswered.Reachable);
+        Assert.Empty(unanswered.Files);
+        Assert.True(walked.Reachable);
+        Assert.Equal(["two.ts"], walked.Files.Select(file => file.Path));
+    }
+
+    [Fact(DisplayName = "a disk that holds more files than one reading takes is walked to its end, and every file is listed once")]
+    public async Task ADiskThatHoldsMoreFilesThanOneReadingTakesIsWalkedToItsEnd()
+    {
+        using var tree = new TempTree();
+        string[] held =
+        [
+            .. Enumerable.Range(0, LocalRecordingFileSurvey.FilesReadAtOnce + 1).Select(place => $"{place:D4}.ts"),
+            .. Enumerable.Range(0, LocalRecordingFileSurvey.FilesReadAtOnce).Select(place => $"below/{place:D4}.ts"),
+        ];
+
+        foreach (string file in held)
+        {
+            tree.Holding(file, 1);
+        }
+
+        RootListing listing = await Survey(new StorageRootPath(Primary, tree.Root)).ListAsync(Primary, Cancel);
+
+        Assert.True(listing.Reachable);
+        Assert.Equal(held.Order(StringComparer.Ordinal), listing.Files.Select(file => file.Path).Order(StringComparer.Ordinal));
+    }
+
+    private static LocalRecordingFileSurvey Survey(IOutputRootMounts mounts, BoundedDiskReads? reads = null)
+        => new(mounts, reads ?? new BoundedDiskReads(TimeProvider.System), NullLogger<LocalRecordingFileSurvey>.Instance);
 
     private static LocalRecordingFileSurvey Survey(params StorageRootPath[] mounted)
         => new(
             new OutputRootMounts(new IntegritySettings { OutputRoots = mounted }),
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalRecordingFileSurvey>.Instance);
 }

@@ -151,6 +151,7 @@ public sealed class LocalStrayFileEraserTests
                 driver,
                 new LocalRecordingFileSurvey(
                     new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
+                    new BoundedDiskReads(TimeProvider.System),
                     NullLogger<LocalRecordingFileSurvey>.Instance),
                 NullLogger<DriverStrayFileEraser>.Instance));
         FileInfo tmp = new(recordings.Under("left.tmp"));
@@ -177,6 +178,7 @@ public sealed class LocalStrayFileEraserTests
             new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
             new ThumbnailSettings(),
             new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalWrittenFileSurvey>.Instance);
 
     private static IntegrityFinding Found(TempTree encodes, string path)

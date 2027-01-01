@@ -6,6 +6,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.DataBroadcast;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Thumbnails;
 
 using Microsoft.Extensions.Logging;
@@ -28,6 +29,8 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
 
     private readonly ConcurrentDictionary<(Walkable Place, Walkable Other), bool> toldLeftUnwalked = new();
 
+    private readonly BoundedDiskReads reads;
+
     private readonly ILogger<LocalWrittenFileSurvey> logger;
 
     public LocalWrittenFileSurvey(
@@ -35,16 +38,19 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
         EncodeSettings encodes,
         ThumbnailSettings thumbnails,
         CaptionSettings captions,
+        BoundedDiskReads reads,
         ILogger<LocalWrittenFileSurvey> logger)
     {
         ArgumentNullException.ThrowIfNull(recordings);
         ArgumentNullException.ThrowIfNull(encodes);
         ArgumentNullException.ThrowIfNull(thumbnails);
         ArgumentNullException.ThrowIfNull(captions);
+        ArgumentNullException.ThrowIfNull(reads);
         ArgumentNullException.ThrowIfNull(logger);
 
         this.recordings = recordings;
         this.encodes = encodes;
+        this.reads = reads;
         this.logger = logger;
         drawnInto = thumbnails.WrittenTo;
         keptIn = captions.WrittenTo;
@@ -61,8 +67,13 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
 
         if (LaidOut().Places.FirstOrDefault(candidate => candidate.Root.Equals(place)) is { } found)
         {
-            return Task.FromResult(
-                LocalRecordingFileSurvey.Walk(found.Root, found.Path, found.Place, logger, cancellationToken));
+            return LocalRecordingFileSurvey.WalkAsync(
+                found.Root,
+                found.Path,
+                found.Place,
+                reads,
+                logger,
+                cancellationToken);
         }
 
         if (Offered().FirstOrDefault(candidate => candidate.Root.Equals(place)) is { } leftUnwalked)

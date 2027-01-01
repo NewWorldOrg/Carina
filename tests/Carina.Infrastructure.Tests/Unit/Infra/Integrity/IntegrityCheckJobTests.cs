@@ -6,6 +6,7 @@ using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
@@ -434,7 +435,7 @@ public sealed class IntegrityCheckJobTests
             () => mounts.Hold(new StorageRootPath(Primary, recordings.Root), new StorageRootPath(Shelf, encodes.Root)));
         using IntegrityCheckJob job = Job(
             new HeldLedger(Complete(Primary, "one.m2ts", 100, 1)),
-            new LocalRecordingFileSurvey(mounts, NullLogger<LocalRecordingFileSurvey>.Instance),
+            Survey(mounts),
             new HeldChecks(),
             places: places,
             mounts: mounts);
@@ -445,6 +446,29 @@ public sealed class IntegrityCheckJobTests
         Assert.Equal(2, swept.Check.RootsWalked);
         Assert.Equal(1, swept.Check.RootsOutOfReach);
         Assert.Equal(1, swept.Check.LedgerRowsJudged);
+    }
+
+    [Fact(DisplayName = "a sweep does not wait for a disk that does not answer: it ends, so moves go on, and it judges the rows of the other disks and none of that one")]
+    public async Task ASweepDoesNotWaitForADiskThatDoesNotAnswer()
+    {
+        using var silentDisk = new TempTree();
+        using var other = new TempTree();
+        silentDisk.Holding("one.m2ts", 100);
+        other.Holding("two.m2ts", 100);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Primary, silentDisk.Root), new StorageRootPath(Shelf, other.Root));
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Primary);
+        using IntegrityCheckJob job = Job(
+            new HeldLedger(Complete(Primary, "gone.m2ts", 100, 1), Complete(Shelf, "two.m2ts", 100, 2)),
+            Survey(mounts, silent.Reads),
+            new HeldChecks(),
+            mounts: mounts);
+
+        IntegrityReport swept = (await job.RunAsync(Cancel)).Swept!;
+
+        Assert.False(job.IsRunning);
+        Assert.Empty(swept.Findings);
+        Assert.Equal((1, 1, 1), (swept.Check.RootsWalked, swept.Check.RootsOutOfReach, swept.Check.LedgerRowsJudged));
     }
 
     [Fact(DisplayName = "a sweep during which a disk whose folder holds a place this process writes into comes to be known owns the files of that place under the disk, so only the file no row owns is found there")]
@@ -463,7 +487,7 @@ public sealed class IntegrityCheckJobTests
         };
         using IntegrityCheckJob job = Job(
             new HeldLedger(Complete(Shelf, "two.m2ts", 100, 2)),
-            new LocalRecordingFileSurvey(mounts, NullLogger<LocalRecordingFileSurvey>.Instance),
+            Survey(mounts),
             new HeldChecks(),
             working: new HeldEncodeWork(new DeclaredFile(new OutputRoot("encodes"), "kept.mp4")),
             places: Written(mounts, disks.Under("shelf-a", "carina", "encodes"), null),
@@ -799,10 +823,13 @@ public sealed class IntegrityCheckJobTests
     }
 
     private static IntegrityCheckJob Job(HeldLedger ledger, HeldChecks checks, IntegritySettings settings, TimeProvider? clock = null)
-        => Job(ledger, new LocalRecordingFileSurvey(new OutputRootMounts(settings), NullLogger<LocalRecordingFileSurvey>.Instance), checks, settings, clock);
+        => Job(ledger, Survey(new OutputRootMounts(settings)), checks, settings, clock);
 
     private static IntegrityCheckJob Job(HeldLedger ledger, HeldChecks checks, IOutputRootMounts mounts)
-        => Job(ledger, new LocalRecordingFileSurvey(mounts, NullLogger<LocalRecordingFileSurvey>.Instance), checks, mounts: mounts);
+        => Job(ledger, Survey(mounts), checks, mounts: mounts);
+
+    private static LocalRecordingFileSurvey Survey(IOutputRootMounts mounts, BoundedDiskReads? reads = null)
+        => new(mounts, reads ?? new BoundedDiskReads(TimeProvider.System), NullLogger<LocalRecordingFileSurvey>.Instance);
 
     private static LocalWrittenFileSurvey Written(IOutputRootMounts mounts, string encodes, string? pictures)
         => new(
@@ -810,6 +837,7 @@ public sealed class IntegrityCheckJobTests
             new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("encodes"), encodes)] },
             new ThumbnailSettings { WrittenTo = pictures },
             new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalWrittenFileSurvey>.Instance);
 
     private static IntegritySettings Over(TempTree recordings)

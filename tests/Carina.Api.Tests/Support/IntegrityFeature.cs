@@ -372,7 +372,10 @@ internal sealed class IntegrityFeature : IAsyncDisposable
                 services.AddSingleton<IDriverClient>(Driver);
                 services.AddSingleton<IRecordingRepository>(Running);
                 services.AddSingleton<IRecordingFileSurvey>(
-                    new LocalRecordingFileSurvey(new OutputRootMounts(Settings), NullLogger<LocalRecordingFileSurvey>.Instance));
+                    new LocalRecordingFileSurvey(
+                        new OutputRootMounts(Settings),
+                        new BoundedDiskReads(TimeProvider.System),
+                        NullLogger<LocalRecordingFileSurvey>.Instance));
                 services.AddScoped<IRecordingLedger>(_ => Ledger);
                 services.AddScoped<IEncodeWorkLedger>(_ => Working);
                 services.AddScoped<IIntegrityCheckRepository>(_ => Checks);

@@ -532,7 +532,10 @@ public sealed class DeleteIntegrityFindingActionTests
                     services.RemoveAll<IHostedService>();
                     services.AddSingleton(settings);
                     services.AddSingleton<IRecordingFileSurvey>(
-                        new LocalRecordingFileSurvey(new OutputRootMounts(settings), NullLogger<LocalRecordingFileSurvey>.Instance));
+                        new LocalRecordingFileSurvey(
+                            new OutputRootMounts(settings),
+                            new BoundedDiskReads(TimeProvider.System),
+                            NullLogger<LocalRecordingFileSurvey>.Instance));
                     services.AddSingleton<IRecordingRepository>(new HeldInFlightRecordings());
                     services.AddScoped<IRecordingLedger>(_ => Ledger);
                     services.AddScoped<IEncodeWorkLedger>(_ => Working);
