@@ -89,7 +89,7 @@ public sealed class RecordingSourcesTests : IDisposable
 
         RecordingSource found = await Sources().FindAsync(Primary, Kept, Cancel);
 
-        Assert.Equal(RecordingSourceStanding.NotThere, found.Standing);
+        Assert.Equal((RecordingSourceStanding.NotThere, false), (found.Standing, found.DiskIsConfirmed));
         Assert.Equal([Primary], mounts.LookedAgainAt);
     }
 
@@ -117,7 +117,7 @@ public sealed class RecordingSourcesTests : IDisposable
 
         RecordingSource found = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(RecordingSourceStanding.NotThere, found.Standing);
+        Assert.Equal((RecordingSourceStanding.NotThere, true), (found.Standing, found.DiskIsConfirmed));
     }
 
     [Fact(DisplayName = "a disk the driver now names in another folder is not there when that folder is there without the file, and out of reach when this process cannot see that folder")]
@@ -132,7 +132,7 @@ public sealed class RecordingSourcesTests : IDisposable
 
         RecordingSource unseenFolder = await Sources().FindAsync(Shelf, Kept, Cancel);
 
-        Assert.Equal(RecordingSourceStanding.NotThere, seenEmpty.Standing);
+        Assert.Equal((RecordingSourceStanding.NotThere, true), (seenEmpty.Standing, seenEmpty.DiskIsConfirmed));
         Assert.Equal(RecordingSourceStanding.OutOfReach, unseenFolder.Standing);
     }
 

@@ -188,7 +188,7 @@ public sealed class RecordingMoveRound(
 
                 break;
             case SourceStanding.DiskAway when switched.StopAsked:
-                await StopWaitingForADiskAsync(switched, cancellationToken);
+                await StopWaitingForADiskAsync(switched, targetIsSeen: true, cancellationToken);
 
                 break;
             default:
@@ -229,13 +229,25 @@ public sealed class RecordingMoveRound(
 
     private async Task StopWhileItIsUsedAsync(RecordingMove switched, CancellationToken cancellationToken)
     {
-        if (switched.StopAsked && !await StandsAtItsTargetAsync(switched, cancellationToken))
+        if (!switched.StopAsked)
         {
-            await StopWaitingForADiskAsync(switched, cancellationToken);
+            return;
+        }
+
+        RecordingSource placed = await sources.FindAsync(switched.To, FileOf(switched), cancellationToken);
+
+        if (placed.Standing is not RecordingSourceStanding.Found)
+        {
+            bool targetIsSeen = placed.Standing is RecordingSourceStanding.NotThere;
+
+            await StopWaitingForADiskAsync(switched, targetIsSeen, cancellationToken);
         }
     }
 
-    private async Task StopWaitingForADiskAsync(RecordingMove switched, CancellationToken cancellationToken)
+    private async Task StopWaitingForADiskAsync(
+        RecordingMove switched,
+        bool targetIsSeen,
+        CancellationToken cancellationToken)
     {
         DriverCall<IReadOnlyList<StorageRootDto>> answer = await driver.GetStorageAsync(cancellationToken);
 
@@ -245,7 +257,7 @@ public sealed class RecordingMoveRound(
         }
 
         bool sourceIsThere = IsThere(roots, switched.From);
-        bool targetIsThere = IsThere(roots, switched.To);
+        bool targetIsThere = targetIsSeen && IsThere(roots, switched.To);
 
         if (!sourceIsThere && targetIsThere)
         {
@@ -267,9 +279,14 @@ public sealed class RecordingMoveRound(
             run = run with { Removed = run.Removed + 1 };
         }
 
-        if (placed.Standing is RecordingSourceStanding.NotThere)
+        if (placed is { Standing: RecordingSourceStanding.NotThere, DiskIsConfirmed: true })
         {
             await SwitchedBackAsync(switched, keepWhy: true, cancellationToken);
+        }
+
+        if (placed is { Standing: RecordingSourceStanding.NotThere, DiskIsConfirmed: false })
+        {
+            await GivenUpAsync(switched, MoveProblems.TargetNotInPlace, cancellationToken);
         }
     }
 
@@ -364,8 +381,19 @@ public sealed class RecordingMoveRound(
         if (!await StandsAtItsTargetAsync(stopped, cancellationToken))
         {
             await RemovedAsync(stopped, cancellationToken);
+
+            return;
+        }
+
+        if (await encodes.AnyUnderWayAsync(stopped.RecordingId, cancellationToken)
+            && await IsOutOfReachAtItsSourceAsync(stopped, cancellationToken))
+        {
+            await StoppedByADiskAwayAsync(stopped, cancellationToken);
         }
     }
+
+    private async Task<bool> IsOutOfReachAtItsSourceAsync(RecordingMove row, CancellationToken cancellationToken)
+        => (await sources.FindAsync(row.From, FileOf(row), cancellationToken)).Standing is RecordingSourceStanding.OutOfReach;
 
     private async Task StoppedByADiskAwayAsync(RecordingMove stopped, CancellationToken cancellationToken)
     {

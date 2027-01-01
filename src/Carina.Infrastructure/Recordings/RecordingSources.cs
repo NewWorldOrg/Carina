@@ -18,6 +18,8 @@ public sealed record RecordingSource
 {
     public static readonly RecordingSource NotThere = new(RecordingSourceStanding.NotThere, null);
 
+    public static readonly RecordingSource NotThereOnAConfirmedDisk = NotThere with { DiskIsConfirmed = true };
+
     public static readonly RecordingSource OutOfReach = new(RecordingSourceStanding.OutOfReach, null);
 
     private RecordingSource(RecordingSourceStanding standing, FileInfo? file)
@@ -29,6 +31,8 @@ public sealed record RecordingSource
     public RecordingSourceStanding Standing { get; }
 
     public FileInfo? File { get; }
+
+    public bool DiskIsConfirmed { get; private init; }
 
     public static RecordingSource At(FileInfo file)
     {
@@ -84,10 +88,22 @@ public sealed class RecordingSources(IOutputRootMounts mounts, BoundedDiskReads 
         return look.Standing switch
         {
             SecondLookStanding.NotAsked => RecordingSource.NotThere,
-            SecondLookStanding.Seen when string.Equals(look.Path, room, StringComparison.Ordinal) => RecordingSource.NotThere,
-            SecondLookStanding.Seen => await LookInAsync(root, look.Path!, fileName, cancellationToken),
+            SecondLookStanding.Seen when string.Equals(look.Path, room, StringComparison.Ordinal)
+                => RecordingSource.NotThereOnAConfirmedDisk,
+            SecondLookStanding.Seen => await LookWhereTheDriverSeesItAsync(root, look.Path!, fileName, cancellationToken),
             _ => Away(root),
         };
+    }
+
+    private async Task<RecordingSource> LookWhereTheDriverSeesItAsync(
+        OutputRoot root,
+        string room,
+        RecordingFileName fileName,
+        CancellationToken cancellationToken)
+    {
+        RecordingSource held = await LookInAsync(root, room, fileName, cancellationToken);
+
+        return held.Standing is RecordingSourceStanding.NotThere ? RecordingSource.NotThereOnAConfirmedDisk : held;
     }
 
     private async Task<bool> IsThereAsync(StorageRootPath mounted, CancellationToken cancellationToken)
