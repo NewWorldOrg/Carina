@@ -64,6 +64,15 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
             Assert.Equal(
                 "ck_reservation_outcome_faults",
                 (await RefusedAsync(() => LineAsync(before, Guid.NewGuid(), """["StorageUnavailable"]"""))).ConstraintName);
+            Assert.Equal(
+                "ck_recording_history",
+                (await RefusedAsync(() => RecordAsync(before, Guid.NewGuid(), 4105, Broken("UnconfirmedByDiskPrecheck"), Reasons("ShortOfTheWindow")))).ConstraintName);
+            Assert.Equal(
+                "ck_recording_reasons",
+                (await RefusedAsync(() => RecordAsync(before, Guid.NewGuid(), 4106, "[]", Reasons("UnconfirmedByDiskPrecheck")))).ConstraintName);
+            Assert.Equal(
+                "ck_reservation_outcome_faults",
+                (await RefusedAsync(() => LineAsync(before, Guid.NewGuid(), """["UnconfirmedByDiskPrecheck"]"""))).ConstraintName);
         }
 
         await migrator.MigrateAsync(cancellationToken: Cancel);
@@ -75,6 +84,9 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
                 after,
                 Guid.NewGuid(),
                 """["StorageUnavailable", "FixedDiskNotFound", "FixedDiskUnmeasured", "FixedDiskNotWritable", "FixedDiskShortOfRoom", "FixedDiskStartUnanswered"]""");
+
+            await RecordAsync(after, Guid.NewGuid(), 4107, Broken("UnconfirmedByDiskPrecheck"), Reasons("UnconfirmedByDiskPrecheck", "ShortOfTheWindow"));
+            await LineAsync(after, Guid.NewGuid(), """["UnconfirmedByDiskPrecheck", "ShortOfTheWindow"]""");
 
             Assert.Equal(
                 "ck_recording_history",
@@ -234,6 +246,40 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
                 Assert.True(await HoldsAsync(back, "recording", shortAsWell, "outcome_detail", Reasons("RefusedByDiskPrecheck")));
                 Assert.True(await HoldsAsync(back, "reservation_outcome", lineOfTheDiskAlone, "faults", "[]"));
                 Assert.True(await HoldsAsync(back, "reservation_outcome", lineOfTheWrite, "faults", """["DriverLost"]"""));
+            });
+    }
+
+    [Fact(DisplayName = "9.1: going back rewrites a disk the precheck could not confirm as the one reason about a precheck the older application has, where it is among the reasons, where it broke the recording and on a line, once where the line names both, and going forward again takes what is there")]
+    public async Task GoingBackRewritesADiskThePrecheckCouldNotConfirmAsTheReasonTheOlderApplicationHas()
+    {
+        Guid started = Guid.NewGuid();
+        Guid running = Guid.NewGuid();
+        Guid broken = Guid.NewGuid();
+        Guid offTheFixedDiskAsWell = Guid.NewGuid();
+        Guid line = Guid.NewGuid();
+        Guid lineOfBoth = Guid.NewGuid();
+        string rest = string.Empty;
+
+        await ThereAndBackAsync(
+            async writing =>
+            {
+                await RecordAsync(writing, started, 4151, "[]", Reasons("UnconfirmedByDiskPrecheck", "ShortOfTheWindow"), tuner: null);
+                await RecordAsync(writing, running, 4152, "[]", Reasons("UnconfirmedByDiskPrecheck"), outcome: null, tuner: null);
+                await RecordAsync(writing, broken, 4153, Broken("UnconfirmedByDiskPrecheck"), Reasons("ShortOfTheWindow"));
+                await RecordAsync(writing, offTheFixedDiskAsWell, 4154, "[]", Reasons("FixedDiskNotFound", "UnconfirmedByDiskPrecheck"), tuner: null);
+                await LineAsync(writing, line, """["UnconfirmedByDiskPrecheck", "ShortOfTheWindow"]""");
+                await LineAsync(writing, lineOfBoth, """["RefusedByDiskPrecheck", "UnconfirmedByDiskPrecheck", "FixedDiskShortOfRoom"]""");
+                rest = await RestAsync(writing, "recording", started, "outcome_detail");
+            },
+            async back =>
+            {
+                Assert.True(await HoldsAsync(back, "recording", started, "outcome_detail", Reasons("RefusedByDiskPrecheck", "ShortOfTheWindow")));
+                Assert.Equal(rest, await RestAsync(back, "recording", started, "outcome_detail"));
+                Assert.True(await HoldsAsync(back, "recording", running, "outcome_detail", Reasons("RefusedByDiskPrecheck")));
+                Assert.True(await HoldsAsync(back, "recording", broken, "interruptions", Broken("RefusedByDiskPrecheck")));
+                Assert.True(await HoldsAsync(back, "recording", offTheFixedDiskAsWell, "outcome_detail", Reasons("RefusedByDiskPrecheck")));
+                Assert.True(await HoldsAsync(back, "reservation_outcome", line, "faults", """["RefusedByDiskPrecheck", "ShortOfTheWindow"]"""));
+                Assert.True(await HoldsAsync(back, "reservation_outcome", lineOfBoth, "faults", """["RefusedByDiskPrecheck"]"""));
             });
     }
 

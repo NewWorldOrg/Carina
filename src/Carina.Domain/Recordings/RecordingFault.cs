@@ -50,6 +50,8 @@ public enum RecordingFault
     FixedDiskShortOfRoom = 22,
 
     FixedDiskStartUnanswered = 23,
+
+    UnconfirmedByDiskPrecheck = 24,
 }
 
 public sealed record OutcomeDetail(RecordingFault Fault, TuneFailureKind? TuneFailure, string Note, DateTime NoticedAt)
@@ -89,6 +91,7 @@ public static class RecordingFaults
         RecordingFault.LeftRunningUnwatched,
         RecordingFault.DriverReplaced,
         RecordingFault.StorageUnavailable,
+        RecordingFault.UnconfirmedByDiskPrecheck,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatExplainTheWindow =

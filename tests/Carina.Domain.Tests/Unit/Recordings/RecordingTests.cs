@@ -2834,6 +2834,22 @@ public sealed class RecordingTests
             tight.OutcomeDetail);
     }
 
+    [Theory(DisplayName = "BR-KD-010: a recording that starts on a disk nothing could confirm says the disk was not confirmed, and does not say the disk was short of room")]
+    [InlineData(DiskShortfall.RootsUnknown)]
+    [InlineData(DiskShortfall.RootUndeclared)]
+    [InlineData(DiskShortfall.RootUnmeasured)]
+    [InlineData(DiskShortfall.RootNotWritable)]
+    public void ARecordingOnADiskNothingCouldConfirmDoesNotSayTheDiskWasShort(DiskShortfall unconfirmed)
+    {
+        Recording recording = RecordingFactory.Started();
+
+        recording.Prechecked(DiskPrecheckVerdict.Of(unconfirmed, 10_000, 0, 1), Now);
+
+        Assert.Equal(
+            [new OutcomeDetail(RecordingFault.UnconfirmedByDiskPrecheck, null, string.Empty, Now)],
+            recording.OutcomeDetail);
+    }
+
     [Fact]
     public void ARecordingIsPromisedTheEndItBeganWith()
     {
@@ -3886,6 +3902,7 @@ public sealed class RecordingTests
 
     [Theory]
     [InlineData(RecordingFault.RefusedByDiskPrecheck)]
+    [InlineData(RecordingFault.UnconfirmedByDiskPrecheck)]
     [InlineData(RecordingFault.DiskExhausted)]
     [InlineData(RecordingFault.StoppedByHand)]
     [InlineData(RecordingFault.DrainGraceExpired)]

@@ -1755,7 +1755,7 @@ public sealed class RecordingRoundTests
         Assert.Equal([RecordingFault.RefusedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
     }
 
-    [Fact(DisplayName = "6: while the driver gives no answer about its disks a recording still starts, on the configured root when nothing was ever measured")]
+    [Fact(DisplayName = "6: while the driver gives no answer about its disks a recording still starts, on the configured root when nothing was ever measured, and its row says the disk was not confirmed, not that it was short of room")]
     public async Task WhileTheDriverGivesNoAnswerAboutItsDisksARecordingStillStarts()
     {
         HeldRecordings recordings = new();
@@ -1770,7 +1770,7 @@ public sealed class RecordingRoundTests
         Recording written = Assert.Single(recordings.Rows);
 
         Assert.Equal("primary", written.OutputRoot.Value);
-        Assert.Equal([RecordingFault.RefusedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
+        Assert.Equal([RecordingFault.UnconfirmedByDiskPrecheck], written.OutcomeDetail.Select(detail => detail.Fault));
     }
 
     [Fact(DisplayName = "a recording weighs only on the disk it is kept on when the next one is placed")]

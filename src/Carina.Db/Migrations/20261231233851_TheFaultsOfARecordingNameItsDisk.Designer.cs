@@ -3640,7 +3640,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_recording_gaps", "jsonb_typeof(gaps) = 'array' AND missed_ms >= 0 AND (missed_ms = 0) = (jsonb_array_length(gaps) = 0)");
 
-                            t.HasCheckConstraint("ck_recording_history", "recording_history_holds(interruptions, resume_count, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'LeftRunningUnwatched', 'DriverReplaced', 'StorageUnavailable']::text[], started_at_actual)");
+                            t.HasCheckConstraint("ck_recording_history", "recording_history_holds(interruptions, resume_count, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'LeftRunningUnwatched', 'DriverReplaced', 'StorageUnavailable', 'UnconfirmedByDiskPrecheck']::text[], started_at_actual)");
 
                             t.HasCheckConstraint("ck_recording_identifiers", "network_id BETWEEN 0 AND 65535\nAND service_id BETWEEN 0 AND 65535\nAND event_id BETWEEN 1 AND 65534");
 
@@ -3658,7 +3658,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_recording_reanchors", "recording_reanchors_hold(pcr_reanchors, 8589934592)");
 
-                            t.HasCheckConstraint("ck_recording_reasons", "recording_reasons_hold(outcome_detail, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'ShortOfTheWindow', 'NothingLanded', 'SizeUnobserved', 'StoppedUnasked', 'LighterThanTheStream', 'HeavierThanTheStream', 'EndStillUndecided', 'LeftRunningUnwatched', 'DriverReplaced', 'StorageUnavailable', 'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom', 'FixedDiskStartUnanswered']::text[], ARRAY['NoLock', 'NoData', 'IncompletePsi', 'StreamMismatch']::text[], started_at_actual)");
+                            t.HasCheckConstraint("ck_recording_reasons", "recording_reasons_hold(outcome_detail, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'ShortOfTheWindow', 'NothingLanded', 'SizeUnobserved', 'StoppedUnasked', 'LighterThanTheStream', 'HeavierThanTheStream', 'EndStillUndecided', 'LeftRunningUnwatched', 'DriverReplaced', 'StorageUnavailable', 'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom', 'FixedDiskStartUnanswered', 'UnconfirmedByDiskPrecheck']::text[], ARRAY['NoLock', 'NoData', 'IncompletePsi', 'StreamMismatch']::text[], started_at_actual)");
 
                             t.HasCheckConstraint("ck_recording_runs_forwards", "(stopped_at_actual IS NULL OR stopped_at_actual >= started_at_actual)\nAND (aborted_at IS NULL OR aborted_at >= started_at_actual)\nAND (observed_at IS NULL OR observed_at >= started_at_actual)\nAND (measured_updated_at IS NULL OR measured_updated_at >= started_at_actual)");
 
@@ -4075,7 +4075,7 @@ namespace Carina.Db.Migrations
                         {
                             t.HasCheckConstraint("ck_reservation_outcome_descrambled", "descrambled_at IS NULL\nOR (faults @> '[\"ScramblingUnresolved\"]'::jsonb\n    AND descrambled_at >= occurred_at)");
 
-                            t.HasCheckConstraint("ck_reservation_outcome_faults", "faults <@ '[\"TuneFailed\", \"RefusedByDiskPrecheck\", \"DiskExhausted\", \"DriverLost\", \"DrainGraceExpired\", \"StoppedByHand\", \"TunerContended\", \"ScramblingUnresolved\", \"ShortOfTheWindow\", \"NothingLanded\", \"SizeUnobserved\", \"StoppedUnasked\", \"LighterThanTheStream\", \"HeavierThanTheStream\", \"EndStillUndecided\", \"LeftRunningUnwatched\", \"DriverReplaced\", \"StorageUnavailable\", \"FixedDiskNotFound\", \"FixedDiskUnmeasured\", \"FixedDiskNotWritable\", \"FixedDiskShortOfRoom\", \"FixedDiskStartUnanswered\"]'::jsonb\nAND (kind <> 'TuneFailure' OR faults @> '[\"TuneFailed\"]'::jsonb)");
+                            t.HasCheckConstraint("ck_reservation_outcome_faults", "faults <@ '[\"TuneFailed\", \"RefusedByDiskPrecheck\", \"DiskExhausted\", \"DriverLost\", \"DrainGraceExpired\", \"StoppedByHand\", \"TunerContended\", \"ScramblingUnresolved\", \"ShortOfTheWindow\", \"NothingLanded\", \"SizeUnobserved\", \"StoppedUnasked\", \"LighterThanTheStream\", \"HeavierThanTheStream\", \"EndStillUndecided\", \"LeftRunningUnwatched\", \"DriverReplaced\", \"StorageUnavailable\", \"FixedDiskNotFound\", \"FixedDiskUnmeasured\", \"FixedDiskNotWritable\", \"FixedDiskShortOfRoom\", \"FixedDiskStartUnanswered\", \"UnconfirmedByDiskPrecheck\"]'::jsonb\nAND (kind <> 'TuneFailure' OR faults @> '[\"TuneFailed\"]'::jsonb)");
 
                             t.HasCheckConstraint("ck_reservation_outcome_gave_up", "(gave_up_because IS NULL OR gave_up_because IN ('NotTransient', 'PrecheckFailed', 'CandidateNeedsAttention', 'BroadcastOver', 'AttemptsSpent'))\nAND (kind = 'GaveUpRetrying') = (gave_up_because IS NOT NULL)\nAND (kind <> 'GaveUpRetrying'\n     OR (gave_up_because = 'NotTransient') = (tune_failure IS NOT NULL))");
 

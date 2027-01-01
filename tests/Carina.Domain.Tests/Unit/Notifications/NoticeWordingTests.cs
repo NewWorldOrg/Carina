@@ -565,6 +565,20 @@ public sealed class NoticeWordingTests
         Assert.DoesNotContain("開始せず", reason, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "BR-KD-010: a recording that began on a disk nothing could confirm says the disk was not confirmed before the start, and does not say the disk was short of room")]
+    public void ARecordingThatBeganOnADiskNothingCouldConfirmDoesNotSayTheDiskWasShort()
+    {
+        RecordingNoticeSource recording = Recording(RecordingOutcome.Truncated) with
+        {
+            Faults = [RecordingFault.UnconfirmedByDiskPrecheck, RecordingFault.ShortOfTheWindow],
+        };
+
+        string reason = Worded(recording, NoticeKind.RecordingTruncated).Body.Split('\n')[^1];
+
+        Assert.StartsWith("理由: 開始前にディスクへ書けることを確かめられなかった、", reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("空き不足", reason, StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "5.2: a recording kept off the fixed disk because the start there was not answered says so, and does not say the disk could not be written to")]
     public void ARecordingKeptOffTheFixedDiskByAStartNothingAnsweredSaysSo()
     {

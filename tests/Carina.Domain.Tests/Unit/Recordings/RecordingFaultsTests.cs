@@ -81,6 +81,22 @@ public sealed class RecordingFaultsTests
     public void AWriteThatFailedBreaksARecording()
         => Assert.Contains(RecordingFault.StorageUnavailable, RecordingFaults.ThatCanInterrupt);
 
+    [Fact(DisplayName = "BR-KD-010: a disk the precheck could not confirm stands where a disk it found short stands: it is no fault of the tuner, it says nothing about the fixed disk, and a recording stopped by hand that carries it was not cut short only by hand")]
+    public void ADiskThePrecheckCouldNotConfirmStandsWhereADiskFoundShortStands()
+    {
+        Assert.All(
+            [RecordingFault.RefusedByDiskPrecheck, RecordingFault.UnconfirmedByDiskPrecheck],
+            ofThePrecheck =>
+            {
+                Assert.Contains(ofThePrecheck, RecordingFaults.ThatCanInterrupt);
+                Assert.DoesNotContain(ofThePrecheck, RecordingFaults.ThatReachedTheTuner);
+                Assert.DoesNotContain(ofThePrecheck, RecordingFaults.ThatExplainTheDisk);
+                Assert.False(RecordingFaults.CutShortOnlyByHand(
+                    RecordingOutcome.Truncated,
+                    [ofThePrecheck, RecordingFault.StoppedByHand]));
+            });
+    }
+
     [Fact(DisplayName = "a write that failed is not a fault of the tuner")]
     public void AWriteThatFailedIsNotAFaultOfTheTuner()
         => Assert.DoesNotContain(RecordingFault.StorageUnavailable, RecordingFaults.ThatReachedTheTuner);

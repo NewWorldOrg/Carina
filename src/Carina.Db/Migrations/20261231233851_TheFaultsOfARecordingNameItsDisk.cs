@@ -24,22 +24,26 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
 
     private const string TheWriteFailed = ", 'StorageUnavailable'";
 
+    private const string NotConfirmedByThePrecheck = "'UnconfirmedByDiskPrecheck'";
+
+    private const string TheBreaksNamed = TheWriteFailed + ", " + NotConfirmedByThePrecheck;
+
     private const string OffTheFixedDisk =
         "'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom', "
         + "'FixedDiskStartUnanswered'";
 
-    private const string TheDiskIsNamed = ", 'StorageUnavailable', " + OffTheFixedDisk;
+    private const string TheDiskIsNamed = ", 'StorageUnavailable', " + OffTheFixedDisk + ", " + NotConfirmedByThePrecheck;
 
     private const string TheDiskIsNamedAsJson =
         ", \"StorageUnavailable\", \"FixedDiskNotFound\", \"FixedDiskUnmeasured\", \"FixedDiskNotWritable\", "
-        + "\"FixedDiskShortOfRoom\", \"FixedDiskStartUnanswered\"";
+        + "\"FixedDiskShortOfRoom\", \"FixedDiskStartUnanswered\", \"UnconfirmedByDiskPrecheck\"";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
 
         Forget(migrationBuilder);
-        Reasons(migrationBuilder, TheWriteFailed, TheDiskIsNamed, TheDiskIsNamedAsJson);
+        Reasons(migrationBuilder, TheBreaksNamed, TheDiskIsNamed, TheDiskIsNamedAsJson);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
@@ -53,24 +57,30 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
             UPDATE recording
             SET interruptions = (
                 SELECT jsonb_agg(
-                    CASE WHEN held.entry ->> 'fault' = 'StorageUnavailable'
-                         THEN jsonb_set(held.entry, '{fault}', '"DriverLost"'::jsonb)
+                    CASE held.entry ->> 'fault'
+                         WHEN 'StorageUnavailable' THEN jsonb_set(held.entry, '{fault}', '"DriverLost"'::jsonb)
+                         WHEN {{NotConfirmedByThePrecheck}}
+                         THEN jsonb_set(held.entry, '{fault}', '"RefusedByDiskPrecheck"'::jsonb)
                          ELSE held.entry END
                     ORDER BY held.position)
                 FROM jsonb_array_elements(interruptions) WITH ORDINALITY AS held(entry, position))
-            WHERE interruptions @> '[{"fault": "StorageUnavailable"}]'::jsonb;
+            WHERE interruptions @> '[{"fault": "StorageUnavailable"}]'::jsonb
+               OR interruptions @> '[{"fault": "UnconfirmedByDiskPrecheck"}]'::jsonb;
 
             UPDATE recording
             SET outcome_detail = COALESCE(
                 (
                     SELECT jsonb_agg(
-                        CASE WHEN held.entry ->> 'fault' = 'StorageUnavailable'
+                        CASE held.entry ->> 'fault'
+                             WHEN 'StorageUnavailable'
                              THEN jsonb_set(
                                  held.entry,
                                  '{fault}',
                                  CASE WHEN recording.tuner_device_id IS NULL
                                       THEN '"StoppedUnasked"'::jsonb
                                       ELSE '"DriverLost"'::jsonb END)
+                             WHEN {{NotConfirmedByThePrecheck}}
+                             THEN jsonb_set(held.entry, '{fault}', '"RefusedByDiskPrecheck"'::jsonb)
                              ELSE held.entry END
                         ORDER BY held.position)
                     FROM jsonb_array_elements(recording.outcome_detail) WITH ORDINALITY AS held(entry, position)
@@ -83,18 +93,23 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
                          ORDER BY held.position
                          LIMIT 1)
                 END)
-            WHERE recording_reasons_name_any(outcome_detail, ARRAY['StorageUnavailable', {{OffTheFixedDisk}}]);
+            WHERE recording_reasons_name_any(
+                outcome_detail,
+                ARRAY['StorageUnavailable', {{OffTheFixedDisk}}, {{NotConfirmedByThePrecheck}}]);
 
             UPDATE reservation_outcome
             SET faults = COALESCE((
                 SELECT jsonb_agg(named.fault ORDER BY named.first_position)
                 FROM (
-                    SELECT CASE WHEN held.fault = 'StorageUnavailable' THEN 'DriverLost' ELSE held.fault END AS fault,
+                    SELECT CASE held.fault
+                                WHEN 'StorageUnavailable' THEN 'DriverLost'
+                                WHEN {{NotConfirmedByThePrecheck}} THEN 'RefusedByDiskPrecheck'
+                                ELSE held.fault END AS fault,
                            min(held.position) AS first_position
                     FROM jsonb_array_elements_text(faults) WITH ORDINALITY AS held(fault, position)
                     WHERE held.fault <> ALL (ARRAY[{{OffTheFixedDisk}}])
                     GROUP BY 1) AS named), '[]'::jsonb)
-            WHERE faults ?| ARRAY['StorageUnavailable', {{OffTheFixedDisk}}];
+            WHERE faults ?| ARRAY['StorageUnavailable', {{OffTheFixedDisk}}, {{NotConfirmedByThePrecheck}}];
             """);
 
         Reasons(migrationBuilder, string.Empty, string.Empty, string.Empty);
