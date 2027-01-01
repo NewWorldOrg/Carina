@@ -13,6 +13,8 @@ public sealed class LocalRecordingFileWeigherTests : IDisposable
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
+    private static readonly OutputRoot ShelfA = new("shelf-a-0a1b2c3d");
+
     private readonly string root = Directory.CreateTempSubdirectory("carina-weigh").FullName;
 
     public void Dispose() => Directory.Delete(root, recursive: true);
@@ -133,16 +135,118 @@ public sealed class LocalRecordingFileWeigherTests : IDisposable
         Assert.Equal((null, false), (asBefore.Bytes, asBefore.IsUnanswered));
     }
 
-    [Fact(DisplayName = "a root that is where the table says is weighed without the driver being asked")]
-    public async Task ARootThatIsWhereTheTableSaysIsWeighedWithoutAsking()
+    [Fact(DisplayName = "a file that is where the table says is weighed without the driver being asked, so a recording is weighed while the driver is stopped")]
+    public async Task AFileThatIsWhereTheTableSaysIsWeighedWithoutAsking()
     {
         RecordingFileName name = Named();
+        string path = Path.Combine(root, name.Value);
+        DateTime written = new(2026, 8, 26, 20, 10, 0, 80, DateTimeKind.Utc);
+        await File.WriteAllBytesAsync(path, new byte[188 * 2], Cancel);
+        File.SetLastWriteTimeUtc(path, written);
         HeldOutputRootMounts mounts = new() { SecondLook = _ => throw new InvalidOperationException("Nothing here is looked at again.") };
-        mounts.Hold(new StorageRootPath(new OutputRoot("primary"), root));
+        mounts.Hold(new StorageRootPath(ShelfA, root));
 
-        FileWeighing weighing = await Weigher(mounts).WeighAsync(new OutputRoot("primary"), name, Cancel);
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(ShelfA, name, Cancel);
+
+        Assert.Equal((376L, false), (weighing.Bytes, weighing.IsUnanswered));
+        Assert.Equal(written, await Weigher(mounts).LastWrittenAsync(ShelfA, name, Cancel));
+        Assert.Empty(mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "6: a file that is not where the table says is looked for where the driver now says the disk is, and weighed and timed there, before it is read as not there")]
+    public async Task AFileOnADiskConnectedAgainUnderAnotherFolderIsWeighedWhereTheDriverNowSaysItIs()
+    {
+        RecordingFileName name = Named();
+        string before = Directory.CreateDirectory(Path.Combine(root, "before")).FullName;
+        string now = Directory.CreateDirectory(Path.Combine(root, "now")).FullName;
+        string path = Path.Combine(now, name.Value);
+        DateTime written = new(2026, 8, 26, 20, 10, 0, 80, DateTimeKind.Utc);
+        await File.WriteAllBytesAsync(path, new byte[188 * 4], Cancel);
+        File.SetLastWriteTimeUtc(path, written);
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => OutputRootSecondLook.Seen(now) };
+        mounts.Hold(new StorageRootPath(ShelfA, before));
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(ShelfA, name, Cancel);
+        DateTime? lastWritten = await Weigher(mounts).LastWrittenAsync(ShelfA, name, Cancel);
+
+        Assert.Equal((752L, false), (weighing.Bytes, weighing.IsUnanswered));
+        Assert.Equal(written, lastWritten);
+        Assert.Equal([ShelfA, ShelfA], mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "6: a file missing where the table says, on a disk the driver still places in the same folder or in a folder that does not hold it either, is not there: an answer")]
+    public async Task AFileMissingWhereTheDriverSaysTheDiskIsIsNotThere()
+    {
+        string elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere")).FullName;
+        HeldOutputRootMounts sameFolder = new() { SecondLook = _ => OutputRootSecondLook.Seen(root) };
+        HeldOutputRootMounts anotherFolder = new() { SecondLook = _ => OutputRootSecondLook.Seen(elsewhere) };
+        sameFolder.Hold(new StorageRootPath(ShelfA, root));
+        anotherFolder.Hold(new StorageRootPath(ShelfA, root));
+
+        FileWeighing whereItWas = await Weigher(sameFolder).WeighAsync(ShelfA, Named(), Cancel);
+        FileWeighing whereItIsNow = await Weigher(anotherFolder).WeighAsync(ShelfA, Named(), Cancel);
+
+        Assert.Equal((null, false), (whereItWas.Bytes, whereItWas.IsUnanswered));
+        Assert.Equal((null, false), (whereItIsNow.Bytes, whereItIsNow.IsUnanswered));
+        Assert.Equal([ShelfA], sameFolder.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "6: a file missing where the table says, on a disk the driver does not answer about, is unanswered rather than not there, so nothing is concluded from a table that may be out of date")]
+    public async Task AFileMissingOnADiskTheDriverDoesNotAnswerAboutIsUnanswered()
+    {
+        RecordingFileName name = Named();
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => OutputRootSecondLook.Unanswered };
+        mounts.Hold(new StorageRootPath(ShelfA, root));
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(ShelfA, name, Cancel);
+        DateTime? lastWritten = await Weigher(mounts).LastWrittenAsync(ShelfA, name, Cancel);
+
+        Assert.True(weighing.IsUnanswered);
+        Assert.Null(weighing.Bytes);
+        Assert.Null(lastWritten);
+    }
+
+    [Fact(DisplayName = "6: a file missing where the table says, on a disk the driver no longer names, is not there, as a folder that is gone")]
+    public async Task AFileMissingOnADiskTheDriverNoLongerNamesIsNotThere()
+    {
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => OutputRootSecondLook.Unseen };
+        mounts.Hold(new StorageRootPath(ShelfA, root));
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(ShelfA, Named(), Cancel);
 
         Assert.Equal((null, false), (weighing.Bytes, weighing.IsUnanswered));
+    }
+
+    [Fact(DisplayName = "where nobody is asked again, as for a root the setting names or with a driver from before disks were found, a file missing where it should be is not there, as before")]
+    public async Task WhereNobodyIsAskedAgainAMissingFileIsNotThere()
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(ShelfA, root));
+
+        FileWeighing weighing = await Weigher(mounts).WeighAsync(ShelfA, Named(), Cancel);
+
+        Assert.Equal((null, false), (weighing.Bytes, weighing.IsUnanswered));
+    }
+
+    [Fact(DisplayName = "a read still out past its limit is unanswered without the driver being asked where the disk is")]
+    public async Task AReadStillOutIsUnansweredWithoutTheDriverBeingAsked()
+    {
+        RecordingFileName name = Named();
+        HandTurnedClock clock = new();
+        BoundedDiskReads reads = new(clock);
+        using ManualResetEventSlim release = new();
+        Task<BoundedRead<int>> stuck = reads.ReadAsync(ShelfA, () => Held(release), Cancel);
+        await Eventually.Happens(() => clock.Pending is 1, "the read never began waiting for its limit");
+        clock.Turn(BoundedDiskReads.Longest);
+        await stuck;
+        HeldOutputRootMounts mounts = new() { SecondLook = _ => throw new InvalidOperationException("Nothing here is looked at again.") };
+        mounts.Hold(new StorageRootPath(ShelfA, root));
+
+        FileWeighing weighing = await new LocalRecordingFileWeigher(mounts, reads, NullLogger<LocalRecordingFileWeigher>.Instance)
+            .WeighAsync(ShelfA, name, Cancel);
+        release.Set();
+
+        Assert.True(weighing.IsUnanswered);
         Assert.Empty(mounts.LookedAgainAt);
     }
 
