@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Carina.Domain.Recordings;
 
 using Puppis.Contracts;
@@ -91,6 +93,12 @@ public sealed class DiskListingTests
     [Fact(DisplayName = "9.2: every word the driver has for a disk it cannot use is one of the reasons the list gives")]
     public void EveryWordTheDriverHasIsAReasonOfItsOwn()
         => Assert.DoesNotContain(DiskReason.Other, DiskProblems.All.Select(DiskListing.ReasonOf).OfType<DiskReason>());
+
+    [Fact(DisplayName = "9.3: each reason is spelled on the wire exactly as the driver's word for it, so a screen reads one vocabulary")]
+    public void EachReasonIsSpelledAsTheDriversWord()
+        => Assert.Equal(
+            DiskProblems.All,
+            DiskProblems.All.Select(word => JsonNamingPolicy.CamelCase.ConvertName(DiskListing.ReasonOf(word)!.Value.ToString())));
 
     [Fact(DisplayName = "9.3: a disk whose folder this process cannot see says so, unless the driver already says why it cannot be used")]
     public void ADiskThisProcessCannotSeeSaysSo()

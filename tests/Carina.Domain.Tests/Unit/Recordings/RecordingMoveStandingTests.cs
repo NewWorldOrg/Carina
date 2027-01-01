@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Carina.Domain.Recordings;
 
 using Puppis.Contracts;
@@ -53,4 +55,26 @@ public sealed class RecordingMoveStandingTests
         => Assert.Equal(
             new RecordingMoveStanding(Shelf, RecordingMoveState.Failed, expected),
             RecordingMoveStanding.Of(Asked.Begun(Noon).GivenUp(reason, Noon)));
+
+    [Fact(DisplayName = "9.3: each reason a move failed for is spelled on the wire exactly as the word written in its row")]
+    public void EachReasonAMoveFailedForIsSpelledAsTheWordInItsRow()
+    {
+        string[] words =
+        [
+            MoveProblems.NoRoomLeft,
+            MoveProblems.SourceMissing,
+            MoveProblems.TargetHoldsAnotherFile,
+            MoveProblems.TargetNotInPlace,
+            MoveProblems.Mismatch,
+            MoveProblems.CopyFailed,
+            MoveProblems.MoveUnderWay,
+            MoveProblems.DiskIsRecording,
+            RecordingMoveDomainService.NotWhereTheMoveLeftIt,
+            RecordingMoveDomainService.TargetLost,
+        ];
+
+        Assert.Equal(
+            words,
+            words.Select(word => JsonNamingPolicy.CamelCase.ConvertName(RecordingMoveStanding.FailureOf(word).ToString())));
+    }
 }

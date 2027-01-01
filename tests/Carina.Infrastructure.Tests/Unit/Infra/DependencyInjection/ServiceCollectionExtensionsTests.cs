@@ -156,6 +156,20 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Single(provider.GetServices<IHostedService>().OfType<RecordingTickJob>());
     }
 
+    [Fact(DisplayName = "9.3: everything the list of disks and its switches reach for is registered, and preparing a disk goes through the one client that talks to the driver")]
+    public void RegistersEverythingTheListOfDisksReachesFor()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+        using IServiceScope scope = provider.CreateScope();
+
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingDiskBoard>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingDiskDomainService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingMoveDomainService>());
+        Assert.IsType<LocalDiskFolderSight>(provider.GetRequiredService<IDiskFolderSight>());
+        Assert.Same(provider.GetRequiredService<IDriverClient>(), provider.GetRequiredService<IRecordingDiskDriver>());
+        Assert.Same(provider.GetRequiredService<KnownRecordingDisks>(), provider.GetRequiredService<IDiskAnswerHook>());
+    }
+
     [Fact(DisplayName = "7.1: one job moves recordings between disks, and the host starts it once")]
     public void TheMoveOfRecordingsIsOneOfTheJobsTheHostStarts()
     {
