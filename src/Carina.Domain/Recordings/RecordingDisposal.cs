@@ -9,29 +9,37 @@ public enum RecordingDisposalRefusal
     BeingEncoded = 3,
 
     BeingMoved = 4,
+
+    AlreadyBeingThrownAway = 5,
 }
 
-public sealed record RecordingDisposal
+public sealed class RecordingDisposal : IDisposable
 {
-    private RecordingDisposal(Recording? recording, RecordingDisposalRefusal? refusal)
+    private readonly IDisposable? held;
+
+    private RecordingDisposal(Recording? recording, RecordingDisposalRefusal? refusal, IDisposable? held)
     {
         Recording = recording;
         Refusal = refusal;
+        this.held = held;
     }
 
     public Recording? Recording { get; }
 
     public RecordingDisposalRefusal? Refusal { get; }
 
-    public static RecordingDisposal Of(Recording recording)
+    public static RecordingDisposal Of(Recording recording, IDisposable held)
     {
         ArgumentNullException.ThrowIfNull(recording);
+        ArgumentNullException.ThrowIfNull(held);
 
-        return new RecordingDisposal(recording, null);
+        return new RecordingDisposal(recording, null, held);
     }
 
     public static RecordingDisposal Refused(RecordingDisposalRefusal refusal)
         => Enum.IsDefined(refusal)
-            ? new RecordingDisposal(null, refusal)
+            ? new RecordingDisposal(null, refusal, null)
             : throw new ArgumentOutOfRangeException(nameof(refusal), refusal, "A refusal names why the recording stays.");
+
+    public void Dispose() => held?.Dispose();
 }

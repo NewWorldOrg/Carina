@@ -1459,7 +1459,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             [
                 "noSuchDisk", "noSuchRecording", "cannotBeUsed", "lastOne", "noRoom", "anotherTarget", "notSupported",
-                "driverRefused", "driverUnreachable",
+                "driverRefused", "driverUnreachable", "beingDiscarded",
             ],
             Values(schemas, "StorageRefusal"));
     }

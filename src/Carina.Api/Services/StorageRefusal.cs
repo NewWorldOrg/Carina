@@ -21,6 +21,8 @@ public enum StorageRefusal
     DriverRefused = 8,
 
     DriverUnreachable = 9,
+
+    BeingDiscarded = 10,
 }
 
 public static class StorageRefusals

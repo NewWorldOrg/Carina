@@ -156,9 +156,10 @@ public sealed class HeldRecordings : IRecordingDirectory
         return Task.FromResult(RecordingErasureNote.Noted);
     }
 
-    public Task<RecordingDiscard> DiscardAsync(RecordingId id, CancellationToken cancellationToken)
+    public Task<RecordingDiscard> DiscardAsync(RecordingId id, OutputRoot erasedFrom, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(erasedFrom);
 
         WhenDiscarding?.Invoke();
 
@@ -170,6 +171,11 @@ public sealed class HeldRecordings : IRecordingDirectory
         if (held.IsInFlight)
         {
             return Task.FromResult(RecordingDiscard.StillRecording);
+        }
+
+        if (!held.OutputRoot.Equals(erasedFrom))
+        {
+            return Task.FromResult(RecordingDiscard.OnAnotherDisk);
         }
 
         Recordings.Remove(held);

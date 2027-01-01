@@ -50,6 +50,8 @@ public enum MoveRefusal
     NoRoom = 3,
 
     AnotherTarget = 4,
+
+    BeingThrownAway = 5,
 }
 
 public sealed record MovePlanLine(OutputRoot Disk, long FreeBytes, int Count, long Bytes, long ShortBytes);

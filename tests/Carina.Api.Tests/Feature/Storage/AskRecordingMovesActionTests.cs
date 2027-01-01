@@ -153,6 +153,26 @@ public sealed class AskRecordingMovesActionTests
         Assert.Single(feature.Moves.Rows);
     }
 
+    [Theory(DisplayName = "1.5 beingDiscarded: a recording being thrown away is not asked to move, named itself or with its whole disk — 409, and no row is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingBeingThrownAwayIsNotAskedToMove(bool wholeDisk)
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        MoveCandidate thrown = StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 900);
+        feature.Moves.Keep(thrown, StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 700));
+        using IDisposable? held = feature.Disposals.Begin(thrown.Id);
+
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            wholeDisk ? FromPrimaryToTheShelf : new { ids = new[] { thrown.Id.Wire }, to = StorageDiskFeature.Shelf.Value });
+
+        Assert.Equal((HttpStatusCode.Conflict, "beingDiscarded"), (status, body.Refusal()));
+        Assert.Empty(feature.Moves.Rows);
+    }
+
     [Fact(DisplayName = "9.3: a disk nobody knows, to move from or to, and a recording that is not there are 404")]
     public async Task AnUnknownDiskOrRecordingIs404()
     {

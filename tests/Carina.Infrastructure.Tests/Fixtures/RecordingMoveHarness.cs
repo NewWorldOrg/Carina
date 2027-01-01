@@ -367,7 +367,9 @@ internal sealed class RecordingMoveHarness : IDisposable
 
     public DateTime Now => Clock.GetUtcNow().UtcDateTime;
 
-    public RecordingMoveDomainService Service => new(Moves, Recordings, new UnguardedWrites(), Clock);
+    public RecordingDisposals Disposals { get; } = new();
+
+    public RecordingMoveDomainService Service => new(Moves, Recordings, Disposals, new UnguardedWrites(), Clock);
 
     public Task<RecordingMoveRun> TickAsync()
         => new RecordingMoveRound(

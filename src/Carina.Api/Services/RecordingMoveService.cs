@@ -128,6 +128,7 @@ public sealed class RecordingMoveService(
         MoveRefusal.NoSuchRecording => StorageRefusal.NoSuchRecording,
         MoveRefusal.NoRoom => StorageRefusal.NoRoom,
         MoveRefusal.AnotherTarget => StorageRefusal.AnotherTarget,
+        MoveRefusal.BeingThrownAway => StorageRefusal.BeingDiscarded,
         _ => StorageRefusal.CannotBeUsed,
     };
 
@@ -136,6 +137,7 @@ public sealed class RecordingMoveService(
         MoveRefusal.NoSuchRecording => "One of the recordings asked about is not there.",
         MoveRefusal.NoRoom => "The disk to move to does not have room for what was asked.",
         MoveRefusal.AnotherTarget => "Recordings on that disk are already being moved to another disk.",
+        MoveRefusal.BeingThrownAway => "One of the recordings asked about is being thrown away, so it is not moved.",
         _ => "The disk to move to is not one that is in use and can be written to.",
     };
 }

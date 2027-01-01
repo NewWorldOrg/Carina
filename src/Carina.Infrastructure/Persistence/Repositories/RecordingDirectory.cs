@@ -157,12 +157,13 @@ public sealed class RecordingDirectory(CarinaDbContext context) : IRecordingDire
         }
     }
 
-    public async Task<RecordingDiscard> DiscardAsync(RecordingId id, CancellationToken cancellationToken)
+    public async Task<RecordingDiscard> DiscardAsync(RecordingId id, OutputRoot erasedFrom, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(erasedFrom);
 
         int discarded = await context.Set<Recording>()
-            .Where(recording => recording.Id == id && recording.Outcome != null)
+            .Where(recording => recording.Id == id && recording.Outcome != null && recording.OutputRoot == erasedFrom)
             .ExecuteDeleteAsync(cancellationToken);
 
         if (discarded > 0)
@@ -170,9 +171,17 @@ public sealed class RecordingDirectory(CarinaDbContext context) : IRecordingDire
             return RecordingDiscard.Discarded;
         }
 
-        return await context.Set<Recording>().AnyAsync(recording => recording.Id == id, cancellationToken)
-            ? RecordingDiscard.StillRecording
-            : RecordingDiscard.NoSuchRecording;
+        bool? stillWritten = await context.Set<Recording>()
+            .Where(recording => recording.Id == id)
+            .Select(recording => (bool?)(recording.Outcome == null))
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return stillWritten switch
+        {
+            null => RecordingDiscard.NoSuchRecording,
+            true => RecordingDiscard.StillRecording,
+            false => RecordingDiscard.OnAnotherDisk,
+        };
     }
 
     private static IOrderedQueryable<Recording> Ordered(IQueryable<Recording> found, RecordingSort sort, bool descending)

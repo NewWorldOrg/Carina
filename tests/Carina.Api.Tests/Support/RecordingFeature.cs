@@ -322,6 +322,7 @@ internal sealed class RecordingFeature : IAsyncDisposable
                 services.AddSingleton(erasingWith);
                 services.AddSingleton<IRecordingEncodes>(Encodes);
                 services.AddSingleton<IRecordingMoveRepository>(Moves);
+                services.AddSingleton<IRecordingDisposals>(Disposals);
                 services.AddSingleton<IPlaybackPositionRepository>(Positions);
                 services.AddSingleton(new RecordingDeletions(longestDeletion));
                 services.AddSingleton<TimeProvider>(Clock);
@@ -363,6 +364,8 @@ internal sealed class RecordingFeature : IAsyncDisposable
     public HeldRecordingEncodes Encodes { get; } = new();
 
     public HeldRecordingMoves Moves { get; } = new();
+
+    public RecordingDisposals Disposals { get; } = new();
 
     public static Recording Begin(
         RecordingId id,

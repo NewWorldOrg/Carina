@@ -22,7 +22,9 @@ public sealed class RecordingMoveDomainServiceTests
 
     private readonly ShelvedRecordings recordings = new();
 
-    private RecordingMoveDomainService Service => new(moves, recordings, new UnguardedWrites(), RecordingFactory.Clock);
+    private readonly RecordingDisposals disposals = new();
+
+    private RecordingMoveDomainService Service => new(moves, recordings, disposals, new UnguardedWrites(), RecordingFactory.Clock);
 
     [Fact(DisplayName = "7.1: one recording asked for gets one waiting row that says where it leaves, where it goes, how big it is and when it was asked")]
     public async Task OneRecordingAskedForGetsOneWaitingRow()
@@ -428,6 +430,144 @@ public sealed class RecordingMoveDomainServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => Service.SwitchBackAsync(copying, keepWhy: true, Cancel));
     }
 
+    [Theory(DisplayName = "1.5: a recording being thrown away refuses the asking that names it and the asking for its whole disk, and no row is written")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecordingBeingThrownAwayRefusesTheAsking(bool wholeDisk)
+    {
+        MoveCandidate thrown = Kept(Bulk, Gigabyte);
+        Kept(Bulk, Gigabyte);
+        using IDisposable? held = disposals.Begin(thrown.Id);
+
+        MoveAsked asked = await Service.AskAsync(
+            wholeDisk ? MoveWish.EverythingOn(Bulk) : MoveWish.These([thrown.Id]),
+            Shelf,
+            [Room(Shelf, 10 * Gigabyte)],
+            Cancel);
+
+        Assert.Equal(MoveRefusal.BeingThrownAway, asked.Refusal);
+        Assert.Empty(moves.Rows);
+    }
+
+    [Fact(DisplayName = "1.5: a recording being thrown away that is on the disk asked for already gets no row, so it refuses nothing")]
+    public async Task ARecordingBeingThrownAwayThatWouldGetNoRowRefusesNothing()
+    {
+        MoveCandidate thrown = Kept(Shelf, Gigabyte);
+        MoveCandidate beside = Kept(Bulk, Gigabyte);
+        using IDisposable? held = disposals.Begin(thrown.Id);
+
+        MoveAsked asked = await Service.AskAsync(MoveWish.These([thrown.Id, beside.Id]), Shelf, [Room(Shelf, 10 * Gigabyte)], Cancel);
+
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 1), asked);
+    }
+
+    [Fact(DisplayName = "7.2 step 1: a waiting row becomes copying in the turn, and the row handed back is the one that was written")]
+    public async Task AWaitingRowBecomesCopyingInTheTurn()
+    {
+        Recording recording = Ended();
+        RecordingMove waiting = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now);
+        moves.Hold(waiting);
+
+        RecordingMove? copying = await Service.BeginAsync(waiting, Cancel);
+
+        Assert.Equal(RecordingMoveStep.Copying, copying?.Step);
+        Assert.Equal(RecordingMoveStep.Copying, Assert.Single(moves.Rows).Step);
+        Assert.Equal(1, moves.Turns);
+    }
+
+    [Fact(DisplayName = "1.5: the copy of a recording being thrown away is not begun, and its row waits on")]
+    public async Task TheCopyOfARecordingBeingThrownAwayIsNotBegun()
+    {
+        Recording recording = Ended();
+        RecordingMove waiting = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now);
+        moves.Hold(waiting);
+        using IDisposable? held = disposals.Begin(recording.Id);
+
+        Assert.Null(await Service.BeginAsync(waiting, Cancel));
+
+        Assert.Equal(RecordingMoveStep.Waiting, Assert.Single(moves.Rows).Step);
+        Assert.Equal(1, moves.Turns);
+    }
+
+    [Fact(DisplayName = "7.2 step 1: a waiting row that was taken away since it was read is not begun")]
+    public async Task ARowTakenAwaySinceItWasReadIsNotBegun()
+    {
+        Recording recording = Ended();
+        RecordingMove waiting = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now);
+
+        Assert.Null(await Service.BeginAsync(waiting, Cancel));
+
+        Assert.Empty(moves.Rows);
+    }
+
+    [Theory(DisplayName = "7.2 step 1: the copy of a recording the ledger no longer holds, that is still being written or that is not on the disk its row names is not begun")]
+    [InlineData("gone")]
+    [InlineData("written")]
+    [InlineData("elsewhere")]
+    public async Task TheCopyOfARecordingThatIsNotWhereItsRowSaysIsNotBegun(string how)
+    {
+        Recording recording = how is "written" ? Written() : Ended();
+        RecordingMove waiting = RecordingMove.Asked(recording.Id, how is "elsewhere" ? Attic : Bulk, Shelf, Gigabyte, Now);
+        moves.Hold(waiting);
+
+        if (how is "gone")
+        {
+            recordings.Rows.Clear();
+        }
+
+        Assert.Null(await Service.BeginAsync(waiting, Cancel));
+
+        Assert.Equal(RecordingMoveStep.Waiting, Assert.Single(moves.Rows).Step);
+    }
+
+    [Fact(DisplayName = "1.5: the switch is made in the turn")]
+    public async Task TheSwitchIsMadeInTheTurn()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+
+        await Service.SwitchAsync(copying, Cancel);
+
+        Assert.Equal(1, moves.Turns);
+    }
+
+    [Fact(DisplayName = "1.5: the row of a recording being thrown away is not switched, and the recording stays on the disk it is on")]
+    public async Task TheRowOfARecordingBeingThrownAwayIsNotSwitched()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+        using IDisposable? held = disposals.Begin(recording.Id);
+
+        Assert.False(await Service.SwitchAsync(copying, Cancel));
+
+        Assert.Equal(Bulk, recording.OutputRoot);
+        Assert.Empty(recordings.Saved);
+        Assert.Equal(RecordingMoveStep.Copying, Assert.Single(moves.Rows).Step);
+    }
+
+    [Fact(DisplayName = "1.5: the switch back is made in the turn, and the row of a recording being thrown away is not switched back")]
+    public async Task TheSwitchBackIsMadeInTheTurnAndNotWhileTheRecordingIsThrownAway()
+    {
+        Recording recording = Ended();
+        RecordingMove copying = RecordingMove.Asked(recording.Id, Bulk, Shelf, Gigabyte, Now).Begun(Now);
+        moves.Hold(copying);
+        await Service.SwitchAsync(copying, Cancel);
+        RecordingMove switched = Assert.Single(moves.Rows);
+        int before = moves.Turns;
+
+        using (disposals.Begin(recording.Id))
+        {
+            Assert.False(await Service.SwitchBackAsync(switched, keepWhy: true, Cancel));
+        }
+
+        Assert.Equal(Shelf, recording.OutputRoot);
+        Assert.Equal(RecordingMoveStep.Switched, Assert.Single(moves.Rows).Step);
+        Assert.True(await Service.SwitchBackAsync(switched, keepWhy: true, Cancel));
+        Assert.Equal(before + 2, moves.Turns);
+    }
+
     private MoveCandidate Kept(OutputRoot disk, long bytes)
     {
         MoveCandidate kept = new(RecordingId.New(), disk, bytes, false, Now.AddHours(-2), Now.AddHours(-1));
@@ -443,6 +583,15 @@ public sealed class RecordingMoveDomainServiceTests
         recording.Settle(RecordingOutcome.Truncated, Gigabyte, Now);
         recordings.Rows.Add(recording);
         moves.Keep(new MoveCandidate(recording.Id, recording.OutputRoot, Gigabyte, false, Now.AddHours(-2), Now.AddHours(-1)));
+
+        return recording;
+    }
+
+    private Recording Written()
+    {
+        Recording recording = RecordingFactory.Started();
+        recordings.Rows.Add(recording);
+        moves.Keep(new MoveCandidate(recording.Id, recording.OutputRoot, null, true, Now.AddMinutes(-30), Now.AddMinutes(30)));
 
         return recording;
     }

@@ -5,6 +5,7 @@ namespace Carina.Domain.Recordings;
 public sealed class RecordingMoveDomainService(
     IRecordingMoveRepository moves,
     IRecordingRepository recordings,
+    IRecordingDisposals disposals,
     IAtomicWrite writes,
     TimeProvider timeProvider)
 {
@@ -75,6 +76,24 @@ public sealed class RecordingMoveDomainService(
             cancellationToken);
     }
 
+    public async Task<RecordingMove?> BeginAsync(RecordingMove waiting, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(waiting);
+
+        RecordingMove copying = waiting.Begun(Now());
+
+        return await writes.AllOrNothingAsync(
+            async writing =>
+            {
+                await moves.TakeTurnAsync(writing);
+
+                return await IsFreeToLeaveAsync(waiting, writing) && await moves.StepAsync(waiting, copying, writing)
+                    ? copying
+                    : null;
+            },
+            cancellationToken);
+    }
+
     public async Task<bool> SwitchAsync(RecordingMove copied, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(copied);
@@ -82,7 +101,10 @@ public sealed class RecordingMoveDomainService(
         return await writes.AllOrNothingAsync(
             async writing =>
             {
-                if (await recordings.FindAsync(copied.RecordingId, writing) is not { } recording)
+                await moves.TakeTurnAsync(writing);
+
+                if (disposals.IsUnderWay(copied.RecordingId)
+                    || await recordings.FindAsync(copied.RecordingId, writing) is not { } recording)
                 {
                     return false;
                 }
@@ -119,6 +141,13 @@ public sealed class RecordingMoveDomainService(
         return await writes.AllOrNothingAsync(
             async writing =>
             {
+                await moves.TakeTurnAsync(writing);
+
+                if (disposals.IsUnderWay(switched.RecordingId))
+                {
+                    return false;
+                }
+
                 bool rowWritten = keepWhy
                     ? await moves.StepAsync(switched, switched.GivenUp(TargetLost, Now()), writing)
                     : await moves.RemoveAsync(switched, writing);
@@ -157,6 +186,11 @@ public sealed class RecordingMoveDomainService(
         DateTime now = Now();
         IReadOnlyList<MoveCandidate> fresh = MoveWeighing.NotYetAsked(leaving, rows);
 
+        if (fresh.Any(candidate => disposals.IsUnderWay(candidate.Id)))
+        {
+            return MoveAsked.Refused(MoveRefusal.BeingThrownAway, target.Disk);
+        }
+
         if (MoveWeighing.Short(target, MoveWeighing.Bytes(fresh), rows) > 0)
         {
             return MoveAsked.Refused(MoveRefusal.NoRoom, target.Disk);
@@ -190,6 +224,11 @@ public sealed class RecordingMoveDomainService(
 
         return named.Count == wish.Recordings.Count ? named : null;
     }
+
+    private async Task<bool> IsFreeToLeaveAsync(RecordingMove waiting, CancellationToken writing)
+        => !disposals.IsUnderWay(waiting.RecordingId)
+           && await recordings.FindAsync(waiting.RecordingId, writing) is { IsInFlight: false } recording
+           && recording.OutputRoot.Equals(waiting.From);
 
     private async Task<bool> StoppedAsync(RecordingMove row, CancellationToken writing)
     {

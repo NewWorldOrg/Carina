@@ -63,6 +63,7 @@ internal sealed class StorageDiskFeature : IAsyncDisposable
                 services.AddSingleton<IRecordingDiskRepository>(Disks);
                 services.AddSingleton<IRecordingMoveRepository>(Moves);
                 services.AddSingleton<IRecordingRepository>(Recordings);
+                services.AddSingleton<IRecordingDisposals>(Disposals);
                 services.AddSingleton<IReservationRecordingContract>(Reservations);
                 services.AddSingleton<IDiskFolderSight>(Sight);
                 services.AddSingleton<IAtomicWrite, UnguardedWrites>();
@@ -88,6 +89,8 @@ internal sealed class StorageDiskFeature : IAsyncDisposable
     public HeldRecordingMoves Moves { get; } = new();
 
     public ShelvedRecordings Recordings { get; } = new();
+
+    public RecordingDisposals Disposals { get; } = new();
 
     public HeldReservationTicks Reservations { get; } = new();
 

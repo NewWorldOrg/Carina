@@ -563,7 +563,7 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         {
             Assert.Equal(
                 RecordingDiscard.Discarded,
-                await Directories(throwing).DiscardAsync(written.Id, Cancel));
+                await Directories(throwing).DiscardAsync(written.Id, written.OutputRoot, Cancel));
         }
 
         Assert.True(recorded.EffectiveEndAt > Now);
@@ -604,7 +604,7 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         {
             Assert.Equal(
                 RecordingDiscard.Discarded,
-                await Directories(throwing).DiscardAsync(written.Id, Cancel));
+                await Directories(throwing).DiscardAsync(written.Id, written.OutputRoot, Cancel));
         }
 
         Assert.Equal(ReservationDiscard.Discarded, await DiscardAsync(recorded.Id));

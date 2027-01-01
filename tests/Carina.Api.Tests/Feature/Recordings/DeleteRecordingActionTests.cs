@@ -240,6 +240,59 @@ public sealed class DeleteRecordingActionTests
         Assert.Single(feature.Moves.Rows);
     }
 
+    [Theory(DisplayName = "1.5: a recording a move took up while its file was being taken away keeps its row — 409 beingMoved, whether the move is still under way or has carried the recording to another disk")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingAMoveTookUpWhileItsFileWasTakenAwayKeepsItsRow(bool carried)
+    {
+        await using RecordingFeature feature = new();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        RecordingMove switched = RecordingMove
+            .Asked(held.Id, held.OutputRoot, shelf, held.FileSizeObserved, RecordingFeature.Noon)
+            .Begun(RecordingFeature.Noon)
+            .InPlace(RecordingFeature.Noon);
+        feature.Eraser.WhenErasing = () =>
+        {
+            feature.Moves.Hold(carried ? switched.Finished(RecordingFeature.Noon) : switched);
+            feature.Recordings.Recordings.Single().MovedTo(shelf);
+        };
+
+        (HttpStatusCode status, JsonElement body) = await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal("beingMoved", body.GetProperty("data").GetProperty("refusal").GetString());
+        Assert.Equal(shelf, Assert.Single(feature.Recordings.Recordings).OutputRoot);
+    }
+
+    [Fact(DisplayName = "1.5: a recording is being thrown away from before its file is asked for until the answer is given, and not after")]
+    public async Task ARecordingIsBeingThrownAwayWhileItsFileIsTakenAway()
+    {
+        await using RecordingFeature feature = new();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        bool? whileErasing = null;
+        feature.Eraser.WhenErasing = () => whileErasing = feature.Disposals.IsUnderWay(held.Id);
+
+        (HttpStatusCode status, _) = await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.True(whileErasing);
+        Assert.False(feature.Disposals.IsUnderWay(held.Id));
+    }
+
+    [Fact(DisplayName = "1.5: a recording whose throwing away failed is no longer being thrown away, so it may be asked to move or be thrown away again")]
+    public async Task ARecordingWhoseThrowingAwayFailedIsNoLongerBeingThrownAway()
+    {
+        await using RecordingFeature feature = new();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        feature.Eraser.Answer = RecordingErasure.Refused(ErasureFault.RootOutOfReach, "The disk is not attached.");
+
+        (HttpStatusCode status, _) = await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        Assert.NotEqual(HttpStatusCode.OK, status);
+        Assert.False(feature.Disposals.IsUnderWay(held.Id));
+    }
+
     [Fact(DisplayName = "7.4: a recording still waiting to be moved is thrown away from the disk it is on, and its waiting row is gone before its file is asked for")]
     public async Task ARecordingWaitingToBeMovedIsThrownAwayAndItsRowGoesFirst()
     {

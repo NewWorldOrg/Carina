@@ -354,7 +354,7 @@ public sealed class RecordingService(
     {
         ArgumentNullException.ThrowIfNull(id);
 
-        RecordingDisposal weighed = await disposal.WeighAsync(id, cancellationToken);
+        using RecordingDisposal weighed = await disposal.WeighAsync(id, cancellationToken);
 
         if (weighed.Recording is not { } recording)
         {
@@ -430,7 +430,7 @@ public sealed class RecordingService(
                 Failed(fault));
         }
 
-        RecordingDiscard discard = await recordings.DiscardAsync(id, cancellationToken);
+        RecordingDiscard discard = await disposal.DiscardAsync(weighed, cancellationToken);
 
         if (discard is RecordingDiscard.Discarded)
         {
@@ -446,6 +446,11 @@ public sealed class RecordingService(
             RecordingDiscard.StillRecording => ServiceResult<RecordingDiscarded, RecordingFailure>.Failure(
                 $"Recording {id.Wire} is still being written, so it is stopped before it is thrown away.",
                 RecordingFailure.StillRecording),
+            RecordingDiscard.BeingMoved or RecordingDiscard.OnAnotherDisk
+                => ServiceResult<RecordingDiscarded, RecordingFailure>.Failure(
+                    $"Recording {id.Wire} was taken up by a move to another disk while its file was being taken "
+                    + $"off {recording.OutputRoot.Value}, so its row stays in the ledger.",
+                    RecordingFailure.BeingMoved),
             _ => Missing<RecordingDiscarded>(id),
         };
     }
@@ -522,6 +527,10 @@ public sealed class RecordingService(
                 $"Recording {id.Wire} is being moved to another disk, so the move is stopped or left to finish "
                 + "before the recording is thrown away.",
                 RecordingFailure.BeingMoved),
+            RecordingDisposalRefusal.AlreadyBeingThrownAway => ServiceResult<T, RecordingFailure>.Failure(
+                $"Recording {id.Wire} is being thrown away already, so this asking waits rather than running "
+                + "beside it.",
+                RecordingFailure.OneIsAlreadyBeingDiscarded),
             _ => Missing<T>(id),
         };
 

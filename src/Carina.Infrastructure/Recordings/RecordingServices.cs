@@ -30,6 +30,7 @@ public static class RecordingServices
         services.AddScoped<IRecordingTitles, InFlightRecordingTitles>();
         services.AddScoped<ProgrammeEndDomainService>();
         services.AddScoped<RecordingSettlementDomainService>();
+        services.TryAddSingleton<IRecordingDisposals, RecordingDisposals>();
         services.AddScoped<RecordingDisposalDomainService>();
         services.AddScoped<IBusynessReader, BusynessReader>();
         services.AddScoped<ProgramExtensionFollower>();

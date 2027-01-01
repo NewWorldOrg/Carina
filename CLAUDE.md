@@ -137,6 +137,16 @@ walks past it.
   holds a file of the same size. `RecordingMoveRound` is the only caller of that
   removal, one recording and two output roots a call.
 
+  Throwing a recording away and moving it exclude each other through one lock:
+  the turn `IRecordingMoveRepository.TakeTurnAsync` takes inside a transaction.
+  Each side raises its claim only while it holds the turn — a move its
+  `recording_move` row, a throwing away its mark in `IRecordingDisposals` — and
+  reads the recording, the move's row and the other side's claim again inside it.
+  No call to the driver is made while the turn is held, and the driver's own mark
+  per recording is refused rather than waited for, so no order of the two can
+  deadlock. The recording's row is deleted only while it still names the disk the
+  file was taken from.
+
   A file that no recording owns goes the same way, and only as something the most
   recent ledger check found. The caller names the finding, never a path: the app
   resolves it to the root, path, size and last write the check kept, checks again

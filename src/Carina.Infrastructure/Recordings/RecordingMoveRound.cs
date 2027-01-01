@@ -433,9 +433,8 @@ public sealed class RecordingMoveRound(
 
     private async Task<bool> BegunAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
     {
-        RecordingMove copying = waiting.Begun(Now());
-
-        if (!await MayBeCopiedAsync(waiting, around, cancellationToken) || !await moves.StepAsync(waiting, copying, cancellationToken))
+        if (!await MayBeCopiedAsync(waiting, around, cancellationToken)
+            || await service.BeginAsync(waiting, cancellationToken) is not { } copying)
         {
             return false;
         }

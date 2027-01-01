@@ -593,6 +593,53 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal([free.Id.Wire], moving.Driver.Copies.Select(asked => asked.RecordingId));
     }
 
+    [Fact(DisplayName = "1.5: the copy of a recording being thrown away is not begun and the driver is not asked, the next recording is moved first, and the recording is copied once the throwing away has let go")]
+    public async Task TheCopyOfARecordingBeingThrownAwayIsNotBegun()
+    {
+        Recording thrown = moving.Kept(Attic);
+        Recording free = moving.Kept(Bulk);
+        moving.Asked(thrown, Shelf);
+        moving.Asked(free, Attic);
+
+        using (moving.Disposals.Begin(thrown.Id))
+        {
+            await moving.TickAsync();
+        }
+
+        Assert.Equal(
+            (RecordingMoveStep.Waiting, RecordingMoveStep.Copying),
+            (moving.Row(thrown).Step, moving.Row(free).Step));
+        Assert.Equal([free.Id.Wire], moving.Driver.Copies.Select(asked => asked.RecordingId));
+
+        moving.Driver.Places();
+        await moving.TickAsync();
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(thrown).Step);
+    }
+
+    [Fact(DisplayName = "1.5: a copy placed while the recording is being thrown away is not switched, and is switched the round after the throwing away has let go")]
+    public async Task ACopyPlacedWhileTheRecordingIsThrownAwayIsNotSwitched()
+    {
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.Driver.Places();
+
+        using (moving.Disposals.Begin(recording.Id))
+        {
+            RecordingMoveRun held = await moving.TickAsync();
+
+            Assert.Equal((RecordingMoveStep.Copying, 0), (moving.Row(recording).Step, held.Switched));
+            Assert.Equal(Bulk, recording.OutputRoot);
+        }
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Switched, moving.Row(recording).Step);
+        Assert.Equal(Shelf, recording.OutputRoot);
+    }
+
     [Fact(DisplayName = "7.4: a recording passed over for an encode or a read is moved once that has ended")]
     public async Task ARecordingPassedOverIsMovedOnceItIsFree()
     {
