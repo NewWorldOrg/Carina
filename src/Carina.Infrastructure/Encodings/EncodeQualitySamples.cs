@@ -7,9 +7,22 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Carina.Infrastructure.Encodings;
 
-public sealed record EncodeQualitySource(string Path, ServiceId Service, IDisposable? Reading = null) : IDisposable
+public sealed record EncodeQualitySource(string Path, ServiceId Service) : IDisposable
 {
-    public void Dispose() => Reading?.Dispose();
+    private readonly IDisposable? reading;
+
+    public EncodeQualitySource(string path, ServiceId service, IDisposable reading)
+        : this(path, service)
+    {
+        this.reading = reading;
+    }
+
+    public bool Equals(EncodeQualitySource? other)
+        => other is not null && string.Equals(Path, other.Path, StringComparison.Ordinal) && Service.Equals(other.Service);
+
+    public override int GetHashCode() => HashCode.Combine(Path, Service);
+
+    public void Dispose() => reading?.Dispose();
 }
 
 public interface IEncodeQualitySamples

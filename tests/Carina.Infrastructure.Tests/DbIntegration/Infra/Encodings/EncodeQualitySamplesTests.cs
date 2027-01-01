@@ -71,6 +71,24 @@ public sealed class EncodeQualitySamplesTests : IAsyncLifetime, IDisposable
         Assert.NotEqual(tree.Under(older.FileName.Value), source!.Path);
     }
 
+    [Fact(DisplayName = "7.4: the recording a sample is cut from is marked as being read until the sample is let go, and one looked at and passed over is not left marked")]
+    public async Task TheRecordingASampleIsCutFromIsMarkedAsBeingReadUntilItIsLetGo()
+    {
+        Recording taken = await EndedAsync(Began, TimeSpan.FromMinutes(30));
+        Recording passedOver = await EndedAsync(Began.AddHours(1), TimeSpan.FromMinutes(30), onDisk: false);
+        RecordingReads reads = container.GetRequiredService<EncodePlaces>().Reads;
+
+        EncodeQualitySource? source = await NewestAsync();
+
+        Assert.Equal(tree.Under(taken.FileName.Value), source?.Path);
+        Assert.True(reads.IsBeingRead(taken.Id));
+        Assert.False(reads.IsBeingRead(passedOver.Id));
+
+        source!.Dispose();
+
+        Assert.False(reads.IsBeingRead(taken.Id));
+    }
+
     [Fact(DisplayName = "a recording that ended short of its window with a file is taken as well, and one whose file was left behind by an erasure is not")]
     public async Task ATruncatedRecordingIsTakenAndOneLeftBehindIsNot()
     {
