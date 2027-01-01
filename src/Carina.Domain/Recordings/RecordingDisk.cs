@@ -25,6 +25,9 @@ public sealed class RecordingDisk
         return Rehydrate(name, folder, inUse: false, isFixed: false, at);
     }
 
+    public static RecordingDisk Configured(OutputRoot name, bool inUse, DateTime at)
+        => Rehydrate(name, null, inUse, isFixed: false, at);
+
     public static RecordingDisk Rehydrate(OutputRoot name, DiskFolder? folder, bool inUse, bool isFixed, DateTime changedAt)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -54,4 +57,8 @@ public sealed class RecordingDisk
     }
 
     public RecordingDisk WithoutAFolder(DateTime at) => Rehydrate(Name, null, InUse, Fixed, at);
+
+    public RecordingDisk Switched(bool inUse, DateTime at) => Rehydrate(Name, Folder, inUse, inUse && Fixed, at);
+
+    public RecordingDisk Pinned(bool isFixed, DateTime at) => Rehydrate(Name, Folder, InUse, isFixed, at);
 }
