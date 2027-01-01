@@ -379,7 +379,9 @@ public sealed class RecordingService(
 
         try
         {
-            erasure = await eraser.EraseAsync(id, recording.OutputRoot, asking.Token);
+            erasure = weighed.NoFileIsExpectedOnItsDisk
+                ? await eraser.EraseWhereNoFileIsExpectedAsync(id, recording.OutputRoot, asking.Token)
+                : await eraser.EraseAsync(id, recording.OutputRoot, asking.Token);
 
             if (erasure.EverythingIsGone)
             {

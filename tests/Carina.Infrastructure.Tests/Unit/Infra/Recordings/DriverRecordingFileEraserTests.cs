@@ -398,6 +398,67 @@ public sealed class DriverRecordingFileEraserTests : IDisposable
         Assert.True(File.Exists(drawn));
     }
 
+    [Fact(DisplayName = "where the ledger expects no file, a root the driver measures and both processes find empty has nothing to remove, and what was made from the recording goes")]
+    public async Task WhereNoFileIsExpectedAnEmptyRootHasNothingToRemove()
+    {
+        RecordingId id = RecordingId.New();
+        string drawn = Drawn(id);
+        survey.Declaring(Primary);
+        driver.Answer = TheRootIsEmptyThereToo;
+
+        RecordingErasure erased = await Eraser().EraseWhereNoFileIsExpectedAsync(id, Primary, Cancel);
+
+        Assert.True(erased.EverythingIsGone);
+        Assert.Equal(1, erased.FilesRemoved);
+        Assert.Equal([(id.Wire, "primary")], driver.Asked);
+        Assert.False(File.Exists(drawn));
+    }
+
+    [Fact(DisplayName = "where the ledger expects no file and this process finds none, a file the driver does hold is removed by the driver")]
+    public async Task WhereNoFileIsExpectedAFileTheDriverHoldsIsRemoved()
+    {
+        survey.Declaring(Primary);
+
+        RecordingErasure erased = await Eraser().EraseWhereNoFileIsExpectedAsync(RecordingId.New(), Primary, Cancel);
+
+        Assert.Equal((true, 1), (erased.EverythingIsGone, erased.FilesRemoved));
+    }
+
+    [Fact(DisplayName = "where no file is expected, a root the driver could not measure, does not declare or this process cannot read is still out of reach, and nothing is asked")]
+    public async Task WhereNoFileIsExpectedARootOutOfReachIsStillRefused()
+    {
+        RecordingId id = RecordingId.New();
+        string drawn = Drawn(id);
+        survey.Declaring(Primary);
+        driver.Declaring = Declared(new StorageRootDto { Name = "primary" });
+        RecordingErasure unmeasured = await Eraser().EraseWhereNoFileIsExpectedAsync(id, Primary, Cancel);
+        driver.Declaring = Declared(new StorageRootDto { Name = "elsewhere", TotalBytes = 20, Writable = true });
+        RecordingErasure undeclared = await Eraser().EraseWhereNoFileIsExpectedAsync(id, Primary, Cancel);
+        driver.Declaring = Declared(new StorageRootDto { Name = "primary", TotalBytes = 20, Writable = true });
+        survey.DeclaringOutOfReach(Primary);
+        RecordingErasure unread = await Eraser().EraseWhereNoFileIsExpectedAsync(id, Primary, Cancel);
+
+        Assert.All([unmeasured, undeclared, unread], refused => Assert.Equal(ErasureFault.RootOutOfReach, refused.Fault));
+        Assert.Empty(driver.Asked);
+        Assert.True(File.Exists(drawn));
+    }
+
+    [Fact(DisplayName = "where no file is expected, what the driver refuses for another reason than an empty root is refused, and so is a root that is empty for the driver alone")]
+    public async Task WhereNoFileIsExpectedOtherRefusalsOfTheDriverStand()
+    {
+        RecordingId id = RecordingId.New();
+        string drawn = Drawn(id);
+        driver.Answer = TheRootIsEmptyThereToo;
+        RecordingErasure emptyForTheDriverAlone = await Eraser().EraseWhereNoFileIsExpectedAsync(id, Primary, Cancel);
+        survey.Declaring(Primary);
+        driver.Answer = DriverCall<RecordingErasedDto>.Unreachable("the socket was not there");
+        RecordingErasure unreachable = await Eraser().EraseWhereNoFileIsExpectedAsync(id, Primary, Cancel);
+
+        Assert.Equal(ErasureFault.RootOutOfReach, emptyForTheDriverAlone.Fault);
+        Assert.Equal(ErasureFault.DriverUnreachable, unreachable.Fault);
+        Assert.True(File.Exists(drawn));
+    }
+
     [Fact]
     public async Task TheLastRecordingLeftInARootIsStillAskedFor()
     {
@@ -444,6 +505,13 @@ public sealed class DriverRecordingFileEraserTests : IDisposable
             RecordingFile.Of(id.Wire),
             RecordingFileName.For(id, RecordingSettings.FileExtension).Value);
     }
+
+    private static DriverCall<RecordingErasedDto> TheRootIsEmptyThereToo
+        => DriverCall<RecordingErasedDto>.Refused(
+            new DriverProblem(SessionRefusalTitles.OutputUnavailable, ["the root holds no file at all"]));
+
+    private static DriverCall<IReadOnlyList<StorageRootDto>> Declared(StorageRootDto root)
+        => DriverCall<IReadOnlyList<StorageRootDto>>.Reached([root]);
 
     private string Drawn(RecordingId id)
     {

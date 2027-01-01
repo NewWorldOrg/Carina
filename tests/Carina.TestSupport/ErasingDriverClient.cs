@@ -16,8 +16,8 @@ public sealed class ErasingDriverClient : IDriverClient
     public DriverCall<IReadOnlyList<StorageRootDto>> Declaring { get; set; } =
         DriverCall<IReadOnlyList<StorageRootDto>>.Reached(
         [
-            new StorageRootDto { Name = "primary", Writable = true },
-            new StorageRootDto { Name = "bulk", Writable = true },
+            new StorageRootDto { Name = "primary", FreeBytes = 10, TotalBytes = 20, Writable = true },
+            new StorageRootDto { Name = "bulk", FreeBytes = 10, TotalBytes = 20, Writable = true },
         ]);
 
     public DriverCall<StrayFileErasedDto> StrayAnswer { get; set; } =

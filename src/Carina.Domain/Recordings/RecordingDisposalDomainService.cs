@@ -87,8 +87,29 @@ public sealed class RecordingDisposalDomainService(
 
         await moves.WithdrawAsync(id, writing);
 
+        bool noFileIsExpected = await NoFileIsExpectedOnTheDiskOfAsync(recording, writing);
+
         return disposals.Begin(id) is { } held
-            ? RecordingDisposal.Of(recording, held)
+            ? RecordingDisposal.Of(recording, noFileIsExpected, held)
             : RecordingDisposal.Refused(RecordingDisposalRefusal.AlreadyBeingThrownAway);
+    }
+
+    private async Task<bool> NoFileIsExpectedOnTheDiskOfAsync(Recording recording, CancellationToken writing)
+    {
+        if (RecordingFaults.SizeAsWeighed(recording.FileSizeObserved, recording.OutcomeDetail) is not null)
+        {
+            return false;
+        }
+
+        IReadOnlyList<MoveCandidate> onItsDisk = await moves.OnDiskAsync(recording.OutputRoot, writing);
+
+        if (onItsDisk.Any(held => held.InFlight || held.Bytes is not null))
+        {
+            return false;
+        }
+
+        IReadOnlyList<RecordingMove> asked = await moves.ListAsync(writing);
+
+        return !asked.Any(move => move.Step is RecordingMoveStep.Switched && move.From.Equals(recording.OutputRoot));
     }
 }

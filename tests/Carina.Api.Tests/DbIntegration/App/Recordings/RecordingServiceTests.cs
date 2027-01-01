@@ -457,6 +457,12 @@ public sealed class RecordingServiceTests(AppDatabase database) : IAsyncLifetime
 
             return RecordingErasure.Erased(1);
         }
+
+        public Task<RecordingErasure> EraseWhereNoFileIsExpectedAsync(
+            RecordingId id,
+            OutputRoot root,
+            CancellationToken cancellationToken)
+            => EraseAsync(id, root, cancellationToken);
     }
 
     private sealed class DirectoryThatStopsBeforeTheRowGoes(IRecordingDirectory inner) : IRecordingDirectory

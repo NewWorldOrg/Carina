@@ -278,6 +278,12 @@ internal sealed class ScriptedEraser : IRecordingFileEraser
         return NeverFinishes ? WaitingAsync(cancellationToken) : Task.FromResult(Answer);
     }
 
+    public Task<RecordingErasure> EraseWhereNoFileIsExpectedAsync(
+        RecordingId id,
+        OutputRoot root,
+        CancellationToken cancellationToken)
+        => EraseAsync(id, root, cancellationToken);
+
     private static async Task<RecordingErasure> WaitingAsync(CancellationToken cancellationToken)
     {
         await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);

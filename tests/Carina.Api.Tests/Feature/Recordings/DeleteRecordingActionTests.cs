@@ -633,6 +633,27 @@ public sealed class DeleteRecordingActionTests
         Assert.Single(feature.Recordings.Recordings);
     }
 
+    [Fact(DisplayName = "a failed recording that never had a file is thrown away from a root everything else was moved off, and is not while the ledger holds there a recording with a file")]
+    public async Task ARecordingWithoutAFileIsThrownAwayFromARootTheLedgerExpectsNothingOn()
+    {
+        using var disk = new ErasableDisk();
+        await using var feature = new RecordingFeature(disk.Eraser);
+        Recording never = feature.Held();
+        never.FailOnAFullDisk(null, RecordingFeature.Noon.AddMinutes(20));
+        Recording another = EndedAfterTwentyMinutes(feature);
+        feature.Moves.Keep(On("bulk", never, null), On("bulk", another, 1_000_000));
+
+        (HttpStatusCode whileOneIsExpected, JsonElement refused) = await feature.DeleteAsync($"/api/recordings/{never.Id.Wire}");
+        feature.Moves.Keep(On("shelf-a-0a1b2c3d", another, 1_000_000));
+        (HttpStatusCode onceMovedOff, _) = await feature.DeleteAsync($"/api/recordings/{never.Id.Wire}");
+
+        Assert.Equal(
+            (HttpStatusCode.Conflict, "rootOutOfReach"),
+            (whileOneIsExpected, refused.GetProperty("data").GetProperty("refusal").GetString()));
+        Assert.Equal(HttpStatusCode.OK, onceMovedOff);
+        Assert.Equal(another.Id, Assert.Single(feature.Recordings.Recordings).Id);
+    }
+
     [Fact]
     public async Task ADeletionStillGoingWhenTheTimeIsUpIsGivenUpOnAndTheRowStaysWhereItIs()
     {
@@ -754,6 +775,15 @@ public sealed class DeleteRecordingActionTests
         Assert.True(File.Exists(disk.RecordingAt(held.Id)));
         Assert.Single(feature.Recordings.Recordings);
     }
+
+    private static MoveCandidate On(string disk, Recording recording, long? bytes)
+        => new(
+            recording.Id,
+            new OutputRoot(disk),
+            bytes,
+            false,
+            recording.ExpectedWindowStart,
+            recording.ExpectedWindowEnd);
 
     private static Recording EndedAfterTwentyMinutes(RecordingFeature feature)
     {

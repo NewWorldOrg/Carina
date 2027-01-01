@@ -66,6 +66,30 @@ public sealed class RecordingDisposalDomainServiceTests : IClassFixture<Migrated
         Assert.Empty(await RowsAsync());
     }
 
+    [Fact(DisplayName = "a recording whose file was never found is weighed against the ledger: a file is expected on its disk while another recording with a file is there, and none once that one was switched to another disk and its source removed")]
+    public async Task ARecordingWithoutAFileIsWeighedAgainstWhatTheLedgerHoldsOnItsDisk()
+    {
+        Recording never = (await RecordingMatrix.LaidAsync(
+            container,
+            [RecordingMatrix.EndedUnweighed, recording => RecordingMatrix.Settled(recording, RecordingOutcome.Complete)]))
+            .Single(recording => recording.OutputRoot.Equals(RecordingMatrix.Bulk)
+                && recording.OutcomeDetail.Any(detail => detail.Fault is RecordingFault.SizeUnobserved));
+        IReadOnlyList<MoveCandidate> onBulk = await WithRowsAsync(moves => moves.OnDiskAsync(RecordingMatrix.Bulk, Cancel));
+        MoveCandidate other = onBulk.Single(candidate => candidate.Bytes is not null);
+
+        bool whileItIsThere = await ExpectsNoFileAsync(never.Id);
+        await WithMovesAsync(service => service.AskAsync(MoveWish.These([other.Id]), Shelf, [Room], Cancel));
+        RecordingMove copying = await WithMovesAsync(async service => await service.BeginAsync((await RowsAsync()).Single(), Cancel))
+            ?? throw new InvalidOperationException("The copy this test needs was not begun.");
+        Assert.True(await WithMovesAsync(service => service.SwitchAsync(copying, Cancel)));
+        bool whileItsSourceIsThere = await ExpectsNoFileAsync(never.Id);
+        RecordingMove switched = (await RowsAsync()).Single();
+        Assert.True(await WithRowsAsync(moves => moves.StepAsync(switched, switched.Finished(switched.ChangedAt), Cancel)));
+        bool onceItsSourceIsGone = await ExpectsNoFileAsync(never.Id);
+
+        Assert.Equal((false, false, true), (whileItIsThere, whileItsSourceIsThere, onceItsSourceIsGone));
+    }
+
     [Fact(DisplayName = "1.5 delete first: a copy the round begins while the throwing away weighs the recording waits for the turn, and is then not begun because its waiting row was withdrawn")]
     public async Task ACopyBegunWhileTheRecordingIsWeighedWaitsAndIsNotBegun()
     {
@@ -274,6 +298,13 @@ public sealed class RecordingDisposalDomainServiceTests : IClassFixture<Migrated
         => WithMovesAsync(service => service.AskAsync(MoveWish.These([kept.Id]), Shelf, [Room], Cancel));
 
     private Task<RecordingDisposal> WeighAsync() => WithDisposalAsync(disposal => disposal.WeighAsync(kept.Id, Cancel));
+
+    private async Task<bool> ExpectsNoFileAsync(RecordingId id)
+    {
+        using RecordingDisposal weighed = await WithDisposalAsync(disposal => disposal.WeighAsync(id, Cancel));
+
+        return weighed.NoFileIsExpectedOnItsDisk;
+    }
 
     private async Task<IReadOnlyList<RecordingMove>> RowsAsync() => await WithRowsAsync(moves => moves.ListAsync(Cancel));
 

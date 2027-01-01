@@ -259,7 +259,72 @@ public sealed class RecordingDisposalDomainServiceTests
         Assert.Null(disposal.Refusal);
     }
 
+    [Fact(DisplayName = "a recording whose file was never found is weighed as expecting no file on its disk when every other recording there ended without one as well")]
+    public async Task NoFileIsExpectedWhereEveryRecordingEndedWithoutOne()
+    {
+        Recording never = EndedWithoutAFile();
+        recordings.Recordings.Add(never);
+        moves.Keep(On(never.OutputRoot, never.Id, null), On(never.OutputRoot, RecordingId.New(), null), On(Shelf, RecordingId.New(), 1_200_000));
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(never.Id, Cancel);
+
+        Assert.Equal(never.Id, disposal.Recording?.Id);
+        Assert.True(disposal.NoFileIsExpectedOnItsDisk);
+    }
+
+    [Theory(DisplayName = "a file is expected on the disk while the ledger holds there a recording with a file, even an empty one, or one still being written")]
+    [InlineData(1_200_000L, false)]
+    [InlineData(0L, false)]
+    [InlineData(null, true)]
+    public async Task AFileIsExpectedWhereTheLedgerHoldsARecordingWithOne(long? bytes, bool inFlight)
+    {
+        Recording never = EndedWithoutAFile();
+        recordings.Recordings.Add(never);
+        moves.Keep(On(never.OutputRoot, never.Id, null), On(never.OutputRoot, RecordingId.New(), bytes, inFlight));
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(never.Id, Cancel);
+
+        Assert.Equal(never.Id, disposal.Recording?.Id);
+        Assert.False(disposal.NoFileIsExpectedOnItsDisk);
+    }
+
+    [Fact(DisplayName = "a file is expected on the disk while the source of a move that has switched its recording is still to be removed from it")]
+    public async Task AFileIsExpectedWhereTheSourceOfAMoveIsStillToBeRemoved()
+    {
+        Recording never = EndedWithoutAFile();
+        recordings.Recordings.Add(never);
+        moves.Hold(RecordingMove.Asked(RecordingId.New(), never.OutputRoot, Shelf, 1_200_000, RecordingFactory.Now)
+            .Begun(RecordingFactory.Now)
+            .InPlace(RecordingFactory.Now));
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(never.Id, Cancel);
+
+        Assert.False(disposal.NoFileIsExpectedOnItsDisk);
+    }
+
+    [Fact(DisplayName = "a recording that has a file is weighed as expecting one though nothing else is on its disk")]
+    public async Task ARecordingWithAFileExpectsOneOnItsDisk()
+    {
+        Recording ended = Ended();
+        recordings.Recordings.Add(ended);
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(ended.Id, Cancel);
+
+        Assert.False(disposal.NoFileIsExpectedOnItsDisk);
+    }
+
     private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
+
+    private static MoveCandidate On(OutputRoot disk, RecordingId id, long? bytes, bool inFlight = false)
+        => new(id, disk, bytes, inFlight, RecordingFactory.Now.AddHours(-1), RecordingFactory.Now);
+
+    private static Recording EndedWithoutAFile()
+    {
+        Recording recording = RecordingFactory.Started();
+        recording.FailOnAFullDisk(null, RecordingFactory.Now.AddMinutes(30));
+
+        return recording;
+    }
 
     private static Recording Ended()
     {
