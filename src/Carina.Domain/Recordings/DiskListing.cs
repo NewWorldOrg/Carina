@@ -320,13 +320,15 @@ public static class DiskListing
         };
 
     private static IReadOnlyList<OutputRoot> HeldByAMove(DiskSights sights)
-        =>
-        [
-            .. sights.Moves
-                .Where(row => row.IsUnderWay)
-                .SelectMany(row => (OutputRoot[])[row.From, row.To])
-                .Distinct(),
-        ];
+        => [.. sights.Moves.SelectMany(HeldBy).Distinct()];
+
+    private static OutputRoot[] HeldBy(RecordingMove row)
+        => row switch
+        {
+            { IsUnderWay: true } => [row.From, row.To],
+            { Step: RecordingMoveStep.Failed } => [row.From],
+            _ => [],
+        };
 
     private static RecordingDisk? RowNamed(OutputRoot name, DiskSights sights)
         => sights.Rows.FirstOrDefault(row => row.Name.Equals(name));

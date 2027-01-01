@@ -320,6 +320,30 @@ public sealed class RecordingDiskBoardTests
         Assert.Equal([Configured], free.Disks.Select(line => line.Name));
     }
 
+    [Fact(DisplayName = "9.3: a disk that is away and switched off stays on the board as missing while recordings could not be moved off it, the next recording goes where it went without it, and the disk goes once the failures are forgotten")]
+    public async Task ADiskSwitchedOffAndAwayStaysWhileAFailureLeavesIt()
+    {
+        disks.Hold(
+            RecordingDiskShelf.Row(Shelf.Value, "shelf-a", inUse: false),
+            RecordingDiskShelf.Row(Attic.Value, "attic-b", inUse: false));
+        driver.Roots = [DiskPlacing.Room(Configured.Value, 40)];
+        moves.Hold(RecordingMove.Asked(RecordingId.New(), Shelf, Attic, 1_000, Now).Begun(Now).GivenUp(MoveProblems.Mismatch, Now));
+
+        DiskBoard held = (await Board.ReadAsync(Cancel)).Board!;
+        await moves.ForgetAsync(Shelf, RecordingMoveStep.Failed, Cancel);
+        DiskBoard free = (await Board.ReadAsync(Cancel)).Board!;
+
+        Assert.Equal(
+            [
+                (Configured.Value, null, true, DiskState.InUse, null),
+                (Shelf.Value, "shelf-a", false, DiskState.Missing, DiskMoveState.Ended),
+            ],
+            held.Disks.Select(line => (line.Name?.Value, line.Folder, line.InUse, line.State, line.Move?.State)));
+        Assert.Equal([Configured], free.Disks.Select(line => line.Name));
+        Assert.Equal((null, Configured), (held.Fixed, held.Next));
+        Assert.Equal((held.Fixed, held.Next), (free.Fixed, free.Next));
+    }
+
     [Fact(DisplayName = "7.4: a move is said to wait while a programme is recorded to the disk it leaves")]
     public async Task AMoveIsSaidToWaitWhileAProgrammeIsRecordedToItsDisk()
     {

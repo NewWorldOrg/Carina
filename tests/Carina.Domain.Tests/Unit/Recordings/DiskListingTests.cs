@@ -188,12 +188,11 @@ public sealed class DiskListingTests
         Assert.Equal([("primary", null, true, DiskState.Missing, null)], lines.Select(Standing));
     }
 
-    [Theory(DisplayName = "9.3: a disk that is away and switched off stays listed as missing while an unfinished move leaves it or goes to it, under the folder it was last seen in, and a finished or failed move keeps nothing listed")]
+    [Theory(DisplayName = "9.3: a disk that is away and switched off stays listed as missing while an unfinished move leaves it or goes to it, under the folder it was last seen in, and a finished move keeps nothing listed")]
     [InlineData(RecordingMoveStep.Waiting, true)]
     [InlineData(RecordingMoveStep.Copying, true)]
     [InlineData(RecordingMoveStep.Switched, true)]
     [InlineData(RecordingMoveStep.Done, false)]
-    [InlineData(RecordingMoveStep.Failed, false)]
     public void ADiskAwayIsListedWhileAMoveNeedsIt(RecordingMoveStep step, bool listed)
     {
         IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
@@ -234,6 +233,69 @@ public sealed class DiskListingTests
         Assert.Equal(
             [(Shelf.Value, "shelf-a", true, DiskState.InUse, null)],
             DiskListing.Of(needed with { Moves = [] }).Select(Standing));
+    }
+
+    [Fact(DisplayName = "9.3: a disk that is away and switched off stays listed as missing, with its move ended, while a recording could not be moved off it; the disk that recording was to go to is not listed for it, and the line goes once the failure is forgotten")]
+    public void ADiskAwayIsListedWhileAFailureLeavesIt()
+    {
+        DiskSights failed = Nothing with
+        {
+            Rows = [Row(Shelf, "shelf-a", inUse: false), Row(Attic, "attic", inUse: false)],
+            Storage = [Room("primary", 40, 100)],
+            Tallies = [new DiskTally(Shelf, 4, 900, 0)],
+            Moves = [Move(Shelf, Attic, RecordingMoveStep.Done), Move(Shelf, Attic, RecordingMoveStep.Failed)],
+        };
+
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(failed);
+
+        Assert.Equal(
+            [("primary", null, true, DiskState.InUse, null), (Shelf.Value, "shelf-a", false, DiskState.Missing, null)],
+            lines.Select(Standing));
+        Assert.Equal((4, 900L), (lines[1].Recordings, lines[1].RecordingBytes));
+        Assert.Equal(new DiskMoveSummary(Attic, 2, 1, 1, DiskMoveState.Ended), lines[1].Move);
+        Assert.Equal(lines[1], DiskListing.LineOf(Shelf, failed));
+        Assert.Equal(
+            [("primary", null, true, DiskState.InUse, null)],
+            DiskListing.Of(failed with { Moves = [] }).Select(Standing));
+    }
+
+    [Fact(DisplayName = "9.3: the configured root that is away and switched off is listed first and as missing while a recording could not be moved off it, and not for a recording that could not be moved to it")]
+    public void TheConfiguredRootThatIsAwayIsListedWhileAFailureLeavesIt()
+    {
+        DiskSights failed = Nothing with
+        {
+            Rows = [RecordingDisk.Configured(Primary, inUse: false, Noon), Row(Shelf, "shelf-a", inUse: true)],
+            Found = [Disk("shelf-a", 70, 200, Shelf.Value)],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Moves = [Move(Primary, Shelf, RecordingMoveStep.Failed)],
+        };
+
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(failed);
+
+        Assert.Equal(
+            [("primary", null, false, DiskState.Missing, null), (Shelf.Value, "shelf-a", true, DiskState.InUse, null)],
+            lines.Select(Standing));
+        Assert.Equal(DiskMoveState.Ended, lines[0].Move?.State);
+        Assert.Equal(
+            [(Shelf.Value, "shelf-a", true, DiskState.InUse, null)],
+            DiskListing.Of(failed with { Moves = [Move(Shelf, Primary, RecordingMoveStep.Failed)] }).Select(Standing));
+    }
+
+    [Fact(DisplayName = "9.3: a disk that is there stays one line, switched off and not missing, while a recording could not be moved off it")]
+    public void ADiskThatIsThereIsNotMissingForAFailure()
+    {
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
+        {
+            Rows = [Row(Shelf, "shelf-a", inUse: false)],
+            Storage = [Room("primary", 40, 100)],
+            Found = [Disk("shelf-a", 70, 200, Shelf.Value)],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Moves = [Move(Shelf, Primary, RecordingMoveStep.Failed)],
+        });
+
+        Assert.Equal(
+            [("primary", null, true, DiskState.InUse, null), (Shelf.Value, "shelf-a", false, DiskState.NotInUse, null)],
+            lines.Select(Standing));
     }
 
     [Fact(DisplayName = "9.3: a disk that is there, or is listed as missing because it is in use, is one line and not two while a move needs it")]

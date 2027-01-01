@@ -75,6 +75,39 @@ public sealed class ForgetRecordingMovesActionTests
         Assert.Equal(JsonValueKind.Null, after.Data().GetProperty("disks")[0].GetProperty("move").ValueKind);
     }
 
+    [Theory(DisplayName = "9.3: a disk that is away and switched off, or the configured root, stays listed as missing with its ended move until its failures are forgotten by the disk, and the disk they were to go to is not listed for them")]
+    [InlineData("shelf-a-0a1b2c3d", "attic-b-11223344")]
+    [InlineData("primary", "shelf-a-0a1b2c3d")]
+    public async Task ADiskAwayIsListedUntilItsFailuresAreForgotten(string away, string other)
+    {
+        await using var feature = new StorageDiskFeature();
+        OutputRoot third = new("third-c-55667788");
+        feature.Disks.Hold(
+            StorageDiskFeature.Row(new OutputRoot(away), away == "primary" ? null : "folder-of-it", inUse: false),
+            StorageDiskFeature.Row(new OutputRoot(other), "folder-of-the-other", inUse: false),
+            StorageDiskFeature.Row(third, "third-c", inUse: true));
+        feature.Driver.Roots = [StorageDiskFeature.Room(third, 700 * StorageDiskFeature.Terabyte, "third-c")];
+        feature.Driver.Disks = [StorageDiskFeature.Disk("third-c", 700 * StorageDiskFeature.Terabyte, third)];
+        feature.Moves.Hold(
+            RecordingMove.Asked(RecordingId.New(), new OutputRoot(away), new OutputRoot(other), 900, StorageDiskFeature.Noon)
+                .Begun(StorageDiskFeature.Noon)
+                .GivenUp("copyFailed", StorageDiskFeature.Noon));
+
+        (_, JsonElement before) = await feature.GetAsync("/api/storage/disks");
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(HttpMethod.Post, Path, new { from = away });
+        (_, JsonElement after) = await feature.GetAsync("/api/storage/disks");
+
+        JsonElement[] listed = [.. before.Data().GetProperty("disks").EnumerateArray()];
+        JsonElement held = listed.Single(disk => disk.Text("name") == away);
+        Assert.Equal((false, "missing", null), (held.GetProperty("inUse").GetBoolean(), held.Text("state"), held.Text("reason")));
+        Assert.Equal(
+            $$"""{"to":"{{other}}","total":1,"done":0,"failed":1,"state":"ended","stopping":false}""",
+            held.GetProperty("move").GetRawText());
+        Assert.DoesNotContain(listed, disk => disk.Text("name") == other);
+        Assert.Equal((HttpStatusCode.OK, 1), (status, body.Data().GetProperty("forgotten").GetInt32()));
+        Assert.DoesNotContain(after.Data().GetProperty("disks").EnumerateArray(), disk => disk.Text("name") == away);
+    }
+
     [Fact(DisplayName = "9.3: failures are forgotten whatever the driver is, because forgetting only writes the table")]
     public async Task FailuresAreForgottenWhateverTheDriverIs()
     {

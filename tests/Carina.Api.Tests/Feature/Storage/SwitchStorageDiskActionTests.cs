@@ -176,6 +176,50 @@ public sealed class SwitchStorageDiskActionTests
         Assert.Equal(written, feature.Disks.Saves);
     }
 
+    [Theory(DisplayName = "9.3: a disk that is not connected and is on the list only because recordings could not be moved off it cannot be switched on, fixed or moved to, is switched off already, and does not count as a disk in use when the last one is switched off")]
+    [InlineData("shelf-a-0a1b2c3d")]
+    [InlineData("primary")]
+    public async Task ADiskListedOnlyForItsFailuresIsNowhereToRecord(string away)
+    {
+        await using var feature = new StorageDiskFeature();
+        OutputRoot third = new("third-c-55667788");
+        string line = $"/api/storage/disks/{away}";
+        feature.Disks.Hold(
+            StorageDiskFeature.Row(new OutputRoot(away), away == "primary" ? null : "folder-of-it", inUse: false),
+            StorageDiskFeature.Row(StorageDiskFeature.Primary, null, inUse: false),
+            StorageDiskFeature.Row(third, "third-c", inUse: true));
+        feature.Driver.Roots = [StorageDiskFeature.Room(third, 700 * StorageDiskFeature.Terabyte, "third-c")];
+        feature.Driver.Disks = [StorageDiskFeature.Disk("third-c", 700 * StorageDiskFeature.Terabyte, third)];
+        feature.Moves.Hold(
+            RecordingMove.Asked(RecordingId.New(), new OutputRoot(away), third, 900, StorageDiskFeature.Noon)
+                .Begun(StorageDiskFeature.Noon)
+                .GivenUp("copyFailed", StorageDiskFeature.Noon));
+        MoveCandidate kept = StorageDiskFeature.Recorded(third, 900);
+        feature.Moves.Keep(kept);
+        int written = feature.Disks.Saves;
+
+        (HttpStatusCode on, JsonElement onBody) = await feature.SendAsync(HttpMethod.Put, line, On);
+        (HttpStatusCode off, JsonElement offBody) = await feature.SendAsync(HttpMethod.Put, line, Off);
+        (HttpStatusCode last, JsonElement lastBody) = await feature.SendAsync(HttpMethod.Put, $"/api/storage/disks/{third.Value}", Off);
+        (HttpStatusCode pinned, JsonElement pinnedBody) = await feature.SendAsync(
+            HttpMethod.Put,
+            "/api/storage/destination",
+            new { @fixed = away });
+        (HttpStatusCode moved, JsonElement movedBody) = await feature.SendAsync(
+            HttpMethod.Post,
+            "/api/storage/moves",
+            new { ids = new[] { kept.Id.Wire }, to = away });
+        (_, JsonElement listed) = await feature.GetAsync("/api/storage/disks");
+
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (on, onBody.Refusal()));
+        Assert.Equal((HttpStatusCode.OK, "missing"), (off, offBody.Data().Text("state")));
+        Assert.Equal((HttpStatusCode.Conflict, "lastOne"), (last, lastBody.Refusal()));
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (pinned, pinnedBody.Refusal()));
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (moved, movedBody.Refusal()));
+        Assert.Equal((null, third.Value), (listed.Data().Text("fixed"), listed.Data().Text("next")));
+        Assert.Equal(written, feature.Disks.Saves);
+    }
+
     [Fact(DisplayName = "9.3 lastOne only: a disk is switched off while the driver does not answer, and the answer is told by the table alone")]
     public async Task ADiskIsSwitchedOffWhileTheDriverDoesNotAnswer()
     {
