@@ -140,6 +140,30 @@ public sealed class RecordingDiskDomainServiceTests(MigratedRepositoryDatabase d
         Assert.Equal([("shelf-a-0a1b2c3d", "shelf-a", true)], (await ListAsync()).Select(Read));
     }
 
+    [Fact(DisplayName = "the fixed disk in use under a name this process uses for another place is switched off and unfixed in one write the table accepts, and the second asking writes nothing")]
+    public async Task TheFixedDiskUnderATakenNameIsSwitchedOffAndUnfixed()
+    {
+        ReservedDiskNames taken = new([new OutputRoot("primary")], [new OutputRoot("encoded")]);
+        await SaveAsync(Row("encoded", "shelf-a", inUse: true), Row("two-55667788", "shelf-b", inUse: true));
+        await WithAsync(disks => disks.FixAsync(new OutputRoot("encoded"), Known, Cancel));
+
+        IReadOnlyList<RecordingDisk> after = await SetAsideAsync(taken);
+        IReadOnlyList<RecordingDisk> again = await SetAsideAsync(taken);
+
+        Assert.Equal(
+            [("encoded", "shelf-a", false, false), ("two-55667788", "shelf-b", true, false)],
+            after.Select(disk => (disk.Name.Value, disk.Folder?.Value, disk.InUse, disk.Fixed)));
+        Assert.Equal(after.Select(disk => disk.ChangedAt), again.Select(disk => disk.ChangedAt));
+        Assert.Equal(after.Select(Read), (await ListAsync()).Select(Read));
+    }
+
+    private async Task<IReadOnlyList<RecordingDisk>> SetAsideAsync(ReservedDiskNames taken)
+    {
+        await using AsyncServiceScope settingAside = container.CreateAsyncScope();
+
+        return await settingAside.ServiceProvider.GetRequiredService<RecordingDiskDomainService>().SetAsideAsync(taken, Cancel);
+    }
+
     private async Task<DiskChange> WithAsync(Func<RecordingDiskDomainService, Task<DiskChange>> asked)
     {
         await using AsyncServiceScope changing = container.CreateAsyncScope();

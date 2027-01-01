@@ -1,7 +1,6 @@
 using System.Data.Common;
 
 using Carina.Domain.Driver;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +14,7 @@ namespace Carina.Infrastructure.Recordings;
 
 public sealed class KnownRecordingDisks(
     IServiceScopeFactory scopes,
-    IntegritySettings configured,
+    ReservedDiskNames reserved,
     TimeProvider timeProvider,
     ILogger<KnownRecordingDisks> logger) : IDiskAnswerHook, IHostedService
 {
@@ -74,7 +73,7 @@ public sealed class KnownRecordingDisks(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        IReadOnlyList<DiskSighting> seen = [.. answered.Where(sighting => !IsConfigured(sighting.Name))];
+        IReadOnlyList<DiskSighting> seen = [.. answered.Where(sighting => !reserved.Holds(sighting.Name))];
 
         if (seen.Count is 0)
         {
@@ -110,9 +109,11 @@ public sealed class KnownRecordingDisks(
         {
             await using AsyncServiceScope scope = scopes.CreateAsyncScope();
 
-            held = await scope.ServiceProvider
+            IReadOnlyList<RecordingDisk> rows = await scope.ServiceProvider
                 .GetRequiredService<IRecordingDiskRepository>()
                 .ListAsync(cancellationToken);
+
+            held = rows.Any(IsRecordedToUnderAReservedName) ? await SetAsideAsync(scope, cancellationToken) : rows;
         }
         catch (Exception failure) when (IsOfTheDatabase(failure))
         {
@@ -124,6 +125,22 @@ public sealed class KnownRecordingDisks(
 
         return held;
     }
+
+    private async Task<IReadOnlyList<RecordingDisk>> SetAsideAsync(AsyncServiceScope scope, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<RecordingDisk> rows = await scope.ServiceProvider
+            .GetRequiredService<RecordingDiskDomainService>()
+            .SetAsideAsync(reserved, cancellationToken);
+
+        logger.LogWarning(
+            "{Disks} were switched on under a name this process uses for another place, so they are switched off and "
+            + "nothing is recorded to them until the disk carries another name.",
+            string.Join(", ", rows.Where(row => reserved.SetsAside(row.Name)).Select(row => row.Name.Value)));
+
+        return rows;
+    }
+
+    private bool IsRecordedToUnderAReservedName(RecordingDisk row) => row.InUse && reserved.SetsAside(row.Name);
 
     private async Task WriteAsync(IReadOnlyList<DiskSighting> seen, CancellationToken cancellationToken)
     {
@@ -148,8 +165,6 @@ public sealed class KnownRecordingDisks(
                 + "was and the next answer is written instead.");
         }
     }
-
-    private bool IsConfigured(OutputRoot name) => configured.OutputRoots.Any(root => root.Root.Equals(name));
 
     private static bool IsOfTheDatabase(Exception failure)
         => failure is DbException or DbUpdateException or InvalidOperationException { InnerException: DbException };

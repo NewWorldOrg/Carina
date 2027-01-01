@@ -202,6 +202,26 @@ public sealed class OutputRootMountsTests
         Assert.Null(mounts.WhereIs(Primary));
     }
 
+    [Fact(DisplayName = "a found disk whose row carries the name of another place of this process is no mount of the recordings, so that place keeps its name to itself")]
+    public async Task AFoundDiskUnderAnotherPlacesNameIsNoMount()
+    {
+        await using RecordingDiskShelf shelf = new();
+        shelf.Table.Hold(RecordingDiskShelf.Row("thumbnails", "shelf-a", inUse: true), RecordingDiskShelf.Row("Primary", "shelf-b"));
+        ScriptedDriverClient driver = new();
+        OutputRootMounts mounts = await WithFoundDisksAsync(
+            shelf,
+            driver,
+            new ReservedDiskNames([Primary], [new OutputRoot("thumbnails")]));
+
+        OutputRootSecondLook look = await mounts.LookAgainAsync(new OutputRoot("thumbnails"), CancellationToken.None);
+
+        Assert.Equal(["primary"], mounts.All().Select(mounted => mounted.Root.Value));
+        Assert.Null(mounts.WhereIs(new OutputRoot("thumbnails")));
+        Assert.Null(mounts.WhereIs(new OutputRoot("Primary")));
+        Assert.Equal((SecondLookStanding.NotAsked, null), (look.Standing, look.Path));
+        Assert.Equal(0, driver.StorageReads);
+    }
+
     [Fact]
     public void TheMountsAreAskedForSomethingRatherThanNothing()
     {
@@ -209,9 +229,15 @@ public sealed class OutputRootMountsTests
         Assert.Throws<ArgumentNullException>(() => Written("primary=/srv/recordings").WhereIs(null!));
     }
 
-    private static async Task<OutputRootMounts> WithFoundDisksAsync(RecordingDiskShelf shelf, ScriptedDriverClient driver)
+    private static Task<OutputRootMounts> WithFoundDisksAsync(RecordingDiskShelf shelf, ScriptedDriverClient driver)
+        => WithFoundDisksAsync(shelf, driver, RecordingDiskShelf.Reserving("primary"));
+
+    private static async Task<OutputRootMounts> WithFoundDisksAsync(
+        RecordingDiskShelf shelf,
+        ScriptedDriverClient driver,
+        ReservedDiskNames reserved)
     {
-        KnownRecordingDisks disks = shelf.Keeper("primary");
+        KnownRecordingDisks disks = shelf.Keeper(reserved);
         await disks.StartAsync(CancellationToken.None);
 
         return new OutputRootMounts(
@@ -221,6 +247,7 @@ public sealed class OutputRootMountsTests
             },
             new FoundDiskMounts(
                 disks,
+                reserved,
                 RecordingSettings.Default with { DisksFolder = RecordingDiskShelf.DisksFolder },
                 driver,
                 new HeldDriverObservation

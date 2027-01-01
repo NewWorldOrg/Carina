@@ -776,6 +776,24 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Equal(["primary"], provider.GetRequiredService<IOutputRootMounts>().All().Select(mounted => mounted.Root.Value));
     }
 
+    [Fact(DisplayName = "the names a found disk may not carry are read once from the settings: the roots recorded to, the roots artefacts go into, and the places of pictures and captions")]
+    public void ReadsTheNamesAFoundDiskMayNotCarryFromTheSettings()
+    {
+        Dictionary<string, string?> settings = ValidSettings();
+        settings["Integrity:OutputRoots"] = "primary=/srv/recordings;bulk=/mnt/bulk";
+        settings["Recording:OutputRoot"] = "primary";
+        settings["Encodings:OutputRoots"] = "encoded=/srv/encoded";
+        using ServiceProvider provider = Build(settings);
+
+        ReservedDiskNames reserved = provider.GetRequiredService<ReservedDiskNames>();
+
+        Assert.Same(reserved, provider.GetRequiredService<ReservedDiskNames>());
+        Assert.All(["primary", "bulk", "encoded", "thumbnails", "captions", "Encoded"], name => Assert.True(reserved.Holds(name)));
+        Assert.False(reserved.Holds("shelf-a-0a1b2c3d"));
+        Assert.False(reserved.SetsAside(new OutputRoot("bulk")));
+        Assert.True(reserved.SetsAside(new OutputRoot("encoded")));
+    }
+
     [Fact(DisplayName = "the folder the found disks are mounted under is kept out of an exported log even when nothing writes it")]
     public void KeepsTheFolderOfDisksOutOfAnExportedLog()
     {

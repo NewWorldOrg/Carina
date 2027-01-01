@@ -34,6 +34,8 @@ public enum DiskReason
     HiddenFromTheApp = 9,
 
     Other = 10,
+
+    NameReserved = 11,
 }
 
 public enum DiskMoveState
@@ -82,7 +84,8 @@ public sealed record DiskSights(
     IReadOnlySet<string> FoldersTheAppSees,
     IReadOnlyList<DiskTally> Tallies,
     IReadOnlyList<RecordingMove> Moves,
-    MoveSurroundings Around);
+    MoveSurroundings Around,
+    ReservedDiskNames Reserved);
 
 public static class DiskListing
 {
@@ -101,7 +104,7 @@ public static class DiskListing
 
         foreach (StorageDiskDto disk in sights.Found)
         {
-            RecordingDisk? row = RowOf(disk, sights.Rows, listed);
+            RecordingDisk? row = RowOf(disk, sights, listed);
 
             lines.Add(Found(disk, row, sights));
 
@@ -112,7 +115,7 @@ public static class DiskListing
         }
 
         lines.AddRange(sights.Rows
-            .Where(row => row.InUse && !listed.Contains(row.Name))
+            .Where(row => row.InUse && !listed.Contains(row.Name) && !sights.Reserved.SetsAside(row.Name))
             .Select(row => Absent(row.Name, row, sights)));
 
         return lines;
@@ -168,10 +171,26 @@ public static class DiskListing
 
     private static DiskLine Found(StorageDiskDto disk, RecordingDisk? row, DiskSights sights)
     {
-        DiskReason? reason = ReasonOf(disk.Problem)
-            ?? (sights.FoldersTheAppSees.Contains(disk.Folder) ? null : DiskReason.HiddenFromTheApp);
+        DiskReason? reason = ReasonOf(disk.Problem) ?? SeenFromThisProcess(disk, sights);
 
-        return Line(row?.Name ?? NameOf(disk), disk.Folder, row?.InUse ?? false, reason, disk.FreeBytes, disk.TotalBytes, sights);
+        return Line(
+            row?.Name ?? NameOf(disk, sights.Reserved),
+            disk.Folder,
+            row?.InUse ?? false,
+            reason,
+            disk.FreeBytes,
+            disk.TotalBytes,
+            sights);
+    }
+
+    private static DiskReason? SeenFromThisProcess(StorageDiskDto disk, DiskSights sights)
+    {
+        if (sights.Reserved.Holds(disk.Name))
+        {
+            return DiskReason.NameReserved;
+        }
+
+        return sights.FoldersTheAppSees.Contains(disk.Folder) ? null : DiskReason.HiddenFromTheApp;
     }
 
     private static DiskLine Absent(OutputRoot name, RecordingDisk? row, DiskSights sights)
@@ -257,19 +276,20 @@ public static class DiskListing
             state);
     }
 
-    private static RecordingDisk? RowOf(StorageDiskDto disk, IReadOnlyList<RecordingDisk> rows, HashSet<OutputRoot> listed)
+    private static RecordingDisk? RowOf(StorageDiskDto disk, DiskSights sights, HashSet<OutputRoot> listed)
     {
-        if (NameOf(disk) is { } name)
+        if (NameOf(disk, sights.Reserved) is { } name)
         {
-            return rows.FirstOrDefault(row => row.Name.Equals(name) && !listed.Contains(row.Name));
+            return sights.Rows.FirstOrDefault(row => row.Name.Equals(name) && !listed.Contains(row.Name));
         }
 
-        return rows.FirstOrDefault(row => string.Equals(row.Folder?.Value, disk.Folder, StringComparison.Ordinal)
-            && !listed.Contains(row.Name));
+        return sights.Rows.FirstOrDefault(row => string.Equals(row.Folder?.Value, disk.Folder, StringComparison.Ordinal)
+            && !listed.Contains(row.Name)
+            && !sights.Reserved.SetsAside(row.Name));
     }
 
-    private static OutputRoot? NameOf(StorageDiskDto disk)
-        => disk.Problem is not DiskProblems.NameUsedTwice && OutputRoot.IsUsable(disk.Name)
+    private static OutputRoot? NameOf(StorageDiskDto disk, ReservedDiskNames reserved)
+        => disk.Problem is not DiskProblems.NameUsedTwice && OutputRoot.IsUsable(disk.Name) && !reserved.Holds(disk.Name)
             ? new OutputRoot(disk.Name!)
             : null;
 

@@ -17,6 +17,10 @@ public sealed class DiskListingTests
 
     private static readonly OutputRoot Attic = new("attic-b-11223344");
 
+    private static readonly ReservedDiskNames Taken = new(
+        [Primary],
+        [new OutputRoot("encoded"), new OutputRoot("thumbnails"), new OutputRoot("captions")]);
+
     private static readonly DiskSights Nothing = new(
         [],
         new ConfiguredRoots(Primary, []),
@@ -25,7 +29,8 @@ public sealed class DiskListingTests
         new HashSet<string>(StringComparer.Ordinal),
         [],
         [],
-        MoveSurroundings.Clear);
+        MoveSurroundings.Clear,
+        ReservedDiskNames.None);
 
     [Fact(DisplayName = "10: a machine with the configured root alone lists that one disk, in use and ready to record, with what is free on it")]
     public void AMachineWithTheConfiguredRootAloneListsThatOneDisk()
@@ -232,6 +237,85 @@ public sealed class DiskListingTests
                 (null, "shelf-copy", false, DiskState.NotInUse, DiskReason.NameUsedTwice),
             ],
             lines.Skip(1).Select(Standing));
+    }
+
+    [Theory(DisplayName = "9.3: a found disk whose mark carries a name this process already uses is listed by its folder alone, switched off, and says the name is taken")]
+    [InlineData("primary")]
+    [InlineData("encoded")]
+    [InlineData("thumbnails")]
+    [InlineData("Captions")]
+    public void AFoundDiskUnderANameThisProcessUsesSaysTheNameIsTaken(string marked)
+    {
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
+        {
+            Storage = [Room("primary", 40, 100)],
+            Found = [Disk("shelf-a", 70, 200, marked)],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Reserved = Taken,
+        });
+
+        Assert.Equal(
+            [
+                ("primary", null, true, DiskState.InUse, null),
+                (null, "shelf-a", false, DiskState.NotInUse, DiskReason.NameReserved),
+            ],
+            lines.Select(Standing));
+    }
+
+    [Fact(DisplayName = "9.3: a row written earlier under a name this process uses for another place is neither the line of its disk nor a missing disk")]
+    public void ARowUnderAnotherPlacesNameIsNoLine()
+    {
+        OutputRoot encoded = new("encoded");
+        DiskSights sights = Nothing with
+        {
+            Rows = [Row(encoded, "shelf-a", inUse: true), Row(new OutputRoot("thumbnails"), null, inUse: true)],
+            Storage = [Room("primary", 40, 100)],
+            Found = [Disk("shelf-a", 70, 200, encoded.Value)],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Tallies = [new DiskTally(encoded, 4, 900, 1)],
+            Reserved = Taken,
+        };
+
+        Assert.Equal(
+            [
+                ("primary", null, true, DiskState.InUse, null),
+                (null, "shelf-a", false, DiskState.NotInUse, DiskReason.NameReserved),
+            ],
+            DiskListing.Of(sights).Select(Standing));
+        Assert.Equal(0, DiskListing.Of(sights)[^1].Recordings);
+    }
+
+    [Fact(DisplayName = "9.3: a disk in use whose mark now carries a name this process uses stays the line of its row, and cannot be written")]
+    public void ADiskInUseRemarkedWithATakenNameStaysTheLineOfItsRow()
+    {
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
+        {
+            Rows = [Row(Shelf, "shelf-a", inUse: true)],
+            Storage = [Room("primary", 40, 100)],
+            Found = [Disk("shelf-a", 70, 200, "thumbnails")],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Reserved = Taken,
+        });
+
+        Assert.Equal(
+            [(Shelf.Value, "shelf-a", true, DiskState.NotWritable, DiskReason.NameReserved)],
+            lines.Skip(1).Select(Standing));
+    }
+
+    [Fact(DisplayName = "9.3: what the driver says is wrong with a disk is told before the taken name, and the taken name before the folder this process cannot see")]
+    public void TheDriversWordComesBeforeTheTakenName()
+    {
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
+        {
+            Found =
+            [
+                Disk("shelf-a", 0, 0, "thumbnails", DiskProblems.Unmeasured),
+                Disk("shelf-b", 70, 200, "thumbnails"),
+            ],
+            Reserved = Taken,
+        });
+
+        Assert.Equal([DiskReason.Unmeasured, DiskReason.NameReserved], lines.Skip(1).Select(line => line.Reason));
     }
 
     [Fact(DisplayName = "9.3: the recordings pointing at a disk are told with it, those still being written apart")]

@@ -149,6 +149,32 @@ public sealed class UseStorageDiskActionTests
         Assert.Equal(0, feature.Disks.Saves);
     }
 
+    [Theory(DisplayName = "9.3 cannotBeUsed: a disk whose mark carries a name this process already uses — a root it records to, the place of pictures or of captions, in any case of letters — is not switched on, and no row is written")]
+    [InlineData("primary")]
+    [InlineData("thumbnails")]
+    [InlineData("captions")]
+    [InlineData("Thumbnails")]
+    public async Task ADiskMarkedWithANameThisProcessUsesIsNotSwitchedOn(string marked)
+    {
+        await using var feature = new StorageDiskFeature();
+        OutputRoot taken = new(marked);
+        feature.Driver.Disks = [StorageDiskFeature.Disk(StorageDiskFeature.ShelfFolder, 500, taken)];
+        feature.Driver.Prepares = folder => DriverCall<StorageDiskDto>.Reached(StorageDiskFeature.Disk(folder, 500, taken));
+
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(HttpMethod.Post, Path, TheShelf);
+        (_, JsonElement listed) = await feature.GetAsync(Path);
+
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (status, body.Refusal()));
+        Assert.Equal(0, feature.Disks.Saves);
+        Assert.Equal(
+            [("primary", null, "inUse", null), (null, StorageDiskFeature.ShelfFolder, "notInUse", "nameReserved")],
+            listed.Data().GetProperty("disks").EnumerateArray().Select(disk => (
+                disk.Text("name"),
+                disk.Text("folder"),
+                disk.Text("state"),
+                disk.Text("reason"))));
+    }
+
     [Fact(DisplayName = "9.3 cannotBeUsed: a disk whose folder this process does not see is not switched on, because nothing recorded to it could be played")]
     public async Task ADiskThisProcessDoesNotSeeIsNotSwitchedOn()
     {

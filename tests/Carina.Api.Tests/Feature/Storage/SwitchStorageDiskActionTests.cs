@@ -110,6 +110,24 @@ public sealed class SwitchStorageDiskActionTests
         Assert.Equal(0, feature.Disks.Saves);
     }
 
+    [Fact(DisplayName = "9.3: a disk found under the name of the place of pictures is not switched on by that name, whether or not a row was written under it earlier, and nothing is written")]
+    public async Task ADiskUnderATakenNameIsNotSwitchedOnByThatName()
+    {
+        await using var feature = new StorageDiskFeature();
+        OutputRoot taken = new("thumbnails");
+        feature.Driver.Disks = [StorageDiskFeature.Disk(StorageDiskFeature.ShelfFolder, 500, taken)];
+
+        (HttpStatusCode unknown, JsonElement nobody) = await feature.SendAsync(HttpMethod.Put, "/api/storage/disks/thumbnails", On);
+        feature.Disks.Hold(StorageDiskFeature.Row(taken, StorageDiskFeature.ShelfFolder, inUse: false));
+        int written = feature.Disks.Saves;
+        (HttpStatusCode known, JsonElement refused) = await feature.SendAsync(HttpMethod.Put, "/api/storage/disks/thumbnails", On);
+
+        Assert.Equal((HttpStatusCode.NotFound, "noSuchDisk"), (unknown, nobody.Refusal()));
+        Assert.Equal((HttpStatusCode.Conflict, "cannotBeUsed"), (known, refused.Refusal()));
+        Assert.Equal(written, feature.Disks.Saves);
+        Assert.DoesNotContain(await feature.Disks.ListAsync(CancellationToken.None), row => row.InUse);
+    }
+
     [Fact(DisplayName = "9.3 cannotBeUsed: a disk that is known and not connected is not switched on, and a name nobody knows is 404")]
     public async Task ADiskThatIsNotConnectedIsNotSwitchedOnAndAnUnknownNameIs404()
     {

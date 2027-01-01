@@ -15,6 +15,7 @@ public sealed class StorageDiskService(
     IRecordingDiskDriver driver,
     IDiskFolderSight sight,
     KnownRecordingDisks known,
+    ReservedDiskNames reserved,
     RecordingSettings settings)
 {
     private const string FromBeforeDisksWereFound =
@@ -54,6 +55,13 @@ public sealed class StorageDiskService(
         }
 
         DiskSighting named = new(new OutputRoot(disk.Name!), new DiskFolder(folder));
+
+        if (reserved.Holds(named.Name))
+        {
+            return Refused(
+                StorageRefusal.CannotBeUsed,
+                $"The disk in {folder} carries the name {named.Name.Value}, which this process uses for another place.");
+        }
 
         if (disk.Problem is { } problem)
         {

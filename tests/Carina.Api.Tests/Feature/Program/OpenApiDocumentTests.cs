@@ -1452,7 +1452,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(
             [
                 "noRoomLeft", "notWritable", "unmeasured", "sharesADisk", "insideAnotherPlace", "nameUsedTwice", "folderTaken",
-                "filesUpTo4GB", "hiddenFromTheApp", "other", "absent",
+                "filesUpTo4GB", "hiddenFromTheApp", "other", "nameReserved", "absent",
             ],
             Values(schemas, "DiskReason"));
         Assert.Equal(["moving", "waitingForRecording", "ended"], Values(schemas, "DiskMoveState"));

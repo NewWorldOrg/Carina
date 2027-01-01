@@ -12,6 +12,10 @@ public sealed class RecordingDiskDomainServiceTests
 
     private static readonly ConfiguredRoots Known = new(Primary, [Primary, new OutputRoot("bulk")]);
 
+    private static readonly ReservedDiskNames Taken = new(
+        [Primary],
+        [new OutputRoot("encoded"), new OutputRoot("thumbnails"), new OutputRoot("captions")]);
+
     private readonly HeldRecordingDisks table = new();
 
     private readonly HandTurnedClock clock = new();
@@ -261,6 +265,41 @@ public sealed class RecordingDiskDomainServiceTests
         DiskChange off = await Disks.SwitchAsync(new OutputRoot("shelf-a-0a1b2c3d"), false, Known, Cancel);
 
         Assert.DoesNotContain(off.Rows, disk => disk.Fixed);
+    }
+
+    [Fact(DisplayName = "a disk switched on under a name this process uses for another place is switched off and unfixed, in one turn, and the others are left as they are")]
+    public async Task ADiskInUseUnderAnotherPlacesNameIsSwitchedOff()
+    {
+        table.Hold(
+            Row("shelf-a-0a1b2c3d", "shelf-a", inUse: true),
+            RecordingDisk.Rehydrate(new OutputRoot("encoded"), new DiskFolder("shelf-b"), true, true, DateTime.UnixEpoch),
+            Row("Primary", "shelf-c", inUse: true),
+            Row("primary", null, inUse: true));
+
+        IReadOnlyList<RecordingDisk> after = await Disks.SetAsideAsync(Taken, Cancel);
+
+        Assert.Equal(
+            [
+                ("Primary", "shelf-c", false, false, clock.GetUtcNow().UtcDateTime),
+                ("encoded", "shelf-b", false, false, clock.GetUtcNow().UtcDateTime),
+                ("primary", null, true, false, DateTime.UnixEpoch),
+                ("shelf-a-0a1b2c3d", "shelf-a", true, false, DateTime.UnixEpoch),
+            ],
+            after.Select(Read));
+        Assert.Equal(after.Select(Read), (await table.ListAsync(Cancel)).Select(Read));
+        Assert.Equal((1, 1), (table.Turns, table.Saves));
+    }
+
+    [Fact(DisplayName = "a table in which no disk is in use under a taken name is not written")]
+    public async Task ATableWithNothingToSetAsideIsNotWritten()
+    {
+        table.Hold(Row("shelf-a-0a1b2c3d", "shelf-a", inUse: true), Row("thumbnails", "shelf-b"), Row("primary", null, inUse: true));
+
+        IReadOnlyList<RecordingDisk> after = await Disks.SetAsideAsync(Taken, Cancel);
+
+        Assert.Equal(0, table.Saves);
+        Assert.Equal(["primary", "shelf-a-0a1b2c3d", "thumbnails"], after.Select(disk => disk.Name.Value));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Disks.SetAsideAsync(null!, Cancel));
     }
 
     private static (string Name, string? Folder, bool InUse) Switch(RecordingDisk disk)

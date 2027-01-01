@@ -157,16 +157,42 @@ public sealed class FoundDiskMountsTests : IAsyncDisposable
         Assert.Equal(0, shelf.Table.Saves);
     }
 
+    [Theory(DisplayName = "a row that already carries a name this process uses for another place leads to no path: it is not among the mounts, not found by name, and the driver is not asked about it")]
+    [InlineData("encoded")]
+    [InlineData("thumbnails")]
+    [InlineData("Captions")]
+    [InlineData("primary")]
+    public async Task ARowUnderATakenNameLeadsToNoPath(string taken)
+    {
+        shelf.Table.Hold(RecordingDiskShelf.Row(taken, "shelf-b"), RecordingDiskShelf.Row("shelf-a-0a1b2c3d", "shelf-a", inUse: true));
+        FoundDiskMounts mounts = await StartedAsync(new ReservedDiskNames(
+            [new OutputRoot("primary")],
+            [new OutputRoot("encoded"), new OutputRoot("thumbnails"), new OutputRoot("captions")]));
+        Answering(RecordingDiskShelf.Configured("primary"), RecordingDiskShelf.Found(taken, "shelf-b"));
+
+        OutputRootSecondLook look = await mounts.LookAgainAsync(new OutputRoot(taken), Cancel);
+
+        Assert.Equal(
+            [("shelf-a-0a1b2c3d", "/srv/made-up/disks/shelf-a/carina")],
+            mounts.All().Select(mounted => (mounted.Root.Value, mounted.Path)));
+        Assert.Null(mounts.WhereIs(new OutputRoot(taken)));
+        Assert.Equal((SecondLookStanding.NotAsked, null), (look.Standing, look.Path));
+        Assert.Equal(0, driver.StorageReads);
+    }
+
     private void Answering(params StorageRootDto[] roots)
         => driver.StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Reached(roots);
 
-    private async Task<FoundDiskMounts> StartedAsync()
+    private Task<FoundDiskMounts> StartedAsync() => StartedAsync(RecordingDiskShelf.Reserving("primary"));
+
+    private async Task<FoundDiskMounts> StartedAsync(ReservedDiskNames reserved)
     {
-        KnownRecordingDisks disks = shelf.Keeper("primary");
+        KnownRecordingDisks disks = shelf.Keeper(reserved);
         await disks.StartAsync(Cancel);
 
         return new FoundDiskMounts(
             disks,
+            reserved,
             RecordingSettings.Default with { DisksFolder = RecordingDiskShelf.DisksFolder },
             driver,
             status,

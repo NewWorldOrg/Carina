@@ -36,6 +36,7 @@ public sealed class RecordingDiskBoard(
     IReservationRecordingContract reservations,
     IDiskFolderSight sight,
     IntegritySettings mounted,
+    ReservedDiskNames reserved,
     RecordingSettings settings,
     RecordingMoveSettings moving,
     TimeProvider clock)
@@ -121,7 +122,8 @@ public sealed class RecordingDiskBoard(
             canFind ? await moves.ListAsync(cancellationToken) : [],
             new MoveSurroundings(
                 ahead.Any(tick => tick.EffectiveStartAt <= now + moving.ClearOfAStart),
-                written.Select(recording => recording.OutputRoot).ToHashSet()));
+                written.Select(recording => recording.OutputRoot).ToHashSet()),
+            reserved);
         DisksInUse inUse = canFind
             ? DisksInUse.Of(rows, settings.OutputRoot)
             : DisksInUse.OnlyTheConfigured(settings.OutputRoot);

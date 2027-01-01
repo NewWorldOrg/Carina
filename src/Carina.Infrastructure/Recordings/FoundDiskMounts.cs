@@ -9,6 +9,7 @@ namespace Carina.Infrastructure.Recordings;
 
 public sealed class FoundDiskMounts(
     KnownRecordingDisks disks,
+    ReservedDiskNames reserved,
     RecordingSettings recording,
     IDriverClient driver,
     IDriverStatusReader status,
@@ -23,20 +24,23 @@ public sealed class FoundDiskMounts(
     private DateTimeOffset? lookedAt;
 
     public IReadOnlyList<StorageRootPath> All()
-        => [.. disks.Held
-            .Where(disk => disk.Folder is not null)
-            .Select(disk => new StorageRootPath(disk.Name, disk.Folder!.RoomUnder(recording.DisksFolder)))];
+        => [.. Resolved().Select(disk => new StorageRootPath(disk.Name, disk.Folder!.RoomUnder(recording.DisksFolder)))];
 
     public string? WhereIs(OutputRoot root)
     {
         ArgumentNullException.ThrowIfNull(root);
 
-        return disks.Held.FirstOrDefault(disk => disk.Name.Equals(root))?.Folder?.RoomUnder(recording.DisksFolder);
+        return Resolved().FirstOrDefault(disk => disk.Name.Equals(root))?.Folder?.RoomUnder(recording.DisksFolder);
     }
 
     public async Task<OutputRootSecondLook> LookAgainAsync(OutputRoot root, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(root);
+
+        if (reserved.Holds(root))
+        {
+            return OutputRootSecondLook.NotAsked(null);
+        }
 
         DriverObservation observed = await status.ReadAsync(cancellationToken);
 
@@ -59,6 +63,9 @@ public sealed class FoundDiskMounts(
             ? OutputRootSecondLook.Seen(named.Folder.RoomUnder(recording.DisksFolder))
             : OutputRootSecondLook.Unseen;
     }
+
+    private IEnumerable<RecordingDisk> Resolved()
+        => disks.Held.Where(disk => disk.Folder is not null && !reserved.Holds(disk.Name));
 
     private async Task<IReadOnlyList<DiskSighting>?> SeenAsync(CancellationToken cancellationToken)
     {

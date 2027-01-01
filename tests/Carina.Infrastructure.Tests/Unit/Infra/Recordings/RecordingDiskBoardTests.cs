@@ -49,6 +49,7 @@ public sealed class RecordingDiskBoardTests
         reservations,
         sight,
         new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), "/made-up/bulk")] },
+        new ReservedDiskNames([new OutputRoot("bulk"), Configured], [new OutputRoot("encoded")]),
         RecordingTickFixture.Settings,
         RecordingMoveSettings.Default,
         clock);
@@ -74,6 +75,19 @@ public sealed class RecordingDiskBoardTests
             ],
             read.Board.Disks.Select(line => (line.Name?.Value, line.Folder, line.State)));
         Assert.Equal([("attic", false), ("shelf-a", true)], sight.Asked.Order());
+    }
+
+    [Fact(DisplayName = "9.3: the board tells a found disk whose mark carries a name this process uses for another place by its folder alone, with the taken name as the reason")]
+    public async Task TheBoardSaysWhichFoundDiskCarriesATakenName()
+    {
+        driver.Roots = [DiskPlacing.Room(Configured.Value, 40)];
+        driver.Disks = [Disk("shelf-a", 70, "encoded")];
+
+        DiskBoardRead read = await Board.ReadAsync(Cancel);
+
+        Assert.Equal(
+            [("primary", DiskState.InUse, null), (null, DiskState.NotInUse, DiskReason.NameReserved)],
+            read.Board!.Disks.Select(line => (line.Name?.Value, line.State, line.Reason)));
     }
 
     [Fact(DisplayName = "5.2: the next recording goes to the disk in use with the most room, and to the fixed one when one is fixed")]

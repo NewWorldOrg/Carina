@@ -23,6 +23,17 @@ public sealed class OutputRootTests
     public void AnOutputRootIsNeverAPath(string name)
         => Assert.ThrowsAny<ArgumentException>(() => new OutputRoot(name));
 
+    [Theory(DisplayName = "an output root is spelled in ASCII alone, so no two names differ only by how Unicode writes a letter")]
+    [InlineData("caf\u00e9")]
+    [InlineData("cafe\u0301")]
+    [InlineData("\uff50rimary")]
+    [InlineData("thumbna\u0131ls")]
+    public void AnOutputRootIsSpelledInAsciiAlone(string name)
+    {
+        Assert.False(OutputRoot.IsUsable(name));
+        Assert.ThrowsAny<ArgumentException>(() => new OutputRoot(name));
+    }
+
     [Fact]
     public void AnOutputRootIsShortEnoughToCrossTheWire()
         => Assert.Throws<ArgumentException>(() => new OutputRoot(new string('a', OutputRoot.MaxLength + 1)));

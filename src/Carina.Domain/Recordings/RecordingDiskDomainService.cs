@@ -37,6 +37,36 @@ public sealed class RecordingDiskDomainService(
             cancellationToken);
     }
 
+    public async Task<IReadOnlyList<RecordingDisk>> SetAsideAsync(
+        ReservedDiskNames reserved,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reserved);
+
+        return await writes.AllOrNothingAsync(
+            async writing =>
+            {
+                await disks.TakeTurnAsync(writing);
+
+                IReadOnlyList<RecordingDisk> rows = await disks.ListAsync(writing);
+                DateTime now = timeProvider.GetUtcNow().UtcDateTime;
+                RecordingDisk[] due =
+                [
+                    .. rows.Where(row => row.InUse && reserved.SetsAside(row.Name)).Select(row => row.Switched(false, now)),
+                ];
+
+                if (due.Length is 0)
+                {
+                    return rows;
+                }
+
+                await disks.SaveAsync(due, writing);
+
+                return await disks.ListAsync(writing);
+            },
+            cancellationToken);
+    }
+
     public async Task<DiskChange> UseAsync(DiskSighting named, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(named);

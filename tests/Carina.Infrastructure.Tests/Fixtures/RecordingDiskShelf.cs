@@ -1,5 +1,4 @@
 using Carina.Domain.Base;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
 using Carina.TestSupport;
@@ -48,13 +47,15 @@ internal sealed class RecordingDiskShelf : IAsyncDisposable
     public static (string Name, string? Folder, bool InUse) Read(RecordingDisk disk)
         => (disk.Name.Value, disk.Folder?.Value, disk.InUse);
 
-    public KnownRecordingDisks Keeper(params string[] configured)
+    public static ReservedDiskNames Reserving(params string[] recordedTo)
+        => new([.. recordedTo.Select(name => new OutputRoot(name))], []);
+
+    public KnownRecordingDisks Keeper(params string[] configured) => Keeper(Reserving(configured));
+
+    public KnownRecordingDisks Keeper(ReservedDiskNames reserved)
         => new(
             provider.GetRequiredService<IServiceScopeFactory>(),
-            new IntegritySettings
-            {
-                OutputRoots = [.. configured.Select(name => new StorageRootPath(new OutputRoot(name), $"/srv/made-up/{name}"))],
-            },
+            reserved,
             Clock,
             NullLogger<KnownRecordingDisks>.Instance);
 

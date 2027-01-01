@@ -1,3 +1,4 @@
+using Carina.Domain.Recordings;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 
@@ -11,6 +12,10 @@ namespace Carina.Infrastructure.Tests.Unit.Infra.Recordings;
 public sealed class KnownRecordingDisksTests
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
+
+    private static readonly ReservedDiskNames Taken = new(
+        [new OutputRoot("primary")],
+        [new OutputRoot("encoded"), new OutputRoot("thumbnails"), new OutputRoot("captions")]);
 
     [Fact(DisplayName = "what the table holds when the process starts is read once and held in memory")]
     public async Task WhatTheTableHoldsAtTheStartIsHeldInMemory()
@@ -110,6 +115,48 @@ public sealed class KnownRecordingDisksTests
             Cancel);
 
         Assert.Equal([("shelf-b-0a1b2c3d", "shelf-b", false)], disks.Held.Select(RecordingDiskShelf.Read));
+    }
+
+    [Theory(DisplayName = "a disk whose mark carries a name this process uses for another place, or one differing from a name it uses only by case, gets no row")]
+    [InlineData("encoded")]
+    [InlineData("thumbnails")]
+    [InlineData("captions")]
+    [InlineData("Thumbnails")]
+    [InlineData("Primary")]
+    public async Task ADiskMarkedWithANameOfAnotherPlaceGetsNoRow(string marked)
+    {
+        await using RecordingDiskShelf shelf = new();
+        KnownRecordingDisks disks = shelf.Keeper(Taken);
+        await disks.StartAsync(Cancel);
+
+        await disks.DisksAnsweredAsync(
+            [
+                new StorageDiskDto { Folder = "shelf-a", FreeBytes = 5, TotalBytes = 9, Name = marked },
+                new StorageDiskDto { Folder = "shelf-b", FreeBytes = 5, TotalBytes = 9, Name = "shelf-b-0a1b2c3d" },
+            ],
+            Cancel);
+        await disks.StorageAnsweredAsync([RecordingDiskShelf.Found(marked, "shelf-a")], Cancel);
+
+        Assert.Equal([("shelf-b-0a1b2c3d", "shelf-b", false)], disks.Held.Select(RecordingDiskShelf.Read));
+        Assert.Equal(["shelf-b-0a1b2c3d"], (await shelf.Table.ListAsync(Cancel)).Select(row => row.Name.Value));
+    }
+
+    [Fact(DisplayName = "a row switched on earlier under a name this process now uses for another place is switched off when the table is read, and memory holds it so")]
+    public async Task ARowInUseUnderATakenNameIsSwitchedOffWhenTheTableIsRead()
+    {
+        await using RecordingDiskShelf shelf = new();
+        shelf.Table.Hold(
+            RecordingDiskShelf.Row("encoded", "shelf-a", inUse: true),
+            RecordingDiskShelf.Row("shelf-b-0a1b2c3d", "shelf-b", inUse: true));
+        KnownRecordingDisks disks = shelf.Keeper(Taken);
+
+        await disks.StartAsync(Cancel);
+
+        Assert.Equal(
+            [("encoded", "shelf-a", false), ("shelf-b-0a1b2c3d", "shelf-b", true)],
+            disks.Held.Select(RecordingDiskShelf.Read));
+        Assert.Equal(disks.Held.Select(RecordingDiskShelf.Read), (await shelf.Table.ListAsync(Cancel)).Select(RecordingDiskShelf.Read));
+        Assert.Equal(1, shelf.Table.Saves);
     }
 
     [Fact(DisplayName = "a folder that now belongs to another name leaves the old row without a folder and keeps whether it was in use")]

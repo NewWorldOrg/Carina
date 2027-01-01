@@ -1,4 +1,6 @@
 using Carina.Domain.Driver;
+using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Logs;
@@ -44,6 +46,10 @@ public static class RecordingServices
         services.TryAddSingleton(RecordingWatchSettings.Default);
         services.TryAddSingleton<RecordingProgressSettings>(provider =>
             provider.GetRequiredService<IOptions<RecordingProgressOptions>>().Value.Read());
+        services.TryAddSingleton<ReservedDiskNames>(provider => PlacesOfThisProcess.Names(
+            provider.GetRequiredService<IntegritySettings>(),
+            provider.GetRequiredService<RecordingSettings>(),
+            provider.GetRequiredService<EncodeSettings>()));
         services.TryAddSingleton<KnownRecordingDisks>();
         services.TryAddSingleton<IDiskAnswerHook>(provider => provider.GetRequiredService<KnownRecordingDisks>());
         services.TryAddSingleton<FoundDiskMounts>();
