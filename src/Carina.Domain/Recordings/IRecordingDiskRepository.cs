@@ -7,4 +7,6 @@ public interface IRecordingDiskRepository
     Task<IReadOnlyList<RecordingDisk>> ListAsync(CancellationToken cancellationToken);
 
     Task SaveAsync(IReadOnlyList<RecordingDisk> disks, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<DiskTally>> TallyAsync(CancellationToken cancellationToken);
 }

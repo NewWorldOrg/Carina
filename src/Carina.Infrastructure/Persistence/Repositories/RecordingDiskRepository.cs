@@ -41,4 +41,15 @@ public sealed class RecordingDiskRepository(CarinaDbContext context) : IRecordin
                 cancellationToken);
         }
     }
+
+    public async Task<IReadOnlyList<DiskTally>> TallyAsync(CancellationToken cancellationToken)
+        => await context.Set<Recording>()
+            .AsNoTracking()
+            .GroupBy(recording => recording.OutputRoot)
+            .Select(onDisk => new DiskTally(
+                onDisk.Key,
+                onDisk.Count(),
+                onDisk.Sum(recording => recording.FileSizeObserved ?? 0),
+                onDisk.Count(recording => recording.Outcome == null)))
+            .ToListAsync(cancellationToken);
 }

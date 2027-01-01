@@ -26,6 +26,7 @@ public static class RecordingServices
         services.TryAddSingleton<RecordingMoveMemory>();
         services.AddScoped<RecordingMoveRound>();
         services.AddScoped<MoveTargets>();
+        services.AddScoped<RecordingDiskBoard>();
         services.AddScoped<IRecordingTitles, InFlightRecordingTitles>();
         services.AddScoped<ProgrammeEndDomainService>();
         services.AddScoped<RecordingSettlementDomainService>();
@@ -47,6 +48,7 @@ public static class RecordingServices
         services.TryAddSingleton<FoundDiskMounts>();
         services.TryAddSingleton<IOutputRootMounts, OutputRootMounts>();
         services.TryAddSingleton<BoundedDiskReads>();
+        services.TryAddSingleton<IDiskFolderSight, LocalDiskFolderSight>();
         services.TryAddSingleton<IRecordingFileWeigher, LocalRecordingFileWeigher>();
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();
         services.AddSingleton<RecordingStreamSupervisor>();

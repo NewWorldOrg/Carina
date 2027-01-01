@@ -1,5 +1,6 @@
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Persistence;
+using Carina.Infrastructure.Tests.Fixtures.Recordings;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -74,6 +75,36 @@ public sealed class RecordingDiskRepositoryTests(MigratedRepositoryDatabase data
 
         await held.CommitAsync(Cancel);
         await waiting.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+    }
+
+    [Fact(DisplayName = "9.3: the recordings pointing at each disk are counted with their sizes summed and those still being written told apart")]
+    public async Task TheRecordingsOnEachDiskAreCounted()
+    {
+        await RecordingMatrix.LaidAsync(
+            container,
+            [
+                recording => RecordingMatrix.Settled(recording, RecordingOutcome.Complete),
+                recording => RecordingMatrix.Settled(recording, RecordingOutcome.Failed),
+                recording => recording,
+            ]);
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        IReadOnlyList<DiskTally> counted = await Disks(reading).TallyAsync(Cancel);
+
+        Assert.Equal(
+            [new DiskTally(RecordingMatrix.Bulk, 3, 1_000, 1), new DiskTally(RecordingMatrix.Spare, 3, 1_000, 1)],
+            counted.OrderBy(tally => tally.Disk.Value, StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "9.3: a disk no recording points at is not counted")]
+    public async Task ADiskNoRecordingPointsAtIsNotCounted()
+    {
+        await RecordingMatrix.LaidAsync(container, []);
+        await SaveAsync(RecordingDisk.Found(new OutputRoot("shelf-a-0a1b2c3d"), new DiskFolder("shelf-a"), Noon));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        Assert.Empty(await Disks(reading).TallyAsync(Cancel));
     }
 
     private static IRecordingDiskRepository Disks(AsyncServiceScope scope)

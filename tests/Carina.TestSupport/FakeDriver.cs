@@ -44,6 +44,10 @@ public sealed class FakeDriver : IAsyncDisposable
 
     public IReadOnlyList<StorageDiskDto> Disks { get; set; } = [];
 
+    public StorageDiskDto Prepared { get; set; } = new();
+
+    public PrepareDiskRequest? LastPrepareRequest { get; private set; }
+
     public IReadOnlyList<StorageRootDto> Storage { get; set; } = [];
 
     public IReadOnlyList<RecordingMoveDto> Moves { get; set; } = [];
@@ -164,6 +168,7 @@ public sealed class FakeDriver : IAsyncDisposable
             driver.CannedAsync(context, driver.Storage, DriverJson.Context.IReadOnlyListStorageRootDto));
         app.MapGet(DriverEndpoints.Disks, context =>
             driver.CannedAsync(context, driver.Disks, DriverJson.Context.IReadOnlyListStorageDiskDto));
+        app.MapPost(DriverEndpoints.Disks, driver.PrepareDiskAsync);
         app.MapGet(DriverEndpoints.Moves, context =>
             driver.CannedAsync(context, driver.Moves, DriverJson.Context.IReadOnlyListRecordingMoveDto));
         app.MapPost(DriverEndpoints.Moves, driver.BeginMoveAsync);
@@ -402,6 +407,20 @@ public sealed class FakeDriver : IAsyncDisposable
             context.RequestAborted);
 
         await WriteAsync(context, StatusCodes.Status200OK, Ledger, DriverJson.Context.TunerLedgerDto);
+    }
+
+    private async Task PrepareDiskAsync(HttpContext context)
+    {
+        if (await HandledAsync(context))
+        {
+            return;
+        }
+
+        LastPrepareRequest = await context.Request.ReadFromJsonAsync(
+            DriverJson.Context.PrepareDiskRequest,
+            context.RequestAborted);
+
+        await WriteAsync(context, StatusCodes.Status200OK, Prepared, DriverJson.Context.StorageDiskDto);
     }
 
     private async Task BeginMoveAsync(HttpContext context)

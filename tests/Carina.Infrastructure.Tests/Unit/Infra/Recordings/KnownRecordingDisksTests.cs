@@ -49,6 +49,21 @@ public sealed class KnownRecordingDisksTests
         Assert.Equal(disks.Held.Select(RecordingDiskShelf.Read), (await shelf.Table.ListAsync(Cancel)).Select(RecordingDiskShelf.Read));
     }
 
+    [Fact(DisplayName = "9.3: a row somebody wrote through the API is held in memory once the table is read again, so its path is known without waiting for the driver's next answer")]
+    public async Task ARowWrittenThroughTheApiIsHeldOnceTheTableIsReadAgain()
+    {
+        await using RecordingDiskShelf shelf = new();
+        KnownRecordingDisks disks = shelf.Keeper("primary");
+        await disks.StartAsync(Cancel);
+        shelf.Table.Hold(RecordingDiskShelf.Row("shelf-a-0a1b2c3d", "shelf-a", inUse: true));
+
+        Assert.Empty(disks.Held);
+
+        await disks.ReadAgainAsync(Cancel);
+
+        Assert.Equal([("shelf-a-0a1b2c3d", "shelf-a", true)], disks.Held.Select(RecordingDiskShelf.Read));
+    }
+
     [Fact(DisplayName = "the same answer arriving twice is settled against memory the second time: the table is neither read nor written")]
     public async Task TheSameAnswerArrivingTwiceTouchesTheTableOnce()
     {

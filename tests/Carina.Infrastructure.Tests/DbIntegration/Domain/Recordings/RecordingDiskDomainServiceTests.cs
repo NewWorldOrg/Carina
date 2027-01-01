@@ -16,6 +16,8 @@ public sealed class RecordingDiskDomainServiceTests(MigratedRepositoryDatabase d
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
+    private static readonly ConfiguredRoots Known = new(new OutputRoot("primary"), []);
+
     private readonly ServiceProvider container = database.Infrastructure();
 
     public async Task InitializeAsync()
@@ -81,6 +83,68 @@ public sealed class RecordingDiskDomainServiceTests(MigratedRepositoryDatabase d
         await Task.WhenAll(both);
 
         Assert.Equal([("shelf-a-0a1b2c3d", "shelf-a", false)], (await ListAsync()).Select(Read));
+    }
+
+    [Fact(DisplayName = "5.2: fixing another disk lets go of the first under the index that keeps the fixing to one disk")]
+    public async Task FixingAnotherDiskLetsGoOfTheFirst()
+    {
+        await SaveAsync(Row("one-11223344", "shelf-a", inUse: true), Row("two-55667788", "shelf-b", inUse: true));
+
+        await WithAsync(disks => disks.FixAsync(new OutputRoot("one-11223344"), Known, Cancel));
+        DiskChange moved = await WithAsync(disks => disks.FixAsync(new OutputRoot("two-55667788"), Known, Cancel));
+        DiskChange back = await WithAsync(disks => disks.FixAsync(new OutputRoot("one-11223344"), Known, Cancel));
+
+        Assert.Equal([("one-11223344", false), ("two-55667788", true)], moved.Rows.Select(disk => (disk.Name.Value, disk.Fixed)));
+        Assert.Equal([("one-11223344", true), ("two-55667788", false)], (await ListAsync()).Select(disk => (disk.Name.Value, disk.Fixed)));
+        Assert.Null(back.Refusal);
+    }
+
+    [Fact(DisplayName = "5.2: switching the fixed disk off is written with the fixing let go, as the table asks of a disk not in use")]
+    public async Task SwitchingTheFixedDiskOffIsWrittenWithTheFixingLetGo()
+    {
+        await SaveAsync(Row("one-11223344", "shelf-a", inUse: true));
+        await WithAsync(disks => disks.FixAsync(new OutputRoot("one-11223344"), Known, Cancel));
+
+        DiskChange off = await WithAsync(disks => disks.SwitchAsync(new OutputRoot("one-11223344"), false, Known, Cancel));
+
+        Assert.Null(off.Refusal);
+        Assert.Equal([("one-11223344", "shelf-a", false)], (await ListAsync()).Select(Read));
+        Assert.DoesNotContain(await ListAsync(), disk => disk.Fixed);
+    }
+
+    [Fact(DisplayName = "9.3: two who switch the last two disks off at once leave one of them in use, and one of the two is told it is the last")]
+    public async Task TwoWhoSwitchTheLastTwoDisksOffAtOnceLeaveOneInUse()
+    {
+        await SaveAsync(
+            RecordingDisk.Configured(new OutputRoot("primary"), inUse: false, Before),
+            Row("one-11223344", "shelf-a", inUse: true),
+            Row("two-55667788", "shelf-b", inUse: true));
+
+        DiskChange[] both = await Task.WhenAll(
+            Task.Run(() => WithAsync(disks => disks.SwitchAsync(new OutputRoot("one-11223344"), false, Known, Cancel)), Cancel),
+            Task.Run(() => WithAsync(disks => disks.SwitchAsync(new OutputRoot("two-55667788"), false, Known, Cancel)), Cancel));
+
+        Assert.Single(both, change => change.Refusal is DiskChangeRefusal.LastOne);
+        Assert.Single(both, change => change.Refusal is null);
+        Assert.Single(await ListAsync(), disk => disk.InUse);
+    }
+
+    [Fact(DisplayName = "4.3: the same disk used by two at once is written once, in use")]
+    public async Task TheSameDiskUsedByTwoAtOnceIsWrittenOnce()
+    {
+        DiskChange[] both = await Task.WhenAll(
+            Task.Run(() => WithAsync(disks => disks.UseAsync(Seen("shelf-a-0a1b2c3d", "shelf-a"), Cancel)), Cancel),
+            Task.Run(() => WithAsync(disks => disks.UseAsync(Seen("shelf-a-0a1b2c3d", "shelf-a"), Cancel)), Cancel));
+
+        Assert.All(both, change => Assert.Null(change.Refusal));
+        Assert.Equal([("shelf-a-0a1b2c3d", "shelf-a", true)], (await ListAsync()).Select(Read));
+    }
+
+    private async Task<DiskChange> WithAsync(Func<RecordingDiskDomainService, Task<DiskChange>> asked)
+    {
+        await using AsyncServiceScope changing = container.CreateAsyncScope();
+
+        return await asked(changing.ServiceProvider.GetRequiredService<RecordingDiskDomainService>());
     }
 
     private async Task<IReadOnlyList<RecordingDisk>> AbsorbAsync(IReadOnlyList<DiskSighting> seen)

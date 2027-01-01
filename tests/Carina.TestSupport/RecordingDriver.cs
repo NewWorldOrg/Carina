@@ -4,7 +4,7 @@ using Puppis.Contracts;
 
 namespace Carina.TestSupport;
 
-public sealed class RecordingDriver : IDriverClient
+public sealed class RecordingDriver : IDriverClient, IRecordingDiskDriver
 {
     private static readonly DateTimeOffset Epoch = new(2026, 8, 26, 20, 0, 0, TimeSpan.Zero);
 
@@ -19,6 +19,14 @@ public sealed class RecordingDriver : IDriverClient
     public IReadOnlyList<StorageRootDto>? Roots { get; set; }
 
     public DriverCall<IReadOnlyList<StorageRootDto>>? StorageSays { get; set; }
+
+    public IReadOnlyList<StorageDiskDto>? Disks { get; set; }
+
+    public DriverCall<IReadOnlyList<StorageDiskDto>>? DisksSay { get; set; }
+
+    public Func<string, DriverCall<StorageDiskDto>>? Prepares { get; set; }
+
+    public List<string> Prepared { get; } = [];
 
     public DriverCall<SessionSnapshot>? RefusesToStart { get; set; }
 
@@ -65,7 +73,33 @@ public sealed class RecordingDriver : IDriverClient
         => throw new NotSupportedException();
 
     public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
-        => throw new NotSupportedException();
+    {
+        lock (gate)
+        {
+            Log.Add("disks");
+        }
+
+        if (DisksSay is { } said)
+        {
+            return Task.FromResult(said);
+        }
+
+        return Disks is { } disks
+            ? Task.FromResult(DriverCall<IReadOnlyList<StorageDiskDto>>.Reached(disks))
+            : throw new NotSupportedException();
+    }
+
+    public Task<DriverCall<StorageDiskDto>> PrepareDiskAsync(string folder, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            Prepared.Add(folder);
+        }
+
+        return Prepares is { } prepares
+            ? Task.FromResult(prepares(folder))
+            : throw new NotSupportedException();
+    }
 
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
     {

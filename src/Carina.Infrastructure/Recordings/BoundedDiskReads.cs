@@ -12,13 +12,20 @@ public sealed class BoundedDiskReads(TimeProvider timeProvider)
 
     private readonly ConcurrentDictionary<string, Task> unfinished = new(StringComparer.Ordinal);
 
-    public async Task<BoundedRead<T>> ReadAsync<T>(OutputRoot disk, Func<T> read, CancellationToken cancellationToken)
+    public Task<BoundedRead<T>> ReadAsync<T>(OutputRoot disk, Func<T> read, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(disk);
+
+        return ReadAsync(disk.Value, read, cancellationToken);
+    }
+
+    public async Task<BoundedRead<T>> ReadAsync<T>(string disk, Func<T> read, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(disk);
         ArgumentNullException.ThrowIfNull(read);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (unfinished.TryGetValue(disk.Value, out Task? earlier) && !earlier.IsCompleted)
+        if (unfinished.TryGetValue(disk, out Task? earlier) && !earlier.IsCompleted)
         {
             return default;
         }
@@ -39,16 +46,16 @@ public sealed class BoundedDiskReads(TimeProvider timeProvider)
         }
     }
 
-    private void Keep(OutputRoot disk, Task reading)
+    private void Keep(string disk, Task reading)
     {
         if (reading.IsCompleted)
         {
-            unfinished.TryRemove(disk.Value, out _);
+            unfinished.TryRemove(disk, out _);
 
             return;
         }
 
-        unfinished[disk.Value] = reading;
+        unfinished[disk] = reading;
         reading.ContinueWith(
             static ended => _ = ended.Exception,
             CancellationToken.None,

@@ -55,6 +55,21 @@ public sealed class KnownRecordingDisks(
         return AbsorbAsync(DiskSightings.In(answered), cancellationToken);
     }
 
+    public async Task ReadAgainAsync(CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            held = null;
+            await ReadAsync(cancellationToken);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     private async Task AbsorbAsync(IReadOnlyList<DiskSighting> answered, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

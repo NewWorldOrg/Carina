@@ -15,7 +15,7 @@ using Puppis.Contracts;
 namespace Carina.Infrastructure.Driver;
 
 public sealed class DriverIpcClient
-    : IDriverClient, IRecordingMoveDriver, IConditionalAccessCardReader, ICardReaderStatusReader, IDisposable
+    : IDriverClient, IRecordingMoveDriver, IRecordingDiskDriver, IConditionalAccessCardReader, ICardReaderStatusReader, IDisposable
 {
     public static readonly TimeSpan RequestPatience = TimeSpan.FromSeconds(10);
 
@@ -122,6 +122,31 @@ public sealed class DriverIpcClient
         }
 
         return call;
+    }
+
+    public async Task<DriverCall<StorageDiskDto>> PrepareDiskAsync(string folder, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(folder);
+
+        if (await UndeclaredAsync(DriverCapabilities.RecordingDisks, cancellationToken) is { } undeclared)
+        {
+            return DriverCall<StorageDiskDto>.Refused(undeclared);
+        }
+
+        try
+        {
+            using CancellationTokenSource patience = Patience(cancellationToken);
+            using JsonContent body = JsonContent.Create(
+                new PrepareDiskRequest { Folder = folder },
+                DriverJson.Context.PrepareDiskRequest);
+            using HttpResponseMessage response = await http.PostAsync(DriverEndpoints.Disks, body, patience.Token);
+
+            return await ReadAsync(response, DriverJson.Context.StorageDiskDto, bodyRequired: true, patience.Token);
+        }
+        catch (Exception error) when (IsTransport(error, cancellationToken))
+        {
+            return DriverCall<StorageDiskDto>.Unreachable(WhyUnreachable(error), error);
+        }
     }
 
     public Task<DriverCall<DriverLogsDto>> GetLogsAsync(long after, int limit, CancellationToken cancellationToken)

@@ -295,6 +295,60 @@ public sealed class DriverIpcClientTests
         Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Disks));
     }
 
+    [Fact(DisplayName = "4.3: a disk is prepared by naming its folder, and the name the driver marked it with is read")]
+    public async Task ADiskIsPreparedByNamingItsFolder()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.Prepared = new StorageDiskDto { Folder = "shelf-a", FreeBytes = 40, TotalBytes = 100, Name = "shelf-a-0a1b2c3d" };
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<StorageDiskDto> call = await client.PrepareDiskAsync("shelf-a", CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out StorageDiskDto? prepared));
+        Assert.Equal(("shelf-a", "shelf-a-0a1b2c3d", 40L, 100L), (prepared.Folder, prepared.Name, prepared.FreeBytes, prepared.TotalBytes));
+        Assert.Equal("shelf-a", driver.LastPrepareRequest?.Folder);
+    }
+
+    [Theory(DisplayName = "9.2: what the driver says against preparing a disk comes back as its refusal, with the word it used")]
+    [InlineData(404, DiskRefusalTitles.UnknownDisk)]
+    [InlineData(409, DiskRefusalTitles.DiskNotUsable)]
+    [InlineData(503, DiskRefusalTitles.DiskNotWritable)]
+    public async Task WhatTheDriverSaysAgainstPreparingADiskComesBackAsItsRefusal(int status, string title)
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.RefusalsByPath[DriverEndpoints.Disks] = new FakeDriver.Refusal(status, new DriverProblem(title, ["why"]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<StorageDiskDto> call = await client.PrepareDiskAsync("shelf-a", CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, title), (call.Outcome, call.Problem?.Title));
+    }
+
+    [Fact(DisplayName = "a driver that does not declare recordingDisks is asked to prepare no disk, and one that is not there is told apart from it")]
+    public async Task ADriverThatDoesNotFindDisksIsAskedToPrepareNone()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Storage]));
+        using DriverIpcClient client = ClientFor(socketPath);
+        using DriverIpcClient nowhere = ClientFor(NewSocketPath());
+
+        DriverCall<StorageDiskDto> old = await client.PrepareDiskAsync("shelf-a", CancellationToken.None);
+        DriverCall<StorageDiskDto> unreached = await nowhere.PrepareDiskAsync("shelf-a", CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, "capabilityMissing"), (old.Outcome, old.Problem?.Title));
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Disks));
+        Assert.Null(driver.LastPrepareRequest);
+        Assert.Equal(DriverCallOutcome.Unreachable, unreached.Outcome);
+    }
+
     [Fact(DisplayName = "a move is asked of the driver by naming the recording and the two disks, and its first answer is read")]
     public async Task AMoveIsAskedByNamingTheRecordingAndTheTwoDisks()
     {

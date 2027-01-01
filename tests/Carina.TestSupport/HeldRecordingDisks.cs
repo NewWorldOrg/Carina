@@ -16,6 +16,8 @@ public sealed class HeldRecordingDisks : IRecordingDiskRepository
 
     public Exception? FailingToRead { get; set; }
 
+    public IReadOnlyList<DiskTally> Tallies { get; set; } = [];
+
     public void Hold(params RecordingDisk[] disks)
     {
         lock (gate)
@@ -70,6 +72,8 @@ public sealed class HeldRecordingDisks : IRecordingDiskRepository
 
         return Task.CompletedTask;
     }
+
+    public Task<IReadOnlyList<DiskTally>> TallyAsync(CancellationToken cancellationToken) => Task.FromResult(Tallies);
 
     private void RefuseAFolderAnotherRowHolds(RecordingDisk disk)
     {
