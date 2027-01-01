@@ -82,6 +82,14 @@ public sealed class RecordingDiskBoard(
         return DiskListing.LineOf(name, board.Sights);
     }
 
+    public async Task<bool> KnowsAsync(OutputRoot name, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        return (await ConfiguredAsync(cancellationToken)).Holds(name)
+            || (await disks.ListAsync(cancellationToken)).Any(row => row.Name.Equals(name));
+    }
+
     public async Task<ConfiguredRoots> ConfiguredAsync(CancellationToken cancellationToken)
     {
         DriverCall<IReadOnlyList<StorageRootDto>> declared =

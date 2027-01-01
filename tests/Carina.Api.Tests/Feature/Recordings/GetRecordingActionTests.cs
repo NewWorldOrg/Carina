@@ -815,6 +815,69 @@ public sealed class GetRecordingActionTests
         return held;
     }
 
+    [Fact(DisplayName = "9.3: a recording nobody asked to move, and one whose move is done, answer no move")]
+    public async Task ARecordingWithNoMoveOrAFinishedOneAnswersNoMove()
+    {
+        await using var feature = new RecordingFeature();
+        Recording untouched = feature.Held(eventId: 4001);
+        Recording moved = feature.Held(eventId: 4002);
+        feature.Moves.Hold(MoveOf(moved).Begun(RecordingFeature.Noon).InPlace(RecordingFeature.Noon).Finished(RecordingFeature.Noon));
+
+        (_, JsonElement first) = await feature.GetAsync($"/api/recordings/{untouched.Id.Wire}");
+        (_, JsonElement second) = await feature.GetAsync($"/api/recordings/{moved.Id.Wire}");
+
+        Assert.Equal(JsonValueKind.Null, first.GetProperty("data").GetProperty("move").ValueKind);
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("data").GetProperty("move").ValueKind);
+    }
+
+    [Fact(DisplayName = "9.3: a recording being moved answers where to and whether the move waits or is under way, as values")]
+    public async Task ARecordingBeingMovedAnswersWhereToAndHowFar()
+    {
+        await using var feature = new RecordingFeature();
+        Recording waiting = feature.Held(eventId: 4001);
+        Recording copying = feature.Held(eventId: 4002);
+        Recording switched = feature.Held(eventId: 4003);
+        feature.Moves.Hold(
+            MoveOf(waiting),
+            MoveOf(copying).Begun(RecordingFeature.Noon),
+            MoveOf(switched).Begun(RecordingFeature.Noon).InPlace(RecordingFeature.Noon));
+
+        (_, JsonElement first) = await feature.GetAsync($"/api/recordings/{waiting.Id.Wire}");
+        (_, JsonElement second) = await feature.GetAsync($"/api/recordings/{copying.Id.Wire}");
+        (_, JsonElement third) = await feature.GetAsync($"/api/recordings/{switched.Id.Wire}");
+
+        Assert.Equal(
+            """{"to":"shelf-a-0a1b2c3d","state":"waiting","reason":null}""",
+            first.GetProperty("data").GetProperty("move").GetRawText());
+        Assert.Equal("moving", second.GetProperty("data").GetProperty("move").GetProperty("state").GetString());
+        Assert.Equal("moving", third.GetProperty("data").GetProperty("move").GetProperty("state").GetString());
+    }
+
+    [Theory(DisplayName = "9.3: a recording whose move failed answers why as the driver's own word, and a word this version does not know as other")]
+    [InlineData("noRoomLeft", "noRoomLeft")]
+    [InlineData("sourceMissing", "sourceMissing")]
+    [InlineData("targetHoldsAnotherFile", "targetHoldsAnotherFile")]
+    [InlineData("targetNotInPlace", "targetNotInPlace")]
+    [InlineData("mismatch", "mismatch")]
+    [InlineData("copyFailed", "copyFailed")]
+    [InlineData("moveUnderWay", "moveUnderWay")]
+    [InlineData("diskIsRecording", "diskIsRecording")]
+    [InlineData("recordingNotOnEitherDisk", "recordingNotOnEitherDisk")]
+    [InlineData("a-word-of-a-newer-driver", "other")]
+    public async Task ARecordingWhoseMoveFailedAnswersWhy(string written, string answered)
+    {
+        await using var feature = new RecordingFeature();
+        Recording recording = feature.Held();
+        feature.Moves.Hold(MoveOf(recording).Begun(RecordingFeature.Noon).GivenUp(written, RecordingFeature.Noon));
+
+        (_, JsonElement body) = await feature.GetAsync($"/api/recordings/{recording.Id.Wire}");
+        JsonElement move = body.GetProperty("data").GetProperty("move");
+
+        Assert.Equal(("failed", answered), (move.GetProperty("state").GetString(), move.GetProperty("reason").GetString()));
+    }
+    private static RecordingMove MoveOf(Recording recording)
+        => RecordingMove.Asked(recording.Id, recording.OutputRoot, new OutputRoot("shelf-a-0a1b2c3d"), 4_000, RecordingFeature.Noon);
+
     private static async Task<(HttpStatusCode Status, JsonElement Body)> KeepAsync(
         HttpClient client,
         string recordingId,

@@ -96,7 +96,8 @@ public sealed record RecordingSeen(
     Recording Recording,
     EncodeStanding Encode,
     QualityBands Quality,
-    PlaybackPosition? Watched = null);
+    PlaybackPosition? Watched = null,
+    RecordingMoveStanding? Move = null);
 
 public sealed record RecordingPage(
     PaginatedList<Recording> Found,
@@ -119,6 +120,7 @@ public sealed class RecordingService(
     IRecordingEncodes encodes,
     RecordingDisposalDomainService disposal,
     IPlaybackPositionRepository positions,
+    IRecordingMoveRepository moves,
     RecordingDeletions deletions,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -474,7 +476,8 @@ public sealed class RecordingService(
             recording,
             standings.For(recording.Id),
             await BandsAsync(cancellationToken),
-            watched);
+            watched,
+            RecordingMoveStanding.Of(await moves.FindAsync(recording.Id, cancellationToken)));
     }
 
     private async Task<QualityBands> BandsAsync(CancellationToken cancellationToken)

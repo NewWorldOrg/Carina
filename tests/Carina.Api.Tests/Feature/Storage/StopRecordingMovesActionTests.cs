@@ -1,0 +1,110 @@
+using System.Net;
+using System.Text.Json;
+
+using Carina.Api.Tests.Support;
+using Carina.Domain.Recordings;
+
+namespace Carina.Api.Tests.Feature.Storage;
+
+[Trait("Category", "Feature")]
+public sealed class StopRecordingMovesActionTests
+{
+    private const string Path = "/api/storage/moves/stop";
+
+    private static readonly object FromPrimary = new { from = "primary" };
+
+    [Fact(DisplayName = "9.3: the moves leaving a disk are stopped — the ones that wait are taken away, the one being copied is told to stop, and the answer says how many")]
+    public async Task TheMovesLeavingADiskAreStopped()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        RecordingMove copying = Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf).Begun(StorageDiskFeature.Noon);
+        feature.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf), copying);
+
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+        RecordingMove left = Assert.Single(feature.Moves.Rows);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("""{"from":"primary","stopped":2}""", body.Data().GetRawText());
+        Assert.Equal((copying.RecordingId, RecordingMoveStep.Copying, true), (left.RecordingId, left.Step, left.StopAsked));
+    }
+
+    [Fact(DisplayName = "9.3: only the moves leaving the named disk are stopped")]
+    public async Task OnlyTheMovesLeavingTheNamedDiskAreStopped()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        RecordingMove elsewhere = Asked(StorageDiskFeature.Shelf, StorageDiskFeature.Primary);
+        feature.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf), elsewhere);
+
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+
+        Assert.Equal([elsewhere.RecordingId], feature.Moves.Rows.Select(row => row.RecordingId));
+    }
+
+    [Fact(DisplayName = "the same stop arriving twice stops each move once: the second is answered 200 with nothing stopped")]
+    public async Task TheSameStopTwiceStopsEachMoveOnce()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        feature.Moves.Hold(
+            Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf),
+            Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf).Begun(StorageDiskFeature.Noon));
+
+        await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(HttpMethod.Post, Path, FromPrimary);
+
+        Assert.Equal((HttpStatusCode.OK, 0), (status, body.Data().GetProperty("stopped").GetInt32()));
+        Assert.True(Assert.Single(feature.Moves.Rows).StopAsked);
+    }
+
+    [Fact(DisplayName = "9.3: moves are stopped whatever the driver is — one from before recordings were moved, or one that does not answer — because stopping only writes the table")]
+    public async Task MovesAreStoppedWhateverTheDriverIs()
+    {
+        await using var older = new StorageDiskFeature();
+        older.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf));
+        older.ADriverFromBeforeDisksWereFound();
+        await using var silent = new StorageDiskFeature();
+        silent.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf));
+        silent.TheDriverDoesNotAnswer();
+
+        (HttpStatusCode old, _) = await older.SendAsync(HttpMethod.Post, Path, FromPrimary);
+        (HttpStatusCode unanswered, _) = await silent.SendAsync(HttpMethod.Post, Path, FromPrimary);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (old, unanswered));
+        Assert.Empty(older.Moves.Rows);
+        Assert.Empty(silent.Moves.Rows);
+    }
+
+    [Fact(DisplayName = "9.3: a disk nobody knows, and a name no disk can have, are 404, and a stop that names no disk is 400; nothing is stopped")]
+    public async Task AnUnknownDiskIs404AndNoDiskIs400()
+    {
+        await using var feature = new StorageDiskFeature();
+        feature.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf));
+
+        (HttpStatusCode unknown, JsonElement unknownBody) = await feature.SendAsync(HttpMethod.Post, Path, new { from = "nobody-knows" });
+        (HttpStatusCode notAName, JsonElement notANameBody) = await feature.SendAsync(HttpMethod.Post, Path, new { from = new string('x', 65) });
+        (HttpStatusCode unnamed, _) = await feature.SendAsync(HttpMethod.Post, Path, new { });
+
+        Assert.Equal((HttpStatusCode.NotFound, "noSuchDisk"), (unknown, unknownBody.Refusal()));
+        Assert.Equal((HttpStatusCode.NotFound, "noSuchDisk"), (notAName, notANameBody.Refusal()));
+        Assert.Equal(HttpStatusCode.BadRequest, unnamed);
+        Assert.Single(feature.Moves.Rows);
+    }
+
+    [Fact(DisplayName = "nobody who has not signed in may stop a move")]
+    public async Task NobodyWhoHasNotSignedInMayStopAMove()
+    {
+        await using var feature = new StorageDiskFeature();
+        feature.Moves.Hold(Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf));
+        using HttpClient anonymous = feature.Anonymous();
+
+        (HttpStatusCode status, _) = await feature.SendAsync(HttpMethod.Post, Path, FromPrimary, anonymous);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+        Assert.Single(feature.Moves.Rows);
+    }
+
+    private static RecordingMove Asked(OutputRoot from, OutputRoot to)
+        => RecordingMove.Asked(RecordingId.New(), from, to, 900, StorageDiskFeature.Noon);
+}

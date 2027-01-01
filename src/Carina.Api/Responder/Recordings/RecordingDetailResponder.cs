@@ -1,4 +1,5 @@
 using Carina.Api.Services;
+using Carina.Domain.Recordings;
 using Carina.Infrastructure.Thumbnails;
 
 using RecordedProgramme = Carina.Domain.Recordings.Recording;
@@ -24,11 +25,14 @@ public sealed record RecordingPositionsResponder(
     IReadOnlyList<DropBucketResponder> Buckets,
     IReadOnlyList<PcrReanchorResponder> Reanchors);
 
+public sealed record RecordingMoveResponder(string To, RecordingMoveState State, RecordingMoveFailure? Reason);
+
 public sealed record RecordingDetailResponder(
     RecordingResponder Recording,
     RecordingReconciliationResponder Reconciliation,
     IReadOnlyList<RecordingInterruptionResponder> Interruptions,
-    RecordingPositionsResponder Positions)
+    RecordingPositionsResponder Positions,
+    RecordingMoveResponder? Move)
 {
     internal static double CoverageOf(RecordedProgramme recording)
     {
@@ -82,7 +86,8 @@ public sealed record RecordingDetailResponder(
                         reanchor.Second,
                         reanchor.Before,
                         reanchor.After)),
-                ]));
+                ]),
+            seen.Move is { } move ? new RecordingMoveResponder(move.To.Value, move.State, move.Reason) : null);
     }
 }
 

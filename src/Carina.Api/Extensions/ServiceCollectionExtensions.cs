@@ -68,6 +68,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<LiveService>();
         services.AddSingleton<LiveWires>();
         services.AddScoped<StorageService>();
+        services.AddScoped<StorageDiskService>();
+        services.AddScoped<RecordingMoveService>();
         services.AddScoped<EncodeJobService>();
         services.AddScoped<EncodeAutoRunService>();
         services.AddScoped<SegmentSettingsService>();

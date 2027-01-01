@@ -95,6 +95,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "applyRuleNow",
                 "applyScan",
                 "askEncodeMeasurement",
+                "askRecordingMoves",
                 "cancelEncodeJob",
                 "cancelNotificationWatch",
                 "cancelReservation",
@@ -189,12 +190,14 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "listRules",
                 "listScanRuns",
                 "listServices",
+                "listStorageDisks",
                 "logIn",
                 "logOut",
                 "patchDataBroadcastSettings",
                 "patchLogSettings",
                 "patchSegmentSettings",
                 "patchTuner",
+                "planRecordingMoves",
                 "playVideo",
                 "previewRules",
                 "putDataBroadcastSettings",
@@ -203,6 +206,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "putOidcConfig",
                 "putPlaybackPosition",
                 "putSelectedChannel",
+                "putStorageDestination",
                 "putTunerHealthSettings",
                 "putTunerLnbPower",
                 "putTuners",
@@ -225,9 +229,12 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "searchProgrammes",
                 "startScan",
                 "stopRecording",
+                "stopRecordingMoves",
                 "switchRule",
+                "switchStorageDisk",
                 "testNotificationDestination",
                 "transmitLiveDataBroadcast",
+                "useStorageDisk",
             ],
             named.Order(StringComparer.Ordinal).ToArray());
         Assert.Equal(named.Length, named.Distinct(StringComparer.Ordinal).Count());
@@ -1377,6 +1384,118 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal("string", envelope["properties"]!["message"]!["type"]!.GetValue<string>());
     }
 
+    [Fact(DisplayName = "9.3: every way of the storage surface is described with the answers it gives — the list, starting a disk, its switch, the destination, weighing, asking for and stopping moves")]
+    public async Task EveryWayOfTheStorageSurfaceIsDescribedWithItsAnswers()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+
+        Assert.Equal(
+            [
+                "GET /api/storage getStorage 200 401 500 502 503",
+                "GET /api/storage/disks listStorageDisks 200 401 500 502 503",
+                "POST /api/storage/disks useStorageDisk 200 400 401 404 409 500 502 503",
+                "POST /api/storage/moves askRecordingMoves 202 400 401 404 409 500 502 503",
+                "POST /api/storage/moves/plan planRecordingMoves 200 400 401 404 409 500 502 503",
+                "POST /api/storage/moves/stop stopRecordingMoves 200 400 401 404 500",
+                "PUT /api/storage/destination putStorageDestination 200 400 401 404 409 500",
+                "PUT /api/storage/disks/{name} switchStorageDisk 200 400 401 404 409 500 502 503",
+            ],
+            ServedOpenApi.Operations(document)
+                .Where(operation => operation.Path.StartsWith("/api/storage", StringComparison.Ordinal))
+                .Select(operation => string.Join(
+                    ' ',
+                    [
+                        operation.Method.ToUpperInvariant(),
+                        operation.Path,
+                        operation.Value["operationId"]!.GetValue<string>(),
+                        .. operation.Value["responses"]!.AsObject().Select(entry => entry.Key).Order(StringComparer.Ordinal),
+                    ]))
+                .Order(StringComparer.Ordinal)
+                .ToArray());
+    }
+
+    [Fact(DisplayName = "9.3: what the storage surface takes and answers is described field by field")]
+    public async Task WhatTheStorageSurfaceTakesAndAnswersIsDescribedFieldByField()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+
+        Assert.Equal(["canFind", "fixed", "next", "disks"], Fields(schemas, "StorageDisksResponder"));
+        Assert.Equal(
+            [
+                "name", "folder", "inUse", "state", "reason", "freeBytes", "totalBytes", "recordings", "recordingBytes",
+                "recordingsInFlight", "move",
+            ],
+            Fields(schemas, "StorageDiskResponder"));
+        Assert.Equal(["to", "total", "done", "failed", "state"], Fields(schemas, "StorageDiskMoveResponder"));
+        Assert.Equal(["fixed", "next"], Fields(schemas, "StorageDestinationResponder"));
+        Assert.Equal(["asked", "targets"], Fields(schemas, "RecordingMovePlanResponder"));
+        Assert.Equal(["name", "folder", "freeBytes", "count", "bytes", "shortBytes"], Fields(schemas, "RecordingMoveTargetResponder"));
+        Assert.Equal(["to", "total", "alreadyThere"], Fields(schemas, "RecordingMovesAskedResponder"));
+        Assert.Equal(["from", "stopped"], Fields(schemas, "RecordingMovesStoppedResponder"));
+        Assert.Equal(["refusal"], Fields(schemas, "StorageRefusedResponder"));
+        Assert.Equal(["folder"], Fields(schemas, "UseStorageDiskRequest"));
+        Assert.Equal(["inUse"], Fields(schemas, "SwitchStorageDiskRequest"));
+        Assert.Equal(["fixed"], Fields(schemas, "PutStorageDestinationRequest"));
+        Assert.Equal(["from", "ids"], Fields(schemas, "PlanRecordingMovesRequest"));
+        Assert.Equal(["from", "ids", "to"], Fields(schemas, "AskRecordingMovesRequest"));
+        Assert.Equal(["from"], Fields(schemas, "StopRecordingMovesRequest"));
+    }
+
+    [Fact(DisplayName = "10: every state, reason and refusal a screen of disks shows is described as a value — the four marks, why a disk cannot be switched on, how a move stands and why an asking was refused")]
+    public async Task EveryStateReasonAndRefusalAScreenOfDisksShowsIsDescribedAsAValue()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+
+        Assert.Equal(["inUse", "notInUse", "missing", "notWritable"], Values(schemas, "DiskState"));
+        Assert.Equal(
+            [
+                "noRoomLeft", "notWritable", "unmeasured", "sharesADisk", "insideAnotherPlace", "nameUsedTwice", "folderTaken",
+                "filesUpTo4GB", "hiddenFromTheApp", "other", "absent",
+            ],
+            Values(schemas, "DiskReason"));
+        Assert.Equal(["moving", "waitingForRecording", "ended"], Values(schemas, "DiskMoveState"));
+        Assert.Equal(
+            [
+                "noSuchDisk", "noSuchRecording", "cannotBeUsed", "lastOne", "noRoom", "anotherTarget", "notSupported",
+                "driverRefused", "driverUnreachable",
+            ],
+            Values(schemas, "StorageRefusal"));
+    }
+
+    [Fact(DisplayName = "9.3: a recording's own answer describes its move — where to, whether it waits, moves or failed, and why it failed as a value")]
+    public async Task ARecordingsOwnAnswerDescribesItsMove()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+
+        Assert.Equal(
+            ["recording", "reconciliation", "interruptions", "positions", "move"],
+            Fields(schemas, "RecordingDetailResponder"));
+        Assert.Equal(["to", "state", "reason"], Fields(schemas, "RecordingMoveResponder"));
+        Assert.Equal(["waiting", "moving", "failed"], Values(schemas, "RecordingMoveState"));
+        Assert.Equal(
+            [
+                "noRoomLeft", "sourceMissing", "targetHoldsAnotherFile", "targetNotInPlace", "mismatch", "copyFailed",
+                "moveUnderWay", "diskIsRecording", "recordingNotOnEitherDisk", "other", "absent",
+            ],
+            Values(schemas, "RecordingMoveFailure"));
+    }
+
+    [Fact(DisplayName = "9.3: weighing, asking for and stopping moves each take a body, and none of them is a deletion")]
+    public async Task WeighingAskingForAndStoppingMovesEachTakeABody()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode paths = document["paths"]!;
+
+        foreach (string path in new[] { "/api/storage/moves", "/api/storage/moves/plan", "/api/storage/moves/stop" })
+        {
+            Assert.NotNull(paths[path]!["post"]!["requestBody"]!["content"]!["application/json"]);
+            Assert.Null(paths[path]!["delete"]);
+        }
+    }
+
     [Fact(DisplayName = "the driver's status is described as answered, refused for want of a session, or failed, and not as unavailable")]
     public async Task TheDriverStatusIsNotDescribedAsUnavailable()
     {
@@ -1402,4 +1521,10 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal("application/json", health.Content.Headers.ContentType?.MediaType);
         Assert.Equal("application/json", status.Content.Headers.ContentType?.MediaType);
     }
+
+    private static string[] Fields(JsonNode schemas, string name)
+        => [.. schemas[name]!["properties"]!.AsObject().Select(entry => entry.Key)];
+
+    private static string[] Values(JsonNode schemas, string name)
+        => [.. schemas[name]!["enum"]!.AsArray().Select(value => value?.GetValue<string>() ?? "absent")];
 }
