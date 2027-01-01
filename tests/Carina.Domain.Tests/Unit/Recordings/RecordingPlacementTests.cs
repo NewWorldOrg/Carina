@@ -244,12 +244,16 @@ public sealed class RecordingPlacementTests
         Assert.Equal(because, placement.WhyNotOnTheFixedDisk(B, null));
     }
 
-    [Fact(DisplayName = "5.2: what the row keeps about the fixed disk is the fault alone, at the time given, with no words of its own")]
-    public void WhatTheRowKeepsAboutTheFixedDiskIsTheFaultAlone()
+    [Theory(DisplayName = "5.2: what the row keeps about the fixed disk is the fault that says why it was not used, at the time given, with no words of its own")]
+    [InlineData(DiskPassedOver.NotFound, RecordingFault.FixedDiskNotFound)]
+    [InlineData(DiskPassedOver.Unmeasured, RecordingFault.FixedDiskUnmeasured)]
+    [InlineData(DiskPassedOver.NotWritable, RecordingFault.FixedDiskNotWritable)]
+    [InlineData(DiskPassedOver.ShortOfRoom, RecordingFault.FixedDiskShortOfRoom)]
+    public void WhatTheRowKeepsAboutTheFixedDiskIsTheFaultThatSaysWhy(DiskPassedOver because, RecordingFault kept)
     {
-        OutcomeDetail noted = RecordingPlacement.KeptOffTheFixedDisk(Noon);
+        OutcomeDetail noted = RecordingPlacement.KeptOffTheFixedDisk(because, Noon);
 
-        Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
+        Assert.Equal(kept, noted.Fault);
         Assert.Null(noted.TuneFailure);
         Assert.Equal(string.Empty, noted.Note);
         Assert.Equal(Noon, noted.NoticedAt);

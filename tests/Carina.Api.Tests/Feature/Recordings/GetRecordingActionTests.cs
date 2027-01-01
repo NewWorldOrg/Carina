@@ -100,6 +100,25 @@ public sealed class GetRecordingActionTests
             described.GetProperty("reconciliation").GetProperty("expectedWindow").GetProperty("end").GetDateTime());
     }
 
+    [Theory(DisplayName = "5.2: the detail says why the recording is not on the fixed disk as one value of its own — not found, not measured, not writable, short of room — with no sentence beside it")]
+    [InlineData(DiskPassedOver.NotFound, "fixedDiskNotFound")]
+    [InlineData(DiskPassedOver.Unmeasured, "fixedDiskUnmeasured")]
+    [InlineData(DiskPassedOver.NotWritable, "fixedDiskNotWritable")]
+    [InlineData(DiskPassedOver.ShortOfRoom, "fixedDiskShortOfRoom")]
+    public async Task TheDetailSaysWhyTheRecordingIsNotOnTheFixedDisk(DiskPassedOver because, string answered)
+    {
+        await using var feature = new RecordingFeature();
+        Recording recording = feature.Held();
+        recording.Note(RecordingPlacement.KeptOffTheFixedDisk(because, RecordingFeature.Noon.AddSeconds(1)));
+
+        (_, JsonElement body) = await feature.GetAsync($"/api/recordings/{recording.Id.Wire}");
+        JsonElement reason = Assert.Single(body.GetProperty("data").GetProperty("recording").GetProperty("outcomeDetail").EnumerateArray());
+
+        Assert.Equal(answered, reason.GetProperty("fault").GetString());
+        Assert.Equal(string.Empty, reason.GetProperty("note").GetString());
+        Assert.Equal(JsonValueKind.Null, reason.GetProperty("tuneFailure").ValueKind);
+    }
+
     [Fact]
     public async Task TheDetailSaysHowOftenTheRecordingBrokeAndWhetherItCameBack()
     {

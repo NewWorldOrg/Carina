@@ -92,8 +92,8 @@ public sealed record RecordingPlacement
                 : Aside(setAside, pinned.Root)?.Because ?? WhyNot(pinned, readings));
     }
 
-    public static OutcomeDetail KeptOffTheFixedDisk(DateTime at)
-        => new(RecordingFault.FixedDiskNotUsed, null, string.Empty, at);
+    public static OutcomeDetail KeptOffTheFixedDisk(DiskPassedOver because, DateTime at)
+        => new(RecordingFaults.OfTheFixedDiskPassedOver(because), null, string.Empty, at);
 
     public DiskPassedOver? WhyNotOnTheFixedDisk(OutputRoot startedOn, DiskPassedOver? refusedJustNow)
     {

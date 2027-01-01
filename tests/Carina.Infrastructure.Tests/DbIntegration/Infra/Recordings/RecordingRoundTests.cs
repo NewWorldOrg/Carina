@@ -189,7 +189,7 @@ public sealed class RecordingRoundTests(MigratedRepositoryDatabase database)
 
         Assert.Equal("disk-b-0000000b", written.OutputRoot.Value);
         Assert.Equal("disk-b-0000000b", Assert.Single(driver.Started).OutputRoot);
-        Assert.Equal(RecordingFault.FixedDiskNotUsed, reason.Fault);
+        Assert.Equal(RecordingFault.FixedDiskUnmeasured, reason.Fault);
         Assert.Equal(string.Empty, reason.Note);
         Assert.True(written.IsInFlight);
     }

@@ -41,7 +41,13 @@ public enum RecordingFault
 
     StorageUnavailable = 18,
 
-    FixedDiskNotUsed = 19,
+    FixedDiskNotFound = 19,
+
+    FixedDiskUnmeasured = 20,
+
+    FixedDiskNotWritable = 21,
+
+    FixedDiskShortOfRoom = 22,
 }
 
 public sealed record OutcomeDetail(RecordingFault Fault, TuneFailureKind? TuneFailure, string Note, DateTime NoticedAt)
@@ -90,7 +96,10 @@ public static class RecordingFaults
 
     public static readonly IReadOnlyList<RecordingFault> ThatExplainTheDisk =
     [
-        RecordingFault.FixedDiskNotUsed,
+        RecordingFault.FixedDiskNotFound,
+        RecordingFault.FixedDiskUnmeasured,
+        RecordingFault.FixedDiskNotWritable,
+        RecordingFault.FixedDiskShortOfRoom,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatReachedTheTuner =
@@ -105,6 +114,16 @@ public static class RecordingFaults
         => outcome is RecordingOutcome.Truncated
             && faults.Any(fault => fault is RecordingFault.StoppedByHand)
             && faults.All(fault => fault is RecordingFault.StoppedByHand || ThatExplainTheDisk.Contains(fault));
+
+    public static RecordingFault OfTheFixedDiskPassedOver(DiskPassedOver because)
+        => because switch
+        {
+            DiskPassedOver.NotFound => RecordingFault.FixedDiskNotFound,
+            DiskPassedOver.Unmeasured => RecordingFault.FixedDiskUnmeasured,
+            DiskPassedOver.NotWritable => RecordingFault.FixedDiskNotWritable,
+            DiskPassedOver.ShortOfRoom => RecordingFault.FixedDiskShortOfRoom,
+            _ => throw new ArgumentOutOfRangeException(nameof(because), because, "A disk is passed over for one of the four reasons."),
+        };
 
     public static IReadOnlyList<RecordingFault> OfTheFileAsWeighed(long? fileSizeBytes)
         => fileSizeBytes switch

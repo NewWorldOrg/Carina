@@ -24,9 +24,14 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
 
     private const string TheWriteFailed = ", 'StorageUnavailable'";
 
-    private const string TheDiskIsNamed = ", 'StorageUnavailable', 'FixedDiskNotUsed'";
+    private const string OffTheFixedDisk =
+        "'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom'";
 
-    private const string TheDiskIsNamedAsJson = ", \"StorageUnavailable\", \"FixedDiskNotUsed\"";
+    private const string TheDiskIsNamed = ", 'StorageUnavailable', " + OffTheFixedDisk;
+
+    private const string TheDiskIsNamedAsJson =
+        ", \"StorageUnavailable\", \"FixedDiskNotFound\", \"FixedDiskUnmeasured\", \"FixedDiskNotWritable\", "
+        + "\"FixedDiskShortOfRoom\"";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {
@@ -43,7 +48,7 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
         Forget(migrationBuilder);
 
         migrationBuilder.Sql(
-            """
+            $$"""
             UPDATE recording
             SET interruptions = (
                 SELECT jsonb_agg(
@@ -62,9 +67,8 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
                          ELSE held.entry END
                     ORDER BY held.position)
                 FROM jsonb_array_elements(outcome_detail) WITH ORDINALITY AS held(entry, position)
-                WHERE held.entry ->> 'fault' IS DISTINCT FROM 'FixedDiskNotUsed'), '[]'::jsonb)
-            WHERE outcome_detail @> '[{"fault": "StorageUnavailable"}]'::jsonb
-               OR outcome_detail @> '[{"fault": "FixedDiskNotUsed"}]'::jsonb;
+                WHERE held.entry ->> 'fault' <> ALL (ARRAY[{{OffTheFixedDisk}}])), '[]'::jsonb)
+            WHERE recording_reasons_name_any(outcome_detail, ARRAY['StorageUnavailable', {{OffTheFixedDisk}}]);
 
             UPDATE reservation_outcome
             SET faults = COALESCE((
@@ -73,9 +77,9 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
                     SELECT CASE WHEN held.fault = 'StorageUnavailable' THEN 'DriverLost' ELSE held.fault END AS fault,
                            min(held.position) AS first_position
                     FROM jsonb_array_elements_text(faults) WITH ORDINALITY AS held(fault, position)
-                    WHERE held.fault <> 'FixedDiskNotUsed'
+                    WHERE held.fault <> ALL (ARRAY[{{OffTheFixedDisk}}])
                     GROUP BY 1) AS named), '[]'::jsonb)
-            WHERE faults ?| ARRAY['StorageUnavailable', 'FixedDiskNotUsed'];
+            WHERE faults ?| ARRAY['StorageUnavailable', {{OffTheFixedDisk}}];
             """);
 
         Reasons(migrationBuilder, string.Empty, string.Empty, string.Empty);

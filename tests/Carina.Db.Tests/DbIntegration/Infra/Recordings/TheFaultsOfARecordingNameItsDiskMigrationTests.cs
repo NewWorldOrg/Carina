@@ -42,7 +42,7 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
                 (await RefusedAsync(() => RecordAsync(before, Guid.NewGuid(), 4101, BrokenByTheDisk, Reasons("ShortOfTheWindow")))).ConstraintName);
             Assert.Equal(
                 "ck_recording_reasons",
-                (await RefusedAsync(() => RecordAsync(before, Guid.NewGuid(), 4102, "[]", Reasons("FixedDiskNotUsed")))).ConstraintName);
+                (await RefusedAsync(() => RecordAsync(before, Guid.NewGuid(), 4102, "[]", Reasons("FixedDiskNotFound")))).ConstraintName);
             Assert.Equal(
                 "ck_reservation_outcome_faults",
                 (await RefusedAsync(() => LineAsync(before, Guid.NewGuid(), """["StorageUnavailable"]"""))).ConstraintName);
@@ -52,12 +52,15 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
 
         await using (NpgsqlConnection after = await OpenAsync())
         {
-            await RecordAsync(after, Guid.NewGuid(), 4103, BrokenByTheDisk, Reasons("FixedDiskNotUsed", "StorageUnavailable"));
-            await LineAsync(after, Guid.NewGuid(), """["StorageUnavailable", "FixedDiskNotUsed"]""");
+            await RecordAsync(after, Guid.NewGuid(), 4103, BrokenByTheDisk, Reasons("FixedDiskNotFound", "FixedDiskUnmeasured", "FixedDiskNotWritable", "FixedDiskShortOfRoom", "StorageUnavailable"));
+            await LineAsync(
+                after,
+                Guid.NewGuid(),
+                """["StorageUnavailable", "FixedDiskNotFound", "FixedDiskUnmeasured", "FixedDiskNotWritable", "FixedDiskShortOfRoom"]""");
 
             Assert.Equal(
                 "ck_recording_history",
-                (await RefusedAsync(() => RecordAsync(after, Guid.NewGuid(), 4104, Broken("FixedDiskNotUsed"), Reasons("ShortOfTheWindow")))).ConstraintName);
+                (await RefusedAsync(() => RecordAsync(after, Guid.NewGuid(), 4104, Broken("FixedDiskNotWritable"), Reasons("ShortOfTheWindow")))).ConstraintName);
         }
 
         await context.Database.EnsureDeletedAsync(Cancel);
@@ -87,9 +90,9 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
                 written,
                 4111,
                 BrokenByTheDisk,
-                Reasons("FixedDiskNotUsed", "StorageUnavailable", "ShortOfTheWindow"));
+                Reasons("FixedDiskShortOfRoom", "StorageUnavailable", "ShortOfTheWindow"));
             await RecordAsync(writing, untouched, 4112, BrokenByTheDriver, Reasons("RefusedByDiskPrecheck", "ShortOfTheWindow"));
-            await LineAsync(writing, line, """["FixedDiskNotUsed", "StorageUnavailable", "ShortOfTheWindow"]""");
+            await LineAsync(writing, line, """["FixedDiskUnmeasured", "StorageUnavailable", "ShortOfTheWindow"]""");
             await LineAsync(writing, lineOfBoth, """["DriverLost", "StorageUnavailable"]""");
             await LineAsync(writing, lineUntouched, """["DriverLost", "ShortOfTheWindow"]""");
             await ScalarAsync(
@@ -123,7 +126,7 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
 
         await using (NpgsqlConnection again = await OpenAsync())
         {
-            await RecordAsync(again, Guid.NewGuid(), 4114, BrokenByTheDisk, Reasons("FixedDiskNotUsed"));
+            await RecordAsync(again, Guid.NewGuid(), 4114, BrokenByTheDisk, Reasons("FixedDiskNotFound"));
         }
 
         await context.Database.EnsureDeletedAsync(Cancel);

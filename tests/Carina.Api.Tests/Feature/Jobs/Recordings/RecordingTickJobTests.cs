@@ -49,7 +49,7 @@ public sealed class RecordingTickJobTests
         Recording written = Assert.Single(feature.Recordings.Rows);
 
         Assert.Equal(SyntheticDriverHost.RootName, written.OutputRoot.Value);
-        Assert.Equal([RecordingFault.FixedDiskNotUsed], written.OutcomeDetail.Select(detail => detail.Fault));
+        Assert.Equal([RecordingFault.FixedDiskNotFound], written.OutcomeDetail.Select(detail => detail.Fault));
         Assert.True(written.IsInFlight);
     }
 

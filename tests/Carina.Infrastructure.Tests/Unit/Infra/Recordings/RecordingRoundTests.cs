@@ -1665,7 +1665,7 @@ public sealed class RecordingRoundTests
 
         Assert.Equal(DiskB, Assert.Single(driver.Started).OutputRoot);
         Assert.Equal(DiskB, written.OutputRoot.Value);
-        Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
+        Assert.Equal(RecordingFault.FixedDiskUnmeasured, noted.Fault);
         Assert.Equal(string.Empty, noted.Note);
         Assert.Equal(Airs, noted.NoticedAt);
         Assert.Null(written.Outcome);
@@ -1676,6 +1676,25 @@ public sealed class RecordingRoundTests
         Assert.Equal(DiskB, told.Value("Disk"));
         Assert.Equal(DiskA, told.Value("Fixed"));
         Assert.Equal(DiskPassedOver.Unmeasured, told.Value("Reason"));
+    }
+
+    [Fact(DisplayName = "5.2: a fixed disk the driver does not name, and one with too little room while another has enough, each leave their own fault on the row")]
+    public async Task AFixedDiskNotNamedAndOneShortOfRoomEachLeaveTheirOwnFault()
+    {
+        HeldRecordings away = new();
+        HeldRecordings small = new();
+
+        await Round(Holding(Due(1)), away, new RecordingDriver { Roots = [Room(DiskB, Plenty)] }, rows: TwoDisks(fixedTo: DiskA))
+            .RunAsync(CancellationToken.None);
+        await Round(Holding(Due(2)), small, new RecordingDriver { Roots = [Room(DiskA, 1), Room(DiskB, Plenty)] }, rows: TwoDisks(fixedTo: DiskA))
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal(
+            [(DiskB, RecordingFault.FixedDiskNotFound)],
+            away.Rows.Select(written => (written.OutputRoot.Value, Assert.Single(written.OutcomeDetail).Fault)));
+        Assert.Equal(
+            [(DiskB, RecordingFault.FixedDiskShortOfRoom)],
+            small.Rows.Select(written => (written.OutputRoot.Value, Assert.Single(written.OutcomeDetail).Fault)));
     }
 
     [Fact(DisplayName = "5.2: a fixed disk the driver refuses is followed by another disk, the row keeps that the fixed disk was not used, and the log says it could not be written to")]
@@ -1693,7 +1712,7 @@ public sealed class RecordingRoundTests
         OutcomeDetail noted = Assert.Single(written.OutcomeDetail);
 
         Assert.Equal(DiskB, written.OutputRoot.Value);
-        Assert.Equal(RecordingFault.FixedDiskNotUsed, noted.Fault);
+        Assert.Equal(RecordingFault.FixedDiskNotWritable, noted.Fault);
         Assert.Equal(string.Empty, noted.Note);
         Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
     }
@@ -1717,7 +1736,7 @@ public sealed class RecordingRoundTests
 
         Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
         Assert.Equal(DiskB, written.OutputRoot.Value);
-        Assert.Equal(RecordingFault.FixedDiskNotUsed, Assert.Single(written.OutcomeDetail).Fault);
+        Assert.Equal(RecordingFault.FixedDiskNotWritable, Assert.Single(written.OutcomeDetail).Fault);
         Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
     }
 

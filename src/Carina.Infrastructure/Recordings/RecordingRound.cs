@@ -415,7 +415,7 @@ public sealed class RecordingRound(
 
             if (offTheFixedDisk is not null)
             {
-                recording.Note(RecordingPlacement.KeptOffTheFixedDisk(now));
+                recording.Note(RecordingPlacement.KeptOffTheFixedDisk(offTheFixedDisk.Value, now));
             }
 
             await recordings.AddAsync(recording, cancellationToken);

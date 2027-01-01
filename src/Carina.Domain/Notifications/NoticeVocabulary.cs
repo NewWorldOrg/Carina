@@ -28,7 +28,10 @@ internal static class NoticeVocabulary
         [RecordingFault.LeftRunningUnwatched] = "録画の監視が途切れた",
         [RecordingFault.DriverReplaced] = "チューナーの制御が入れ替わった",
         [RecordingFault.StorageUnavailable] = "録画の保存先に書けなくなった",
-        [RecordingFault.FixedDiskNotUsed] = "固定したディスクに録れず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskNotFound] = "固定したディスクが見つからず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskUnmeasured] = "固定したディスクの空きを測れず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskNotWritable] = "固定したディスクに書けず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskShortOfRoom] = "固定したディスクの空きが足りず、ほかのディスクに録った",
     };
 
     private static readonly IReadOnlyDictionary<EncodeFailure, string> EncodeFailures = new Dictionary<EncodeFailure, string>

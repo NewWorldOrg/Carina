@@ -402,7 +402,7 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
             stopped,
             opens,
             RecordingOutcome.Truncated,
-            RecordingFault.FixedDiskNotUsed,
+            RecordingFault.FixedDiskNotWritable,
             RecordingFault.StoppedByHand);
 
         Assert.DoesNotContain(
