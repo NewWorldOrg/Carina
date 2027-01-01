@@ -41,12 +41,22 @@ public sealed record RecordingMovesAskedResponder(string To, int Total, int Alre
     }
 }
 
-public sealed record RecordingMovesStoppedResponder(string From, int Stopped)
+public sealed record RecordingMovesStoppedResponder(string? From, int Stopped)
 {
     public static RecordingMovesStoppedResponder Of(RecordingMovesStopped stopped)
     {
         ArgumentNullException.ThrowIfNull(stopped);
 
-        return new RecordingMovesStoppedResponder(stopped.From.Value, stopped.Stopped);
+        return new RecordingMovesStoppedResponder(stopped.From?.Value, stopped.Stopped);
+    }
+}
+
+public sealed record RecordingMovesForgottenResponder(string? From, int Forgotten)
+{
+    public static RecordingMovesForgottenResponder Of(RecordingMovesForgotten forgotten)
+    {
+        ArgumentNullException.ThrowIfNull(forgotten);
+
+        return new RecordingMovesForgottenResponder(forgotten.From?.Value, forgotten.Forgotten);
     }
 }

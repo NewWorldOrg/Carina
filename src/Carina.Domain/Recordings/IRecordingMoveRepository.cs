@@ -33,6 +33,11 @@ public interface IRecordingMoveRepository
 
     Task<int> ForgetAsync(OutputRoot from, RecordingMoveStep ended, CancellationToken cancellationToken);
 
+    Task<int> ForgetAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        RecordingMoveStep ended,
+        CancellationToken cancellationToken);
+
     Task<IReadOnlyList<MoveCandidate>> OnDiskAsync(OutputRoot disk, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<MoveCandidate>> CandidatesAsync(

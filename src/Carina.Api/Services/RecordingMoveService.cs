@@ -6,7 +6,9 @@ namespace Carina.Api.Services;
 
 public sealed record RecordingMovesPlanned(MovePlan Plan, IReadOnlyDictionary<OutputRoot, string> Folders);
 
-public sealed record RecordingMovesStopped(OutputRoot From, int Stopped);
+public sealed record RecordingMovesStopped(OutputRoot? From, int Stopped);
+
+public sealed record RecordingMovesForgotten(OutputRoot? From, int Forgotten);
 
 public sealed class RecordingMoveService(
     MoveTargets targets,
@@ -77,19 +79,43 @@ public sealed class RecordingMoveService(
     }
 
     public async Task<ServiceResult<RecordingMovesStopped, StorageRefusal>> StopAsync(
-        OutputRoot from,
+        MoveWish wish,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(wish);
 
-        int stopped = await moves.StopAsync(from, cancellationToken);
+        int stopped = await moves.StopAsync(wish, cancellationToken);
 
-        if (stopped is 0 && !await LeftOrKnownAsync(from, cancellationToken))
+        return stopped is 0 && await NotThereAsync<RecordingMovesStopped>(wish, cancellationToken) is { } refused
+            ? refused
+            : ServiceResult<RecordingMovesStopped, StorageRefusal>.Success(new RecordingMovesStopped(wish.From, stopped));
+    }
+
+    public async Task<ServiceResult<RecordingMovesForgotten, StorageRefusal>> ForgetAsync(
+        MoveWish wish,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(wish);
+
+        int forgotten = await moves.ForgetAsync(wish, cancellationToken);
+
+        return forgotten is 0 && await NotThereAsync<RecordingMovesForgotten>(wish, cancellationToken) is { } refused
+            ? refused
+            : ServiceResult<RecordingMovesForgotten, StorageRefusal>.Success(new RecordingMovesForgotten(wish.From, forgotten));
+    }
+
+    private async Task<ServiceResult<T, StorageRefusal>?> NotThereAsync<T>(MoveWish wish, CancellationToken cancellationToken)
+    {
+        if (wish.From is { } from)
         {
-            return NoSuchDisk<RecordingMovesStopped>(from);
+            return await LeftOrKnownAsync(from, cancellationToken) ? null : NoSuchDisk<T>(from);
         }
 
-        return ServiceResult<RecordingMovesStopped, StorageRefusal>.Success(new RecordingMovesStopped(from, stopped));
+        return await rows.CandidatesAsync(wish.Recordings, cancellationToken) is { Count: > 0 }
+            ? null
+            : ServiceResult<T, StorageRefusal>.Failure(
+                "None of the recordings asked about is there.",
+                StorageRefusal.NoSuchRecording);
     }
 
     private async Task<OutputRoot?> UnknownAsync(IReadOnlyList<OutputRoot> named, CancellationToken cancellationToken)

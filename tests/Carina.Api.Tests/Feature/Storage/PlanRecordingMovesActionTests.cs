@@ -100,11 +100,11 @@ public sealed class PlanRecordingMovesActionTests
         Assert.Equal((HttpStatusCode.NotFound, "noSuchRecording"), (recording, recordingBody.Refusal()));
     }
 
-    [Fact(DisplayName = "9.3: asking with neither a disk nor ids, with both, with no id, with more than 100, or with something that is not an id is 400")]
+    [Fact(DisplayName = "9.3: asking with neither a disk nor ids, with both, with no id, with more than 1000, or with something that is not an id is 400")]
     public async Task AnAskingThatNamesNothingOrTooMuchIs400()
     {
         await using var feature = new StorageDiskFeature();
-        string[] tooMany = [.. Enumerable.Range(0, 101).Select(_ => RecordingId.New().Wire)];
+        string[] tooMany = [.. Enumerable.Range(0, 1001).Select(_ => RecordingId.New().Wire)];
         object[] bodies =
         [
             new { },
@@ -124,12 +124,12 @@ public sealed class PlanRecordingMovesActionTests
         Assert.All(answered, status => Assert.Equal(HttpStatusCode.BadRequest, status));
     }
 
-    [Fact(DisplayName = "9.3: a hundred ids are weighed, the most one asking may name")]
-    public async Task AHundredIdsAreWeighed()
+    [Fact(DisplayName = "9.3: a thousand ids are weighed, the most one asking may name")]
+    public async Task AThousandIdsAreWeighed()
     {
         await using var feature = new StorageDiskFeature();
         await feature.TheShelfIsInUseAsync();
-        MoveCandidate[] kept = [.. Enumerable.Range(0, 100).Select(_ => StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 10))];
+        MoveCandidate[] kept = [.. Enumerable.Range(0, 1000).Select(_ => StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 10))];
         feature.Moves.Keep(kept);
 
         (HttpStatusCode status, JsonElement body) = await feature.SendAsync(
@@ -137,7 +137,7 @@ public sealed class PlanRecordingMovesActionTests
             Path,
             new { ids = kept.Select(recording => recording.Id.Wire) });
 
-        Assert.Equal((HttpStatusCode.OK, 100), (status, body.Data().GetProperty("asked").GetInt32()));
+        Assert.Equal((HttpStatusCode.OK, 1000), (status, body.Data().GetProperty("asked").GetInt32()));
     }
 
     [Fact(DisplayName = "9.3: a driver from before recordings were moved is 409 notSupported, one that refuses 502, and one that does not answer 503")]

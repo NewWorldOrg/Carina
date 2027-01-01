@@ -162,12 +162,19 @@ public sealed class HeldRecordingMoves : IRecordingMoveRepository
     }
 
     public Task<int> ForgetAsync(OutputRoot from, RecordingMoveStep ended, CancellationToken cancellationToken)
+        => Forgotten(move => move.From.Equals(from) && move.Step == ended);
+
+    public Task<int> ForgetAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        RecordingMoveStep ended,
+        CancellationToken cancellationToken)
+        => Forgotten(move => recordings.Contains(move.RecordingId) && move.Step == ended);
+
+    private Task<int> Forgotten(Func<RecordingMove, bool> isForgotten)
     {
         lock (gate)
         {
-            List<RecordingId> gone = [.. held.Values
-                .Where(move => move.From.Equals(from) && move.Step == ended)
-                .Select(move => move.RecordingId)];
+            List<RecordingId> gone = [.. held.Values.Where(isForgotten).Select(move => move.RecordingId)];
 
             gone.ForEach(recording => held.Remove(recording));
 

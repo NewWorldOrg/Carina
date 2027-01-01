@@ -140,6 +140,7 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
                 "GET /api/storage/disks Reading",
                 "POST /api/storage/disks Changing",
                 "POST /api/storage/moves Changing",
+                "POST /api/storage/moves/forget Changing",
                 "POST /api/storage/moves/plan Reading",
                 "POST /api/storage/moves/stop Changing",
                 "PUT /api/storage/destination Changing",

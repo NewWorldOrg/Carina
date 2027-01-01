@@ -34,4 +34,13 @@ public sealed record AskRecordingMovesRequest
 public sealed record StopRecordingMovesRequest
 {
     public string? From { get; init; }
+
+    public IReadOnlyList<string>? Ids { get; init; }
+}
+
+public sealed record ForgetRecordingMovesRequest
+{
+    public string? From { get; init; }
+
+    public IReadOnlyList<string>? Ids { get; init; }
 }

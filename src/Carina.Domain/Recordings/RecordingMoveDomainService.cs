@@ -56,9 +56,9 @@ public sealed class RecordingMoveDomainService(
             cancellationToken);
     }
 
-    public async Task<int> StopAsync(OutputRoot from, CancellationToken cancellationToken)
+    public async Task<int> StopAsync(MoveWish wish, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(wish);
 
         return await writes.AllOrNothingAsync(
             async writing =>
@@ -67,12 +67,26 @@ public sealed class RecordingMoveDomainService(
 
                 int stopped = 0;
 
-                foreach (RecordingMove row in (await moves.ListAsync(writing)).Where(row => row.IsUnderWay && row.From.Equals(from)))
+                foreach (RecordingMove row in wish.Among(await moves.ListAsync(writing)).Where(row => row.IsUnderWay))
                 {
                     stopped += await StoppedAsync(row, writing) ? 1 : 0;
                 }
 
                 return stopped;
+            },
+            cancellationToken);
+    }
+
+    public async Task<int> ForgetAsync(MoveWish wish, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(wish);
+
+        return await writes.AllOrNothingAsync(
+            async writing =>
+            {
+                await moves.TakeTurnAsync(writing);
+
+                return await ForgetFailuresAsync(wish, writing);
             },
             cancellationToken);
     }
@@ -197,10 +211,7 @@ public sealed class RecordingMoveDomainService(
             return MoveAsked.Refused(MoveRefusal.NoRoom, target.Disk);
         }
 
-        foreach (OutputRoot left in fresh.Select(candidate => candidate.Disk).Distinct())
-        {
-            await moves.ForgetAsync(left, RecordingMoveStep.Failed, writing);
-        }
+        await ForgetFailuresAsync(wish, writing);
 
         int written = await moves.AskAsync(
             [.. fresh.Select(candidate => RecordingMove.Asked(
@@ -213,6 +224,11 @@ public sealed class RecordingMoveDomainService(
 
         return new MoveAsked(null, target.Disk, written, asked.Count - leaving.Count);
     }
+
+    private Task<int> ForgetFailuresAsync(MoveWish wish, CancellationToken writing)
+        => wish.From is { } from
+            ? moves.ForgetAsync(from, RecordingMoveStep.Failed, writing)
+            : moves.ForgetAsync(wish.Recordings, RecordingMoveStep.Failed, writing);
 
     private async Task<IReadOnlyList<MoveCandidate>?> AskedAsync(MoveWish wish, CancellationToken cancellationToken)
     {

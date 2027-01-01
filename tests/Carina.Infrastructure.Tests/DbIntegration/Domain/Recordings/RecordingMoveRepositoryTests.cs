@@ -198,6 +198,27 @@ public sealed class RecordingMoveRepositoryTests(MigratedRepositoryDatabase data
                 .OrderBy(row => row.Step == RecordingMoveStep.Done));
     }
 
+    [Fact(DisplayName = "9.3: the moves of one step of the recordings named are forgotten together, and those of other recordings and steps stay")]
+    public async Task TheMovesOfOneStepOfTheRecordingsNamedAreForgottenTogether()
+    {
+        await ReachedAsync(OnBulk, RecordingMoveStep.Failed);
+        await ReachedAsync(AlsoOnBulk, RecordingMoveStep.Copying);
+        await ReachedAsync(OnSpare, RecordingMoveStep.Failed);
+
+        Assert.Equal(
+            1,
+            await WithAsync(moves => moves.ForgetAsync(
+                [OnBulk.Id, AlsoOnBulk.Id, RecordingId.New()],
+                RecordingMoveStep.Failed,
+                Cancel)));
+        Assert.Equal(
+            new[] { (AlsoOnBulk.Id, RecordingMoveStep.Copying), (OnSpare.Id, RecordingMoveStep.Failed) }.OrderBy(row => row.Item1.Value),
+            (await WithAsync(moves => moves.ListAsync(Cancel)))
+                .Select(move => (move.RecordingId, move.Step))
+                .OrderBy(row => row.RecordingId.Value));
+        Assert.Equal(0, await WithAsync(moves => moves.ForgetAsync([], RecordingMoveStep.Failed, Cancel)));
+    }
+
     [Fact(DisplayName = "throwing a recording away takes the row of its move with it")]
     public async Task TheRowOfAMoveGoesWithItsRecording()
     {

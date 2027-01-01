@@ -4,7 +4,6 @@ using Carina.Api.Requests;
 using Carina.Api.Responder;
 using Carina.Api.Responder.Storage;
 using Carina.Api.Services;
-using Carina.Domain.Recordings;
 
 using Microsoft.AspNetCore.Mvc;
 
@@ -22,13 +21,7 @@ public sealed class StopRecordingMovesAction(RecordingMoveService moves) : Contr
     [ProducesResponseType<BaseResponder<StorageRefusedResponder>>(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Invoke([FromBody] StopRecordingMovesRequest? request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request?.From))
-        {
-            return BadRequest(BaseResponder<RecordingMovesStoppedResponder>.Error(
-                "from: the name of the disk whose moves stop."));
-        }
-
-        if (!OutputRoot.IsUsable(request.From))
+        if (MoveAskingText.NamesADiskNoneCanBe(request?.From, request?.Ids))
         {
             return StatusCode(
                 StatusCodes.Status404NotFound,
@@ -38,8 +31,12 @@ public sealed class StopRecordingMovesAction(RecordingMoveService moves) : Contr
                     StorageRefusedResponder.Of(StorageRefusal.NoSuchDisk)));
         }
 
-        ServiceResult<RecordingMovesStopped, StorageRefusal> stopped =
-            await moves.StopAsync(new OutputRoot(request.From), cancellationToken);
+        if (MoveAskingText.Read(request?.From, request?.Ids) is not { } wish)
+        {
+            return BadRequest(BaseResponder<RecordingMovesStoppedResponder>.Error(MoveAskingText.Description));
+        }
+
+        ServiceResult<RecordingMovesStopped, StorageRefusal> stopped = await moves.StopAsync(wish, cancellationToken);
 
         return stopped.IsSuccess
             ? Ok(BaseResponder<RecordingMovesStoppedResponder>.Success(RecordingMovesStoppedResponder.Of(stopped.Data!)))

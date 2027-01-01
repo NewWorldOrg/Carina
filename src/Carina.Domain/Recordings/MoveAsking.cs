@@ -2,7 +2,7 @@ namespace Carina.Domain.Recordings;
 
 public sealed record MoveWish
 {
-    public const int MostAtOnce = 100;
+    public const int MostAtOnce = 1000;
 
     private MoveWish(OutputRoot? from, IReadOnlyList<RecordingId> recordings)
     {
@@ -32,10 +32,19 @@ public sealed record MoveWish
             throw new ArgumentOutOfRangeException(
                 nameof(recordings),
                 asked.Length,
-                $"Between one and {MostAtOnce} recordings are moved at one asking.");
+                $"Between one and {MostAtOnce} recordings are named at one asking.");
         }
 
         return new MoveWish(null, asked);
+    }
+
+    public IReadOnlyList<RecordingMove> Among(IReadOnlyList<RecordingMove> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+
+        HashSet<RecordingId> named = [.. Recordings];
+
+        return [.. rows.Where(row => From is { } from ? row.From.Equals(from) : named.Contains(row.RecordingId))];
     }
 }
 

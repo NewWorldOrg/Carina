@@ -76,6 +76,77 @@ public sealed class StopRecordingMovesActionTests
         Assert.Empty(silent.Moves.Rows);
     }
 
+    [Fact(DisplayName = "9.3: the moves of the recordings named are stopped and no other, and the answer names no disk")]
+    public async Task TheMovesOfTheRecordingsNamedAreStopped()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        RecordingMove waiting = Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf);
+        RecordingMove copying = Asked(StorageDiskFeature.Shelf, StorageDiskFeature.Primary).Begun(StorageDiskFeature.Noon);
+        RecordingMove other = Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf);
+        feature.Moves.Hold(waiting, copying, other);
+
+        (HttpStatusCode status, JsonElement body) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            new { ids = new[] { waiting.RecordingId.Wire, copying.RecordingId.Wire } });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("""{"from":null,"stopped":2}""", body.Data().GetRawText());
+        Assert.Equal(
+            new[] { (copying.RecordingId, true), (other.RecordingId, false) }.OrderBy(row => row.Item1.Value),
+            feature.Moves.Rows.Select(row => (row.RecordingId, row.StopAsked)).OrderBy(row => row.RecordingId.Value));
+    }
+
+    [Fact(DisplayName = "9.3: a stop that names recordings with no move is answered 200 with nothing stopped while one of them is there, and 404 noSuchRecording when none is")]
+    public async Task AStopThatNamesRecordingsWithoutAMoveStopsNothing()
+    {
+        await using var feature = new StorageDiskFeature();
+        MoveCandidate kept = StorageDiskFeature.Recorded(StorageDiskFeature.Primary, 900);
+        feature.Moves.Keep(kept);
+
+        (HttpStatusCode there, JsonElement thereBody) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            new { ids = new[] { kept.Id.Wire, RecordingId.New().Wire } });
+        (HttpStatusCode gone, JsonElement goneBody) = await feature.SendAsync(
+            HttpMethod.Post,
+            Path,
+            new { ids = new[] { RecordingId.New().Wire } });
+
+        Assert.Equal((HttpStatusCode.OK, 0), (there, thereBody.Data().GetProperty("stopped").GetInt32()));
+        Assert.Equal((HttpStatusCode.NotFound, "noSuchRecording"), (gone, goneBody.Refusal()));
+    }
+
+    [Fact(DisplayName = "9.3: a stop that names both a disk and recordings, neither, no recording, more than 1000, a blank disk or something that is not an id is 400, and nothing is stopped")]
+    public async Task AStopThatNamesNothingOrTooMuchIs400()
+    {
+        await using var feature = new StorageDiskFeature();
+        RecordingMove waiting = Asked(StorageDiskFeature.Primary, StorageDiskFeature.Shelf);
+        feature.Moves.Hold(waiting);
+        string[] one = [waiting.RecordingId.Wire];
+
+        object[] bodies =
+        [
+            new { from = "primary", ids = one },
+            new { from = new string('x', 65), ids = one },
+            new { },
+            new { ids = Array.Empty<string>() },
+            new { ids = (string[])[.. one, .. Enumerable.Range(0, 1000).Select(_ => RecordingId.New().Wire)] },
+            new { from = " " },
+            new { ids = (string[])[.. one, "not-an-id"] },
+        ];
+        List<HttpStatusCode> answered = [];
+
+        foreach (object body in bodies)
+        {
+            answered.Add((await feature.SendAsync(HttpMethod.Post, Path, body)).Status);
+        }
+
+        Assert.All(answered, status => Assert.Equal(HttpStatusCode.BadRequest, status));
+        Assert.False(Assert.Single(feature.Moves.Rows).StopAsked);
+    }
+
     [Fact(DisplayName = "9.3: a disk nobody knows, and a name no disk can have, are 404, and a stop that names no disk is 400; nothing is stopped")]
     public async Task AnUnknownDiskIs404AndNoDiskIs400()
     {

@@ -453,6 +453,12 @@ public sealed class RecordingDisposalDomainServiceTests : IClassFixture<Migrated
         public Task<int> ForgetAsync(OutputRoot from, RecordingMoveStep ended, CancellationToken cancellationToken)
             => inner.ForgetAsync(from, ended, cancellationToken);
 
+        public Task<int> ForgetAsync(
+            IReadOnlyCollection<RecordingId> recordings,
+            RecordingMoveStep ended,
+            CancellationToken cancellationToken)
+            => inner.ForgetAsync(recordings, ended, cancellationToken);
+
         public Task<IReadOnlyList<MoveCandidate>> OnDiskAsync(OutputRoot disk, CancellationToken cancellationToken)
             => inner.OnDiskAsync(disk, cancellationToken);
 

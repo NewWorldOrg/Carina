@@ -138,6 +138,21 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
             cancellationToken);
     }
 
+    public async Task<int> ForgetAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        RecordingMoveStep ended,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        Guid[] named = [.. recordings.Select(recording => recording.Value)];
+        string step = RecordingMoveSteps.Word(ended);
+
+        return await context.Database.ExecuteSqlInterpolatedAsync(
+            $"DELETE FROM recording_move WHERE recording_id = ANY({named}) AND step = {step}",
+            cancellationToken);
+    }
+
     public async Task<IReadOnlyList<MoveCandidate>> OnDiskAsync(OutputRoot disk, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(disk);

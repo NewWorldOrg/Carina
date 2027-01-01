@@ -450,7 +450,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal(RecordingMoveStep.Switched, moving.Row(recording).Step);
         Assert.Equal(Shelf, recording.OutputRoot);
 
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         RecordingMoveRun run = await moving.TickAsync();
 
         Assert.Null(moving.RowOrNone(recording));
@@ -470,7 +470,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal(RecordingMoveStep.Switched, moving.Row(recording).Step);
         Assert.Equal(Shelf, recording.OutputRoot);
 
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         await moving.TickAsync();
 
         Assert.Null(moving.RowOrNone(recording));
@@ -501,7 +501,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.False(waited.ChangedSomething);
         Assert.Equal(RecordingMoveStep.Switched, moving.Row(recording).Step);
 
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         RecordingMoveRun stopped = await moving.TickAsync();
 
         Assert.Null(moving.RowOrNone(recording));
@@ -522,7 +522,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
 
         Assert.False(waited.ChangedSomething);
 
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         RecordingMoveRun stopped = await moving.TickAsync();
 
         Assert.Null(moving.RowOrNone(recording));
@@ -538,7 +538,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.SwitchedAsync(recording, Shelf);
         moving.Encodes.UnderWay.Add(recording.Id);
         moving.Driver.Away.Add(Shelf.Value);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -560,7 +560,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Driver.Loses(Shelf, recording.Id);
         moving.Driver.Away.Add(Bulk.Value);
         moving.Mounts.SecondLook = root => OutputRootSecondLook.Seen(moving.Mounts.WhereIs(root)!);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -577,7 +577,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Driver.Loses(Bulk, recording.Id);
         moving.Driver.Loses(Shelf, recording.Id);
         moving.Driver.Away.Add(Bulk.Value);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -593,7 +593,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.SwitchedAsync(recording, Shelf);
         moving.Driver.Away.Add(Bulk.Value);
         moving.TheAppLosesSightOf(Shelf);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -614,7 +614,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.SwitchedAsync(recording, Shelf);
         moving.Driver.Loses(Bulk, recording.Id);
         moving.Driver.Away.Add(Shelf.Value);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -622,7 +622,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         Assert.Equal(MoveProblems.SourceMissing, moving.Row(recording).WhyItFailed);
         Assert.Equal((1, 0), (run.Failed, run.Removed));
 
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         RecordingMoveRun again = await moving.TickAsync();
 
         Assert.False(again.ChangedSomething);
@@ -637,7 +637,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.SwitchedAsync(recording, Shelf);
         moving.Driver.Away.Add(Shelf.Value);
         moving.TheAppLosesSightOf(Bulk);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -659,7 +659,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.SwitchedAsync(recording, Shelf);
         moving.Driver.Away.Add(Bulk.Value);
         moving.Driver.Away.Add(Shelf.Value);
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         await moving.TickAsync();
 
@@ -1057,7 +1057,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Asked(copied, Shelf);
         moving.Asked(waiting, Shelf);
         await moving.TickAsync();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
 
@@ -1075,7 +1075,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Asked(recording, Shelf);
         await moving.TickAsync();
         moving.Driver.Places();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         await moving.TickAsync();
 
@@ -1096,7 +1096,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
         moving.Driver.Places();
         moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         await moving.TickAsync();
 
@@ -1129,7 +1129,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
         moving.Driver.Places();
         moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         Recording written = moving.BeingWritten(Shelf);
 
         await moving.TickAsync();
@@ -1156,13 +1156,13 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
         moving.Driver.Places();
         moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         Recording written = moving.BeingWritten(Shelf);
 
         await moving.TickAsync();
 
         Assert.Equal((RecordingMoveStep.Waiting, true), (moving.Row(recording).Step, moving.Row(recording).StopAsked));
-        Assert.Equal(0, await moving.Service.StopAsync(Bulk, CancellationToken.None));
+        Assert.Equal(0, await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None));
 
         moving.Driver.Loses(Shelf, recording.Id);
         moving.Recordings.Rows.Remove(written);
@@ -1183,7 +1183,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
         moving.Driver.Places();
         moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         moving.Driver.Away.Add(Bulk.Value);
 
         RecordingMoveRun run = await moving.TickAsync();
@@ -1230,7 +1230,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
         moving.Driver.Places();
         moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         Recording written = moving.BeingWritten(Shelf);
         await moving.TickAsync();
         moving.Recordings.Rows.Remove(written);
@@ -1255,7 +1255,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Asked(recording, Shelf);
         await moving.TickAsync();
         moving.Driver.PlacesJustBeforeItIsToldToStop = true;
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         await moving.TickAsync();
 
@@ -1290,7 +1290,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         moving.Asked(recording, Shelf);
         await moving.TickAsync();
         moving.Driver.StopAnswersLate = true;
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
 
         await moving.TickAsync();
 
@@ -1358,8 +1358,8 @@ public sealed class RecordingMoveRoundTests : IDisposable
         int begunBefore = moving.Driver.Begun.Count;
         moving.Driver.DeclaresMoves = !older;
         moving.Driver.Unreachable = !older;
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
-        await moving.Service.StopAsync(Attic, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Attic), CancellationToken.None);
 
         RecordingMoveRun run = await moving.TickAsync();
         RecordingMoveRun again = await moving.TickAsync();
@@ -1425,7 +1425,7 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
         moving.Driver.Places();
         moving.Driver.StartsAgain();
-        await moving.Service.StopAsync(Bulk, CancellationToken.None);
+        await moving.Service.StopAsync(MoveWish.EverythingOn(Bulk), CancellationToken.None);
         Recording written = moving.BeingWritten(Shelf);
         await moving.TickAsync();
         moving.Recordings.Rows.Remove(written);

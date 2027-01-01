@@ -200,13 +200,13 @@ public sealed class AskRecordingMovesActionTests
         Assert.Empty(feature.Moves.Rows);
     }
 
-    [Fact(DisplayName = "9.3: asking with neither a disk nor ids, with both, with no id, with more than 100, with something that is not an id, or without where to is 400")]
+    [Fact(DisplayName = "9.3: asking with neither a disk nor ids, with both, with no id, with more than 1000, with something that is not an id, or without where to is 400")]
     public async Task AnAskingThatNamesNothingOrTooMuchIs400()
     {
         await using var feature = new StorageDiskFeature();
         await feature.TheShelfIsInUseAsync();
         string to = StorageDiskFeature.Shelf.Value;
-        string[] tooMany = [.. Enumerable.Range(0, 101).Select(_ => RecordingId.New().Wire)];
+        string[] tooMany = [.. Enumerable.Range(0, 1001).Select(_ => RecordingId.New().Wire)];
         object[] bodies =
         [
             new { to },

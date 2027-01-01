@@ -117,6 +117,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "exportLogLines",
                 "fetchLiveDataBroadcast",
                 "forgetArchivedService",
+                "forgetRecordingMoves",
                 "getCollectionStatus",
                 "getDataBroadcastSettings",
                 "getDetectedTuners",
@@ -1385,7 +1386,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal("string", envelope["properties"]!["message"]!["type"]!.GetValue<string>());
     }
 
-    [Fact(DisplayName = "9.3: every way of the storage surface is described with the answers it gives — the list, starting a disk, its switch, the destination, weighing, asking for and stopping moves")]
+    [Fact(DisplayName = "9.3: every way of the storage surface is described with the answers it gives — the list, starting a disk, its switch, the destination, weighing, asking for, stopping and forgetting moves")]
     public async Task EveryWayOfTheStorageSurfaceIsDescribedWithItsAnswers()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
@@ -1396,6 +1397,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "GET /api/storage/disks listStorageDisks 200 401 500 502 503",
                 "POST /api/storage/disks useStorageDisk 200 400 401 404 409 500 502 503",
                 "POST /api/storage/moves askRecordingMoves 202 400 401 404 409 500 502 503",
+                "POST /api/storage/moves/forget forgetRecordingMoves 200 400 401 404 500",
                 "POST /api/storage/moves/plan planRecordingMoves 200 400 401 404 409 500 502 503",
                 "POST /api/storage/moves/stop stopRecordingMoves 200 400 401 404 500",
                 "PUT /api/storage/destination putStorageDestination 200 400 401 404 409 500",
@@ -1440,7 +1442,22 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(["fixed"], Fields(schemas, "PutStorageDestinationRequest"));
         Assert.Equal(["from", "ids"], Fields(schemas, "PlanRecordingMovesRequest"));
         Assert.Equal(["from", "ids", "to"], Fields(schemas, "AskRecordingMovesRequest"));
-        Assert.Equal(["from"], Fields(schemas, "StopRecordingMovesRequest"));
+        Assert.Equal(["from", "ids"], Fields(schemas, "StopRecordingMovesRequest"));
+        Assert.Equal(["from", "ids"], Fields(schemas, "ForgetRecordingMovesRequest"));
+        Assert.Equal(["from", "forgotten"], Fields(schemas, "RecordingMovesForgottenResponder"));
+    }
+
+    [Theory(DisplayName = "9.3: how many recordings one plan, move, stop or forgetting may name is described as at least one and at most 1000")]
+    [InlineData("PlanRecordingMovesRequest")]
+    [InlineData("AskRecordingMovesRequest")]
+    [InlineData("StopRecordingMovesRequest")]
+    [InlineData("ForgetRecordingMovesRequest")]
+    public async Task HowManyRecordingsMayBeNamedIsDescribed(string request)
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode ids = document["components"]!["schemas"]![request]!["properties"]!["ids"]!;
+
+        Assert.Equal((1, 1000), (ids["minItems"]!.GetValue<int>(), ids["maxItems"]!.GetValue<int>()));
     }
 
     [Fact(DisplayName = "10: every state, reason and refusal a screen of disks shows is described as a value — the four marks, why a disk cannot be switched on, how a move stands and why an asking was refused")]
@@ -1485,13 +1502,13 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             Values(schemas, "RecordingMoveFailure"));
     }
 
-    [Fact(DisplayName = "9.3: weighing, asking for and stopping moves each take a body, and none of them is a deletion")]
+    [Fact(DisplayName = "9.3: weighing, asking for, stopping and forgetting moves each take a body, and none of them is a deletion")]
     public async Task WeighingAskingForAndStoppingMovesEachTakeABody()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode paths = document["paths"]!;
 
-        foreach (string path in new[] { "/api/storage/moves", "/api/storage/moves/plan", "/api/storage/moves/stop" })
+        foreach (string path in new[] { "/api/storage/moves", "/api/storage/moves/plan", "/api/storage/moves/stop", "/api/storage/moves/forget" })
         {
             Assert.NotNull(paths[path]!["post"]!["requestBody"]!["content"]!["application/json"]);
             Assert.Null(paths[path]!["delete"]);
