@@ -27,7 +27,7 @@ public sealed class MigrationModelConventionRuleSelfCheckTests : IDisposable
     {
         Write("1_First", AddsAColumn, model: false);
         Write("2_Second", AddsAColumn, model: false);
-        Write("3_Third", $"migrationBuilder{operation}(table: \"a\");", model: false);
+        Write("3_Third", $"migrationBuilder{operation}", model: false);
         Write("4_Fourth", AddsAColumn, model: true);
         Write("5_Fifth", AddsAColumn, model: true);
 
@@ -43,6 +43,30 @@ public sealed class MigrationModelConventionRuleSelfCheckTests : IDisposable
         Write("3_Third", AddsAColumn, model: true);
 
         Assert.Equal(["2_Second"], MigrationModelConventionRules.ModelsThatAreMissing(directory));
+    }
+
+    [Fact]
+    public void AColumnThatDoesNotSayItsTypeIsFoundHoweverItIsAdded()
+    {
+        File.WriteAllText(
+            Path.Combine(directory, "1_First.cs"),
+            """
+            class First
+            {
+                void Up(MigrationBuilder migrationBuilder)
+                {
+                    migrationBuilder.AddColumn<string>(name: "b", table: "a");
+                    migrationBuilder.AddColumn<string>(name: "c", table: "a", type: "jsonb");
+                    migrationBuilder.CreateTable(name: "d", columns: table => new
+                    {
+                        e = table.Column<string>(nullable: false),
+                        f = table.Column<string>(type: "jsonb", nullable: false),
+                    });
+                }
+            }
+            """);
+
+        Assert.Equal(["1_First.cs:5", "1_First.cs:9"], MigrationModelConventionRules.ColumnsWithoutAType(directory));
     }
 
     private void Write(string name, string up, bool model)

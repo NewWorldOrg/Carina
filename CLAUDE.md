@@ -435,12 +435,17 @@ walks past it.
   committing, while the generated Designer file and the model snapshot are left
   as the generator wrote them.
 - Each Designer file holds a copy of the whole model, so only the migrations that
-  need theirs keep it: the newest two, and any migration that alters a column or
-  writes rows (`AlterColumn`, `InsertData`, `UpdateData`, `DeleteData`) together
-  with the one before it, because EF reads the model when it writes their SQL. In
-  every other Designer file the `BuildTargetModel` method is deleted and the class
-  with its two attributes stays. Adding a migration therefore empties the one that
-  is now third from the end. `MigrationModelConventionRuleTests` holds both sides.
+  need theirs keep it: the newest two, and any migration that alters a column,
+  writes rows or sets up a text search column (`AlterColumn`, `InsertData`,
+  `UpdateData`, `DeleteData`, `Npgsql:TsVectorConfig`) together with the one
+  before it, because EF reads the model when it writes their SQL. In every other
+  Designer file the `BuildTargetModel` method is deleted and the class with its
+  two attributes stays. Adding a migration therefore empties the one that is now
+  third from the end, unless it is one of those, and so does merging two branches
+  that each add one. A column a migration adds says its `type:`.
+  `MigrationModelConventionRuleTests` holds all of it. `dotnet ef migrations
+  remove` rewrites the model snapshot from the migration before the one removed:
+  restore that Designer file from Git first, or the snapshot comes out empty.
 - Warnings are errors. The build is the gate.
 - Tests come first. There is no implementation without a test.
 
