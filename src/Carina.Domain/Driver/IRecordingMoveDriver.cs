@@ -10,6 +10,8 @@ public interface IRecordingMoveDriver
 
     Task<DriverCall<IReadOnlyList<RecordingMoveDto>>> StopMovesAsync(CancellationToken cancellationToken);
 
+    Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken);
+
     Task<DriverCall<RecordingErasedDto>> EraseMoveSourceAsync(
         string recordingId,
         string from,

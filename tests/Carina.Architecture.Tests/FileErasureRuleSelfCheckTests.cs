@@ -3,12 +3,13 @@ namespace Carina.Architecture.Tests;
 public sealed class FileErasureRuleSelfCheckTests
 {
     [Fact]
-    public void TheRuleSeesACallThatAsksTheDriverToEraseAFileOfEitherKind()
+    public void TheRuleSeesACallThatAsksTheDriverToEraseAFileOfAnyKind()
     {
         Assert.Equal(
-            [".EraseStrayFileAsync(", ".EraseRecordingAsync("],
+            [".EraseStrayFileAsync(", ".EraseRecordingAsync(", ".EraseMoveSourceAsync("],
             FileErasureRules.AsksTheDriverToEraseIn(
-                "await driver.EraseStrayFileAsync(request, token); await driver . EraseRecordingAsync (id, root, token);"));
+                "await driver.EraseStrayFileAsync(request, token); await driver . EraseRecordingAsync (id, root, token);"
+                + " await driver.EraseMoveSourceAsync(id, from, to, token);"));
     }
 
     [Fact]

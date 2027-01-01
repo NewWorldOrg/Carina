@@ -156,6 +156,20 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Single(provider.GetServices<IHostedService>().OfType<RecordingTickJob>());
     }
 
+    [Fact(DisplayName = "7.1: one job moves recordings between disks, and the host starts it once")]
+    public void TheMoveOfRecordingsIsOneOfTheJobsTheHostStarts()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+        using IServiceScope scope = provider.CreateScope();
+
+        Assert.Single(provider.GetServices<IHostedService>().OfType<RecordingMoveJob>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingMoveRound>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<MoveTargets>());
+        Assert.Same(
+            provider.GetRequiredService<IntegrityCheckJob>(),
+            provider.GetRequiredService<IIntegrityCheckWatch>());
+    }
+
     [Fact]
     public void RegistersEverythingARecordingWatchReachesFor()
     {

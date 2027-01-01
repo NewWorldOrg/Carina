@@ -1,0 +1,421 @@
+using Carina.Domain.Driver;
+using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
+using Carina.Domain.Recordings;
+using Carina.Domain.Reservations;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+using Puppis.Contracts;
+
+namespace Carina.Infrastructure.Recordings;
+
+public sealed record RecordingMoveRun(int Begun, int Switched, int Finished, int PutBack, int Failed, int Removed)
+{
+    public static readonly RecordingMoveRun Idle = new(0, 0, 0, 0, 0, 0);
+
+    public bool ChangedSomething => this != Idle;
+}
+
+public sealed class RecordingMoveRound(
+    IRecordingMoveRepository moves,
+    RecordingMoveDomainService service,
+    IRecordingMoveDriver driver,
+    IRecordingRepository recordings,
+    IReservationRecordingContract reservations,
+    IRecordingEncodes encodes,
+    IOutputRootMounts mounts,
+    IIntegrityCheckWatch checks,
+    RecordingMoveMemory memory,
+    RecordingMoveSettings settings,
+    TimeProvider clock,
+    ILogger<RecordingMoveRound> logger)
+{
+    private RecordingMoveRun run = RecordingMoveRun.Idle;
+
+    public async Task<RecordingMoveRun> RunAsync(CancellationToken cancellationToken)
+    {
+        IReadOnlyList<RecordingMove> rows = await moves.ListAsync(cancellationToken);
+        RecordingMove[] underWay = [.. rows.Where(row => row.IsUnderWay)];
+
+        memory.KeepOnly(underWay.Select(row => row.RecordingId).ToHashSet());
+        await TidyAsync(rows, cancellationToken);
+
+        if (underWay.Length is 0)
+        {
+            return run;
+        }
+
+        DriverCall<IReadOnlyList<RecordingMoveDto>> heard = await driver.GetMovesAsync(cancellationToken);
+
+        if (!heard.TryGetValue(out _))
+        {
+            return run;
+        }
+
+        Surroundings around = await LookAroundAsync(cancellationToken);
+
+        foreach (RecordingMove switched in underWay.Where(row => row.Step is RecordingMoveStep.Switched))
+        {
+            await UndisturbedAsync(() => FinishAsync(switched, around, cancellationToken), switched);
+        }
+
+        foreach (RecordingMove copying in underWay.Where(row => row.Step is RecordingMoveStep.Copying))
+        {
+            await UndisturbedAsync(() => FollowAsync(copying, heard, around, cancellationToken), copying);
+        }
+
+        await BeginNextAsync(around, cancellationToken);
+
+        return run;
+    }
+
+    private async Task TidyAsync(IReadOnlyList<RecordingMove> rows, CancellationToken cancellationToken)
+    {
+        HashSet<OutputRoot> stillLeaving = [.. rows.Where(row => row.IsUnderWay).Select(row => row.From)];
+
+        foreach (OutputRoot left in rows.Where(row => row.Step is RecordingMoveStep.Done).Select(row => row.From).Distinct())
+        {
+            if (!stillLeaving.Contains(left))
+            {
+                await moves.ForgetAsync(left, RecordingMoveStep.Done, cancellationToken);
+            }
+        }
+    }
+
+    private async Task<Surroundings> LookAroundAsync(CancellationToken cancellationToken)
+    {
+        DateTime now = Now();
+        IReadOnlyList<Recording> written = await recordings.ListInFlightAsync(cancellationToken);
+        IReadOnlyList<RecordingTick> due = await reservations.DueAtAsync(now, settings.ClearOfAStart, cancellationToken);
+
+        return new Surroundings(
+            due.Any(tick => !tick.InFlight),
+            written.Select(recording => recording.OutputRoot).ToHashSet(),
+            written.Select(recording => recording.Id).ToHashSet(),
+            checks.IsRunning);
+    }
+
+    private async Task UndisturbedAsync(Func<Task> step, RecordingMove row)
+    {
+        try
+        {
+            await step();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            logger.LogDebug(
+                "The row of recording {Recording} was written by another while its move stepped on; the next round steps again.",
+                row.RecordingId.Wire);
+        }
+    }
+
+    private async Task FinishAsync(RecordingMove switched, Surroundings around, CancellationToken cancellationToken)
+    {
+        RecordingId id = switched.RecordingId;
+
+        if (around.CheckRunning || mounts.Reads.IsBeingRead(id) || await encodes.AnyUnderWayAsync(id, cancellationToken))
+        {
+            return;
+        }
+
+        SourceReading reading = MoveReadings.OfTheSource(
+            await driver.EraseMoveSourceAsync(id.Wire, switched.From.Value, switched.To.Value, cancellationToken));
+
+        switch (reading.Standing)
+        {
+            case SourceStanding.Gone:
+                await FinishedAsync(switched, cancellationToken);
+
+                break;
+            case SourceStanding.TargetLost:
+                await SwitchedBackAsync(switched, keepWhy: true, cancellationToken);
+
+                break;
+            case SourceStanding.Failed:
+                await GivenUpAsync(switched, reading.Reason ?? MoveStates.Failed, cancellationToken);
+
+                break;
+            case SourceStanding.DiskAway when switched.StopAsked:
+                await StopWaitingForADiskAsync(switched, cancellationToken);
+
+                break;
+            default:
+                break;
+        }
+    }
+
+    private async Task FinishedAsync(RecordingMove switched, CancellationToken cancellationToken)
+    {
+        if (!await moves.StepAsync(switched, switched.Finished(Now()), cancellationToken))
+        {
+            return;
+        }
+
+        run = run with { Finished = run.Finished + 1 };
+        logger.LogInformation(
+            "Recording {Recording} is on {To} now, and its file on {From} is gone.",
+            switched.RecordingId.Wire,
+            switched.To.Value,
+            switched.From.Value);
+    }
+
+    private async Task SwitchedBackAsync(RecordingMove switched, bool keepWhy, CancellationToken cancellationToken)
+    {
+        if (!await service.SwitchBackAsync(switched, keepWhy, cancellationToken))
+        {
+            return;
+        }
+
+        mounts.Reads.Moved(switched.RecordingId, switched.To, switched.From);
+        run = keepWhy ? run with { Failed = run.Failed + 1 } : run with { Removed = run.Removed + 1 };
+        logger.LogWarning(
+            "Recording {Recording} is read from {From} again, because its file on {To} is not there to be read.",
+            switched.RecordingId.Wire,
+            switched.From.Value,
+            switched.To.Value);
+    }
+
+    private async Task StopWaitingForADiskAsync(RecordingMove switched, CancellationToken cancellationToken)
+    {
+        DriverCall<IReadOnlyList<StorageRootDto>> answer = await driver.GetStorageAsync(cancellationToken);
+
+        if (!answer.TryGetValue(out IReadOnlyList<StorageRootDto>? roots))
+        {
+            return;
+        }
+
+        bool sourceIsThere = IsThere(roots, switched.From);
+        bool targetIsThere = IsThere(roots, switched.To);
+
+        if (!sourceIsThere && targetIsThere && await moves.RemoveAsync(switched, cancellationToken))
+        {
+            run = run with { Removed = run.Removed + 1 };
+
+            return;
+        }
+
+        if (sourceIsThere && !targetIsThere)
+        {
+            await SwitchedBackAsync(switched, keepWhy: false, cancellationToken);
+        }
+    }
+
+    private async Task FollowAsync(
+        RecordingMove copying,
+        DriverCall<IReadOnlyList<RecordingMoveDto>> heard,
+        Surroundings around,
+        CancellationToken cancellationToken)
+    {
+        if (copying.StopAsked || around.Holds(copying))
+        {
+            await StopAsync(copying, cancellationToken);
+
+            return;
+        }
+
+        CopyReading reading = memory.WasAsked(copying)
+            ? MoveReadings.OfTheList(copying, heard)
+            : new CopyReading(CopyStanding.Unheard, null);
+
+        if (reading.Standing is CopyStanding.Unheard)
+        {
+            reading = await AskAsync(copying, cancellationToken);
+        }
+
+        await ApplyAsync(copying, reading, cancellationToken);
+    }
+
+    private async Task StopAsync(RecordingMove copying, CancellationToken cancellationToken)
+    {
+        CopyReading reading = MoveReadings.OfTheList(copying, await driver.StopMovesAsync(cancellationToken));
+
+        if (reading.Standing is CopyStanding.Unanswered or CopyStanding.UnderWay)
+        {
+            return;
+        }
+
+        if (reading.Standing is CopyStanding.Placed)
+        {
+            await ApplyAsync(copying, reading, cancellationToken);
+
+            return;
+        }
+
+        if (copying.StopAsked)
+        {
+            await RemovedAsync(copying, cancellationToken);
+
+            return;
+        }
+
+        bool saidOfThisCopy = memory.WasAsked(copying) && reading.Standing is CopyStanding.Failed or CopyStanding.OutOfRoom;
+
+        await ApplyAsync(copying, saidOfThisCopy ? reading : new CopyReading(CopyStanding.ToWait, null), cancellationToken);
+    }
+
+    private async Task RemovedAsync(RecordingMove copying, CancellationToken cancellationToken)
+    {
+        if (await moves.RemoveAsync(copying, cancellationToken))
+        {
+            memory.NoLongerCopied(copying.RecordingId);
+            run = run with { Removed = run.Removed + 1 };
+        }
+    }
+
+    private async Task<CopyReading> AskAsync(RecordingMove copying, CancellationToken cancellationToken)
+    {
+        CopyReading reading = MoveReadings.OfAStart(await driver.BeginMoveAsync(
+            new RecordingMoveRequest
+            {
+                RecordingId = copying.RecordingId.Wire,
+                From = copying.From.Value,
+                To = copying.To.Value,
+            },
+            cancellationToken));
+
+        if (reading.Standing is not CopyStanding.Unanswered)
+        {
+            memory.Asked(copying);
+        }
+
+        return reading;
+    }
+
+    private async Task ApplyAsync(RecordingMove copying, CopyReading reading, CancellationToken cancellationToken)
+    {
+        switch (reading.Standing)
+        {
+            case CopyStanding.Placed:
+                await SwitchedAsync(copying, cancellationToken);
+
+                break;
+            case CopyStanding.ToWait:
+                await PutBackAsync(copying, cancellationToken);
+
+                break;
+            case CopyStanding.Failed:
+                await GivenUpAsync(copying, reading.Reason ?? MoveStates.Failed, cancellationToken);
+
+                break;
+            case CopyStanding.OutOfRoom:
+                await OutOfRoomAsync(copying, cancellationToken);
+
+                break;
+            default:
+                break;
+        }
+    }
+
+    private async Task SwitchedAsync(RecordingMove copying, CancellationToken cancellationToken)
+    {
+        if (!await service.SwitchAsync(copying, cancellationToken))
+        {
+            return;
+        }
+
+        mounts.Reads.Moved(copying.RecordingId, copying.From, copying.To);
+        memory.NoLongerCopied(copying.RecordingId);
+        run = run with { Switched = run.Switched + 1 };
+    }
+
+    private async Task PutBackAsync(RecordingMove copying, CancellationToken cancellationToken)
+    {
+        if (await moves.StepAsync(copying, copying.PutBack(Now()), cancellationToken))
+        {
+            memory.PutBack(copying.RecordingId, clock.GetUtcNow());
+            run = run with { PutBack = run.PutBack + 1 };
+        }
+    }
+
+    private async Task GivenUpAsync(RecordingMove row, string reason, CancellationToken cancellationToken)
+    {
+        if (!await moves.StepAsync(row, row.GivenUp(reason, Now()), cancellationToken))
+        {
+            return;
+        }
+
+        memory.NoLongerCopied(row.RecordingId);
+        run = run with { Failed = run.Failed + 1 };
+        logger.LogWarning(
+            "Recording {Recording} was not moved from {From} to {To}: {Reason}. It stays where its row says it is.",
+            row.RecordingId.Wire,
+            row.From.Value,
+            row.To.Value,
+            reason);
+    }
+
+    private async Task OutOfRoomAsync(RecordingMove copying, CancellationToken cancellationToken)
+    {
+        await GivenUpAsync(copying, MoveProblems.NoRoomLeft, cancellationToken);
+
+        foreach (RecordingMove waiting in (await moves.ListAsync(cancellationToken)).Where(row => BoundForTheSameDisk(row, copying)))
+        {
+            await GivenUpAsync(waiting, MoveProblems.NoRoomLeft, cancellationToken);
+        }
+    }
+
+    private async Task BeginNextAsync(Surroundings around, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<RecordingMove> rows = await moves.ListAsync(cancellationToken);
+
+        if (around.StartIsNear || around.CheckRunning || rows.Any(row => row.Step is RecordingMoveStep.Copying))
+        {
+            return;
+        }
+
+        foreach (RecordingMove waiting in rows.Where(row => row.Step is RecordingMoveStep.Waiting))
+        {
+            if (await BegunAsync(waiting, around, cancellationToken))
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task<bool> BegunAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
+    {
+        RecordingMove copying = waiting.Begun(Now());
+
+        if (!await MayBeCopiedAsync(waiting, around, cancellationToken) || !await moves.StepAsync(waiting, copying, cancellationToken))
+        {
+            return false;
+        }
+
+        run = run with { Begun = run.Begun + 1 };
+        await UndisturbedAsync(async () => await ApplyAsync(copying, await AskAsync(copying, cancellationToken), cancellationToken), copying);
+
+        return true;
+    }
+
+    private async Task<bool> MayBeCopiedAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
+    {
+        RecordingId id = waiting.RecordingId;
+
+        if (around.Holds(waiting) || around.BeingWritten.Contains(id) || mounts.Reads.IsBeingRead(id))
+        {
+            return false;
+        }
+
+        return !memory.IsResting(id, clock.GetUtcNow(), settings.RestAfterBeingPutBack)
+            && !await encodes.AnyUnderWayAsync(id, cancellationToken);
+    }
+
+    private static bool BoundForTheSameDisk(RecordingMove row, RecordingMove full)
+        => row.Step is RecordingMoveStep.Waiting && row.To.Equals(full.To);
+
+    private static bool IsThere(IReadOnlyList<StorageRootDto> roots, OutputRoot disk)
+        => StorageRoots.Find(roots, disk.Value) is { TotalBytes: > 0 };
+
+    private DateTime Now() => clock.GetUtcNow().UtcDateTime;
+
+    private sealed record Surroundings(
+        bool StartIsNear,
+        IReadOnlySet<OutputRoot> WrittenTo,
+        IReadOnlySet<RecordingId> BeingWritten,
+        bool CheckRunning)
+    {
+        public bool Holds(RecordingMove row) => StartIsNear || WrittenTo.Contains(row.From) || WrittenTo.Contains(row.To);
+    }
+}

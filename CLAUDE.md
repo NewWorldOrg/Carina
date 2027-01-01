@@ -131,6 +131,12 @@ walks past it.
   is on disk, and the list holds no `FileStream` opened for writing: no recording
   is written here.
 
+  Moving a recording to another disk is the driver's work as well. The app asks
+  for the copy and, once the recording's row names the new disk, for the removal
+  of the file it left; the driver removes it only while the disk it went to
+  holds a file of the same size. `RecordingMoveRound` is the only caller of that
+  removal, one recording and two output roots a call.
+
   A file that no recording owns goes the same way, and only as something the most
   recent ledger check found. The caller names the finding, never a path: the app
   resolves it to the root, path, size and last write the check kept, checks again
@@ -283,11 +289,13 @@ walks past it.
   that matches, so it grows with the archive. Nothing caps it yet; an estimated
   total, cursor paging, or a count that stops at a ceiling would.
 - **A recording that has ended is frozen except for its picture, its captions,
-  the record of its data broadcast, what throwing it away left behind and when it
-  was descrambled — as long as it is reached through the aggregate's own
-  methods.** Every public method on `Recording` that changes it but seven refuses
-  once an outcome is set, and a method that answers a question changes nothing.
-  Of the seven, `Illustrate` moves the two thumbnail columns; `Caption` moves the four
+  the record of its data broadcast, what throwing it away left behind, when it
+  was descrambled and which disk it is on — as long as it is reached through the
+  aggregate's own methods.** Every public method on `Recording` that changes it
+  but eight refuses once an outcome is set, and a method that answers a question
+  changes nothing.
+  Of the eight, `MovedTo` moves `output_root` to another disk, and refuses while
+  the recording is still being written; `Illustrate` moves the two thumbnail columns; `Caption` moves the four
   caption columns, and refuses anything but waiting while the recording is still
   being written; `DataBroadcastTaken`, `DataBroadcastFailed` and
   `DataBroadcastAgain` move the four data broadcast columns, which `Settle` puts

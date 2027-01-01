@@ -22,6 +22,10 @@ public static class RecordingServices
         services.AddScoped<RecordingDiskDomainService>();
         services.AddScoped<IRecordingMoveRepository, RecordingMoveRepository>();
         services.AddScoped<RecordingMoveDomainService>();
+        services.TryAddSingleton(RecordingMoveSettings.Default);
+        services.TryAddSingleton<RecordingMoveMemory>();
+        services.AddScoped<RecordingMoveRound>();
+        services.AddScoped<MoveTargets>();
         services.AddScoped<IRecordingTitles, InFlightRecordingTitles>();
         services.AddScoped<ProgrammeEndDomainService>();
         services.AddScoped<RecordingSettlementDomainService>();
@@ -47,6 +51,7 @@ public static class RecordingServices
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();
         services.AddSingleton<RecordingStreamSupervisor>();
         services.AddHostedService<RecordingTickJob>();
+        services.AddHostedService<RecordingMoveJob>();
         services.AddHostedService<RecordingStreamJob>();
 
         return services;
