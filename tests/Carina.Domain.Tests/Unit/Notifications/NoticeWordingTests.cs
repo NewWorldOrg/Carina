@@ -551,6 +551,20 @@ public sealed class NoticeWordingTests
         }
     }
 
+    [Fact(DisplayName = "10: a recording that began while its disk looked short of room says the disk was short of room, and does not say it did not begin")]
+    public void ARecordingThatBeganOnADiskShortOfRoomDoesNotSayItDidNotBegin()
+    {
+        RecordingNoticeSource recording = Recording(RecordingOutcome.Truncated) with
+        {
+            Faults = [RecordingFault.RefusedByDiskPrecheck, RecordingFault.FixedDiskShortOfRoom],
+        };
+
+        string reason = Worded(recording, NoticeKind.RecordingTruncated).Body.Split('\n')[^1];
+
+        Assert.Equal("理由: ディスクの空き不足、固定したディスクの空きが足りず、ほかのディスクに録った", reason);
+        Assert.DoesNotContain("開始せず", reason, StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "BR-ND-001: every reason a recording carries is worded, never named as the code names it")]
     [MemberData(nameof(RecordingFaultsNamed))]
     public void EveryReasonARecordingCarriesIsWorded(RecordingFault fault)

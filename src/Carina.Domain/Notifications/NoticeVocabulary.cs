@@ -11,7 +11,7 @@ internal static class NoticeVocabulary
     private static readonly IReadOnlyDictionary<RecordingFault, string> RecordingFaults = new Dictionary<RecordingFault, string>
     {
         [RecordingFault.TuneFailed] = "選局失敗",
-        [RecordingFault.RefusedByDiskPrecheck] = "ディスク不足で開始せず",
+        [RecordingFault.RefusedByDiskPrecheck] = "ディスクの空き不足",
         [RecordingFault.DiskExhausted] = "書き込み中にディスクが尽きた",
         [RecordingFault.DriverLost] = "チューナーとの接続が切れた",
         [RecordingFault.DrainGraceExpired] = "終了処理が時間切れ",
