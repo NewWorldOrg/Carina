@@ -269,6 +269,8 @@ internal sealed class AppSwapFeature : IAsyncDisposable
 
     public HeldRecordingDisks Disks { get; } = new();
 
+    public HeldRecordingMoves Moves { get; } = new();
+
     public HeldProgrammes Programmes { get; } = new();
 
     public ResolvedTuning Tuning { get; } = new(TuningResolution.Tunable(
@@ -361,6 +363,7 @@ internal sealed class AppSwapFeature : IAsyncDisposable
                 services.AddSingleton<IReservationOutcomeRepository>(Outcomes);
                 services.AddSingleton<IRecordingRepository>(Recordings);
                 services.AddSingleton<IRecordingDiskRepository>(Disks);
+                services.AddSingleton<IRecordingMoveRepository>(Moves);
                 services.AddSingleton<IQualityThresholdRepository>(Thresholds);
                 services.AddSingleton<ICandidateChannelRepository>(Candidates);
                 services.AddSingleton<IAnnouncedProgrammes>(Programmes);

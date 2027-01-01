@@ -218,6 +218,49 @@ public sealed class DeleteRecordingActionTests
         Assert.Single(feature.Recordings.Recordings);
     }
 
+    [Theory(DisplayName = "7.4: a recording whose copy to another disk is under way, or whose row was switched, is refused with beingMoved and nothing of it is touched")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingBeingMovedIsRefusedAndNothingOfItIsTouched(bool switched)
+    {
+        await using RecordingFeature feature = new();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        RecordingMove copying = RecordingMove
+            .Asked(held.Id, held.OutputRoot, new OutputRoot("shelf-a-0a1b2c3d"), held.FileSizeObserved, RecordingFeature.Noon)
+            .Begun(RecordingFeature.Noon);
+        feature.Moves.Hold(switched ? copying.InPlace(RecordingFeature.Noon) : copying);
+
+        (HttpStatusCode status, JsonElement body) = await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.False(body.GetProperty("status").GetBoolean());
+        Assert.Equal("beingMoved", body.GetProperty("data").GetProperty("refusal").GetString());
+        Assert.Empty(feature.Eraser.Asked);
+        Assert.Single(feature.Recordings.Recordings);
+        Assert.Single(feature.Moves.Rows);
+    }
+
+    [Fact(DisplayName = "7.4: a recording still waiting to be moved is thrown away from the disk it is on, and its waiting row is gone before its file is asked for")]
+    public async Task ARecordingWaitingToBeMovedIsThrownAwayAndItsRowGoesFirst()
+    {
+        await using RecordingFeature feature = new();
+        Recording held = EndedAfterTwentyMinutes(feature);
+        feature.Moves.Hold(RecordingMove.Asked(
+            held.Id,
+            held.OutputRoot,
+            new OutputRoot("shelf-a-0a1b2c3d"),
+            held.FileSizeObserved,
+            RecordingFeature.Noon));
+        int rowsWhenTheFileWasAskedFor = -1;
+        feature.Eraser.WhenErasing = () => rowsWhenTheFileWasAskedFor = feature.Moves.Rows.Count;
+
+        (HttpStatusCode status, _) = await feature.DeleteAsync($"/api/recordings/{held.Id.Wire}");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(0, rowsWhenTheFileWasAskedFor);
+        Assert.Equal([held.Id], feature.Eraser.Asked);
+    }
+
     [Fact]
     public async Task AnEncodeQueuedWhileTheFileWasBeingTakenAwayKeepsTheRowAndItsEncodes()
     {

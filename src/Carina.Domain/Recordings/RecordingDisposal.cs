@@ -7,6 +7,8 @@ public enum RecordingDisposalRefusal
     StillBeingWritten = 2,
 
     BeingEncoded = 3,
+
+    BeingMoved = 4,
 }
 
 public sealed record RecordingDisposal

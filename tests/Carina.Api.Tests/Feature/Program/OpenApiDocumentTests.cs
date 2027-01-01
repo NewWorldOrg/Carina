@@ -491,6 +491,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "oneIsAlreadyBeingDiscarded",
                 "tookTooLong",
                 "beingEncoded",
+                "beingMoved",
             ],
             refusal["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
     }

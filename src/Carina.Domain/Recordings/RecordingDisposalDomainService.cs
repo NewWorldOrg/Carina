@@ -2,7 +2,10 @@ using Carina.Domain.Encodings;
 
 namespace Carina.Domain.Recordings;
 
-public sealed class RecordingDisposalDomainService(IRecordingDirectory recordings, IRecordingEncodes encodes)
+public sealed class RecordingDisposalDomainService(
+    IRecordingDirectory recordings,
+    IRecordingEncodes encodes,
+    IRecordingMoveRepository moves)
 {
     public async Task<RecordingDisposal> WeighAsync(RecordingId id, CancellationToken cancellationToken)
     {
@@ -18,8 +21,15 @@ public sealed class RecordingDisposalDomainService(IRecordingDirectory recording
             return RecordingDisposal.Refused(RecordingDisposalRefusal.StillBeingWritten);
         }
 
-        return await encodes.AnyUnderWayAsync(id, cancellationToken)
-            ? RecordingDisposal.Refused(RecordingDisposalRefusal.BeingEncoded)
+        if (await encodes.AnyUnderWayAsync(id, cancellationToken))
+        {
+            return RecordingDisposal.Refused(RecordingDisposalRefusal.BeingEncoded);
+        }
+
+        await moves.WithdrawAsync(id, cancellationToken);
+
+        return await moves.FindAsync(id, cancellationToken) is { IsUnderWay: true }
+            ? RecordingDisposal.Refused(RecordingDisposalRefusal.BeingMoved)
             : RecordingDisposal.Of(recording);
     }
 

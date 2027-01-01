@@ -40,6 +40,8 @@ public enum RecordingFailure
     TookTooLong = 12,
 
     BeingEncoded = 13,
+
+    BeingMoved = 14,
 }
 
 public sealed record ThumbnailRemade(Recording Recording, ThumbnailRemake Remake);
@@ -513,6 +515,10 @@ public sealed class RecordingService(
                 $"Recording {id.Wire} has an encode waiting or running, so that is called off before the recording "
                 + "is thrown away.",
                 RecordingFailure.BeingEncoded),
+            RecordingDisposalRefusal.BeingMoved => ServiceResult<T, RecordingFailure>.Failure(
+                $"Recording {id.Wire} is being moved to another disk, so the move is stopped or left to finish "
+                + "before the recording is thrown away.",
+                RecordingFailure.BeingMoved),
             _ => Missing<T>(id),
         };
 

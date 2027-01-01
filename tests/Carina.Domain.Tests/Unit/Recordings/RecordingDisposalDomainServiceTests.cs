@@ -13,7 +13,9 @@ public sealed class RecordingDisposalDomainServiceTests
 
     private readonly EncodesUnderWay encodes = new();
 
-    private RecordingDisposalDomainService Disposal => new(recordings, encodes);
+    private readonly HeldRecordingMoves moves = new();
+
+    private RecordingDisposalDomainService Disposal => new(recordings, encodes, moves);
 
     [Fact(DisplayName = "BR-LS-001: a recording that has ended and has no encode under way is thrown away")]
     public async Task ARecordingThatHasEndedIsThrownAway()
@@ -67,6 +69,68 @@ public sealed class RecordingDisposalDomainServiceTests
 
         Assert.False(await Disposal.RowMayGoAsync(ended.Id, Cancel));
     }
+
+    [Theory(DisplayName = "7.4: a recording whose copy is under way or whose row was switched is not thrown away, and its row stays")]
+    [InlineData(RecordingMoveStep.Copying)]
+    [InlineData(RecordingMoveStep.Switched)]
+    public async Task ARecordingBeingMovedIsNotThrownAway(RecordingMoveStep step)
+    {
+        Recording ended = Ended();
+        recordings.Recordings.Add(ended);
+        RecordingMove copying = RecordingMove.Asked(ended.Id, ended.OutputRoot, Shelf, 1_200_000, RecordingFactory.Now)
+            .Begun(RecordingFactory.Now);
+        moves.Hold(step is RecordingMoveStep.Switched ? copying.InPlace(RecordingFactory.Now) : copying);
+
+        RecordingDisposal disposal = await Disposal.WeighAsync(ended.Id, Cancel);
+
+        Assert.Equal(RecordingDisposalRefusal.BeingMoved, disposal.Refusal);
+        Assert.Null(disposal.Recording);
+        Assert.Equal(step, Assert.Single(moves.Rows).Step);
+    }
+
+    [Fact(DisplayName = "7.4: a recording still waiting to be moved is thrown away, and its waiting row goes first")]
+    public async Task ARecordingWaitingToBeMovedIsThrownAwayOnceItsRowIsGone()
+    {
+        Recording ended = Ended();
+        recordings.Recordings.Add(ended);
+        moves.Hold(RecordingMove.Asked(ended.Id, ended.OutputRoot, Shelf, 1_200_000, RecordingFactory.Now));
+
+        RecordingDisposal disposal = await Disposal.WeighAsync(ended.Id, Cancel);
+
+        Assert.Null(disposal.Refusal);
+        Assert.Equal(ended.Id, disposal.Recording?.Id);
+        Assert.Empty(moves.Rows);
+    }
+
+    [Fact(DisplayName = "7.4: a recording whose encode keeps it keeps its waiting row as well, so the refusal changes nothing")]
+    public async Task ARefusalForAnEncodeLeavesTheWaitingRow()
+    {
+        Recording ended = Ended();
+        recordings.Recordings.Add(ended);
+        encodes.UnderWay.Add(ended.Id);
+        moves.Hold(RecordingMove.Asked(ended.Id, ended.OutputRoot, Shelf, 1_200_000, RecordingFactory.Now));
+
+        Assert.Equal(RecordingDisposalRefusal.BeingEncoded, (await Disposal.WeighAsync(ended.Id, Cancel)).Refusal);
+        Assert.Single(moves.Rows);
+    }
+
+    [Theory(DisplayName = "7.4: a move that is done or failed keeps no recording from being thrown away")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMoveThatHasEndedKeepsNothing(bool failed)
+    {
+        Recording ended = Ended();
+        recordings.Recordings.Add(ended);
+        RecordingMove copying = RecordingMove.Asked(ended.Id, ended.OutputRoot, Shelf, 1_200_000, RecordingFactory.Now)
+            .Begun(RecordingFactory.Now);
+        moves.Hold(failed
+            ? copying.GivenUp("copyFailed", RecordingFactory.Now)
+            : copying.InPlace(RecordingFactory.Now).Finished(RecordingFactory.Now));
+
+        Assert.Null((await Disposal.WeighAsync(ended.Id, Cancel)).Refusal);
+    }
+
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
 
     private static Recording Ended()
     {

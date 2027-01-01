@@ -321,6 +321,7 @@ internal sealed class RecordingFeature : IAsyncDisposable
                 services.AddSingleton<IThumbnailRemaker>(Remaker);
                 services.AddSingleton(erasingWith);
                 services.AddSingleton<IRecordingEncodes>(Encodes);
+                services.AddSingleton<IRecordingMoveRepository>(Moves);
                 services.AddSingleton<IPlaybackPositionRepository>(Positions);
                 services.AddSingleton(new RecordingDeletions(longestDeletion));
                 services.AddSingleton<TimeProvider>(Clock);
@@ -360,6 +361,8 @@ internal sealed class RecordingFeature : IAsyncDisposable
     public ScriptedEraser Eraser { get; } = new();
 
     public HeldRecordingEncodes Encodes { get; } = new();
+
+    public HeldRecordingMoves Moves { get; } = new();
 
     public static Recording Begin(
         RecordingId id,
