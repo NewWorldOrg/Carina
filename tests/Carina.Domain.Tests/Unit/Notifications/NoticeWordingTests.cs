@@ -565,6 +565,20 @@ public sealed class NoticeWordingTests
         Assert.DoesNotContain("開始せず", reason, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "5.2: a recording kept off the fixed disk because the start there was not answered says so, and does not say the disk could not be written to")]
+    public void ARecordingKeptOffTheFixedDiskByAStartNothingAnsweredSaysSo()
+    {
+        RecordingNoticeSource recording = Recording(RecordingOutcome.Truncated) with
+        {
+            Faults = [RecordingFault.FixedDiskStartUnanswered, RecordingFault.ShortOfTheWindow],
+        };
+
+        string reason = Worded(recording, NoticeKind.RecordingTruncated).Body.Split('\n')[^1];
+
+        Assert.StartsWith("理由: 固定したディスクでの開始に応答が無く、ほかのディスクに録った、", reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("書けず", reason, StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "BR-ND-001: every reason a recording carries is worded, never named as the code names it")]
     [MemberData(nameof(RecordingFaultsNamed))]
     public void EveryReasonARecordingCarriesIsWorded(RecordingFault fault)

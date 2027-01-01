@@ -94,17 +94,19 @@ public sealed class RecordingFaultsTests
                 RecordingFault.FixedDiskUnmeasured,
                 RecordingFault.FixedDiskNotWritable,
                 RecordingFault.FixedDiskShortOfRoom,
+                RecordingFault.FixedDiskStartUnanswered,
             ],
             RecordingFaults.ThatExplainTheDisk);
         Assert.Empty(RecordingFaults.ThatExplainTheDisk.Intersect(RecordingFaults.ThatCanInterrupt));
         Assert.Empty(RecordingFaults.ThatExplainTheDisk.Intersect(RecordingFaults.ThatReachedTheTuner));
     }
 
-    [Theory(DisplayName = "5.2: what kept a recording off the fixed disk — not found, not measured, not writable, short of room — is kept as a fault of its own")]
+    [Theory(DisplayName = "5.2: what kept a recording off the fixed disk — not found, not measured, not writable, short of room, a start nothing answered — is kept as a fault of its own")]
     [InlineData(DiskPassedOver.NotFound, RecordingFault.FixedDiskNotFound)]
     [InlineData(DiskPassedOver.Unmeasured, RecordingFault.FixedDiskUnmeasured)]
     [InlineData(DiskPassedOver.NotWritable, RecordingFault.FixedDiskNotWritable)]
     [InlineData(DiskPassedOver.ShortOfRoom, RecordingFault.FixedDiskShortOfRoom)]
+    [InlineData(DiskPassedOver.StartUnanswered, RecordingFault.FixedDiskStartUnanswered)]
     public void WhatKeptARecordingOffTheFixedDiskIsAFaultOfItsOwn(DiskPassedOver because, RecordingFault kept)
         => Assert.Equal(kept, RecordingFaults.OfTheFixedDiskPassedOver(because));
 
@@ -122,6 +124,7 @@ public sealed class RecordingFaultsTests
     [InlineData(RecordingFault.FixedDiskUnmeasured)]
     [InlineData(RecordingFault.FixedDiskNotWritable)]
     [InlineData(RecordingFault.FixedDiskShortOfRoom)]
+    [InlineData(RecordingFault.FixedDiskStartUnanswered)]
     public void ARecordingStoppedByHandOnAnotherDiskThanTheFixedOneWasStillCutShortOnlyByHand(RecordingFault offTheFixedDisk)
     {
         Assert.True(

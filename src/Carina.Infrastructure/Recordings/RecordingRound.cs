@@ -549,7 +549,7 @@ public sealed class RecordingRound(
             return;
         }
 
-        disks.Refused(reservation, disk, DiskPassedOver.NotWritable);
+        disks.Refused(reservation, disk, DiskPassedOver.StartUnanswered);
 
         logger.Log(
             told.IsNews(ADiskThatRefused, reservation.Value, $"{disk.Value}|{Why(answer)}")

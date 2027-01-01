@@ -25,13 +25,14 @@ public partial class TheFaultsOfARecordingNameItsDisk : Migration
     private const string TheWriteFailed = ", 'StorageUnavailable'";
 
     private const string OffTheFixedDisk =
-        "'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom'";
+        "'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom', "
+        + "'FixedDiskStartUnanswered'";
 
     private const string TheDiskIsNamed = ", 'StorageUnavailable', " + OffTheFixedDisk;
 
     private const string TheDiskIsNamedAsJson =
         ", \"StorageUnavailable\", \"FixedDiskNotFound\", \"FixedDiskUnmeasured\", \"FixedDiskNotWritable\", "
-        + "\"FixedDiskShortOfRoom\"";
+        + "\"FixedDiskShortOfRoom\", \"FixedDiskStartUnanswered\"";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {

@@ -32,6 +32,7 @@ internal static class NoticeVocabulary
         [RecordingFault.FixedDiskUnmeasured] = "固定したディスクの空きを測れず、ほかのディスクに録った",
         [RecordingFault.FixedDiskNotWritable] = "固定したディスクに書けず、ほかのディスクに録った",
         [RecordingFault.FixedDiskShortOfRoom] = "固定したディスクの空きが足りず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskStartUnanswered] = "固定したディスクでの開始に応答が無く、ほかのディスクに録った",
     };
 
     private static readonly IReadOnlyDictionary<EncodeFailure, string> EncodeFailures = new Dictionary<EncodeFailure, string>

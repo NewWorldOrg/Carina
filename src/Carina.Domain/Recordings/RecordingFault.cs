@@ -48,6 +48,8 @@ public enum RecordingFault
     FixedDiskNotWritable = 21,
 
     FixedDiskShortOfRoom = 22,
+
+    FixedDiskStartUnanswered = 23,
 }
 
 public sealed record OutcomeDetail(RecordingFault Fault, TuneFailureKind? TuneFailure, string Note, DateTime NoticedAt)
@@ -100,6 +102,7 @@ public static class RecordingFaults
         RecordingFault.FixedDiskUnmeasured,
         RecordingFault.FixedDiskNotWritable,
         RecordingFault.FixedDiskShortOfRoom,
+        RecordingFault.FixedDiskStartUnanswered,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatReachedTheTuner =
@@ -122,7 +125,8 @@ public static class RecordingFaults
             DiskPassedOver.Unmeasured => RecordingFault.FixedDiskUnmeasured,
             DiskPassedOver.NotWritable => RecordingFault.FixedDiskNotWritable,
             DiskPassedOver.ShortOfRoom => RecordingFault.FixedDiskShortOfRoom,
-            _ => throw new ArgumentOutOfRangeException(nameof(because), because, "A disk is passed over for one of the four reasons."),
+            DiskPassedOver.StartUnanswered => RecordingFault.FixedDiskStartUnanswered,
+            _ => throw new ArgumentOutOfRangeException(nameof(because), because, "A disk is passed over for one of the five reasons."),
         };
 
     public static IReadOnlyList<RecordingFault> OfTheFileAsWeighed(long? fileSizeBytes)

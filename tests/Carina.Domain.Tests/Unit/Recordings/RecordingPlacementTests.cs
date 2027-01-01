@@ -249,6 +249,7 @@ public sealed class RecordingPlacementTests
     [InlineData(DiskPassedOver.Unmeasured, RecordingFault.FixedDiskUnmeasured)]
     [InlineData(DiskPassedOver.NotWritable, RecordingFault.FixedDiskNotWritable)]
     [InlineData(DiskPassedOver.ShortOfRoom, RecordingFault.FixedDiskShortOfRoom)]
+    [InlineData(DiskPassedOver.StartUnanswered, RecordingFault.FixedDiskStartUnanswered)]
     public void WhatTheRowKeepsAboutTheFixedDiskIsTheFaultThatSaysWhy(DiskPassedOver because, RecordingFault kept)
     {
         OutcomeDetail noted = RecordingPlacement.KeptOffTheFixedDisk(because, Noon);

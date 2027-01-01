@@ -11,6 +11,8 @@ public enum DiskPassedOver
     NotWritable = 3,
 
     ShortOfRoom = 4,
+
+    StartUnanswered = 5,
 }
 
 public sealed record DiskSetAside(OutputRoot Root, DiskPassedOver Because);

@@ -42,6 +42,7 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
         "FixedDiskUnmeasured",
         "FixedDiskNotWritable",
         "FixedDiskShortOfRoom",
+        "FixedDiskStartUnanswered",
     ];
 
     [Fact(DisplayName = "the three lists take the two faults of a disk once the migration is applied, and refused them before it")]
@@ -69,11 +70,11 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
 
         await using (NpgsqlConnection after = await OpenAsync())
         {
-            await RecordAsync(after, Guid.NewGuid(), 4103, BrokenByTheDisk, Reasons("FixedDiskNotFound", "FixedDiskUnmeasured", "FixedDiskNotWritable", "FixedDiskShortOfRoom", "StorageUnavailable"));
+            await RecordAsync(after, Guid.NewGuid(), 4103, BrokenByTheDisk, Reasons([.. OffTheFixedDisk, "StorageUnavailable"]));
             await LineAsync(
                 after,
                 Guid.NewGuid(),
-                """["StorageUnavailable", "FixedDiskNotFound", "FixedDiskUnmeasured", "FixedDiskNotWritable", "FixedDiskShortOfRoom"]""");
+                """["StorageUnavailable", "FixedDiskNotFound", "FixedDiskUnmeasured", "FixedDiskNotWritable", "FixedDiskShortOfRoom", "FixedDiskStartUnanswered"]""");
 
             Assert.Equal(
                 "ck_recording_history",
@@ -178,7 +179,7 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
             });
     }
 
-    [Fact(DisplayName = "9.1: going back does not fail on a recording that did not come out whole and whose only reason is the fixed disk: each of the four stays as the one reason about a disk the older application has")]
+    [Fact(DisplayName = "9.1: going back does not fail on a recording that did not come out whole and whose only reason is the fixed disk: each of the five stays as the one reason about a disk the older application has")]
     public async Task GoingBackDoesNotFailOnARecordingWhoseOnlyReasonIsTheFixedDisk()
     {
         Guid[] onlyTheFixedDisk = [.. OffTheFixedDisk.Select(_ => Guid.NewGuid())];
@@ -222,7 +223,7 @@ public sealed class TheFaultsOfARecordingNameItsDiskMigrationTests
                 await RecordAsync(writing, whole, 4142, "[]", Reasons("FixedDiskUnmeasured"), outcome: "Complete");
                 await RecordAsync(writing, byHand, 4143, "[]", $"[{Reason("FixedDiskNotWritable")}, {ByHand}]");
                 await RecordAsync(writing, shortAsWell, 4144, "[]", Reasons("RefusedByDiskPrecheck", "FixedDiskShortOfRoom"));
-                await LineAsync(writing, lineOfTheDiskAlone, """["FixedDiskNotFound", "FixedDiskShortOfRoom"]""");
+                await LineAsync(writing, lineOfTheDiskAlone, """["FixedDiskNotFound", "FixedDiskShortOfRoom", "FixedDiskStartUnanswered"]""");
                 await LineAsync(writing, lineOfTheWrite, """["StorageUnavailable"]""");
             },
             async back =>

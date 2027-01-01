@@ -1717,7 +1717,7 @@ public sealed class RecordingRoundTests
         Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
     }
 
-    [Fact(DisplayName = "5.2: a fixed disk on which the driver did not answer the start is passed over the next time, the row keeps that the fixed disk was not used, and the log says it could not be written to")]
+    [Fact(DisplayName = "5.2: a fixed disk on which the driver did not answer the start is passed over the next time, and the row and the log say the start there was not answered, not that the disk could not be written to")]
     public async Task AFixedDiskOnWhichTheDriverDidNotAnswerTheStartIsPassedOverTheNextTime()
     {
         PlannedReservations reservations = Holding(Due(1));
@@ -1736,8 +1736,8 @@ public sealed class RecordingRoundTests
 
         Assert.Equal([DiskA, DiskB], driver.Started.Select(asked => asked.OutputRoot));
         Assert.Equal(DiskB, written.OutputRoot.Value);
-        Assert.Equal(RecordingFault.FixedDiskNotWritable, Assert.Single(written.OutcomeDetail).Fault);
-        Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
+        Assert.Equal(RecordingFault.FixedDiskStartUnanswered, Assert.Single(written.OutcomeDetail).Fault);
+        Assert.Equal(DiskPassedOver.StartUnanswered, Assert.Single(log.Saying("and not on the fixed disk")).Value("Reason"));
     }
 
     [Fact(DisplayName = "5.2: a fixed disk too small for the programme is still recorded on when it is the only disk in use, with the usual note of the precheck and nothing about the fixed disk")]
