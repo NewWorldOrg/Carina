@@ -5,8 +5,8 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
-using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures;
+using Carina.Infrastructure.Tests.Fixtures.Clocks;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
