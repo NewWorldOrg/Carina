@@ -633,6 +633,25 @@ public sealed class Recording
         ThumbnailFault = thumbnailFault;
     }
 
+    public void MovedTo(OutputRoot disk)
+    {
+        ArgumentNullException.ThrowIfNull(disk);
+
+        if (IsInFlight)
+        {
+            throw new InvalidOperationException(
+                "A recording still being written stays on the disk it is written to, so it is never moved.");
+        }
+
+        if (disk.Equals(OutputRoot))
+        {
+            throw new InvalidOperationException(
+                $"The recording is on '{disk.Value}' already; a move takes it to another disk.");
+        }
+
+        OutputRoot = disk;
+    }
+
     public void Erased(RecordingErasure erasure, DateTime at)
     {
         ArgumentNullException.ThrowIfNull(erasure);

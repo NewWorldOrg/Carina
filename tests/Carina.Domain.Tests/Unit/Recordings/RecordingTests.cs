@@ -22,6 +22,8 @@ public sealed class RecordingTests
 {
     private static readonly DateTime Now = RecordingFactory.Now;
 
+    private static readonly OutputRoot AnotherDisk = new("shelf-a-0a1b2c3d");
+
     private static readonly DateTime Later = RecordingFactory.Now.AddHours(2);
 
     private static readonly DateTime Began = RecordingFactory.Now;
@@ -2060,7 +2062,7 @@ public sealed class RecordingTests
             [
                 "Abort", "Acquire", "Adopt", "Caption", "Conclude", "DataBroadcastAgain", "DataBroadcastFailed",
                 "DataBroadcastTaken", "Descrambled", "Erased", "Extend", "FailOnAFullDisk", "Illustrate", "Interrupt", "Measure",
-                "Missed", "Note", "NoteEndUndecided", "Prechecked", "ReachedItsEnd", "Resume", "Settle", "SettleOnWhatWasLeft",
+                "Missed", "MovedTo", "Note", "NoteEndUndecided", "Prechecked", "ReachedItsEnd", "Resume", "Settle", "SettleOnWhatWasLeft",
                 "Wrote", "WroteUntilItsEnd", "WroteUntilStoppedByHand",
             ],
             offered);
@@ -2129,7 +2131,7 @@ public sealed class RecordingTests
             .Where(method => !method.IsSpecialName)];
 
     [Fact]
-    public void EveryOneOfThemButThePictureTheCaptionsTheDataBroadcastTheErasureAndTheDescramblingRefusesOnceTheRecordingHasEnded()
+    public void EveryOneOfThemButThePictureTheCaptionsTheDataBroadcastTheErasureTheDescramblingAndTheMoveRefusesOnceTheRecordingHasEnded()
     {
         Recording recording = SettledWithScramblingUnresolved();
 
@@ -2168,12 +2170,46 @@ public sealed class RecordingTests
         recording.DataBroadcastTaken(3, AnHourLater);
         recording.Erased(RecordingErasure.Refused(ErasureFault.FileLeftBehind, "permission denied", 1), AnHourLater);
         recording.Descrambled(AnHourLater);
+        recording.MovedTo(AnotherDisk);
 
         Assert.Equal(ThumbnailState.Ready, recording.ThumbnailState);
         Assert.Equal(CaptionState.Ready, recording.CaptionState);
         Assert.Equal(DataBroadcastState.Coming, recording.DataBroadcastState);
         Assert.Equal(AnHourLater, recording.LeftBehindAt);
         Assert.Equal(AnHourLater, recording.DescrambledAt);
+        Assert.Equal(AnotherDisk, recording.OutputRoot);
+    }
+
+    [Fact(DisplayName = "moving a recording that has ended to another disk moves the column that names its disk and no others")]
+    public void MovingARecordingMovesTheColumnThatNamesItsDiskAndNoOthers()
+    {
+        Recording recording = SettledWithScramblingUnresolved();
+        IReadOnlyDictionary<string, string> before = Read(recording);
+
+        recording.MovedTo(AnotherDisk);
+
+        IReadOnlyDictionary<string, string> after = Read(recording);
+        string[] moved =
+        [
+            .. before.Where(held => !string.Equals(after[held.Key], held.Value, StringComparison.Ordinal))
+                .Select(held => held.Key)
+                .Order(StringComparer.Ordinal),
+        ];
+
+        Assert.Equal([nameof(Recording.OutputRoot)], moved);
+        Assert.Equal(AnotherDisk, recording.OutputRoot);
+    }
+
+    [Fact(DisplayName = "a recording still being written is not moved, and one that has ended is not moved to the disk it is on")]
+    public void ARecordingStillBeingWrittenIsNotMovedNorOneToItsOwnDisk()
+    {
+        Recording written = RecordingFactory.Started();
+        Recording ended = SettledWithScramblingUnresolved();
+        OutputRoot whereItIs = ended.OutputRoot;
+
+        Assert.Throws<InvalidOperationException>(() => written.MovedTo(AnotherDisk));
+        Assert.Throws<InvalidOperationException>(() => ended.MovedTo(whereItIs));
+        Assert.Equal(whereItIs, ended.OutputRoot);
     }
 
     [Fact]
