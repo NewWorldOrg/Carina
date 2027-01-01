@@ -1,5 +1,8 @@
+using Carina.Domain.Captions;
+using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
+using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Clocks;
@@ -415,6 +418,66 @@ public sealed class IntegrityCheckJobTests
         Assert.Equal(2, swept.Check.FilesRead);
     }
 
+    [Fact(DisplayName = "a sweep during which a recording root comes to lie on a place this process writes into leaves that place out for the round, walks the others, and finds nothing lost and nothing stray there")]
+    public async Task ASweepLeavesOutAPlaceARecordingRootCameToLieOnPartWayThrough()
+    {
+        using var recordings = new TempTree();
+        using var encodes = new TempTree();
+        using var pictures = new TempTree();
+        recordings.Holding("one.m2ts", 100);
+        encodes.Holding("no-row.mp4", 9);
+        pictures.Holding("no-row.jpg", 3);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Primary, recordings.Root));
+        PlacesThatMove places = new(
+            Written(mounts, encodes.Root, pictures.Root),
+            () => mounts.Hold(new StorageRootPath(Primary, recordings.Root), new StorageRootPath(Shelf, encodes.Root)));
+        using IntegrityCheckJob job = Job(
+            new HeldLedger(Complete(Primary, "one.m2ts", 100, 1)),
+            new LocalRecordingFileSurvey(mounts, NullLogger<LocalRecordingFileSurvey>.Instance),
+            new HeldChecks(),
+            places: places,
+            mounts: mounts);
+
+        IntegrityReport swept = (await job.RunAsync(Cancel)).Swept!;
+
+        Assert.Equal(["thumbnails/no-row.jpg"], swept.Findings.Select(finding => $"{finding.Root.Value}/{finding.Path}"));
+        Assert.Equal(2, swept.Check.RootsWalked);
+        Assert.Equal(1, swept.Check.RootsOutOfReach);
+        Assert.Equal(1, swept.Check.LedgerRowsJudged);
+    }
+
+    [Fact(DisplayName = "a sweep during which a disk whose folder holds a place this process writes into comes to be known owns the files of that place under the disk, so only the file no row owns is found there")]
+    public async Task ASweepOwnsTheFilesOfAPlaceUnderTheDiskThatCameToHoldItPartWayThrough()
+    {
+        using var disks = new TempTree();
+        disks.Holding("shelf-a/carina/two.m2ts", 100)
+            .Holding("shelf-a/carina/encodes/kept.mp4", 9)
+            .Holding("shelf-a/carina/encodes/no-row.mp4", 8);
+        HeldOutputRootMounts mounts = new();
+        mounts.SecondLook = _ =>
+        {
+            mounts.Hold(new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+
+            return OutputRootSecondLook.Seen(disks.Under("shelf-a", "carina"));
+        };
+        using IntegrityCheckJob job = Job(
+            new HeldLedger(Complete(Shelf, "two.m2ts", 100, 2)),
+            new LocalRecordingFileSurvey(mounts, NullLogger<LocalRecordingFileSurvey>.Instance),
+            new HeldChecks(),
+            working: new HeldEncodeWork(new DeclaredFile(new OutputRoot("encodes"), "kept.mp4")),
+            places: Written(mounts, disks.Under("shelf-a", "carina", "encodes"), null),
+            mounts: mounts);
+
+        IntegrityReport swept = (await job.RunAsync(Cancel)).Swept!;
+
+        Assert.Equal(
+            ["shelf-a-0a1b2c3d/encodes/no-row.mp4"],
+            swept.Findings.Select(finding => $"{finding.Root.Value}/{finding.Path}"));
+        Assert.Equal(1, swept.Check.RootsWalked);
+        Assert.Equal(1, swept.Check.LedgerRowsJudged);
+    }
+
     [Fact]
     public async Task TheJobStillSweepsByHandWhenNoRootIsMounted()
     {
@@ -707,7 +770,7 @@ public sealed class IntegrityCheckJobTests
         IntegritySettings? settings = null,
         TimeProvider? clock = null,
         HeldEncodeWork? working = null,
-        HeldPlaces? places = null,
+        IWrittenFileSurvey? places = null,
         IOutputRootMounts? mounts = null)
     {
         IWrittenFileSurvey written = places ?? new HeldPlaces();
@@ -740,6 +803,14 @@ public sealed class IntegrityCheckJobTests
 
     private static IntegrityCheckJob Job(HeldLedger ledger, HeldChecks checks, IOutputRootMounts mounts)
         => Job(ledger, new LocalRecordingFileSurvey(mounts, NullLogger<LocalRecordingFileSurvey>.Instance), checks, mounts: mounts);
+
+    private static LocalWrittenFileSurvey Written(IOutputRootMounts mounts, string encodes, string? pictures)
+        => new(
+            mounts,
+            new EncodeSettings { OutputRoots = [new StorageRootPath(new OutputRoot("encodes"), encodes)] },
+            new ThumbnailSettings { WrittenTo = pictures },
+            new CaptionSettings(),
+            NullLogger<LocalWrittenFileSurvey>.Instance);
 
     private static IntegritySettings Over(TempTree recordings)
         => new() { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] };

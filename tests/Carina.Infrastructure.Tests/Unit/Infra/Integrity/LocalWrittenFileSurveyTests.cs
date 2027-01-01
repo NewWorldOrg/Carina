@@ -251,6 +251,28 @@ public sealed class LocalWrittenFileSurveyTests
         Assert.Equal(StoragePlace.Encodes, listing.Place);
     }
 
+    [Fact(DisplayName = "a place a recording root has come to lie on since it was offered is out of reach when it is listed, as the kind of place it is, and nothing under it is read")]
+    public async Task APlaceARecordingRootHasComeToLieOnIsOutOfReachWhenItIsListed()
+    {
+        using TempTree encodes = new();
+        encodes.Holding("one.mp4", 5);
+        HeldOutputRootMounts mounts = new();
+        LocalWrittenFileSurvey survey = new(
+            mounts,
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
+            new ThumbnailSettings(),
+            new CaptionSettings(),
+            NullLogger<LocalWrittenFileSurvey>.Instance);
+        OutputRoot offered = Assert.Single(survey.Places);
+
+        mounts.Hold(new StorageRootPath(Primary, encodes.Root));
+        RootListing listing = await survey.ListAsync(offered, Cancel);
+
+        Assert.False(listing.Reachable);
+        Assert.Equal(StoragePlace.Encodes, listing.Place);
+        Assert.Empty(listing.Files);
+    }
+
     [Fact]
     public async Task APlaceItDoesNotWalkIsRefused()
     {

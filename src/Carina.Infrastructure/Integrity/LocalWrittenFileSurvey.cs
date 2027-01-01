@@ -59,15 +59,20 @@ public sealed class LocalWrittenFileSurvey : IWrittenFileSurvey
         ArgumentNullException.ThrowIfNull(place);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (LaidOut().Places.FirstOrDefault(candidate => candidate.Root.Equals(place)) is not { } found)
+        if (LaidOut().Places.FirstOrDefault(candidate => candidate.Root.Equals(place)) is { } found)
         {
-            throw new ArgumentException(
-                $"'{place.Value}' is not one of the places this process writes into and walks.",
-                nameof(place));
+            return Task.FromResult(
+                LocalRecordingFileSurvey.Walk(found.Root, found.Path, found.Place, logger, cancellationToken));
         }
 
-        return Task.FromResult(
-            LocalRecordingFileSurvey.Walk(found.Root, found.Path, found.Place, logger, cancellationToken));
+        if (Offered().FirstOrDefault(candidate => candidate.Root.Equals(place)) is { } leftUnwalked)
+        {
+            return Task.FromResult(RootListing.OutOfReach(leftUnwalked.Root, leftUnwalked.Place));
+        }
+
+        throw new ArgumentException(
+            $"'{place.Value}' is not one of the places this process writes into.",
+            nameof(place));
     }
 
     public IReadOnlyList<DeclaredFile> Claimed(

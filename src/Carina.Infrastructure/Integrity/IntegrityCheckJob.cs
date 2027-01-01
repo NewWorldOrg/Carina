@@ -138,7 +138,7 @@ public sealed class IntegrityCheckJob(
         IntegrityReport swept = IntegrityScan.Compare(
             id,
             ledger,
-            claims.Declared,
+            written.Claimed(ledger, claims.Declared),
             listings,
             startedAt,
             clock.GetUtcNow().UtcDateTime,
