@@ -1212,7 +1212,7 @@ public sealed class ListRecordingsActionTests(TestingWebApplicationFactory facto
         Assert.Equal(0, feature.Positions.ReadsOfOne);
     }
 
-    [Fact(DisplayName = "9.3: every row of the library says where its recording is being moved and how the move stands, and a recording nobody asked to move or whose move is done says none")]
+    [Fact(DisplayName = "9.3: every row of the library says which disk its recording is being moved from and to and how the move stands, and a recording nobody asked to move or whose move is done says none")]
     public async Task EveryRowOfTheLibrarySaysWhereItsRecordingIsBeingMoved()
     {
         await using var feature = new RecordingFeature();
@@ -1237,10 +1237,10 @@ public sealed class ListRecordingsActionTests(TestingWebApplicationFactory facto
             .ToDictionary(row => row.GetProperty("id").GetString()!, row => row.GetProperty("move").GetRawText(), StringComparer.Ordinal);
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"waiting"}""", moves[waiting.Id.Wire]);
-        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"moving"}""", moves[copying.Id.Wire]);
-        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"moving"}""", moves[switched.Id.Wire]);
-        Assert.Equal("""{"to":"shelf-a-0a1b2c3d","state":"failed"}""", moves[failed.Id.Wire]);
+        Assert.Equal($$"""{"to":"shelf-a-0a1b2c3d","state":"waiting","from":"{{waiting.OutputRoot.Value}}"}""", moves[waiting.Id.Wire]);
+        Assert.Equal($$"""{"to":"shelf-a-0a1b2c3d","state":"moving","from":"{{copying.OutputRoot.Value}}"}""", moves[copying.Id.Wire]);
+        Assert.Equal($$"""{"to":"shelf-a-0a1b2c3d","state":"moving","from":"{{switched.OutputRoot.Value}}"}""", moves[switched.Id.Wire]);
+        Assert.Equal($$"""{"to":"shelf-a-0a1b2c3d","state":"failed","from":"{{failed.OutputRoot.Value}}"}""", moves[failed.Id.Wire]);
         Assert.Equal("null", moves[done.Id.Wire]);
         Assert.Equal("null", moves[untouched.Id.Wire]);
     }

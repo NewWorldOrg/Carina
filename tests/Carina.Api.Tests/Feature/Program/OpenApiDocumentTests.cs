@@ -1513,7 +1513,10 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
             ["recording", "reconciliation", "interruptions", "positions", "move"],
             Fields(schemas, "RecordingDetailResponder"));
         Assert.Equal(["to", "state", "reason", "from", "stopping"], Fields(schemas, "RecordingMoveResponder"));
-        Assert.Equal(["to", "state"], Fields(schemas, "RecordingMoveMarkResponder"));
+        Assert.Equal(["to", "state", "from"], Fields(schemas, "RecordingMoveMarkResponder"));
+        Assert.Equal(
+            (string?)schemas["RecordingMoveResponder"]!["properties"]!["from"]!["description"],
+            (string?)schemas["RecordingMoveMarkResponder"]!["properties"]!["from"]!["description"]);
         Assert.Equal(["waiting", "moving", "failed"], Values(schemas, "RecordingMoveState"));
         Assert.Equal(
             [

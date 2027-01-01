@@ -31,9 +31,11 @@ public sealed record RecordingMoveResponder(
     string To,
     RecordingMoveState State,
     RecordingMoveFailure? Reason,
-    [property: Description("The name of the disk the recording is moved from.")] string From,
+    [property: Description(RecordingMoveResponder.WhichDiskItLeaves)] string From,
     [property: Description(RecordingMoveResponder.WhenItIsStopping)] bool Stopping)
 {
+    public const string WhichDiskItLeaves = "The name of the disk the recording is moved from.";
+
     public const string WhenItIsStopping =
         "Whether the move was asked to stop and is still being put away. The move goes from the answer once it is.";
 

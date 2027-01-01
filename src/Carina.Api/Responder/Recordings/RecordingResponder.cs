@@ -88,10 +88,13 @@ public sealed record RecordingGapResponder(DateTime From, DateTime Until, double
     }
 }
 
-public sealed record RecordingMoveMarkResponder(string To, RecordingMoveState State)
+public sealed record RecordingMoveMarkResponder(
+    string To,
+    RecordingMoveState State,
+    [property: Description(RecordingMoveResponder.WhichDiskItLeaves)] string From)
 {
     public static RecordingMoveMarkResponder? Of(RecordingMoveStanding? move)
-        => move is null ? null : new RecordingMoveMarkResponder(move.To.Value, move.State);
+        => move is null ? null : new RecordingMoveMarkResponder(move.To.Value, move.State, move.From.Value);
 }
 
 public sealed record RecordingResponder(
@@ -130,8 +133,8 @@ public sealed record RecordingResponder(
         + "and as the playback plan's resumeAtSec gives it back. Null for a recording this viewer has not watched.";
 
     public const string WhereItIsBeingMoved =
-        "The disk this recording is being moved to, and whether that move waits, is under way or failed. Null for a "
-        + "recording nobody asked to move and for one whose move is done.";
+        "The disks this recording is being moved from and to, and whether that move waits, is under way or failed. Null "
+        + "for a recording nobody asked to move and for one whose move is done.";
 
     public static RecordingResponder Of(RecordingSeen seen)
     {
