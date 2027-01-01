@@ -6,6 +6,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
 using Carina.Infrastructure.Recordings;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -44,7 +45,7 @@ public sealed class IntegrityServiceTests
         var service = new IntegrityService(
             sweeps,
             checks,
-            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces()),
+            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces(), new HeldOutputRootMounts()),
             new EraserThatCancelsTheCaller(callerGaveUp),
             new FindingDisposals(),
             new IntegritySettings(),
@@ -78,7 +79,7 @@ public sealed class IntegrityServiceTests
         IntegrityService service = new(
             sweeps,
             new ThrowsWhenTheCallerHasGivenUp(check, finding),
-            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces()),
+            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces(), new HeldOutputRootMounts()),
             new EraserThatCouldNotReachTheDriver(thrown),
             new FindingDisposals(),
             new IntegritySettings(),

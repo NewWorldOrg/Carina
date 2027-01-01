@@ -23,6 +23,8 @@ public sealed class IntegrityCheckJob(
 
     private IntegrityCheckId? running;
 
+    private bool toldNothingToWalk;
+
     public IntegrityCheckId? RunningCheck
     {
         get
@@ -63,14 +65,6 @@ public sealed class IntegrityCheckJob(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (mounts.All().Count is 0)
-        {
-            logger.LogWarning(
-                "No output root is mounted into this process, so the ledger is never checked against the files.");
-
-            return;
-        }
-
         TimeSpan waiting = settings.BeforeFirstSweep;
 
         while (!stoppingToken.IsCancellationRequested)
@@ -86,11 +80,32 @@ public sealed class IntegrityCheckJob(
 
             waiting = settings.BetweenSweeps;
 
+            if (NothingToWalk())
+            {
+                continue;
+            }
+
             if (await rounds.RunAsync(() => RunAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
             }
         }
+    }
+
+    private bool NothingToWalk()
+    {
+        bool nothing = mounts.All().Count is 0;
+
+        if (nothing && !toldNothingToWalk)
+        {
+            logger.LogWarning(
+                "No output root is mounted into this process and no disk has been found, so the ledger is not "
+                + "checked against the files until one is.");
+        }
+
+        toldNothingToWalk = nothing;
+
+        return nothing;
     }
 
     private async Task<IntegrityReport> SweepAsync(IntegrityCheckId id, CancellationToken cancellationToken)

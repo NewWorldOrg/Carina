@@ -8,6 +8,8 @@ public sealed class DiskFolder : CommonValueObject<string>
 
     public const string RoomOfRecordings = "carina";
 
+    public const string Mark = ".carina-disk";
+
     public DiskFolder(string value)
         : base(Validated(value))
     {

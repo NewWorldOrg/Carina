@@ -25,21 +25,34 @@ public sealed class LocalRecordingFileSurvey(
         return Task.FromResult(roots);
     }
 
-    public Task<RootListing> ListAsync(OutputRoot root, CancellationToken cancellationToken)
+    public async Task<RootListing> ListAsync(OutputRoot root, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(root);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (mounts.WhereIs(root) is not { } mounted)
+        OutputRootSecondLook look = await mounts.LookAgainAsync(root, cancellationToken);
+
+        if (look.Standing is SecondLookStanding.Unanswered or SecondLookStanding.Unseen)
+        {
+            logger.LogWarning(
+                "Output root {Root} is a disk the driver was asked about again and {Answer}, so nothing under "
+                + "the folder last held for it is read and no row that names it is judged.",
+                root.Value,
+                look.Standing is SecondLookStanding.Unseen ? "does not name among the disks it sees" : "gave no answer for");
+
+            return RootListing.OutOfReach(root);
+        }
+
+        if (look.Path is not { } mounted)
         {
             logger.LogWarning(
                 "Output root {Root} is named by the ledger but nothing tells this process where it is mounted.",
                 root.Value);
 
-            return Task.FromResult(RootListing.OutOfReach(root));
+            return RootListing.OutOfReach(root);
         }
 
-        return Task.FromResult(Walked(root, mounted, cancellationToken));
+        return Walked(root, mounted, cancellationToken);
     }
 
     private RootListing Walked(OutputRoot root, string path, CancellationToken cancellationToken)

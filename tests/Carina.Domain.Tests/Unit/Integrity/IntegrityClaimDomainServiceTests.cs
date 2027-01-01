@@ -1,5 +1,6 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
+using Carina.TestSupport;
 
 using static Carina.Domain.Tests.Unit.Integrity.IntegrityFixtures;
 
@@ -16,7 +17,9 @@ public sealed class IntegrityClaimDomainServiceTests
 
     private readonly PicturesOfEveryRow written = new();
 
-    private IntegrityClaimDomainService Claims => new(ledger, encodeWork, written);
+    private readonly HeldOutputRootMounts mounts = new();
+
+    private IntegrityClaimDomainService Claims => new(ledger, encodeWork, written, mounts);
 
     [Fact(DisplayName = "BR-KD-025: what the ledgers claim is the recording rows, the files encode work declares and what the places this process writes into add for every row")]
     public async Task TheClaimsAreTheRowsTheEncodeWorkAndWhatThePlacesAdd()
@@ -29,7 +32,9 @@ public sealed class IntegrityClaimDomainServiceTests
         IntegrityClaims claims = await Claims.ReadAsync(Cancel);
 
         Assert.Equal([row], claims.Ledger);
-        Assert.Equal([working, new DeclaredFile(Pictures, Id(1).Wire + ".jpg")], claims.Declared);
+        Assert.Equal(
+            [working, new DeclaredFile(Pictures, Id(1).Wire + ".jpg"), new DeclaredFile(Primary, DiskFolder.Mark)],
+            claims.Declared);
         Assert.Equal([row], written.AskedWith);
     }
 
@@ -59,6 +64,27 @@ public sealed class IntegrityClaimDomainServiceTests
 
         Assert.False(await Claims.ClaimsAsync(Stray(Primary, "leftover.tmp"), Cancel));
         Assert.False(await Claims.ClaimsAsync(Stray(Encodes, "one.m2ts"), Cancel));
+    }
+
+    [Fact(DisplayName = "the mark the driver keeps at the top of a disk is claimed once in every recording root, one this process knows the place of or one only a row names, and nowhere else: not deeper in the root, not in a place that is no recording root")]
+    public async Task TheMarkOfADiskIsClaimedAtTheTopOfEveryRecordingRoot()
+    {
+        mounts.Hold(new StorageRootPath(Primary, "/srv/made-up/recordings"), new StorageRootPath(Bulk, "/srv/made-up/disks/shelf-a/carina"));
+        OutputRoot onlyInTheLedger = new("shelf-b-4e5f6a7b");
+        ledger.Rows.Add(Complete(Bulk, "one.m2ts", 100, seed: 1));
+        ledger.Rows.Add(Complete(onlyInTheLedger, "two.m2ts", 100, seed: 2));
+
+        IntegrityClaims claims = await Claims.ReadAsync(Cancel);
+
+        Assert.Equal(".carina-disk", DiskFolder.Mark);
+        Assert.Equal(
+            [new DeclaredFile(Primary, ".carina-disk"), new DeclaredFile(Bulk, ".carina-disk"), new DeclaredFile(onlyInTheLedger, ".carina-disk")],
+            claims.Declared.Where(file => file.Path == ".carina-disk"));
+        Assert.True(await Claims.ClaimsAsync(Stray(onlyInTheLedger, ".carina-disk"), Cancel));
+        Assert.True(await Claims.ClaimsAsync(Stray(Bulk, ".carina-disk"), Cancel));
+        Assert.False(await Claims.ClaimsAsync(Stray(Bulk, "kept/.carina-disk"), Cancel));
+        Assert.False(await Claims.ClaimsAsync(Stray(Bulk, "..carina-disk.0a1b2c3d4e5f6a7b"), Cancel));
+        Assert.False(await Claims.ClaimsAsync(Stray(Encodes, ".carina-disk"), Cancel));
     }
 
     private static IntegrityFinding Stray(OutputRoot root, string path)

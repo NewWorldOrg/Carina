@@ -8,9 +8,9 @@ namespace Carina.Domain.Tests.Unit.Integrity;
 public sealed class IntegritySettingsTests
 {
     [Fact]
-    public void SettingsNobodyTouchedWalkNothing()
+    public void SettingsNobodyTouchedNameNoMountedRoot()
     {
-        Assert.False(new IntegritySettings().WalksAnything);
+        Assert.Empty(new IntegritySettings().OutputRoots);
     }
 
     [Fact]
@@ -56,17 +56,6 @@ public sealed class IntegritySettingsTests
         var settings = new IntegritySettings { BetweenManualSweeps = TimeSpan.FromMinutes(20) };
 
         Assert.Equal(TimeSpan.FromMinutes(20), settings.BetweenManualSweeps);
-    }
-
-    [Fact]
-    public void SettingsThatNameAMountedRootWalkSomething()
-    {
-        var settings = new IntegritySettings
-        {
-            OutputRoots = [new StorageRootPath(Primary, "/srv/recordings")],
-        };
-
-        Assert.True(settings.WalksAnything);
     }
 
     [Fact]
