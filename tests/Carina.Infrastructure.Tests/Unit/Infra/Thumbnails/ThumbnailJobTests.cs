@@ -381,8 +381,111 @@ public sealed class ThumbnailJobTests
         ThumbnailPass first = await job.RunAsync(Cancel);
         ThumbnailPass setAside = await job.RunAsync(Cancel);
 
-        Assert.Equal((1, 2, 0, 2), (first.Read, first.OutOfReach, first.OnDisksAway, first.UnderRootsNothingNames));
+        Assert.Equal((0, 3, 1, 2), (first.Read, first.OutOfReach, first.OnDisksAway, first.UnderRootsNothingNames));
         Assert.Equal((0, 3, 1, 2), (setAside.Read, setAside.OutOfReach, setAside.OnDisksAway, setAside.UnderRootsNothingNames));
+    }
+
+    [Fact(DisplayName = "a pass that finds a disk it knows away counts every recording waiting on it as away in that same pass and tries only one of them, on each scheduled pass and not only within the minute the disk is set aside for, and warns of nothing")]
+    public async Task APassThatFindsADiskAwayCountsItsRecordingsAsAwayInThatSamePass()
+    {
+        using var disks = new TempTree();
+        HeldWorklist worklist = new HeldWorklist().Holding(
+            Subject(RecordingOutcome.Complete, root: Shelf),
+            Subject(RecordingOutcome.Complete, root: Shelf),
+            Subject(RecordingOutcome.Complete, root: Shelf),
+            Subject(RecordingOutcome.Complete, root: Elsewhere));
+        HeldRenderer renderer = NeverFindsTheSource();
+        HandTurnedClock clock = new(new DateTimeOffset(2026, 8, 26, 4, 30, 0, TimeSpan.Zero));
+        HeardOf<ThumbnailJob> heard = new();
+        using ThumbnailJob job = Job(worklist, renderer, clock: clock, heard: heard, mounts: WithTheShelfAway(disks));
+
+        ThumbnailPass first = await job.RunAsync(Cancel);
+        clock.Turn(Settings.BetweenPasses);
+        ThumbnailPass scheduled = await job.RunAsync(Cancel);
+
+        Assert.True(Settings.BetweenPasses > RecordingSources.SetAsideFor);
+        Assert.Equal(
+            (0, 4, 3, 1, 0),
+            (first.Read, first.OutOfReach, first.OnDisksAway, first.UnderRootsNothingNames, first.LeftForNextTime));
+        Assert.Equal(first, scheduled);
+        Assert.Equal(2, renderer.Asked.Count);
+        Assert.Empty(worklist.Written);
+        Assert.Empty(heard.Warnings);
+    }
+
+    [Fact(DisplayName = "a pass whose oldest waiting recordings are all on a disk that is away still draws the ones on the disks that are there, as many as one pass takes")]
+    public async Task APassStillDrawsForTheDisksThatAreThereWhenTheOldestWaitOnADiskAway()
+    {
+        using var disks = new TempTree();
+        ThumbnailSubject[] onBulk =
+        [
+            Subject(RecordingOutcome.Complete),
+            Subject(RecordingOutcome.Complete),
+            Subject(RecordingOutcome.Complete),
+        ];
+        HeldWorklist worklist = new HeldWorklist().Holding(
+            [Subject(RecordingOutcome.Complete, root: Shelf), Subject(RecordingOutcome.Complete, root: Shelf), .. onBulk]);
+        HeldRenderer renderer = new(request => request.Source.StartsWith("/srv/bulk/", StringComparison.Ordinal)
+            ? ThumbnailRender.Drawn()
+            : ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "the recording is not where the ledger says it is"));
+        using ThumbnailJob job = Job(worklist, renderer, Settings with { AtMostAPass = 2 }, mounts: WithTheShelfAway(disks));
+
+        ThumbnailPass pass = await job.RunAsync(Cancel);
+
+        Assert.Equal((2, 2, 2, 0), (pass.Read, pass.Drawn, pass.OnDisksAway, pass.LeftForNextTime));
+        Assert.Equal(
+            [(onBulk[0].Id, ThumbnailState.Ready), (onBulk[1].Id, ThumbnailState.Ready)],
+            worklist.Written.Select(written => (written.Id, written.State)));
+        Assert.Equal(3, renderer.Asked.Count);
+    }
+
+    [Fact(DisplayName = "a recording left for the next time by something other than its disk being away is tried once a pass, however often the pass reads the queue again")]
+    public async Task ARecordingLeftForNextTimeIsTriedOnceAPass()
+    {
+        using var disks = new TempTree();
+        ThumbnailSubject stubborn = Subject(RecordingOutcome.Complete);
+        HeldWorklist worklist = new HeldWorklist().Holding(stubborn, Subject(RecordingOutcome.Complete, root: Shelf));
+        HeldRenderer renderer = new(request => request.Source.StartsWith("/srv/bulk/", StringComparison.Ordinal)
+            ? throw new InvalidOperationException("the renderer fell over")
+            : ThumbnailRender.Failed(ThumbnailFault.SourceOutOfReach, "the recording is not where the ledger says it is"));
+        using ThumbnailJob job = Job(worklist, renderer, mounts: WithTheShelfAway(disks));
+
+        ThumbnailPass pass = await job.RunAsync(Cancel);
+
+        Assert.Equal((1, 1, 1), (pass.Read, pass.LeftForNextTime, pass.OnDisksAway));
+        Assert.Equal(2, renderer.Asked.Count);
+    }
+
+    [Fact(DisplayName = "the loop warns of nothing while the only recordings it cannot draw wait on a disk it knows and does not find, and says so at information from the first pass on")]
+    public async Task TheLoopWarnsOfNothingWhileADiskIsOnlyAway()
+    {
+        using var disks = new TempTree();
+        HeldWorklist worklist = new HeldWorklist().Holding(
+            Subject(RecordingOutcome.Complete, root: Shelf),
+            Subject(RecordingOutcome.Complete, root: Shelf));
+        HeardOf<ThumbnailJob> heard = new();
+        using ThumbnailJob job = Job(
+            worklist,
+            NeverFindsTheSource(),
+            clock: new HurriedClock(),
+            heard: heard,
+            mounts: WithTheShelfAway(disks));
+        using var stopping = new CancellationTokenSource();
+
+        await job.StartAsync(stopping.Token);
+        await Eventually.Happens(() => heard.Saying("A thumbnail pass read").Count >= 2, "the loop never passed a second time");
+        await stopping.CancelAsync();
+        await job.StopAsync(Cancel);
+
+        HeardLine[] ofThePasses = [.. heard.Lines.Where(line => line.Text.Contains("recording(s)", StringComparison.Ordinal)).Take(2)];
+
+        Assert.Empty(heard.Warnings);
+        Assert.StartsWith("A thumbnail pass read 0 recording(s)", ofThePasses[0].Text, StringComparison.Ordinal);
+        Assert.Equal(LogLevel.Information, ofThePasses[1].Level);
+        Assert.StartsWith(
+            "2 recording(s) are waiting for a picture under an output root this process knows and does not find now",
+            ofThePasses[1].Text,
+            StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "the loop says of the recordings on a disk it knows and does not find now that the disk is away, at information, and keeps the warning that nothing tells it where to find a root for the recordings that is true of")]
@@ -620,9 +723,9 @@ public sealed class ThumbnailJobTests
         ThumbnailPass again = await job.RunAsync(Cancel);
 
         Assert.Empty(worklist.Written);
-        Assert.Equal((1, 0, 0), (first.Read, first.Drawn, first.Failed));
+        Assert.Equal((0, 0, 0, 1), (first.Read, first.Drawn, first.Failed, first.OutOfReach));
         Assert.Equal((0, 1), (setAside.Read, setAside.OutOfReach));
-        Assert.Equal((1, 0, 0), (again.Read, again.Drawn, again.Failed));
+        Assert.Equal((0, 0, 0, 1), (again.Read, again.Drawn, again.Failed, again.OutOfReach));
         Assert.Equal(2, renderer.Asked.Count);
     }
 

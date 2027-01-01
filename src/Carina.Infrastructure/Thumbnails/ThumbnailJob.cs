@@ -73,7 +73,7 @@ public sealed class ThumbnailJob(
             return ThumbnailRemake.NothingToAskAbout;
         }
 
-        return await WorkOnAsync(worklist, subject, cancellationToken) switch
+        return (await WorkOnAsync(worklist, subject, cancellationToken)).Settled switch
         {
             ThumbnailState.Ready => ThumbnailRemake.Drawn,
             ThumbnailState.Skipped => ThumbnailRemake.Skipped,
@@ -175,52 +175,59 @@ public sealed class ThumbnailJob(
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IThumbnailWorklist worklist = scope.ServiceProvider.GetRequiredService<IThumbnailWorklist>();
         IReadOnlyList<OutputRoot> known = [.. mounts.All().Select(mounted => mounted.Root)];
-        IReadOnlyList<OutputRoot> withinReach = sources.NotSetAside(known);
-        IReadOnlyList<ThumbnailSubject> awaiting =
-            await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
+        PassTally tally = new();
+        bool aDiskWentAway = true;
+
+        while (aDiskWentAway && tally.Read < settings.AtMostAPass)
+        {
+            aDiskWentAway = await ReadOnAsync(worklist, known, tally, cancellationToken);
+        }
+
+        IReadOnlyList<OutputRoot> withinReach = tally.StillWithinReach(sources.NotSetAside(known));
         int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
         int nowhere = withinReach.Count == known.Count
             ? outOfReach
             : Math.Min(outOfReach, await worklist.WaitingOutOfReachAsync(known, cancellationToken));
 
-        int drawn = 0;
-        int skipped = 0;
-        int failed = 0;
+        logger.Log(
+            tally.Read == 0 && outOfReach == 0 ? LogLevel.Debug : LogLevel.Information,
+            "A thumbnail pass read {Read} recording(s): {Drawn} drawn, {Skipped} skipped, {Failed} failed, "
+            + "{OutOfReach} left unread under a root out of reach.",
+            tally.Read,
+            tally.Drawn,
+            tally.Skipped,
+            tally.Failed,
+            outOfReach);
+
+        return ThumbnailPass.Of(tally.Read, tally.Drawn, tally.Skipped, tally.Failed, outOfReach, outOfReach - nowhere);
+    }
+
+    private async Task<bool> ReadOnAsync(
+        IThumbnailWorklist worklist,
+        IReadOnlyList<OutputRoot> known,
+        PassTally tally,
+        CancellationToken cancellationToken)
+    {
+        int disksAwayBefore = tally.DisksAway;
+        IReadOnlyList<ThumbnailSubject> awaiting = await worklist.AwaitingAsync(
+            tally.StillWithinReach(sources.NotSetAside(known)),
+            settings.AtMostAPass - tally.Read,
+            cancellationToken);
 
         foreach (ThumbnailSubject subject in awaiting)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            switch (await WorkOnAsync(worklist, subject, cancellationToken))
+            if (tally.IsStillToTake(subject))
             {
-                case ThumbnailState.Ready:
-                    drawn++;
-                    break;
-                case ThumbnailState.Skipped:
-                    skipped++;
-                    break;
-                case ThumbnailState.Failed:
-                    failed++;
-                    break;
-                default:
-                    break;
+                tally.Count(subject.Id, await WorkOnAsync(worklist, subject, cancellationToken));
             }
         }
 
-        logger.Log(
-            awaiting.Count == 0 && outOfReach == 0 ? LogLevel.Debug : LogLevel.Information,
-            "A thumbnail pass read {Read} recording(s): {Drawn} drawn, {Skipped} skipped, {Failed} failed, "
-            + "{OutOfReach} left unread under a root out of reach.",
-            awaiting.Count,
-            drawn,
-            skipped,
-            failed,
-            outOfReach);
-
-        return ThumbnailPass.Of(awaiting.Count, drawn, skipped, failed, outOfReach, outOfReach - nowhere);
+        return tally.DisksAway > disksAwayBefore;
     }
 
-    private async Task<ThumbnailState?> WorkOnAsync(
+    private async Task<Worked> WorkOnAsync(
         IThumbnailWorklist worklist,
         ThumbnailSubject subject,
         CancellationToken cancellationToken)
@@ -239,7 +246,7 @@ public sealed class ThumbnailJob(
         }
     }
 
-    private async Task<ThumbnailState?> DrawAsync(
+    private async Task<Worked> DrawAsync(
         IThumbnailWorklist worklist,
         ThumbnailSubject subject,
         CancellationToken cancellationToken)
@@ -252,7 +259,7 @@ public sealed class ThumbnailJob(
             {
                 await worklist.IllustrateAsync(subject.Id, ThumbnailState.Skipped, null, cancellationToken);
 
-                return ThumbnailState.Skipped;
+                return Worked.Settling(ThumbnailState.Skipped);
             }
 
             if (Mounted(subject.Root) is not { } source)
@@ -263,12 +270,12 @@ public sealed class ThumbnailJob(
                     subject.Root.Value,
                     subject.Id.Wire);
 
-                return null;
+                return Worked.LeftAsItWas;
             }
 
             if (await RenderedAsync(subject, source, plan, cancellationToken) is not { } render)
             {
-                return null;
+                return Worked.FindingAway(subject.Root);
             }
 
             if (render.Fault is { } fault)
@@ -282,7 +289,7 @@ public sealed class ThumbnailJob(
 
                 await worklist.IllustrateAsync(subject.Id, ThumbnailState.Failed, fault, cancellationToken);
 
-                return ThumbnailState.Failed;
+                return Worked.Settling(ThumbnailState.Failed);
             }
 
             await worklist.IllustrateAsync(subject.Id, ThumbnailState.Ready, null, cancellationToken);
@@ -294,7 +301,7 @@ public sealed class ThumbnailJob(
                     subject.Id.Wire);
             }
 
-            return ThumbnailState.Ready;
+            return Worked.Settling(ThumbnailState.Ready);
         }
         catch (OperationCanceledException)
         {
@@ -307,7 +314,7 @@ public sealed class ThumbnailJob(
                 "Illustrating recording {Recording} threw, which leaves the recording itself untouched.",
                 subject.Id.Wire);
 
-            return null;
+            return Worked.LeftAsItWas;
         }
     }
 
@@ -329,7 +336,7 @@ public sealed class ThumbnailJob(
 
         if (found.Standing is RecordingSourceStanding.OutOfReach)
         {
-            logger.LogWarning(
+            logger.LogInformation(
                 "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
                 + "this process, so the recording keeps its place in the queue and is not given up on.",
                 subject.Id.Wire,
@@ -351,4 +358,53 @@ public sealed class ThumbnailJob(
             plan.At);
 
     private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
+
+    private readonly record struct Worked(ThumbnailState? Settled, OutputRoot? DiskFoundAway)
+    {
+        public static Worked LeftAsItWas => new(null, null);
+
+        public static Worked Settling(ThumbnailState settled) => new(settled, null);
+
+        public static Worked FindingAway(OutputRoot disk) => new(null, disk);
+    }
+
+    private sealed class PassTally
+    {
+        private readonly HashSet<RecordingId> taken = [];
+
+        private readonly HashSet<OutputRoot> away = [];
+
+        public int Read { get; private set; }
+
+        public int Drawn { get; private set; }
+
+        public int Skipped { get; private set; }
+
+        public int Failed { get; private set; }
+
+        public int DisksAway => away.Count;
+
+        public IReadOnlyList<OutputRoot> StillWithinReach(IReadOnlyList<OutputRoot> roots)
+            => [.. roots.Where(root => !away.Contains(root))];
+
+        public bool IsStillToTake(ThumbnailSubject subject)
+            => !taken.Contains(subject.Id) && !away.Contains(subject.Root);
+
+        public void Count(RecordingId id, Worked worked)
+        {
+            taken.Add(id);
+
+            if (worked.DiskFoundAway is { } disk)
+            {
+                away.Add(disk);
+
+                return;
+            }
+
+            Read++;
+            Drawn += worked.Settled is ThumbnailState.Ready ? 1 : 0;
+            Skipped += worked.Settled is ThumbnailState.Skipped ? 1 : 0;
+            Failed += worked.Settled is ThumbnailState.Failed ? 1 : 0;
+        }
+    }
 }
