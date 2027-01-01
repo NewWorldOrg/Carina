@@ -388,6 +388,11 @@ public sealed class RecordingDisposalDomainServiceTests
         public Task<bool> AnyUnderWayAsync(RecordingId recordingId, CancellationToken cancellationToken)
             => Task.FromResult(UnderWay.Contains(recordingId));
 
+        public Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+            IReadOnlyCollection<RecordingId> recordings,
+            CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlySet<RecordingId>>(recordings.Where(UnderWay.Contains).ToHashSet());
+
         public Task<EncodesErased> EraseAsync(RecordingId recordingId, CancellationToken cancellationToken)
             => throw new NotSupportedException();
     }

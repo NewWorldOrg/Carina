@@ -6,6 +6,7 @@ using System.Text.Json;
 using Carina.Domain.Base;
 using Carina.Domain.Driver;
 using Carina.Domain.DriverStatus;
+using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
@@ -64,6 +65,7 @@ internal sealed class StorageDiskFeature : IAsyncDisposable
                 services.AddSingleton<IRecordingMoveRepository>(Moves);
                 services.AddSingleton<IRecordingRepository>(Recordings);
                 services.AddSingleton<IRecordingDisposals>(Disposals);
+                services.AddSingleton<IRecordingEncodes>(Encodes);
                 services.AddSingleton<IReservationRecordingContract>(Reservations);
                 services.AddSingleton<IDiskFolderSight>(Sight);
                 services.AddSingleton<IAtomicWrite, UnguardedWrites>();
@@ -91,6 +93,8 @@ internal sealed class StorageDiskFeature : IAsyncDisposable
     public ShelvedRecordings Recordings { get; } = new();
 
     public RecordingDisposals Disposals { get; } = new();
+
+    public HeldRecordingEncodes Encodes { get; } = new();
 
     public HeldReservationTicks Reservations { get; } = new();
 

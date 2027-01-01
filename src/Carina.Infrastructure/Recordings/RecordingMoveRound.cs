@@ -59,7 +59,7 @@ public sealed class RecordingMoveRound(
             return run;
         }
 
-        Surroundings around = await LookAroundAsync(cancellationToken);
+        MoveSurroundings around = await LookAroundAsync(cancellationToken);
 
         foreach (RecordingMove switched in underWay.Where(row => row.Step is RecordingMoveStep.Switched))
         {
@@ -127,17 +127,13 @@ public sealed class RecordingMoveRound(
             RecordingMoveSteps.Word(stopped.Step));
     }
 
-    private async Task<Surroundings> LookAroundAsync(CancellationToken cancellationToken)
+    private async Task<MoveSurroundings> LookAroundAsync(CancellationToken cancellationToken)
     {
         DateTime now = Now();
         IReadOnlyList<Recording> inFlight = await recordings.ListInFlightAsync(cancellationToken);
         IReadOnlyList<RecordingTick> due = await reservations.DueAtAsync(now, settings.ClearOfAStart, cancellationToken);
 
-        return new Surroundings(
-            due.Any(tick => !tick.InFlight),
-            inFlight.Where(recording => recording.MayStillBeWritten(now)).Select(recording => recording.OutputRoot).ToHashSet(),
-            inFlight.Select(recording => recording.Id).ToHashSet(),
-            checks.IsRunning);
+        return MoveSurroundings.Of(inFlight, due, now, settings.ClearOfAStart) with { CheckIsRunning = checks.IsRunning };
     }
 
     private async Task UndisturbedAsync(Func<Task> step, RecordingMove row)
@@ -154,11 +150,11 @@ public sealed class RecordingMoveRound(
         }
     }
 
-    private async Task FinishAsync(RecordingMove switched, Surroundings around, CancellationToken cancellationToken)
+    private async Task FinishAsync(RecordingMove switched, MoveSurroundings around, CancellationToken cancellationToken)
     {
         RecordingId id = switched.RecordingId;
 
-        if (around.CheckRunning)
+        if (around.HoldOn(switched, isUsed: false) is not null)
         {
             return;
         }
@@ -256,8 +252,8 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        bool sourceIsThere = IsThere(roots, switched.From);
-        bool targetIsThere = targetIsSeen && IsThere(roots, switched.To);
+        bool sourceIsThere = MoveSurroundings.IsThere(roots, switched.From);
+        bool targetIsThere = targetIsSeen && MoveSurroundings.IsThere(roots, switched.To);
 
         if (!sourceIsThere && targetIsThere)
         {
@@ -308,12 +304,12 @@ public sealed class RecordingMoveRound(
     private async Task FollowAsync(
         RecordingMove copying,
         DriverCall<IReadOnlyList<RecordingMoveDto>> heard,
-        Surroundings around,
+        MoveSurroundings around,
         CancellationToken cancellationToken)
     {
         bool toBeThrownAway = copying.StopAsked && !await StandsAtItsTargetAsync(copying, cancellationToken);
 
-        if (toBeThrownAway || around.Holds(copying))
+        if (toBeThrownAway || around.HoldOn(copying, isUsed: false) is not null)
         {
             await StopAsync(copying, toBeThrownAway, cancellationToken);
 
@@ -478,14 +474,16 @@ public sealed class RecordingMoveRound(
 
     private async Task PutBackAsync(RecordingMove copying, CopyReading reading, CancellationToken cancellationToken)
     {
+        MoveHold why = MoveReadings.WhatHoldsIt(reading);
+
         if (MoveReadings.ADiskTurnedItAway(reading))
         {
-            memory.TurnedAway(copying, clock.GetUtcNow());
+            memory.TurnedAway(copying, why, clock.GetUtcNow());
         }
 
         if (await moves.StepAsync(copying, copying.PutBack(Now()), cancellationToken))
         {
-            memory.PutBack(copying.RecordingId, clock.GetUtcNow());
+            memory.PutBack(copying.RecordingId, why, clock.GetUtcNow());
             run = run with { PutBack = run.PutBack + 1 };
         }
     }
@@ -517,11 +515,11 @@ public sealed class RecordingMoveRound(
         }
     }
 
-    private async Task BeginNextAsync(Surroundings around, CancellationToken cancellationToken)
+    private async Task BeginNextAsync(MoveSurroundings around, CancellationToken cancellationToken)
     {
         IReadOnlyList<RecordingMove> rows = await moves.ListAsync(cancellationToken);
 
-        if (around.StartIsNear || around.CheckRunning || rows.Any(row => row.Step is RecordingMoveStep.Copying))
+        if (rows.Any(row => row.Step is RecordingMoveStep.Copying))
         {
             return;
         }
@@ -540,7 +538,7 @@ public sealed class RecordingMoveRound(
         }
     }
 
-    private async Task<bool> TookTheTurnAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
+    private async Task<bool> TookTheTurnAsync(RecordingMove waiting, MoveSurroundings around, CancellationToken cancellationToken)
     {
         if (!await MayBeCopiedAsync(waiting, around, cancellationToken)
             || await service.BeginAsync(waiting, cancellationToken) is not { } copying)
@@ -564,18 +562,12 @@ public sealed class RecordingMoveRound(
         return MoveReadings.AnotherMoveTurnedItAway(reading);
     }
 
-    private async Task<bool> MayBeCopiedAsync(RecordingMove waiting, Surroundings around, CancellationToken cancellationToken)
+    private async Task<bool> MayBeCopiedAsync(RecordingMove waiting, MoveSurroundings around, CancellationToken cancellationToken)
     {
         RecordingId id = waiting.RecordingId;
-        DateTimeOffset now = clock.GetUtcNow();
 
-        if (memory.LetsItsDisksRest(waiting, now, settings.RestAfterBeingPutBack)
-            || memory.IsResting(id, now, settings.RestAfterBeingPutBack))
-        {
-            return false;
-        }
-
-        if (around.Holds(waiting) || around.NotYetConcluded.Contains(id) || sources.Reads.IsBeingRead(id))
+        if (memory.WhyItRests(waiting, clock.GetUtcNow(), settings.RestAfterBeingPutBack) is not null
+            || around.HoldOn(waiting, sources.Reads.IsBeingRead(id)) is not null)
         {
             return false;
         }
@@ -588,17 +580,5 @@ public sealed class RecordingMoveRound(
 
     private static RecordingFileName FileOf(RecordingMove row) => new(RecordingMove.FileOf(row.RecordingId));
 
-    private static bool IsThere(IReadOnlyList<StorageRootDto> roots, OutputRoot disk)
-        => StorageRoots.Find(roots, disk.Value) is { TotalBytes: > 0 };
-
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
-
-    private sealed record Surroundings(
-        bool StartIsNear,
-        IReadOnlySet<OutputRoot> WrittenTo,
-        IReadOnlySet<RecordingId> NotYetConcluded,
-        bool CheckRunning)
-    {
-        public bool Holds(RecordingMove row) => StartIsNear || WrittenTo.Contains(row.From) || WrittenTo.Contains(row.To);
-    }
 }

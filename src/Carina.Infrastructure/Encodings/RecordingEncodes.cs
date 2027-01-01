@@ -17,6 +17,15 @@ public sealed class RecordingEncodes(
         return await standing.AnyUnderWayAsync(recordingId, cancellationToken);
     }
 
+    public async Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        return await standing.WhichAreUnderWayAsync(recordings, cancellationToken);
+    }
+
     public async Task<EncodesErased> EraseAsync(RecordingId recordingId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(recordingId);

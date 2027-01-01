@@ -51,7 +51,7 @@ public sealed class ListStorageDisksActionTests
                 disks[0].GetProperty("recordingBytes").GetInt64(),
                 disks[0].GetProperty("recordingsInFlight").GetInt32()));
         Assert.Equal(
-            """{"to":"shelf-a-0a1b2c3d","total":2,"done":1,"failed":0,"state":"moving"}""",
+            """{"to":"shelf-a-0a1b2c3d","total":2,"done":1,"failed":0,"state":"moving","stopping":false}""",
             disks[0].GetProperty("move").GetRawText());
         Assert.Equal(JsonValueKind.Null, disks[1].GetProperty("move").ValueKind);
     }
@@ -80,6 +80,52 @@ public sealed class ListStorageDisksActionTests
                 (StorageDiskFeature.Attic.Value, "missing", null),
             ],
             body.Data().GetProperty("disks").EnumerateArray().Select(disk => (disk.Text("name"), disk.Text("state"), disk.Text("reason"))));
+    }
+
+    [Fact(DisplayName = "9.3: a disk whose recordings are being encoded says it waits for the use of them")]
+    public async Task ADiskWhoseRecordingsAreUsedSaysWhatItWaitsFor()
+    {
+        await using var feature = new StorageDiskFeature();
+        await feature.TheShelfIsInUseAsync();
+        feature.Moves.Hold(Leaving(StorageDiskFeature.Primary, StorageDiskFeature.Shelf));
+        feature.Encodes.UnderWay = true;
+
+        JsonElement[] disks = await DisksAsync(feature);
+
+        Assert.Equal(
+            """{"to":"shelf-a-0a1b2c3d","total":1,"done":0,"failed":0,"state":"waitingForUse","stopping":false}""",
+            disks[0].GetProperty("move").GetRawText());
+    }
+
+    [Fact(DisplayName = "9.3: a disk that is away and switched off is listed as missing with its move while the move is not finished, the move can be told to stop by the disk, and the disk goes with the move")]
+    public async Task ADiskAwayAndSwitchedOffIsListedWhileItsMoveIsNotFinished()
+    {
+        await using var feature = new StorageDiskFeature();
+        feature.Disks.Hold(StorageDiskFeature.Row(StorageDiskFeature.Shelf, StorageDiskFeature.ShelfFolder, inUse: false));
+        feature.Moves.Hold(
+            Leaving(StorageDiskFeature.Shelf, StorageDiskFeature.Primary).Begun(StorageDiskFeature.Noon),
+            Leaving(StorageDiskFeature.Shelf, StorageDiskFeature.Primary));
+
+        JsonElement[] before = await DisksAsync(feature);
+        (HttpStatusCode stopped, _) = await feature.SendAsync(
+            HttpMethod.Post,
+            "/api/storage/moves/stop",
+            new { from = StorageDiskFeature.Shelf.Value });
+        JsonElement[] stopping = await DisksAsync(feature);
+        await feature.Moves.RemoveAsync(Assert.Single(feature.Moves.Rows), CancellationToken.None);
+        JsonElement[] after = await DisksAsync(feature);
+
+        Assert.Equal(
+            (StorageDiskFeature.Shelf.Value, StorageDiskFeature.ShelfFolder, false, "missing"),
+            (before[1].Text("name"), before[1].Text("folder"), before[1].GetProperty("inUse").GetBoolean(), before[1].Text("state")));
+        Assert.Equal(
+            """{"to":"primary","total":2,"done":0,"failed":0,"state":"waitingForDisk","stopping":false}""",
+            before[1].GetProperty("move").GetRawText());
+        Assert.Equal(HttpStatusCode.OK, stopped);
+        Assert.Equal(
+            """{"to":"primary","total":1,"done":0,"failed":0,"state":"waitingForDisk","stopping":true}""",
+            stopping[1].GetProperty("move").GetRawText());
+        Assert.Equal("primary", Assert.Single(after).Text("name"));
     }
 
     [Theory(DisplayName = "9.3: why a disk cannot be switched on is answered as the driver's own word, never as a sentence for the screen")]
@@ -202,5 +248,15 @@ public sealed class ListStorageDisksActionTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, status);
         Assert.Empty(feature.Driver.Log);
+    }
+
+    private static RecordingMove Leaving(OutputRoot from, OutputRoot to)
+        => RecordingMove.Asked(RecordingId.New(), from, to, 400, StorageDiskFeature.Noon);
+
+    private static async Task<JsonElement[]> DisksAsync(StorageDiskFeature feature)
+    {
+        (_, JsonElement body) = await feature.GetAsync(Path);
+
+        return [.. body.Data().GetProperty("disks").EnumerateArray()];
     }
 }

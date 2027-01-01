@@ -159,6 +159,17 @@ public sealed class MoveReadingsTests
             DriverCall<IReadOnlyList<RecordingMoveDto>>.Reached([])));
     }
 
+    [Theory(DisplayName = "7.4: a row put back says what it waits for: the disk that is away, the other move of the driver, or the recording the copy made way for")]
+    [InlineData(SessionRefusalTitles.UnknownOutputRoot, MoveHold.Disk)]
+    [InlineData(SessionRefusalTitles.OutputUnavailable, MoveHold.Disk)]
+    [InlineData(MoveProblems.MoveUnderWay, MoveHold.AnotherMove)]
+    [InlineData(MoveProblems.DiskIsRecording, MoveHold.Recording)]
+    [InlineData(SessionRefusalTitles.RecordingInProgress, MoveHold.Recording)]
+    [InlineData(MoveStates.Stopped, MoveHold.Recording)]
+    [InlineData(null, MoveHold.Recording)]
+    public void ARowPutBackSaysWhatItWaitsFor(string? reason, MoveHold hold)
+        => Assert.Equal(hold, MoveReadings.WhatHoldsIt(new CopyReading(CopyStanding.ToWait, reason)));
+
     [Fact(DisplayName = "a word of the driver longer than the table keeps is cut, and an empty one becomes the plain word for a refusal")]
     public void AReasonFitsTheTable()
     {

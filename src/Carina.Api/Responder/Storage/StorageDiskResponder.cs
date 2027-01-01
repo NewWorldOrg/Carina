@@ -4,7 +4,13 @@ using Carina.Infrastructure.Recordings;
 
 namespace Carina.Api.Responder.Storage;
 
-public sealed record StorageDiskMoveResponder(string To, int Total, int Done, int Failed, DiskMoveState State);
+public sealed record StorageDiskMoveResponder(
+    string To,
+    int Total,
+    int Done,
+    int Failed,
+    DiskMoveState State,
+    bool Stopping);
 
 public sealed record StorageDiskResponder(
     string? Name,
@@ -35,7 +41,13 @@ public sealed record StorageDiskResponder(
             line.RecordingBytes,
             line.RecordingsInFlight,
             line.Move is { } move
-                ? new StorageDiskMoveResponder(move.To.Value, move.Total, move.Done, move.Failed, move.State)
+                ? new StorageDiskMoveResponder(
+                    move.To.Value,
+                    move.Total,
+                    move.Done,
+                    move.Failed,
+                    move.State,
+                    move.Stopping)
                 : null);
     }
 }

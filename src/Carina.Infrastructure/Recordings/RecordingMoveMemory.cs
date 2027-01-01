@@ -8,9 +8,9 @@ public sealed class RecordingMoveMemory
 
     private readonly Dictionary<RecordingId, RecordingMove> asked = [];
 
-    private readonly Dictionary<RecordingId, DateTimeOffset> putBackAt = [];
+    private readonly Dictionary<RecordingId, Rest> putBackAt = [];
 
-    private readonly Dictionary<(OutputRoot From, OutputRoot To), DateTimeOffset> turnedAwayAt = [];
+    private readonly Dictionary<(OutputRoot From, OutputRoot To), Rest> turnedAwayAt = [];
 
     private readonly Dictionary<RecordingId, DateTimeOffset> lastTurnedAway = [];
 
@@ -46,34 +46,39 @@ public sealed class RecordingMoveMemory
         }
     }
 
-    public void PutBack(RecordingId recording, DateTimeOffset at)
+    public void PutBack(RecordingId recording, MoveHold why, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(recording);
 
         lock (gate)
         {
             asked.Remove(recording);
-            putBackAt[recording] = at;
+            putBackAt[recording] = new Rest(why, at);
         }
     }
 
-    public bool IsResting(RecordingId recording, DateTimeOffset now, TimeSpan rest)
-    {
-        ArgumentNullException.ThrowIfNull(recording);
-
-        lock (gate)
-        {
-            return putBackAt.TryGetValue(recording, out DateTimeOffset at) && now - at < rest;
-        }
-    }
-
-    public void TurnedAway(RecordingMove row, DateTimeOffset at)
+    public MoveHold? WhyItRests(RecordingMove row, DateTimeOffset now, TimeSpan rest)
     {
         ArgumentNullException.ThrowIfNull(row);
 
         lock (gate)
         {
-            turnedAwayAt[DisksOf(row)] = at;
+            if (turnedAwayAt.TryGetValue(DisksOf(row), out Rest? ofItsDisks) && now - ofItsDisks.Since < rest)
+            {
+                return ofItsDisks.Why;
+            }
+
+            return putBackAt.TryGetValue(row.RecordingId, out Rest? itsOwn) && now - itsOwn.Since < rest ? itsOwn.Why : null;
+        }
+    }
+
+    public void TurnedAway(RecordingMove row, MoveHold why, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        lock (gate)
+        {
+            turnedAwayAt[DisksOf(row)] = new Rest(why, at);
             lastTurnedAway[row.RecordingId] = at;
         }
     }
@@ -108,16 +113,6 @@ public sealed class RecordingMoveMemory
         }
     }
 
-    public bool LetsItsDisksRest(RecordingMove row, DateTimeOffset now, TimeSpan rest)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-
-        lock (gate)
-        {
-            return turnedAwayAt.TryGetValue(DisksOf(row), out DateTimeOffset at) && now - at < rest;
-        }
-    }
-
     public void KeepOnly(IReadOnlyCollection<RecordingMove> underWay)
     {
         ArgumentNullException.ThrowIfNull(underWay);
@@ -144,4 +139,6 @@ public sealed class RecordingMoveMemory
     }
 
     private static (OutputRoot From, OutputRoot To) DisksOf(RecordingMove row) => (row.From, row.To);
+
+    private sealed record Rest(MoveHold Why, DateTimeOffset Since);
 }

@@ -76,7 +76,7 @@ public sealed class AskRecordingMovesActionTests
         (_, JsonElement listed) = await feature.GetAsync("/api/storage/disks");
 
         Assert.Equal(
-            """{"to":"shelf-a-0a1b2c3d","total":2,"done":0,"failed":0,"state":"moving"}""",
+            """{"to":"shelf-a-0a1b2c3d","total":2,"done":0,"failed":0,"state":"moving","stopping":false}""",
             listed.Data().GetProperty("disks")[0].GetProperty("move").GetRawText());
     }
 

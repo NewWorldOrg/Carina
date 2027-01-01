@@ -274,6 +274,27 @@ public sealed class EncodeJobRepository(CarinaDbContext context) : IEncodeJobRep
             .Select(made => made.Key)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<RecordingId>> ListRecordingsWithUnfinishedJobsAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        RecordingId[] asked = [.. recordings.Distinct()];
+
+        if (asked.Length is 0)
+        {
+            return [];
+        }
+
+        return await context.Set<EncodeJob>()
+            .AsNoTracking()
+            .Where(row => asked.Contains(row.RecordingId) && !EncodeStandings.Terminal.Contains(row.Status))
+            .Select(row => row.RecordingId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<EncodeSpell>> RecentSpellsAsync(int most, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(most, 1);

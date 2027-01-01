@@ -1430,7 +1430,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "recordingsInFlight", "move",
             ],
             Fields(schemas, "StorageDiskResponder"));
-        Assert.Equal(["to", "total", "done", "failed", "state"], Fields(schemas, "StorageDiskMoveResponder"));
+        Assert.Equal(["to", "total", "done", "failed", "state", "stopping"], Fields(schemas, "StorageDiskMoveResponder"));
         Assert.Equal(["fixed", "next"], Fields(schemas, "StorageDestinationResponder"));
         Assert.Equal(["asked", "targets"], Fields(schemas, "RecordingMovePlanResponder"));
         Assert.Equal(["name", "folder", "freeBytes", "count", "bytes", "shortBytes"], Fields(schemas, "RecordingMoveTargetResponder"));
@@ -1473,7 +1473,12 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "filesUpTo4GB", "hiddenFromTheApp", "other", "nameReserved", "absent",
             ],
             Values(schemas, "DiskReason"));
-        Assert.Equal(["moving", "waitingForRecording", "ended"], Values(schemas, "DiskMoveState"));
+        Assert.Equal(
+            [
+                "moving", "waitingForRecording", "ended", "waitingForAStart", "waitingForDisk", "waitingForUse",
+                "waitingForCheck", "waitingForAnotherMove",
+            ],
+            Values(schemas, "DiskMoveState"));
         Assert.Equal(
             [
                 "noSuchDisk", "noSuchRecording", "cannotBeUsed", "lastOne", "noRoom", "anotherTarget", "notSupported",

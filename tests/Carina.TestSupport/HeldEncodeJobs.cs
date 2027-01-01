@@ -284,6 +284,23 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
         return Task.FromResult(made);
     }
 
+    public Task<IReadOnlyList<RecordingId>> ListRecordingsWithUnfinishedJobsAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        IReadOnlyList<RecordingId> unfinished =
+        [
+            .. Jobs
+                .Where(job => recordings.Contains(job.RecordingId) && !job.HasEnded)
+                .Select(job => job.RecordingId)
+                .Distinct(),
+        ];
+
+        return Task.FromResult(unfinished);
+    }
+
     public Task<IReadOnlyList<EncodeSpell>> RecentSpellsAsync(int most, CancellationToken cancellationToken)
     {
         IReadOnlyList<EncodeSpell> spells =

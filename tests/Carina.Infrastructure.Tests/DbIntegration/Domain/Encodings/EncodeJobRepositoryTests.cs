@@ -832,6 +832,32 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
             made.ToHashSet());
     }
 
+    [Fact(DisplayName = "the recordings named that have a job waiting or running are read together, each once, whatever else was made of them before")]
+    public async Task TheRecordingsWithAnUnfinishedJobAreReadTogether()
+    {
+        await ClearAsync();
+        RecordingId waits = RecordingId.New();
+        RecordingId runs = RecordingId.New();
+        RecordingId ended = RecordingId.New();
+        EncodeJob cancelled = Waiting(ended);
+        cancelled.CallOff(MadeAgain);
+        await AddAsync(
+            Completed(waits, MadeFirst),
+            Waiting(waits),
+            Waiting(waits),
+            Running(runs),
+            Completed(ended, MadeFirst),
+            cancelled,
+            Waiting(RecordingId.New()));
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+
+        Assert.Equal(
+            new HashSet<RecordingId> { waits, runs },
+            (await Jobs(reading).ListRecordingsWithUnfinishedJobsAsync([waits, runs, ended, RecordingId.New()], Cancel)).ToHashSet());
+        Assert.Empty(await Jobs(reading).ListRecordingsWithUnfinishedJobsAsync([], Cancel));
+    }
+
     [Fact(DisplayName = "the table itself refuses a job read as replaced that did not complete")]
     public async Task TheTableRefusesAReplacedJobThatDidNotComplete()
     {
@@ -1005,15 +1031,18 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
     private static CarinaDbContext Context(AsyncServiceScope scope)
         => scope.ServiceProvider.GetRequiredService<CarinaDbContext>();
 
-    private static EncodeJob Running(RecordingId recording)
-    {
-        EncodeJob job = EncodeJob.Queue(
+    private static EncodeJob Waiting(RecordingId recording)
+        => EncodeJob.Queue(
             EncodeJobId.New(),
             recording,
             EncodeProfileId.New(),
             EncodeDestinationId.New(),
             EncodeHarness.Encodes,
             EncodeHarness.Queued);
+
+    private static EncodeJob Running(RecordingId recording)
+    {
+        EncodeJob job = Waiting(recording);
         job.Start(EncodeHarness.Started);
 
         return job;

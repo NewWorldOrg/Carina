@@ -24,5 +24,9 @@ public interface IRecordingEncodes
 {
     Task<bool> AnyUnderWayAsync(RecordingId recordingId, CancellationToken cancellationToken);
 
+    Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken);
+
     Task<EncodesErased> EraseAsync(RecordingId recordingId, CancellationToken cancellationToken);
 }

@@ -248,6 +248,11 @@ internal sealed class HeldRecordingEncodes : IRecordingEncodes
     public Task<bool> AnyUnderWayAsync(RecordingId recordingId, CancellationToken cancellationToken)
         => Task.FromResult(UnderWayWhenAsked?.Invoke() ?? UnderWay);
 
+    public Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlySet<RecordingId>>(UnderWay ? recordings.ToHashSet() : []);
+
     public Task<EncodesErased> EraseAsync(RecordingId recordingId, CancellationToken cancellationToken)
     {
         Asked.Add(recordingId);

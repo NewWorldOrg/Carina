@@ -313,8 +313,19 @@ internal sealed class EncodesUnderWay : IRecordingEncodes
 {
     public HashSet<RecordingId> UnderWay { get; } = [];
 
+    public List<IReadOnlyList<RecordingId>> AskedAtOnce { get; } = [];
+
     public Task<bool> AnyUnderWayAsync(RecordingId recordingId, CancellationToken cancellationToken)
         => Task.FromResult(UnderWay.Contains(recordingId));
+
+    public Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        AskedAtOnce.Add([.. recordings]);
+
+        return Task.FromResult<IReadOnlySet<RecordingId>>(recordings.Where(UnderWay.Contains).ToHashSet());
+    }
 
     public Task<EncodesErased> EraseAsync(RecordingId recordingId, CancellationToken cancellationToken)
         => throw new NotSupportedException("A move erases no encode.");

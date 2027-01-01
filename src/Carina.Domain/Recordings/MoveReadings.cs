@@ -129,6 +129,18 @@ public static class MoveReadings
         return reading is { Standing: CopyStanding.ToWait, Reason: { } why } && DiskIsAway.Contains(why);
     }
 
+    public static MoveHold WhatHoldsIt(CopyReading putBack)
+    {
+        ArgumentNullException.ThrowIfNull(putBack);
+
+        if (ADiskIsAway(putBack))
+        {
+            return MoveHold.Disk;
+        }
+
+        return AnotherMoveTurnedItAway(putBack) ? MoveHold.AnotherMove : MoveHold.Recording;
+    }
+
     public static bool AnotherMoveTurnedItAway(CopyReading reading)
     {
         ArgumentNullException.ThrowIfNull(reading);

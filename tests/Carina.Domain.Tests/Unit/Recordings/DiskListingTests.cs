@@ -21,6 +21,13 @@ public sealed class DiskListingTests
         [Primary],
         [new OutputRoot("encoded"), new OutputRoot("thumbnails"), new OutputRoot("captions")]);
 
+    private static readonly StorageRootDto[] AllThree =
+    [
+        Room("primary", 40, 100),
+        Room(Shelf.Value, 70, 200, folder: "shelf-a"),
+        Room(Attic.Value, 90, 200, folder: "attic"),
+    ];
+
     private static readonly DiskSights Nothing = new(
         [],
         new ConfiguredRoots(Primary, []),
@@ -181,6 +188,75 @@ public sealed class DiskListingTests
         Assert.Equal([("primary", null, true, DiskState.Missing, null)], lines.Select(Standing));
     }
 
+    [Theory(DisplayName = "9.3: a disk that is away and switched off stays listed as missing while an unfinished move leaves it or goes to it, under the folder it was last seen in, and a finished or failed move keeps nothing listed")]
+    [InlineData(RecordingMoveStep.Waiting, true)]
+    [InlineData(RecordingMoveStep.Copying, true)]
+    [InlineData(RecordingMoveStep.Switched, true)]
+    [InlineData(RecordingMoveStep.Done, false)]
+    [InlineData(RecordingMoveStep.Failed, false)]
+    public void ADiskAwayIsListedWhileAMoveNeedsIt(RecordingMoveStep step, bool listed)
+    {
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
+        {
+            Rows = [Row(Shelf, "shelf-a", inUse: false)],
+            Storage = [Room("primary", 40, 100)],
+            Tallies = [new DiskTally(Shelf, 4, 900, 0)],
+            Moves = [Move(Shelf, Attic, step)],
+        });
+
+        Assert.Equal(
+            listed
+                ?
+                [
+                    ("primary", null, true, DiskState.InUse, null),
+                    (Shelf.Value, "shelf-a", false, DiskState.Missing, null),
+                    (Attic.Value, null, false, DiskState.Missing, null),
+                ]
+                : [("primary", null, true, DiskState.InUse, null)],
+            lines.Select(Standing));
+        Assert.Equal(listed ? [0, 4, 0] : [0], lines.Select(line => line.Recordings));
+    }
+
+    [Fact(DisplayName = "9.3: the configured root that is away and switched off is listed first and as missing while a move needs it, and not at all otherwise")]
+    public void TheConfiguredRootThatIsAwayIsListedWhileAMoveNeedsIt()
+    {
+        DiskSights needed = Nothing with
+        {
+            Rows = [RecordingDisk.Configured(Primary, inUse: false, Noon), Row(Shelf, "shelf-a", inUse: true)],
+            Found = [Disk("shelf-a", 70, 200, Shelf.Value)],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Moves = [Move(Primary, Shelf, RecordingMoveStep.Switched)],
+        };
+
+        Assert.Equal(
+            [("primary", null, false, DiskState.Missing, null), (Shelf.Value, "shelf-a", true, DiskState.InUse, null)],
+            DiskListing.Of(needed).Select(Standing));
+        Assert.Equal(
+            [(Shelf.Value, "shelf-a", true, DiskState.InUse, null)],
+            DiskListing.Of(needed with { Moves = [] }).Select(Standing));
+    }
+
+    [Fact(DisplayName = "9.3: a disk that is there, or is listed as missing because it is in use, is one line and not two while a move needs it")]
+    public void ADiskListedAlreadyIsNotListedTwice()
+    {
+        IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
+        {
+            Rows = [Row(Shelf, "shelf-a", inUse: false), Row(Attic, "attic", inUse: true)],
+            Storage = [Room("primary", 40, 100)],
+            Found = [Disk("shelf-a", 70, 200, Shelf.Value)],
+            FoldersTheAppSees = Seen("shelf-a"),
+            Moves = [Move(Shelf, Attic, RecordingMoveStep.Waiting), Move(Primary, Attic, RecordingMoveStep.Waiting)],
+        });
+
+        Assert.Equal(
+            [
+                ("primary", null, true, DiskState.InUse, null),
+                (Shelf.Value, "shelf-a", false, DiskState.NotInUse, null),
+                (Attic.Value, "attic", true, DiskState.Missing, null),
+            ],
+            lines.Select(Standing));
+    }
+
     [Fact(DisplayName = "4.5: the configured root somebody switched off is listed as not in use")]
     public void TheConfiguredRootSwitchedOffIsListedAsNotInUse()
     {
@@ -337,7 +413,7 @@ public sealed class DiskListingTests
     {
         IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
         {
-            Storage = [Room("primary", 40, 100)],
+            Storage = AllThree,
             Moves =
             [
                 Move(Primary, Shelf, RecordingMoveStep.Done),
@@ -347,25 +423,104 @@ public sealed class DiskListingTests
             ],
         });
 
-        Assert.Equal(new DiskMoveSummary(Shelf, 3, 1, 0, DiskMoveState.Moving), Assert.Single(lines).Move);
+        Assert.Equal(new DiskMoveSummary(Shelf, 3, 1, 0, DiskMoveState.Moving), lines[0].Move);
     }
 
-    [Theory(DisplayName = "7.4: while a recording is about to start or is written to either disk, the move says it waits for the recording")]
-    [InlineData(true, null)]
-    [InlineData(false, "primary")]
-    [InlineData(false, "shelf-a-0a1b2c3d")]
-    public void WhileARecordingIsNearTheMoveWaits(bool startIsNear, string? writtenTo)
+    [Theory(DisplayName = "7.4: while a recording is about to start, or is written to either disk, the move says which of the two it waits for")]
+    [InlineData(true, null, DiskMoveState.WaitingForAStart)]
+    [InlineData(false, "primary", DiskMoveState.WaitingForRecording)]
+    [InlineData(false, "shelf-a-0a1b2c3d", DiskMoveState.WaitingForRecording)]
+    public void WhileARecordingIsNearTheMoveWaits(bool startIsNear, string? writtenTo, DiskMoveState state)
     {
         IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
         {
-            Storage = [Room("primary", 40, 100)],
+            Storage = AllThree,
             Moves = [Move(Primary, Shelf, RecordingMoveStep.Waiting)],
             Around = new MoveSurroundings(
                 startIsNear,
                 writtenTo is null ? new HashSet<OutputRoot>() : new HashSet<OutputRoot> { new(writtenTo) }),
         });
 
-        Assert.Equal(DiskMoveState.WaitingForRecording, Assert.Single(lines).Move?.State);
+        Assert.Equal(state, lines[0].Move?.State);
+    }
+
+    [Theory(DisplayName = "9.3: a move that cannot go on says the one thing it waits for")]
+    [InlineData(MoveHold.Disk, DiskMoveState.WaitingForDisk)]
+    [InlineData(MoveHold.Use, DiskMoveState.WaitingForUse)]
+    [InlineData(MoveHold.LedgerCheck, DiskMoveState.WaitingForCheck)]
+    [InlineData(MoveHold.AnotherMove, DiskMoveState.WaitingForAnotherMove)]
+    public void AMoveThatCannotGoOnSaysWhatItWaitsFor(MoveHold hold, DiskMoveState state)
+    {
+        RecordingMove waiting = Move(Primary, Shelf, RecordingMoveStep.Waiting);
+        DiskSights live = Nothing with
+        {
+            Storage = AllThree,
+            Moves = [waiting],
+            Around = MoveSurroundings.Clear with
+            {
+                Away = hold is MoveHold.Disk ? new HashSet<OutputRoot> { Shelf } : new HashSet<OutputRoot>(),
+                CheckIsRunning = hold is MoveHold.LedgerCheck,
+                ACopyIsUnderWay = hold is MoveHold.AnotherMove,
+            },
+            Used = hold is MoveHold.Use ? new HashSet<RecordingId> { waiting.RecordingId } : new HashSet<RecordingId>(),
+        };
+        DiskSights rested = Nothing with
+        {
+            Storage = AllThree,
+            Moves = [waiting],
+            Resting = new Dictionary<RecordingId, MoveHold> { [waiting.RecordingId] = hold },
+        };
+
+        Assert.Equal([state, state], new[] { live, rested }.Select(sights => DiskListing.Of(sights)[0].Move?.State));
+    }
+
+    [Fact(DisplayName = "9.3: a disk says it is moving as soon as one of its recordings can go on, and otherwise waits for what the nearest of them waits for")]
+    public void ADiskIsMovingAsSoonAsOneRecordingCanGoOn()
+    {
+        RecordingMove used = Move(Primary, Shelf, RecordingMoveStep.Waiting);
+        RecordingMove boundForADiskAway = Move(Primary, Attic, RecordingMoveStep.Waiting);
+        DiskSights held = Nothing with
+        {
+            Storage = AllThree,
+            Moves = [boundForADiskAway, used],
+            Around = MoveSurroundings.Clear with { Away = new HashSet<OutputRoot> { Attic } },
+            Used = new HashSet<RecordingId> { used.RecordingId },
+        };
+
+        Assert.Equal(DiskMoveState.WaitingForUse, DiskListing.Of(held)[0].Move?.State);
+        Assert.Equal(
+            DiskMoveState.Moving,
+            DiskListing.Of(held with { Moves = [.. held.Moves, Move(Primary, Shelf, RecordingMoveStep.Waiting)] })[0].Move?.State);
+    }
+
+    [Fact(DisplayName = "9.3: while a recording of the disk is copied the move is that copy, and the recordings waiting behind it say nothing of their own")]
+    public void TheCopyUnderWaySpeaksForTheDisk()
+    {
+        DiskSights copying = Nothing with
+        {
+            Storage = AllThree,
+            Moves = [Move(Primary, Shelf, RecordingMoveStep.Waiting), Move(Primary, Shelf, RecordingMoveStep.Copying)],
+            Around = MoveSurroundings.Clear with { ACopyIsUnderWay = true },
+        };
+        DiskSights stopped = copying with { Around = copying.Around with { WrittenTo = new HashSet<OutputRoot> { Shelf } } };
+
+        Assert.Equal(
+            [DiskMoveState.Moving, DiskMoveState.WaitingForRecording],
+            new[] { copying, stopped }.Select(sights => DiskListing.Of(sights)[0].Move?.State));
+    }
+
+    [Fact(DisplayName = "9.3: a move says it is stopping when every recording not finished yet was told to stop, and not while one of them goes on")]
+    public void AMoveSaysItIsStoppingWhenEveryRecordingLeftWasToldTo()
+    {
+        RecordingMove told = Move(Primary, Shelf, RecordingMoveStep.Copying).ToBeStopped(Noon);
+        RecordingMove goesOn = Move(Primary, Shelf, RecordingMoveStep.Switched);
+        RecordingMove failed = Move(Primary, Shelf, RecordingMoveStep.Failed);
+        DiskSights sights = Nothing with { Storage = AllThree };
+
+        Assert.Equal(
+            [true, false, false],
+            new[] { [told, failed], [told, goesOn], (RecordingMove[])[failed] }
+                .Select(moves => DiskListing.Of(sights with { Moves = moves })[0].Move?.Stopping));
     }
 
     [Fact(DisplayName = "7.4: a recording written to a disk the move does not touch does not hold the move")]
@@ -373,12 +528,12 @@ public sealed class DiskListingTests
     {
         IReadOnlyList<DiskLine> lines = DiskListing.Of(Nothing with
         {
-            Storage = [Room("primary", 40, 100)],
+            Storage = AllThree,
             Moves = [Move(Primary, Shelf, RecordingMoveStep.Waiting)],
             Around = new MoveSurroundings(false, new HashSet<OutputRoot> { Attic }),
         });
 
-        Assert.Equal(DiskMoveState.Moving, Assert.Single(lines).Move?.State);
+        Assert.Equal(DiskMoveState.Moving, lines[0].Move?.State);
     }
 
     [Fact(DisplayName = "9.3: recordings that could not be moved stay told with the disk after the move ended, with how many they are")]

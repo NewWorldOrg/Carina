@@ -85,5 +85,9 @@ public interface IEncodeJobRepository
 
     Task<IReadOnlyList<RecordingId>> ListRecordingsMadeMoreThanOnceAsync(CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<RecordingId>> ListRecordingsWithUnfinishedJobsAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken);
+
     Task<IReadOnlyList<EncodeSpell>> RecentSpellsAsync(int most, CancellationToken cancellationToken);
 }

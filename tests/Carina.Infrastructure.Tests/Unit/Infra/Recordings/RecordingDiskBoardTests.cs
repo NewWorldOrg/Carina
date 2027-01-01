@@ -35,6 +35,14 @@ public sealed class RecordingDiskBoardTests
 
     private readonly HeldReservationTicks reservations = new();
 
+    private readonly EncodesUnderWay encodes = new();
+
+    private readonly HeldOutputRootMounts mounts = new();
+
+    private readonly CheckWatch checks = new();
+
+    private readonly RecordingMoveMemory memory = new();
+
     private readonly HeldDiskFolderSight sight = new();
 
     private readonly HandTurnedClock clock = new();
@@ -47,6 +55,10 @@ public sealed class RecordingDiskBoardTests
         moves,
         recordings,
         reservations,
+        encodes,
+        mounts,
+        checks,
+        memory,
         sight,
         new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), "/made-up/bulk")] },
         new ReservedDiskNames([new OutputRoot("bulk"), Configured], [new OutputRoot("encoded")]),
@@ -140,7 +152,150 @@ public sealed class RecordingDiskBoardTests
         DiskMoveSummary? near = (await Board.ReadAsync(Cancel)).Board!.Disks[0].Move;
 
         Assert.Equal(new DiskMoveSummary(Shelf, 1, 0, 0, DiskMoveState.Moving), far);
-        Assert.Equal(new DiskMoveSummary(Shelf, 1, 0, 0, DiskMoveState.WaitingForRecording), near);
+        Assert.Equal(new DiskMoveSummary(Shelf, 1, 0, 0, DiskMoveState.WaitingForAStart), near);
+    }
+
+    [Theory(DisplayName = "7.4: what holds the recordings left on a disk is read from where the round reads it — the encodes and the reads of them, the ledger check, what the driver measures and what this process sees")]
+    [InlineData("nothing", DiskMoveState.Moving)]
+    [InlineData("encoded", DiskMoveState.WaitingForUse)]
+    [InlineData("read", DiskMoveState.WaitingForUse)]
+    [InlineData("checked", DiskMoveState.WaitingForCheck)]
+    [InlineData("source away", DiskMoveState.WaitingForDisk)]
+    [InlineData("target away", DiskMoveState.WaitingForDisk)]
+    [InlineData("target unmeasured", DiskMoveState.WaitingForDisk)]
+    [InlineData("encoded out of sight", DiskMoveState.WaitingForDisk)]
+    [InlineData("out of sight", DiskMoveState.Moving)]
+    [InlineData("turned away", DiskMoveState.WaitingForDisk)]
+    [InlineData("rested", DiskMoveState.Moving)]
+    public async Task WhatHoldsAMoveIsReadWhereTheRoundReadsIt(string because, DiskMoveState state)
+    {
+        RecordingMove waiting = RecordingMove.Asked(RecordingId.New(), Shelf, Attic, 1_000, Now);
+        disks.Hold(
+            RecordingDiskShelf.Row(Shelf.Value, "shelf-a", inUse: true),
+            RecordingDiskShelf.Row(Attic.Value, "attic-b", inUse: true));
+        moves.Hold(waiting);
+        driver.Roots =
+        [
+            DiskPlacing.Room(Configured.Value, 40),
+            .. because == "source away" ? [] : (StorageRootDto[])[Found(Shelf, "shelf-a", 70)],
+            .. because == "target away"
+                ? []
+                : (StorageRootDto[])[Found(Attic, "attic-b", 90) with { TotalBytes = because == "target unmeasured" ? 0 : 90 }],
+        ];
+        driver.Disks = [Disk("shelf-a", 70, Shelf.Value), Disk("attic-b", 90, Attic.Value)];
+        checks.IsRunning = because == "checked";
+        using IDisposable? reading = because == "read" ? mounts.Reads.Begin(waiting.RecordingId, Shelf) : null;
+
+        if (because.StartsWith("encoded", StringComparison.Ordinal))
+        {
+            encodes.UnderWay.Add(waiting.RecordingId);
+        }
+
+        if (because.EndsWith("out of sight", StringComparison.Ordinal))
+        {
+            sight.Hidden.Add("shelf-a");
+        }
+
+        if (because is "turned away" or "rested")
+        {
+            memory.TurnedAway(waiting, MoveHold.Disk, clock.GetUtcNow());
+            clock.Turn(because == "rested" ? RecordingMoveSettings.Default.RestAfterBeingPutBack : TimeSpan.FromSeconds(1));
+        }
+
+        DiskBoard board = (await Board.ReadAsync(Cancel)).Board!;
+
+        Assert.Equal(state, board.Disks.Single(line => Shelf.Equals(line.Name)).Move?.State);
+    }
+
+    [Theory(DisplayName = "9.3: the board says a disk is moving exactly when the next round of the moves goes on with one of its recordings, and otherwise names what the round waits for")]
+    [InlineData("nothing", DiskMoveState.Moving)]
+    [InlineData("start near", DiskMoveState.WaitingForAStart)]
+    [InlineData("source written", DiskMoveState.WaitingForRecording)]
+    [InlineData("target written", DiskMoveState.WaitingForRecording)]
+    [InlineData("third disk written", DiskMoveState.Moving)]
+    [InlineData("another not concluded", DiskMoveState.Moving)]
+    [InlineData("not concluded", DiskMoveState.WaitingForRecording)]
+    [InlineData("checked", DiskMoveState.WaitingForCheck)]
+    [InlineData("encoded", DiskMoveState.WaitingForUse)]
+    [InlineData("read", DiskMoveState.WaitingForUse)]
+    [InlineData("source away", DiskMoveState.WaitingForDisk)]
+    [InlineData("target away", DiskMoveState.WaitingForDisk)]
+    [InlineData("target just back", DiskMoveState.WaitingForDisk)]
+    [InlineData("target back and rested", DiskMoveState.Moving)]
+    [InlineData("another copied", DiskMoveState.WaitingForAnotherMove)]
+    [InlineData("copied", DiskMoveState.Moving)]
+    [InlineData("copied and checked", DiskMoveState.Moving)]
+    [InlineData("copied and read", DiskMoveState.Moving)]
+    [InlineData("copied and start near", DiskMoveState.WaitingForAStart)]
+    [InlineData("copied and target written", DiskMoveState.WaitingForRecording)]
+    [InlineData("switched", DiskMoveState.Moving)]
+    [InlineData("switched and start near", DiskMoveState.Moving)]
+    [InlineData("switched and checked", DiskMoveState.WaitingForCheck)]
+    [InlineData("switched and encoded", DiskMoveState.WaitingForUse)]
+    [InlineData("switched and source away", DiskMoveState.WaitingForDisk)]
+    public async Task TheBoardSaysMovingExactlyWhenTheRoundGoesOn(string scene, DiskMoveState state)
+    {
+        using RecordingMoveHarness harness = new();
+        Recording moved = scene == "not concluded"
+            ? harness.OverAndUnweighed(RecordingMoveHarness.Bulk)
+            : harness.Kept(RecordingMoveHarness.Bulk);
+        using IDisposable? reading = await ArrangedAsync(harness, moved, scene);
+        RecordingMoveStep before = harness.Row(moved).Step;
+
+        DiskBoard board = (await BoardOf(harness).ReadAsync(Cancel)).Board!;
+        await harness.TickAsync();
+
+        RecordingMoveStep after = harness.Row(moved).Step;
+        bool wentOn = after > before || after is RecordingMoveStep.Copying;
+
+        Assert.Equal(state, board.Disks.Single(line => RecordingMoveHarness.Bulk.Equals(line.Name)).Move?.State);
+        Assert.Equal(state is DiskMoveState.Moving, wentOn);
+    }
+
+    [Fact(DisplayName = "9.3: the encodes of the recordings being moved are asked for once for the whole board, and not at all while nothing is moved")]
+    public async Task TheEncodesAreAskedForOnceForTheWholeBoard()
+    {
+        driver.Roots = [DiskPlacing.Room(Configured.Value, 40), Found(Shelf, "shelf-a", 70)];
+        RecordingMove failed = RecordingMove.Asked(RecordingId.New(), Configured, Shelf, 1_000, Now).GivenUp("mismatch", Now);
+        moves.Hold(failed);
+
+        await Board.ReadAsync(Cancel);
+
+        Assert.Empty(encodes.AskedAtOnce);
+
+        RecordingMove first = RecordingMove.Asked(RecordingId.New(), Configured, Shelf, 1_000, Now);
+        RecordingMove second = RecordingMove.Asked(RecordingId.New(), Shelf, Configured, 1_000, Now);
+        moves.Hold(first, second);
+
+        await Board.ReadAsync(Cancel);
+
+        Assert.Equal(
+            new HashSet<RecordingId> { first.RecordingId, second.RecordingId },
+            Assert.Single(encodes.AskedAtOnce).ToHashSet());
+    }
+
+    [Fact(DisplayName = "9.3: a disk that is away and switched off stays on the board as missing while a move leaves it or goes to it, and goes once no move needs it")]
+    public async Task ADiskSwitchedOffAndAwayStaysWhileAMoveNeedsIt()
+    {
+        disks.Hold(
+            RecordingDiskShelf.Row(Shelf.Value, "shelf-a", inUse: false),
+            RecordingDiskShelf.Row(Attic.Value, "attic-b", inUse: false));
+        driver.Roots = [DiskPlacing.Room(Configured.Value, 40)];
+        RecordingMove waiting = RecordingMove.Asked(RecordingId.New(), Shelf, Attic, 1_000, Now);
+        moves.Hold(waiting);
+
+        DiskBoard held = (await Board.ReadAsync(Cancel)).Board!;
+        await moves.WithdrawAsync(waiting.RecordingId, Cancel);
+        DiskBoard free = (await Board.ReadAsync(Cancel)).Board!;
+
+        Assert.Equal(
+            [
+                (Configured.Value, null, true, DiskState.InUse, null),
+                (Shelf.Value, "shelf-a", false, DiskState.Missing, DiskMoveState.WaitingForDisk),
+                (Attic.Value, "attic-b", false, DiskState.Missing, null),
+            ],
+            held.Disks.Select(line => (line.Name?.Value, line.Folder, line.InUse, line.State, line.Move?.State)));
+        Assert.Equal([Configured], free.Disks.Select(line => line.Name));
     }
 
     [Fact(DisplayName = "7.4: a move is said to wait while a programme is recorded to the disk it leaves")]
@@ -244,6 +399,120 @@ public sealed class RecordingDiskBoardTests
         Assert.Equal(["bulk", "primary", "spare"], answered.All.Select(root => root.Value).Order(StringComparer.Ordinal));
         Assert.Equal(["bulk", "primary"], unanswered.All.Select(root => root.Value).Order(StringComparer.Ordinal));
         Assert.Equal(Configured, answered.ByDefault);
+    }
+
+    private static async Task<IDisposable?> ArrangedAsync(RecordingMoveHarness harness, Recording moved, string scene)
+    {
+        if (scene == "another copied")
+        {
+            harness.Asked(harness.Kept(RecordingMoveHarness.Attic), RecordingMoveHarness.Shelf);
+            await harness.TickAsync();
+        }
+
+        harness.Asked(moved, RecordingMoveHarness.Shelf);
+        await BroughtToItsStepAsync(harness, scene);
+
+        if (scene.EndsWith("start near", StringComparison.Ordinal))
+        {
+            harness.Reservations.Holding(
+                RecordingTickFixture.Due(1, harness.Now.AddMinutes(1), harness.Now.AddMinutes(31)));
+        }
+
+        if (scene.EndsWith("encoded", StringComparison.Ordinal))
+        {
+            harness.Encodes.UnderWay.Add(moved.Id);
+        }
+
+        if (scene == "another not concluded")
+        {
+            harness.OverAndUnweighed(RecordingMoveHarness.Bulk);
+        }
+
+        harness.Checks.IsRunning = scene.EndsWith("checked", StringComparison.Ordinal);
+        WrittenOrAway(harness, scene);
+
+        return scene.EndsWith("read", StringComparison.Ordinal)
+            ? harness.Mounts.Reads.Begin(moved.Id, RecordingMoveHarness.Bulk)
+            : null;
+    }
+
+    private static async Task BroughtToItsStepAsync(RecordingMoveHarness harness, string scene)
+    {
+        if (scene.StartsWith("target", StringComparison.Ordinal) && scene.Contains("back", StringComparison.Ordinal))
+        {
+            harness.Driver.Away.Add(RecordingMoveHarness.Shelf.Value);
+            await harness.TickAsync();
+            harness.Driver.Away.Clear();
+            harness.Clock.Turn(scene.EndsWith("rested", StringComparison.Ordinal)
+                ? RecordingMoveSettings.Default.RestAfterBeingPutBack
+                : TimeSpan.FromSeconds(1));
+        }
+
+        if (scene.StartsWith("copied", StringComparison.Ordinal) || scene.StartsWith("switched", StringComparison.Ordinal))
+        {
+            await harness.TickAsync();
+        }
+
+        if (scene.StartsWith("switched", StringComparison.Ordinal))
+        {
+            harness.Driver.Places();
+            await harness.TickAsync();
+        }
+    }
+
+    private static void WrittenOrAway(RecordingMoveHarness harness, string scene)
+    {
+        OutputRoot? written = scene switch
+        {
+            "source written" => RecordingMoveHarness.Bulk,
+            "target written" or "copied and target written" => RecordingMoveHarness.Shelf,
+            "third disk written" => RecordingMoveHarness.Attic,
+            _ => null,
+        };
+
+        if (written is not null)
+        {
+            harness.BeingWritten(written);
+        }
+
+        if (scene.EndsWith("source away", StringComparison.Ordinal))
+        {
+            harness.Driver.Away.Add(RecordingMoveHarness.Bulk.Value);
+        }
+
+        if (scene == "target away")
+        {
+            harness.Driver.Away.Add(RecordingMoveHarness.Shelf.Value);
+        }
+    }
+
+    private static RecordingDiskBoard BoardOf(RecordingMoveHarness harness)
+    {
+        OutputRoot[] all = [RecordingMoveHarness.Bulk, RecordingMoveHarness.Shelf, RecordingMoveHarness.Attic];
+        RecordingDriver measured = new()
+        {
+            Roots = [.. all.Where(disk => !harness.Driver.Away.Contains(disk.Value)).Select(disk => DiskPlacing.Room(disk.Value, 90))],
+            Disks = [],
+        };
+
+        return new RecordingDiskBoard(
+            new StorageMonitor(measured, harness.Clock, StorageMonitorSettings.Default),
+            measured,
+            DiskPlacing.ADriverThatChoosesDisks(),
+            new HeldRecordingDisks(),
+            harness.Moves,
+            harness.Recordings,
+            harness.Reservations,
+            harness.Encodes,
+            harness.Mounts,
+            harness.Checks,
+            harness.Memory,
+            new HeldDiskFolderSight(),
+            new IntegritySettings { OutputRoots = harness.Mounts.All() },
+            ReservedDiskNames.None,
+            RecordingTickFixture.Settings,
+            RecordingMoveSettings.Default,
+            harness.Clock);
     }
 
     private static StorageRootDto Found(OutputRoot name, string folder, long free)
