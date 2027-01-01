@@ -16,7 +16,6 @@ namespace Carina.Db.Migrations
     [Migration("20270101025926_RecordingsAreMovedBetweenDisks")]
     partial class RecordingsAreMovedBetweenDisks
     {
-        /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618

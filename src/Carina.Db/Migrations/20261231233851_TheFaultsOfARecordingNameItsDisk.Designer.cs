@@ -16,7 +16,6 @@ namespace Carina.Db.Migrations
     [Migration("20261231233851_TheFaultsOfARecordingNameItsDisk")]
     partial class TheFaultsOfARecordingNameItsDisk
     {
-        /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
