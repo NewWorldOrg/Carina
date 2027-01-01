@@ -151,11 +151,11 @@ public static class MoveWeighing
 
     private static Int128 Weight(MoveCandidate? candidate) => candidate switch
     {
-        { InFlight: true } => RecordingDemand
+        null => MoreThanAnyDiskHolds,
+        { InFlight: false, Bytes: { } observed } => observed,
+        _ => RecordingDemand
             .AtTheHeaviestRate(candidate.WindowStart, candidate.WindowEnd)
             .HeaviestBytes(candidate.WindowStart),
-        { Bytes: { } observed } => observed,
-        _ => MoreThanAnyDiskHolds,
     };
 
     private static long Capped(Int128 bytes) => bytes > long.MaxValue ? long.MaxValue : (long)bytes;

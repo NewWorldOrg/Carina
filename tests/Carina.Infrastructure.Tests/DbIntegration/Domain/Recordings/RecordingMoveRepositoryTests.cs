@@ -198,6 +198,26 @@ public sealed class RecordingMoveRepositoryTests(MigratedRepositoryDatabase data
         Assert.Empty(await WithAsync(moves => moves.OnDiskAsync(Shelf, Cancel)));
     }
 
+    [Fact(DisplayName = "a recording that ended without its file being weighed is read with no size, and one that ended with nothing in its file with a size of nothing")]
+    public async Task ARecordingThatEndedUnweighedIsReadWithNoSize()
+    {
+        IReadOnlyList<Recording> laid = await RecordingMatrix.LaidAsync(
+            container,
+            [RecordingMatrix.EndedUnweighed, recording => RecordingMatrix.Settled(recording, RecordingOutcome.Failed)]);
+        Recording[] onBulk = [.. laid.Where(recording => recording.OutputRoot.Equals(RecordingMatrix.Bulk))];
+        Recording unweighed = onBulk.Single(recording => recording.OutcomeDetail.Any(detail => detail.Fault is RecordingFault.SizeUnobserved));
+        Recording empty = onBulk.Single(recording => !recording.Id.Equals(unweighed.Id));
+        (RecordingId Id, long? Bytes, bool InFlight)[] expected =
+            [.. new[] { (unweighed.Id, (long?)null, false), (empty.Id, (long?)0, false) }.OrderBy(row => row.Id.Value)];
+
+        IReadOnlyList<MoveCandidate> read = await WithAsync(moves => moves.OnDiskAsync(RecordingMatrix.Bulk, Cancel));
+        IReadOnlyList<MoveCandidate> named = await WithAsync(moves => moves.CandidatesAsync([unweighed.Id, empty.Id], Cancel));
+
+        Assert.Equal((0L, 0L), (unweighed.FileSizeObserved, empty.FileSizeObserved));
+        Assert.Equal(expected, read.Select(candidate => (candidate.Id, candidate.Bytes, candidate.InFlight)).OrderBy(row => row.Id.Value));
+        Assert.Equal(expected, named.Select(candidate => (candidate.Id, candidate.Bytes, candidate.InFlight)).OrderBy(row => row.Id.Value));
+    }
+
     [Fact(DisplayName = "the recordings named are read wherever they are, and a name no recording has is simply not among them")]
     public async Task TheRecordingsNamedAreReadWhereverTheyAre()
     {

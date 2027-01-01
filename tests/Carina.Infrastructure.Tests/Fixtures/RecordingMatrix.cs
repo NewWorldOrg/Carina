@@ -222,6 +222,14 @@ internal static class RecordingMatrix
         return recording;
     }
 
+    public static Recording EndedUnweighed(Recording recording)
+    {
+        recording.Wrote(TimeSpan.FromHours(1));
+        recording.FailOnAFullDisk(null, Ended);
+
+        return recording;
+    }
+
     public static Recording Started(OutputRoot root, int eventId)
     {
         RecordingId id = RecordingId.New();

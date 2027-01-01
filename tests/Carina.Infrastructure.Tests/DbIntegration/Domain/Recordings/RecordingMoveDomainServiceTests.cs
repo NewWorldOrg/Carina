@@ -72,6 +72,37 @@ public sealed class RecordingMoveDomainServiceTests(MigratedRepositoryDatabase d
         Assert.Equal(RecordingMatrix.Bulk, (await RecordingAsync()).OutputRoot);
     }
 
+    [Fact(DisplayName = "7.1: a recording the ledger holds as ended without its file being weighed is not asked to a disk that has less room than its whole window, and where it fits its row carries no size")]
+    public async Task ARecordingThatEndedUnweighedIsNotAskedToADiskTooSmallForItsWindow()
+    {
+        Recording unweighed = (await RecordingMatrix.LaidAsync(container, [RecordingMatrix.EndedUnweighed]))
+            .First(recording => recording.OutputRoot.Equals(RecordingMatrix.Bulk));
+        long whole = (long)RecordingDemand
+            .AtTheHeaviestRate(unweighed.ExpectedWindowStart, unweighed.ExpectedWindowEnd)
+            .HeaviestBytes(unweighed.ExpectedWindowStart);
+
+        MoveAsked tooMuch = await WithAsync(service => service.AskAsync(
+            MoveWish.EverythingOn(RecordingMatrix.Bulk),
+            Shelf,
+            [new MoveTarget(Shelf, whole - 1, Int128.Zero)],
+            Cancel));
+        MovePlan? plan = await WithAsync(service => service.PlanAsync(
+            MoveWish.These([unweighed.Id]),
+            [new MoveTarget(Shelf, whole - 1, Int128.Zero)],
+            Cancel));
+        MoveAsked fits = await WithAsync(service => service.AskAsync(
+            MoveWish.These([unweighed.Id]),
+            Shelf,
+            [new MoveTarget(Shelf, whole, Int128.Zero)],
+            Cancel));
+
+        Assert.Equal(0, unweighed.FileSizeObserved);
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal([new MovePlanLine(Shelf, whole - 1, 1, whole, 1)], plan?.Targets);
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), fits);
+        Assert.Null(Assert.Single(await RowsAsync()).Bytes);
+    }
+
     private async Task<RecordingMove> CopyingAsync()
     {
         DateTime at = new(2026, 9, 2, 12, 0, 0, DateTimeKind.Utc);

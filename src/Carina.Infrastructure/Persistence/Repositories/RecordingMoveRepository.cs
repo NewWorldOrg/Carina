@@ -128,8 +128,7 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
     {
         ArgumentNullException.ThrowIfNull(disk);
 
-        return await Candidates(context.Set<Recording>().Where(recording => recording.OutputRoot == disk))
-            .ToListAsync(cancellationToken);
+        return await AsCandidatesAsync(context.Set<Recording>().Where(recording => recording.OutputRoot == disk), cancellationToken);
     }
 
     public async Task<IReadOnlyList<MoveCandidate>> CandidatesAsync(
@@ -140,20 +139,45 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
 
         List<RecordingId> asked = [.. recordings];
 
-        return await Candidates(context.Set<Recording>().Where(recording => asked.Contains(recording.Id)))
-            .ToListAsync(cancellationToken);
+        return await AsCandidatesAsync(context.Set<Recording>().Where(recording => asked.Contains(recording.Id)), cancellationToken);
     }
 
-    private static IQueryable<MoveCandidate> Candidates(IQueryable<Recording> recordings)
-        => recordings
+    private static async Task<IReadOnlyList<MoveCandidate>> AsCandidatesAsync(
+        IQueryable<Recording> recordings,
+        CancellationToken cancellationToken)
+    {
+        List<Row> rows = await recordings
             .AsNoTracking()
             .OrderBy(recording => recording.StartedAtActual)
             .ThenBy(recording => recording.Id)
-            .Select(recording => new MoveCandidate(
+            .Select(recording => new Row(
                 recording.Id,
                 recording.OutputRoot,
                 recording.FileSizeObserved,
+                recording.OutcomeDetail,
                 recording.Outcome == null,
                 recording.ExpectedWindowStart,
-                recording.ExpectedWindowEnd));
+                recording.ExpectedWindowEnd))
+            .ToListAsync(cancellationToken);
+
+        return
+        [
+            .. rows.Select(row => new MoveCandidate(
+                row.Id,
+                row.Disk,
+                RecordingFaults.SizeAsWeighed(row.FileSizeObserved, row.OutcomeDetail),
+                row.InFlight,
+                row.WindowStart,
+                row.WindowEnd)),
+        ];
+    }
+
+    private sealed record Row(
+        RecordingId Id,
+        OutputRoot Disk,
+        long? FileSizeObserved,
+        IReadOnlyList<OutcomeDetail> OutcomeDetail,
+        bool InFlight,
+        DateTime WindowStart,
+        DateTime WindowEnd);
 }

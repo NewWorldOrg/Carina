@@ -133,6 +133,13 @@ public static class RecordingFaults
             _ => [],
         };
 
+    public static long? SizeAsWeighed(long? fileSizeObserved, IEnumerable<OutcomeDetail> detail)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+
+        return detail.Any(noted => noted.Fault is RecordingFault.SizeUnobserved) ? null : fileSizeObserved;
+    }
+
     public static IReadOnlyList<RecordingFault> OfAFullDisk(long? fileSizeBytes)
         => [RecordingFault.DiskExhausted, .. OfTheFileAsWeighed(fileSizeBytes)];
 

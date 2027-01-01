@@ -281,6 +281,46 @@ public sealed class RecordingMoveDomainServiceTests
         Assert.Equal(0, plan?.Targets[1].ShortBytes);
     }
 
+    [Fact(DisplayName = "7.1: a recording that ended without its file being weighed has no size, so it counts as its whole window at the heaviest rate, never as nothing, its row carries no size, and what is asked to the same disk after it is weighed against it")]
+    public async Task ARecordingThatEndedUnweighedCountsAsItsWholeWindow()
+    {
+        MoveCandidate unweighed = new(RecordingId.New(), Bulk, null, false, Now.AddHours(-2), Now.AddHours(-1));
+        moves.Keep(unweighed);
+        long whole = (long)RecordingDemand.AtTheHeaviestRate(unweighed.WindowStart, unweighed.WindowEnd).HeaviestBytes(unweighed.WindowStart);
+        MoveCandidate next = Kept(Bulk, Gigabyte);
+
+        MoveAsked tooMuch = await Service.AskAsync(MoveWish.These([unweighed.Id]), Shelf, [Room(Shelf, whole - 1)], Cancel);
+        MovePlan? plan = await Service.PlanAsync(MoveWish.These([unweighed.Id]), [Room(Shelf, whole - 1)], Cancel);
+        MoveAsked fits = await Service.AskAsync(MoveWish.These([unweighed.Id]), Shelf, [Room(Shelf, whole)], Cancel);
+        MoveAsked behindIt = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, whole + Gigabyte - 1)], Cancel);
+        MoveAsked besideIt = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, whole + Gigabyte)], Cancel);
+
+        Assert.True(whole > 0);
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal([new MovePlanLine(Shelf, whole - 1, 1, whole, 1)], plan?.Targets);
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), fits);
+        Assert.Equal(MoveRefusal.NoRoom, behindIt.Refusal);
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), besideIt);
+        Assert.Null(Assert.Single(moves.Rows, row => row.RecordingId.Equals(unweighed.Id)).Bytes);
+    }
+
+    [Fact(DisplayName = "7.1: a recording asked for while it was written that ended since without its file being weighed still counts as its whole window, not as nothing")]
+    public async Task ARecordingThatEndedUnweighedSinceItWasAskedForStillCountsAsItsWholeWindow()
+    {
+        MoveCandidate written = new(RecordingId.New(), Bulk, null, true, Now.AddMinutes(-30), Now.AddMinutes(30));
+        moves.Keep(written);
+        long whole = MoveWeighing.Bytes([written]);
+        await Service.AskAsync(MoveWish.These([written.Id]), Shelf, [Room(Shelf, long.MaxValue)], Cancel);
+        moves.Keep(written with { InFlight = false });
+        MoveCandidate next = Kept(Bulk, Gigabyte);
+
+        MoveAsked tooMuch = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, whole + Gigabyte - 1)], Cancel);
+        MoveAsked fits = await Service.AskAsync(MoveWish.These([next.Id]), Shelf, [Room(Shelf, whole + Gigabyte)], Cancel);
+
+        Assert.Equal(MoveRefusal.NoRoom, tooMuch.Refusal);
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), fits);
+    }
+
     [Theory(DisplayName = "9.3: between one and a hundred recordings are asked for at once, each counted once however often it is named")]
     [InlineData(0, false)]
     [InlineData(1, true)]

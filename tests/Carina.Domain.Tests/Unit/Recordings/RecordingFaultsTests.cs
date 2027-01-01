@@ -1,3 +1,4 @@
+using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 
 namespace Carina.Domain.Tests.Unit.Recordings;
@@ -43,6 +44,38 @@ public sealed class RecordingFaultsTests
     [InlineData(null)]
     public void ARecordingStoppedByHandThatDidNotEndTruncatedWasNotCutShortOnlyByHand(RecordingOutcome? outcome)
         => Assert.False(RecordingFaults.CutShortOnlyByHand(outcome, [RecordingFault.StoppedByHand]));
+
+    [Fact(DisplayName = "the size of a recording that ended without its file being weighed is not known, whatever number its row holds in its place")]
+    public void TheSizeOfARecordingThatEndedUnweighedIsNotKnown()
+    {
+        OutcomeDetail unobserved = RecordingFactory.Fault(RecordingFault.SizeUnobserved);
+
+        Assert.Null(RecordingFaults.SizeAsWeighed(0, [unobserved]));
+        Assert.Null(RecordingFaults.SizeAsWeighed(0, [RecordingFactory.Fault(RecordingFault.DiskExhausted), unobserved]));
+        Assert.Equal(0, RecordingFaults.SizeAsWeighed(0, [RecordingFactory.Fault(RecordingFault.NothingLanded)]));
+        Assert.Equal(4_096_000, RecordingFaults.SizeAsWeighed(4_096_000, []));
+        Assert.Null(RecordingFaults.SizeAsWeighed(null, []));
+    }
+
+    [Fact(DisplayName = "every way a recording ends without its file being weighed leaves a row that holds nothing for the size and is read as a size not known")]
+    public void EveryWayARecordingEndsUnweighedLeavesASizeReadAsNotKnown()
+    {
+        DateTime at = RecordingFactory.Now.AddMinutes(30);
+        QualityBands bands = QualityThresholdStanding.Bands(QualityThresholdStanding.Over([], RecordingFactory.Now));
+        Recording onAFullDisk = RecordingFactory.Started();
+        Recording leftBehind = RecordingFactory.Started();
+        Recording concluded = RecordingFactory.Started();
+
+        onAFullDisk.FailOnAFullDisk(null, at);
+        leftBehind.SettleOnWhatWasLeft(false, null, bands, at);
+        concluded.Conclude(null, ExpectedBitrate.Terrestrial, bands, at);
+
+        Assert.All(
+            [onAFullDisk, leftBehind, concluded],
+            ended => Assert.Equal(
+                (0L, null),
+                (ended.FileSizeObserved, RecordingFaults.SizeAsWeighed(ended.FileSizeObserved, ended.OutcomeDetail))));
+    }
 
     [Fact(DisplayName = "a write that failed while a recording ran breaks the recording, as a lost driver does")]
     public void AWriteThatFailedBreaksARecording()
