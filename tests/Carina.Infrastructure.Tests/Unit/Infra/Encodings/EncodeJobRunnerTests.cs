@@ -6,12 +6,14 @@ using System.Text;
 using Carina.Domain.Base;
 using Carina.Domain.Captions;
 using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
+using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
 
@@ -725,19 +727,144 @@ public sealed class EncodeJobRunnerTests
         Assert.False(File.Exists(finished));
     }
 
-    [Fact(DisplayName = "a job whose source is under a root this process cannot place is refused without touching anything")]
-    public async Task AJobWhoseSourceIsUnderARootOutOfReachIsRefused()
+    [Fact(DisplayName = "a job whose source is under a root this process cannot place goes back to waiting on the same attempt, with a warning that names the root, and nothing is started or written")]
+    public async Task AJobWhoseSourceIsUnderARootOutOfReachGoesBackToWaiting()
     {
         using var harness = new EncodeHarness();
-        harness.Standing("printf 'the picture' > \"$destination\"");
+        string marker = harness.Room.Under("it-ran");
+        harness.Standing($"printf ran > \"{marker}\"");
         Recording elsewhere = harness.Recorded(root: new OutputRoot("bulk"));
         EncodeJob job = harness.Running(elsewhere.Id, harness.Defined().Id);
 
         EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
 
-        Assert.Equal(EncodeJobStatus.Failed, ended);
-        Assert.Equal(EncodeFailure.CapabilityUnavailable, job.Failure!.Failure);
-        Assert.Contains("'bulk'", job.Failure.Note, StringComparison.Ordinal);
+        Assert.Equal(EncodeJobStatus.Queued, ended);
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt, EncodeHarness.Queued), (job.Status, job.Attempt, job.QueuedAt));
+        Assert.Null(job.StartedAt);
+        Assert.Null(job.Failure);
+        Assert.False(File.Exists(marker));
+        Assert.Empty(harness.Scratch.Files);
+        Assert.Equal([$"saved {job.Id.Wire} Queued"], harness.Jobs.Moves);
+        HeardLine line = Assert.Single(harness.RunnerLog.Saying("goes back to waiting"));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal("bulk", line.Value("Root"));
+        Assert.Equal(EncodeJob.FirstAttempt, line.Value("Attempt"));
+    }
+
+    [Fact(DisplayName = "a job whose recording is on a disk that was taken away after the job was claimed goes back to waiting, and is run to its end once the disk is back")]
+    public async Task AJobWhoseDiskWasTakenAwayWaitsAndRunsOnceTheDiskIsBack()
+    {
+        using var harness = new EncodeHarness();
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        string room = disks.Under("shelf-a", "carina");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(EncodeHarness.Primary, harness.Room.Root), new StorageRootPath(shelf, room));
+        harness.MountsAsSeen = mounts;
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        Recording recording = harness.Recorded(root: shelf);
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        EncodeJobStatus away = await harness.Runner.RunAsync(job, Cancel);
+        IReadOnlyList<OutputRoot> reachWhileAway = harness.Sources.WithinReach();
+        disks.Holding($"shelf-a/carina/{recording.FileName.Value}", Encoding.UTF8.GetBytes(EncodeHarness.Broadcast));
+        ((HandTurnedClock)harness.Clock).Turn(EncodeSources.SetAsideFor);
+        IReadOnlyList<OutputRoot> reachOnceBack = harness.Sources.WithinReach();
+        job.Start(EncodeHarness.Started.AddMinutes(2));
+        EncodeJobStatus back = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Equal(EncodeJobStatus.Queued, away);
+        Assert.Equal([EncodeHarness.Primary], reachWhileAway);
+        Assert.Equal([EncodeHarness.Primary, shelf], reachOnceBack);
+        Assert.Equal(EncodeJobStatus.Completed, back);
+        Assert.Equal(EncodeJob.FirstAttempt, job.Attempt);
+        Assert.Empty(mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "a recording missing from the folder the table names is read from the folder the driver now names for its disk, and the job runs to its end")]
+    public async Task ARecordingIsReadFromTheFolderTheDriverNowNames()
+    {
+        using var harness = new EncodeHarness();
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        disks.HoldingDirectory("shelf-a/carina");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(disks.Under("shelf-b", "carina"));
+        harness.MountsAsSeen = mounts;
+        harness.Standing(WritesTheWorkFileAndReportsProgress);
+        Recording recording = harness.Recorded(root: shelf);
+        disks.Holding($"shelf-b/carina/{recording.FileName.Value}", Encoding.UTF8.GetBytes(EncodeHarness.Broadcast));
+        EncodeJob job = harness.Running(recording.Id, harness.Defined().Id);
+
+        EncodeJobStatus ended = await harness.Runner.RunAsync(job, Cancel);
+
+        Assert.Equal(EncodeJobStatus.Completed, ended);
+        Assert.Equal([shelf], mounts.LookedAgainAt);
+        Assert.Equal(disks.Under("shelf-b", "carina", recording.FileName.Value), harness.Heads.Asked.Single().Source);
+    }
+
+    [Theory(DisplayName = "a recording missing from a found disk's folder does not fail its job while the driver does not name the disk or does not answer: the job goes back to waiting on the same attempt, the job behind it is claimed, and the first is claimed again a minute later")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingMissingFromAFoundDiskDoesNotFailItsJobWhileTheDiskIsNotVouchedFor(bool answered)
+    {
+        using var harness = new EncodeHarness();
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        disks.HoldingDirectory("shelf-a/carina");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(EncodeHarness.Primary, harness.Room.Root), new StorageRootPath(shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
+        harness.MountsAsSeen = mounts;
+        Recording onTheShelf = harness.Recorded(root: shelf);
+        Recording onPrimary = harness.Recorded();
+        EncodeProfile profile = harness.Defined();
+        EncodeJob first = EncodeJob.Queue(EncodeJobId.New(), onTheShelf.Id, profile.Id, EncodeDestinationId.New(), EncodeHarness.Encodes, EncodeHarness.Queued);
+        EncodeJob behind = EncodeJob.Queue(EncodeJobId.New(), onPrimary.Id, profile.Id, EncodeDestinationId.New(), EncodeHarness.Encodes, EncodeHarness.Queued.AddMinutes(1));
+        harness.Jobs.Jobs.AddRange([first, behind]);
+        harness.Jobs.SourceRoots[onTheShelf.Id] = shelf;
+        harness.Jobs.SourceRoots[onPrimary.Id] = EncodeHarness.Primary;
+
+        EncodeJob claimedFirst = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
+        EncodeJobStatus ended = await harness.Runner.RunAsync(claimedFirst, Cancel);
+        EncodeJob claimedNext = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
+        claimedNext.Cancel(EncodeHarness.Started.AddSeconds(1));
+        EncodeClaim withinTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel);
+        ((HandTurnedClock)harness.Clock).Turn(EncodeSources.SetAsideFor);
+        EncodeClaim afterTheMinute = await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel);
+
+        Assert.Same(first, claimedFirst);
+        Assert.Equal(EncodeJobStatus.Queued, ended);
+        Assert.Null(first.Failure);
+        Assert.Same(behind, claimedNext);
+        Assert.Equal(EncodeClaimStanding.SourcesOutOfReach, withinTheMinute.Standing);
+        Assert.Same(first, afterTheMinute.Job);
+        Assert.Equal(EncodeJob.FirstAttempt, first.Attempt);
+    }
+
+    [Fact(DisplayName = "a recording missing from a found disk's folder fails its job as source missing when the driver says the disk is in that folder, and when the driver is an older one that is not asked")]
+    public async Task ARecordingMissingFromADiskThatIsThereIsSourceMissing()
+    {
+        using var harness = new EncodeHarness();
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        string room = disks.HoldingDirectory("shelf-a/carina").Under("shelf-a", "carina");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(shelf, room));
+        harness.MountsAsSeen = mounts;
+        EncodeProfile profile = harness.Defined();
+        EncodeJob vouchedFor = harness.Running(harness.Recorded(root: shelf).Id, profile.Id);
+        EncodeJob notAsked = harness.Running(harness.Recorded(root: shelf).Id, profile.Id);
+
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(room);
+        EncodeJobStatus seen = await harness.Runner.RunAsync(vouchedFor, Cancel);
+        mounts.SecondLook = _ => OutputRootSecondLook.NotAsked(room);
+        EncodeJobStatus older = await harness.Runner.RunAsync(notAsked, Cancel);
+
+        Assert.Equal((EncodeJobStatus.Failed, EncodeJobStatus.Failed), (seen, older));
+        Assert.Equal(EncodeFailure.SourceMissing, vouchedFor.Failure!.Failure);
+        Assert.Equal(EncodeFailure.SourceMissing, notAsked.Failure!.Failure);
     }
 
     [Fact(DisplayName = "only a job the ledger holds as running is run")]
@@ -1357,7 +1484,7 @@ public sealed class EncodeJobRunnerTests
             EncodeDestinationId.New(),
             EncodeHarness.Encodes,
             EncodeHarness.Queued));
-        EncodeJob job = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, Cancel)).Job!;
+        EncodeJob job = (await harness.Jobs.ClaimNextAsync(EncodeHarness.Started, harness.Sources.WithinReach(), Cancel)).Job!;
         EncodeJob? calledOff = null;
         harness.Jobs.WhenSaving = saved =>
         {

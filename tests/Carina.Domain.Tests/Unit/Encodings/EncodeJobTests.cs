@@ -271,6 +271,39 @@ public sealed class EncodeJobTests
         Assert.Null(job.StartedAt);
     }
 
+    [Fact(DisplayName = "a job claimed while the disk of its recording is away goes back to waiting on the same attempt and in the same place in the queue, however often that happens")]
+    public void AJobWhoseSourceIsOutOfReachGoesBackToWaitingOnTheSameAttempt()
+    {
+        EncodeJob job = Running();
+
+        job.WaitForItsSource();
+        job.Start(Ended);
+        job.WaitForItsSource();
+
+        Assert.Equal(EncodeJobStatus.Queued, job.Status);
+        Assert.Equal(EncodeJob.FirstAttempt, job.Attempt);
+        Assert.Equal(Queued, job.QueuedAt);
+        Assert.Null(job.StartedAt);
+        Assert.Null(job.EndedAt);
+        Assert.Null(job.Failure);
+    }
+
+    [Fact(DisplayName = "only a running job that has not begun its run waits for its source: one that waits already, one that ended, one that was routed and one whose programme started do not")]
+    public void OnlyARunningJobThatHasNotBegunItsRunWaitsForItsSource()
+    {
+        EncodeJob waiting = Waiting();
+        EncodeJob failed = Running();
+        failed.Fail(EncodeFailure.SourceMissing, "gone", Ended);
+        EncodeJob routed = RunningForMarks();
+        routed.Routed(Degraded);
+
+        Assert.Throws<InvalidOperationException>(waiting.WaitForItsSource);
+        Assert.Throws<InvalidOperationException>(failed.WaitForItsSource);
+        Assert.Throws<InvalidOperationException>(routed.WaitForItsSource);
+        Assert.Throws<InvalidOperationException>(Marked().WaitForItsSource);
+        Assert.Equal(EncodeJobStatus.Running, routed.Status);
+    }
+
     [Fact(DisplayName = "a job found running when the process comes up goes back to the queue with its attempt counted")]
     public void AJobFoundRunningWhenTheProcessComesUpGoesBackToTheQueue()
     {
@@ -403,6 +436,8 @@ public sealed class EncodeJobTests
         Assert.Null(EncodeClaim.NothingWaiting().Job);
         Assert.Equal(EncodeClaimStanding.AnotherIsRunning, EncodeClaim.AnotherIsRunning().Standing);
         Assert.Equal(EncodeClaimStanding.TakenMeanwhile, EncodeClaim.TakenMeanwhile().Standing);
+        Assert.Equal(EncodeClaimStanding.SourcesOutOfReach, EncodeClaim.SourcesOutOfReach().Standing);
+        Assert.Null(EncodeClaim.SourcesOutOfReach().Job);
     }
 
     [Fact(DisplayName = "a programme reported as begun before the job began is written down as begun when the job began, under its own id; one begun after is written as reported")]

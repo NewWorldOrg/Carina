@@ -119,8 +119,13 @@ public sealed class EncodeJobRepository(CarinaDbContext context) : IEncodeJobRep
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<EncodeClaim> ClaimNextAsync(DateTime at, CancellationToken cancellationToken)
+    public async Task<EncodeClaim> ClaimNextAsync(
+        DateTime at,
+        IReadOnlyCollection<OutputRoot> sourcesWithinReach,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(sourcesWithinReach);
+
         if (at.Kind is not DateTimeKind.Utc)
         {
             throw new ArgumentException("A claim is timed in UTC.", nameof(at));
@@ -128,9 +133,14 @@ public sealed class EncodeJobRepository(CarinaDbContext context) : IEncodeJobRep
 
         DateTime when = at;
 
-        EncodeJobId? next = await context.Set<EncodeJob>()
+        OutputRoot[] reachable = [.. sourcesWithinReach];
+        IQueryable<EncodeJob> waiting = context.Set<EncodeJob>()
             .AsNoTracking()
-            .Where(row => row.Status == EncodeJobStatus.Queued)
+            .Where(row => row.Status == EncodeJobStatus.Queued);
+
+        EncodeJobId? next = await waiting
+            .Where(row => !context.Set<Recording>()
+                .Any(recording => recording.Id == row.RecordingId && !reachable.Contains(recording.OutputRoot)))
             .OrderBy(row => row.QueuedAt)
             .ThenBy(row => row.Id)
             .Select(row => row.Id)
@@ -138,7 +148,9 @@ public sealed class EncodeJobRepository(CarinaDbContext context) : IEncodeJobRep
 
         if (next is null)
         {
-            return EncodeClaim.NothingWaiting();
+            return await waiting.AnyAsync(cancellationToken)
+                ? EncodeClaim.SourcesOutOfReach()
+                : EncodeClaim.NothingWaiting();
         }
 
         int written;

@@ -71,6 +71,75 @@ public sealed class EncodeDispatchTests
         Assert.Null(look.Ended);
     }
 
+    [Fact(DisplayName = "a job whose recording is on a disk that is not there stays waiting on its attempt while the job behind it is claimed, and is claimed once the disk is back")]
+    public async Task AJobWhoseDiskIsNotThereStaysWaitingWhileTheJobBehindItIsClaimed()
+    {
+        using var room = new TempTree();
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(EncodeHarness.Primary, room.Root), new StorageRootPath(shelf, disks.Under("shelf-a", "carina")));
+        HeldEncodeJobs held = new();
+        EncodeJob onTheShelf = Waiting();
+        EncodeJob behind = EncodeJob.Queue(EncodeJobId.New(), RecordingId.New(), EncodeProfileId.New(), EncodeDestinationId.New(), EncodeHarness.Primary, EncodeHarness.Queued.AddMinutes(1));
+        held.Jobs.AddRange([onTheShelf, behind]);
+        held.SourceRoots[onTheShelf.RecordingId] = shelf;
+        held.SourceRoots[behind.RecordingId] = EncodeHarness.Primary;
+        EncodeDispatch dispatch = Dispatch(held, new EncodeSettings { MostAttempts = 3 }, mounts: mounts);
+
+        EncodeLook whileAway = await dispatch.LookAsync(Cancel);
+        (EncodeJobStatus Status, int Attempt, DateTime QueuedAt) passedOver = (onTheShelf.Status, onTheShelf.Attempt, onTheShelf.QueuedAt);
+        disks.HoldingDirectory("shelf-a/carina");
+        EncodeLook onceBack = await dispatch.LookAsync(Cancel);
+
+        Assert.Equal((EncodeClaimStanding.Claimed, behind.Id), (whileAway.Standing, whileAway.Job));
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt, EncodeHarness.Queued), passedOver);
+        Assert.Equal((EncodeClaimStanding.Claimed, onTheShelf.Id), (onceBack.Standing, onceBack.Job));
+    }
+
+    [Fact(DisplayName = "a queue whose every job waits for a disk starts nothing, tells the screens nothing, and says so once until the wait is over")]
+    public async Task AQueueWhoseEveryJobWaitsForADiskSaysSoOnce()
+    {
+        using var disks = new TempTree();
+        OutputRoot shelf = new("shelf-a-0a1b2c3d");
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(shelf, disks.Under("shelf-a", "carina")));
+        HeldEncodeJobs held = new();
+        EncodeJob onTheShelf = Waiting();
+        held.Jobs.Add(onTheShelf);
+        held.SourceRoots[onTheShelf.RecordingId] = shelf;
+        SilentEvents events = new();
+        HeardOf<EncodeDispatch> heard = new();
+        EncodeDispatch dispatch = Dispatch(held, new EncodeSettings { MostAttempts = 3 }, events: events, heard: heard, mounts: mounts);
+
+        EncodeLook first = await dispatch.LookAsync(Cancel);
+        EncodeLook second = await dispatch.LookAsync(Cancel);
+
+        Assert.Equal(EncodeClaimStanding.SourcesOutOfReach, first.Standing);
+        Assert.Equal(EncodeClaimStanding.SourcesOutOfReach, second.Standing);
+        Assert.Null(first.Job);
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt), (onTheShelf.Status, onTheShelf.Attempt));
+        Assert.Empty(events.Signalled);
+        HeardLine told = Assert.Single(heard.Saying("is not within reach"));
+        Assert.Equal(LogLevel.Information, told.Level);
+    }
+
+    [Fact(DisplayName = "a process that stopped right after a job went back to waiting for its disk finds the job waiting on the same attempt, and puts nothing back")]
+    public async Task AProcessThatStoppedAfterAJobWentBackToWaitingFindsItOnTheSameAttempt()
+    {
+        HeldEncodeJobs held = new();
+        EncodeJob job = Waiting();
+        job.Start(EncodeHarness.Started);
+        job.WaitForItsSource();
+        held.Jobs.Add(job);
+
+        EncodeRestartReport report = await Dispatch(held, new EncodeSettings { MostAttempts = 3 }).RecoverAsync(Cancel);
+
+        Assert.Equal(0, report.Found);
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt, EncodeHarness.Queued), (job.Status, job.Attempt, job.QueuedAt));
+        Assert.Empty(held.Moves);
+    }
+
     [Fact(DisplayName = "BR-ED2-011: a job the ledger holds as running while this process runs none is put back at a look with its attempt counted and a warning saying why, and the job behind it is claimed")]
     public async Task AJobHeldAsRunningWhileThisProcessRunsNoneIsPutBackAtALook()
     {
@@ -972,9 +1041,11 @@ public sealed class EncodeDispatchTests
         bool cardIsUsable = true,
         HeardOf<EncodeDispatch>? heard = null,
         HeardOf<EncodeRestart>? restartHeard = null,
-        EncodeEncoderChoice chosen = EncodeEncoderChoice.Auto)
+        EncodeEncoderChoice chosen = EncodeEncoderChoice.Auto,
+        IOutputRootMounts? mounts = null,
+        HandTurnedClock? turned = null)
     {
-        var clock = new HandTurnedClock(new DateTimeOffset(Now));
+        HandTurnedClock clock = turned ?? new HandTurnedClock(new DateTimeOffset(Now));
         var services = new ServiceCollection();
         services.AddScoped<IEncodeJobRepository>(_ => held);
         services.AddScoped<RecordingEncodeDomainService>();
@@ -1026,6 +1097,7 @@ public sealed class EncodeDispatchTests
                 machine,
                 new MachineSettings(),
                 scopes),
+            new EncodeSources(mounts ?? new OutputRootMounts(new IntegritySettings()), clock),
             events ?? new SilentEvents(),
             clock,
             heard is null ? NullLogger<EncodeDispatch>.Instance : heard);

@@ -16,6 +16,7 @@ public sealed class EncodeDispatch(
     IServiceScopeFactory scopes,
     EncodeSettings settings,
     EncodeQueueTurn turn,
+    EncodeSources sources,
     IAppEventPublisher events,
     TimeProvider clock,
     ILogger<EncodeDispatch> logger) : BackgroundService
@@ -64,7 +65,10 @@ public sealed class EncodeDispatch(
 
     private void TellTheWait(EncodeClaimStanding standing)
     {
-        EncodeClaimStanding? waits = standing is EncodeClaimStanding.AnotherIsRunning or EncodeClaimStanding.AViewerHoldsTheCard
+        EncodeClaimStanding? waits = standing
+            is EncodeClaimStanding.AnotherIsRunning
+            or EncodeClaimStanding.AViewerHoldsTheCard
+            or EncodeClaimStanding.SourcesOutOfReach
             ? standing
             : null;
         EncodeClaimStanding? waited = waitsOn;
@@ -92,6 +96,14 @@ public sealed class EncodeDispatch(
             return;
         }
 
+        if (waits is EncodeClaimStanding.SourcesOutOfReach)
+        {
+            logger.LogInformation(
+                "Every job waiting in the encode queue is for a recording on an output root that is not within reach of this process, so the queue waits for one to come back.");
+
+            return;
+        }
+
         logger.LogInformation("The encode queue no longer waits; what held it back ({Waited}) is over.", waited);
     }
 
@@ -115,7 +127,7 @@ public sealed class EncodeDispatch(
 
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IEncodeJobRepository jobs = scope.ServiceProvider.GetRequiredService<IEncodeJobRepository>();
-        EncodeClaim claim = await jobs.ClaimNextAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
+        EncodeClaim claim = await jobs.ClaimNextAsync(clock.GetUtcNow().UtcDateTime, sources.WithinReach(), cancellationToken);
 
         if (claim.Job is not { } job)
         {

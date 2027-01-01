@@ -35,6 +35,8 @@ internal sealed class EncodeHarness : IDisposable
 
     public const string Broadcast = "the broadcast";
 
+    private EncodeSources? sources;
+
     public EncodeHarness(bool workingBeside = true)
     {
         Room = new TempTree();
@@ -70,7 +72,11 @@ internal sealed class EncodeHarness : IDisposable
 
     public IntegritySettings Mounts { get; }
 
-    public EncodePlaces Places => new(new OutputRootMounts(Mounts), Settings);
+    public IOutputRootMounts? MountsAsSeen { get; set; }
+
+    public EncodePlaces Places => new(MountsAsSeen ?? new OutputRootMounts(Mounts), Settings);
+
+    public EncodeSources Sources => sources ??= new EncodeSources(MountsAsSeen ?? new OutputRootMounts(Mounts), Clock);
 
     public TimeProvider Clock { get; set; }
 
@@ -128,7 +134,7 @@ internal sealed class EncodeHarness : IDisposable
         Jobs,
         Profiles,
         Recordings,
-        Places,
+        Sources,
         ScratchFiles,
         Placer,
         Succession,
@@ -361,6 +367,7 @@ internal sealed class EncodeHarness : IDisposable
     public void StandIn(IServiceCollection services)
     {
         services.AddSingleton(Places);
+        services.AddSingleton(Sources);
         services.AddSingleton(Settings);
         services.AddSingleton(Programmes);
         services.AddSingleton(MachineReader);

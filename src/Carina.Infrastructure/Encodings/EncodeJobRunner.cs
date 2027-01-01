@@ -15,7 +15,7 @@ public sealed class EncodeJobRunner(
     IEncodeJobRepository jobs,
     IEncodeProfileRepository profiles,
     IRecordingRepository recordings,
-    EncodePlaces places,
+    EncodeSources sources,
     EncodeScratchFiles scratch,
     EncodeArtefactPlacer placer,
     EncodeArtefactSuccession succession,
@@ -56,18 +56,14 @@ public sealed class EncodeJobRunner(
             return await RefuseAsync(job, EncodeFailure.SourceMissing, "the ledger holds no recording for this job", cancellationToken);
         }
 
-        if (places.WhereTheRecordingIs(recording.OutputRoot) is not { } mounted)
+        EncodeSource found = await sources.FindAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+
+        if (found.Standing is EncodeSourceStanding.OutOfReach)
         {
-            return await RefuseAsync(
-                job,
-                EncodeFailure.CapabilityUnavailable,
-                $"nothing tells this process where output root '{recording.OutputRoot.Value}' is mounted",
-                cancellationToken);
+            return await WaitForTheSourceAsync(job, recording, cancellationToken);
         }
 
-        var source = new FileInfo(Path.Combine(mounted, recording.FileName.Value));
-
-        if (!source.Exists)
+        if (found.File is not { } source)
         {
             return await RefuseAsync(
                 job,
@@ -586,6 +582,21 @@ public sealed class EncodeJobRunner(
             (int)Math.Round(done * 100),
             progress.Speed.ToString("0.00", CultureInfo.InvariantCulture),
             progress.Left is { } left ? left.ToString("c", CultureInfo.InvariantCulture) : "an unknown time");
+    }
+
+    private async Task<EncodeJobStatus> WaitForTheSourceAsync(EncodeJob job, Recording recording, CancellationToken cancellationToken)
+    {
+        job.WaitForItsSource();
+        await jobs.SaveAsync(job, cancellationToken);
+
+        logger.LogWarning(
+            "Job {Job} goes back to waiting on attempt {Attempt}: output root {Root}, which holds its recording, is not "
+            + "within reach of this process, and the job is not tried until it is.",
+            job.Id.Wire,
+            job.Attempt,
+            recording.OutputRoot.Value);
+
+        return job.Status;
     }
 
     private async Task<EncodeJobStatus> RefuseAsync(

@@ -1,7 +1,10 @@
 using Carina.Domain.Base;
+using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Machines;
+using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
+using Carina.Domain.Reservations;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 
@@ -25,6 +28,10 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
     private static readonly DateTime Ended = new(2026, 9, 5, 4, 0, 0, DateTimeKind.Utc);
 
     private static readonly OutputRoot Primary = new("primary");
+
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
+
+    private static int recordingsBegun;
 
     private static readonly DateTime CaptionsMadeAt = Queued.AddHours(2);
 
@@ -342,7 +349,7 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
         }
 
         await using AsyncServiceScope claiming = container.CreateAsyncScope();
-        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Started, Cancel);
+        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Started, [], Cancel);
 
         Assert.Equal(EncodeClaimStanding.Claimed, claim.Standing);
         Assert.NotNull(claim.Job);
@@ -374,7 +381,7 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
         }
 
         await using AsyncServiceScope claiming = container.CreateAsyncScope();
-        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Ended, Cancel);
+        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Ended, [], Cancel);
 
         Assert.Equal(EncodeClaimStanding.AnotherIsRunning, claim.Standing);
         Assert.Null(claim.Job);
@@ -403,7 +410,7 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
         {
             await using AsyncServiceScope claiming = container.CreateAsyncScope();
 
-            return await Jobs(claiming).ClaimNextAsync(Started, Cancel);
+            return await Jobs(claiming).ClaimNextAsync(Started, [], Cancel);
         }));
 
         Assert.Single(claims, claim => claim.Standing is EncodeClaimStanding.Claimed);
@@ -421,10 +428,110 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
         await ClearAsync();
 
         await using AsyncServiceScope claiming = container.CreateAsyncScope();
-        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Started, Cancel);
+        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Started, [], Cancel);
 
         Assert.Equal(EncodeClaimStanding.NothingWaiting, claim.Standing);
         Assert.Empty(await Jobs(claiming).ListRunningAsync(Cancel));
+    }
+
+    [Fact(DisplayName = "a waiting job whose recording is under a root out of reach is passed over for the one behind it and stays as it was; with nothing else waiting the claim says the sources are out of reach; once its root is within reach it is claimed on its first attempt")]
+    public async Task AWaitingJobWhoseRecordingIsOutOfReachIsPassedOver()
+    {
+        await ClearAsync();
+        (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
+        Recording onTheShelf = await RecordedAsync(Shelf);
+        Recording onPrimary = await RecordedAsync(Primary);
+        EncodeJob earlier = EncodeJob.Queue(EncodeJobId.New(), onTheShelf.Id, profile.Id, destination.Id, Primary, Queued.AddMinutes(-5));
+        EncodeJob later = Job(profile, destination, onPrimary.Id);
+
+        await using (AsyncServiceScope writing = container.CreateAsyncScope())
+        {
+            IEncodeJobRepository repository = Jobs(writing);
+            await repository.AddAsync(earlier, Cancel);
+            await repository.AddAsync(later, Cancel);
+        }
+
+        EncodeClaim whileAway;
+        EncodeJob? passedOver;
+
+        await using (AsyncServiceScope claiming = container.CreateAsyncScope())
+        {
+            whileAway = await Jobs(claiming).ClaimNextAsync(Started, [Primary], Cancel);
+            passedOver = await Jobs(claiming).FindAsync(earlier.Id, Cancel);
+            whileAway.Job!.Cancel(Ended);
+            await Jobs(claiming).SaveAsync(whileAway.Job, Cancel);
+        }
+
+        EncodeClaim nothingWithinReach;
+
+        await using (AsyncServiceScope claiming = container.CreateAsyncScope())
+        {
+            nothingWithinReach = await Jobs(claiming).ClaimNextAsync(Started, [Primary], Cancel);
+        }
+
+        await using AsyncServiceScope back = container.CreateAsyncScope();
+        EncodeClaim onceBack = await Jobs(back).ClaimNextAsync(Ended.AddMinutes(1), [Primary, Shelf], Cancel);
+
+        Assert.Equal((EncodeClaimStanding.Claimed, later.Id), (whileAway.Standing, whileAway.Job.Id));
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt, earlier.QueuedAt), (passedOver!.Status, passedOver.Attempt, passedOver.QueuedAt));
+        Assert.Null(passedOver.StartedAt);
+        Assert.Equal(EncodeClaimStanding.SourcesOutOfReach, nothingWithinReach.Standing);
+        Assert.Null(nothingWithinReach.Job);
+        Assert.Equal((EncodeClaimStanding.Claimed, earlier.Id), (onceBack.Standing, onceBack.Job!.Id));
+        Assert.Equal(EncodeJob.FirstAttempt, onceBack.Job.Attempt);
+    }
+
+    [Fact(DisplayName = "a waiting job whose recording the ledger does not hold is claimed whatever is within reach, so that it ends as it always did")]
+    public async Task AWaitingJobWhoseRecordingTheLedgerDoesNotHoldIsClaimedWhateverIsWithinReach()
+    {
+        await ClearAsync();
+        (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
+        EncodeJob orphan = Job(profile, destination);
+
+        await using (AsyncServiceScope writing = container.CreateAsyncScope())
+        {
+            await Jobs(writing).AddAsync(orphan, Cancel);
+        }
+
+        await using AsyncServiceScope claiming = container.CreateAsyncScope();
+        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(Started, [], Cancel);
+
+        Assert.Equal((EncodeClaimStanding.Claimed, orphan.Id), (claim.Standing, claim.Job!.Id));
+    }
+
+    [Fact(DisplayName = "a claimed job that goes back to waiting for its source is written as waiting, with no start, on the same attempt and in the same place, twice over, and is claimed again on that attempt")]
+    public async Task AClaimedJobThatGoesBackToWaitingForItsSourceIsWrittenAsWaiting()
+    {
+        await ClearAsync();
+        (EncodeProfile profile, EncodeDestination destination) = await DefinedAsync();
+        EncodeJob job = Job(profile, destination);
+
+        await using (AsyncServiceScope writing = container.CreateAsyncScope())
+        {
+            await Jobs(writing).AddAsync(job, Cancel);
+        }
+
+        for (int time = 0; time < 2; time++)
+        {
+            await using AsyncServiceScope bouncing = container.CreateAsyncScope();
+            EncodeJob claimed = (await Jobs(bouncing).ClaimNextAsync(Started.AddMinutes(time), [], Cancel)).Job!;
+            claimed.WaitForItsSource();
+            await Jobs(bouncing).SaveAsync(claimed, Cancel);
+        }
+
+        EncodeJob? written;
+
+        await using (AsyncServiceScope reading = container.CreateAsyncScope())
+        {
+            written = await Jobs(reading).FindAsync(job.Id, Cancel);
+        }
+
+        await using AsyncServiceScope again = container.CreateAsyncScope();
+        EncodeClaim claim = await Jobs(again).ClaimNextAsync(Ended, [], Cancel);
+
+        Assert.Equal((EncodeJobStatus.Queued, EncodeJob.FirstAttempt, Queued), (written!.Status, written.Attempt, written.QueuedAt));
+        Assert.Null(written.StartedAt);
+        Assert.Equal((EncodeClaimStanding.Claimed, job.Id, EncodeJob.FirstAttempt), (claim.Standing, claim.Job!.Id, claim.Job.Attempt));
     }
 
     [Fact(DisplayName = "a running job put back by a restart is claimed again on its next attempt")]
@@ -439,13 +546,13 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
             IEncodeJobRepository repository = Jobs(first);
             await repository.AddAsync(job, Cancel);
 
-            EncodeJob claimed = (await repository.ClaimNextAsync(Started, Cancel)).Job!;
+            EncodeJob claimed = (await repository.ClaimNextAsync(Started, [], Cancel)).Job!;
             Assert.Equal(EncodeRecovery.PutBack, claimed.Recover(3, Ended));
             await repository.SaveAsync(claimed, Cancel);
         }
 
         await using AsyncServiceScope second = container.CreateAsyncScope();
-        EncodeClaim again = await Jobs(second).ClaimNextAsync(Ended.AddMinutes(1), Cancel);
+        EncodeClaim again = await Jobs(second).ClaimNextAsync(Ended.AddMinutes(1), [], Cancel);
 
         Assert.Equal(EncodeClaimStanding.Claimed, again.Standing);
         Assert.Equal(2, again.Job!.Attempt);
@@ -557,7 +664,7 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
 
         await using (AsyncServiceScope running = container.CreateAsyncScope())
         {
-            ran = (await Jobs(running).ClaimNextAsync(Started, Cancel)).Job!;
+            ran = (await Jobs(running).ClaimNextAsync(Started, [], Cancel)).Job!;
         }
 
         ran.Fail(EncodeFailure.FfmpegExitedNonZero, "the programme exited 1", Ended);
@@ -572,7 +679,7 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
         Assert.Equal(EncodeJobStatus.Failed, read!.Status);
         Assert.Equal(EncodeFailure.FfmpegExitedNonZero, read.Failure!.Failure);
         Assert.Equal(Ended, read.EndedAt);
-        Assert.Equal(EncodeClaimStanding.NothingWaiting, (await Jobs(reading).ClaimNextAsync(Ended, Cancel)).Standing);
+        Assert.Equal(EncodeClaimStanding.NothingWaiting, (await Jobs(reading).ClaimNextAsync(Ended, [], Cancel)).Standing);
     }
 
     [Fact]
@@ -591,7 +698,7 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
 
         await using (AsyncServiceScope running = container.CreateAsyncScope())
         {
-            ran = (await Jobs(running).ClaimNextAsync(Started, Cancel)).Job!;
+            ran = (await Jobs(running).ClaimNextAsync(Started, [], Cancel)).Job!;
         }
 
         await using (AsyncServiceScope cancelling = container.CreateAsyncScope())
@@ -845,6 +952,42 @@ public sealed class EncodeJobRepositoryTests(RepositoryDatabase database) : IAsy
         await Destinations(writing).AddAsync(destination, Cancel);
 
         return (profile, destination);
+    }
+
+    private async Task<Recording> RecordedAsync(OutputRoot root)
+    {
+        DateTime began = Queued.AddDays(-40).AddMinutes(Interlocked.Increment(ref recordingsBegun));
+        RecordingId id = RecordingId.New();
+        Recording recording = Recording.Begin(
+            id,
+            null,
+            new ProgrammeRef(new NetworkId(32736), new ServiceId(1024), new EventId(7301), began),
+            root,
+            RecordingFileName.For(id, ".ts"),
+            began,
+            began.AddMinutes(30),
+            new ProgrammeSnapshot(
+                "A programme",
+                string.Empty,
+                string.Empty,
+                [],
+                began,
+                AudioMode.Undetermined,
+                ProgrammeSnapshot.SoundsUnannounced),
+            null,
+            BroadcastGroupRole.Standalone,
+            began,
+            null,
+            true);
+        recording.Wrote(TimeSpan.FromMinutes(30));
+        recording.Abort(began.AddMinutes(30));
+        recording.Settle(RecordingOutcome.Complete, 1_200_000, began.AddMinutes(30));
+
+        await using AsyncServiceScope writing = container.CreateAsyncScope();
+        Context(writing).Add(recording);
+        await Context(writing).SaveChangesAsync(Cancel);
+
+        return recording;
     }
 
     private static EncodeJob Job(EncodeProfile profile, EncodeDestination destination, RecordingId? recording = null)
