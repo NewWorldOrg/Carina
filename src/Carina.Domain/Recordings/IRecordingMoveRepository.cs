@@ -6,7 +6,10 @@ public sealed record MoveCandidate(
     long? Bytes,
     bool InFlight,
     DateTime WindowStart,
-    DateTime WindowEnd);
+    DateTime WindowEnd)
+{
+    public bool MayHaveLeftAFile { get; init; } = Bytes is not null;
+}
 
 public interface IRecordingMoveRepository
 {

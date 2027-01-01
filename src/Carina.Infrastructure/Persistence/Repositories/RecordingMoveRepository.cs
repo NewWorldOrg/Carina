@@ -154,6 +154,8 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
                 recording.Id,
                 recording.OutputRoot,
                 recording.FileSizeObserved,
+                recording.WrittenDurationMs,
+                recording.CcTotalPackets,
                 recording.OutcomeDetail,
                 recording.Outcome == null,
                 recording.ExpectedWindowStart,
@@ -168,7 +170,14 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
                 RecordingFaults.SizeAsWeighed(row.FileSizeObserved, row.OutcomeDetail),
                 row.InFlight,
                 row.WindowStart,
-                row.WindowEnd)),
+                row.WindowEnd)
+            {
+                MayHaveLeftAFile = RecordingFaults.MayHaveLeftAFile(
+                    row.FileSizeObserved,
+                    row.WrittenDurationMs,
+                    row.PacketsCounted,
+                    row.OutcomeDetail),
+            }),
         ];
     }
 
@@ -176,6 +185,8 @@ public sealed class RecordingMoveRepository(CarinaDbContext context) : IRecordin
         RecordingId Id,
         OutputRoot Disk,
         long? FileSizeObserved,
+        long WrittenDurationMs,
+        long? PacketsCounted,
         IReadOnlyList<OutcomeDetail> OutcomeDetail,
         bool InFlight,
         DateTime WindowStart,

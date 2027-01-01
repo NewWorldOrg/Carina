@@ -1,5 +1,6 @@
 using Carina.Domain.Base;
 using Carina.Domain.Encodings;
+using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.TestSupport;
 
@@ -285,6 +286,41 @@ public sealed class RecordingDisposalDomainServiceTests
         using RecordingDisposal disposal = await Disposal.WeighAsync(never.Id, Cancel);
 
         Assert.Equal(never.Id, disposal.Recording?.Id);
+        Assert.False(disposal.NoFileIsExpectedOnItsDisk);
+    }
+
+    [Fact(DisplayName = "a recording that was written for a while, or that nobody watched to its end, expects a file on its disk though its size could not be seen when it ended, so an empty root is taken for a lost mount and its row stays")]
+    public async Task ARecordingThatWasWrittenExpectsAFileThoughItsSizeWasNeverSeen()
+    {
+        Recording written = RecordingFactory.Started();
+        written.Wrote(TimeSpan.FromMinutes(20));
+        written.FailOnAFullDisk(null, RecordingFactory.Now.AddMinutes(30));
+        Recording unwatched = RecordingFactory.Started();
+        unwatched.SettleOnWhatWasLeft(
+            true,
+            null,
+            QualityThresholdStanding.Bands(QualityThresholdStanding.Over([], RecordingFactory.Now)),
+            RecordingFactory.Now.AddMinutes(30));
+
+        foreach (Recording recording in new[] { written, unwatched })
+        {
+            recordings.Recordings.Add(recording);
+            using RecordingDisposal disposal = await Disposal.WeighAsync(recording.Id, Cancel);
+
+            Assert.Null(disposal.Refusal);
+            Assert.False(disposal.NoFileIsExpectedOnItsDisk);
+        }
+    }
+
+    [Fact(DisplayName = "a file is expected on the disk while another recording there may have left one though its size was never seen")]
+    public async Task AFileIsExpectedWhereAnotherRecordingMayHaveLeftOne()
+    {
+        Recording never = EndedWithoutAFile();
+        recordings.Recordings.Add(never);
+        moves.Keep(On(never.OutputRoot, RecordingId.New(), null) with { MayHaveLeftAFile = true });
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(never.Id, Cancel);
+
         Assert.False(disposal.NoFileIsExpectedOnItsDisk);
     }
 

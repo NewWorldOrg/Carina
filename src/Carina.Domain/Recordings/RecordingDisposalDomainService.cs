@@ -96,14 +96,20 @@ public sealed class RecordingDisposalDomainService(
 
     private async Task<bool> NoFileIsExpectedOnTheDiskOfAsync(Recording recording, CancellationToken writing)
     {
-        if (RecordingFaults.SizeAsWeighed(recording.FileSizeObserved, recording.OutcomeDetail) is not null)
+        bool mayHaveLeftOne = RecordingFaults.MayHaveLeftAFile(
+            recording.FileSizeObserved,
+            recording.WrittenDurationMs,
+            recording.CcTotalPackets,
+            recording.OutcomeDetail);
+
+        if (mayHaveLeftOne)
         {
             return false;
         }
 
         IReadOnlyList<MoveCandidate> onItsDisk = await moves.OnDiskAsync(recording.OutputRoot, writing);
 
-        if (onItsDisk.Any(held => held.InFlight || held.Bytes is not null))
+        if (onItsDisk.Any(held => held.InFlight || held.MayHaveLeftAFile))
         {
             return false;
         }

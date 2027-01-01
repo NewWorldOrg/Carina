@@ -116,6 +116,12 @@ public static class RecordingFaults
         RecordingFault.ScramblingUnresolved,
     ];
 
+    public static readonly IReadOnlyList<RecordingFault> ThatNobodyWatched =
+    [
+        RecordingFault.LeftRunningUnwatched,
+        RecordingFault.DriverReplaced,
+    ];
+
     public static bool CutShortOnlyByHand(RecordingOutcome? outcome, IReadOnlyCollection<RecordingFault> faults)
         => outcome is RecordingOutcome.Truncated
             && faults.Any(fault => fault is RecordingFault.StoppedByHand)
@@ -145,6 +151,20 @@ public static class RecordingFaults
         ArgumentNullException.ThrowIfNull(detail);
 
         return detail.Any(noted => noted.Fault is RecordingFault.SizeUnobserved) ? null : fileSizeObserved;
+    }
+
+    public static bool MayHaveLeftAFile(
+        long? fileSizeObserved,
+        long writtenDurationMs,
+        long? packetsCounted,
+        IReadOnlyCollection<OutcomeDetail> detail)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+
+        return SizeAsWeighed(fileSizeObserved, detail) is not null
+            || writtenDurationMs > 0
+            || packetsCounted > 0
+            || detail.Any(noted => ThatNobodyWatched.Contains(noted.Fault));
     }
 
     public static IReadOnlyList<RecordingFault> OfAFullDisk(long? fileSizeBytes)

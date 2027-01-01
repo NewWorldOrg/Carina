@@ -71,7 +71,7 @@ public sealed class RecordingDisposalDomainServiceTests : IClassFixture<Migrated
     {
         Recording never = (await RecordingMatrix.LaidAsync(
             container,
-            [RecordingMatrix.EndedUnweighed, recording => RecordingMatrix.Settled(recording, RecordingOutcome.Complete)]))
+            [RecordingMatrix.EndedWithoutAFile, recording => RecordingMatrix.Settled(recording, RecordingOutcome.Complete)]))
             .Single(recording => recording.OutputRoot.Equals(RecordingMatrix.Bulk)
                 && recording.OutcomeDetail.Any(detail => detail.Fault is RecordingFault.SizeUnobserved));
         IReadOnlyList<MoveCandidate> onBulk = await WithRowsAsync(moves => moves.OnDiskAsync(RecordingMatrix.Bulk, Cancel));
@@ -88,6 +88,19 @@ public sealed class RecordingDisposalDomainServiceTests : IClassFixture<Migrated
         bool onceItsSourceIsGone = await ExpectsNoFileAsync(never.Id);
 
         Assert.Equal((false, false, true), (whileItIsThere, whileItsSourceIsThere, onceItsSourceIsGone));
+    }
+
+    [Fact(DisplayName = "a recording that was written for an hour and whose file could not be seen when it ended, and one that wrote nothing beside it, both expect a file on their disk though the ledger holds no size there, so an empty root is taken for a lost mount")]
+    public async Task AFileIsExpectedWhereARecordingWasWrittenThoughItsSizeWasNeverSeen()
+    {
+        Recording[] onBulk =
+        [
+            .. (await RecordingMatrix.LaidAsync(container, [RecordingMatrix.EndedUnweighed, RecordingMatrix.EndedWithoutAFile]))
+                .Where(recording => recording.OutputRoot.Equals(RecordingMatrix.Bulk))
+                .OrderByDescending(recording => recording.Written),
+        ];
+
+        Assert.Equal((false, false), (await ExpectsNoFileAsync(onBulk[0].Id), await ExpectsNoFileAsync(onBulk[1].Id)));
     }
 
     [Fact(DisplayName = "1.5 delete first: a copy the round begins while the throwing away weighs the recording waits for the turn, and is then not begun because its waiting row was withdrawn")]

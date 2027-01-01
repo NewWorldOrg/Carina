@@ -235,6 +235,26 @@ public sealed class RecordingMoveRepositoryTests(MigratedRepositoryDatabase data
         Assert.Equal(expected, named.Select(candidate => (candidate.Id, candidate.Bytes, candidate.InFlight)).OrderBy(row => row.Id.Value));
     }
 
+    [Fact(DisplayName = "a recording without a size is read as one that may have left a file when it was written for a while or nobody watched it to its end, and as one that left none when it wrote nothing")]
+    public async Task ARecordingWithoutASizeIsReadAsOneThatMayHaveLeftAFile()
+    {
+        IReadOnlyList<Recording> laid = await RecordingMatrix.LaidAsync(
+            container,
+            [RecordingMatrix.EndedUnweighed, RecordingMatrix.LeftUnwatched, RecordingMatrix.EndedWithoutAFile]);
+        RecordingId nothingWritten = laid
+            .Where(recording => recording.OutputRoot.Equals(RecordingMatrix.Bulk))
+            .Single(recording => recording.Written == TimeSpan.Zero && recording.Outcome is RecordingOutcome.Failed
+                && recording.OutcomeDetail.Any(detail => detail.Fault is RecordingFault.DiskExhausted))
+            .Id;
+
+        IReadOnlyList<MoveCandidate> read = await WithAsync(moves => moves.OnDiskAsync(RecordingMatrix.Bulk, Cancel));
+
+        Assert.All(read, candidate => Assert.Null(candidate.Bytes));
+        Assert.Equal(
+            read.Select(candidate => (candidate.Id, !candidate.Id.Equals(nothingWritten))),
+            read.Select(candidate => (candidate.Id, candidate.MayHaveLeftAFile)));
+    }
+
     [Fact(DisplayName = "the recordings named are read wherever they are, and a name no recording has is simply not among them")]
     public async Task TheRecordingsNamedAreReadWhereverTheyAre()
     {
