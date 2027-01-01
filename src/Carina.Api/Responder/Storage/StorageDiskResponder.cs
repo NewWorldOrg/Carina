@@ -16,9 +16,11 @@ public sealed record StorageDiskMoveResponder(
 {
     public const string WhatTheMoveIsDoing =
         "Moving while a recording of the disk is being copied or its old file removed, or can be at the next look. "
-        + "Otherwise the one thing that the recording nearest to going on waits for: a disk that is away, a programme "
-        + "being recorded on either disk, the recording being encoded or played, a programme about to start, a ledger "
-        + "check, or the copy of a recording of another disk. Ended once only failures are left.";
+        + "Otherwise the one thing that the recording nearest to going on waits for: a disk that is away or does not let "
+        + "go of the old file, a programme being recorded on either disk, a use of the recording, a programme about to "
+        + "start, a ledger check, or the copy of a recording of another disk. A use is an encode of the recording, or a "
+        + "job reading it for its pictures, captions, data broadcast, segments or encode quality. Playing a recording "
+        + "does not hold its move. Ended once only failures are left.";
 
     public const string WhenItIsStopping =
         "Whether every recording of the disk whose move is not finished was asked to stop and is still being put away.";

@@ -1451,6 +1451,18 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(["from", "forgotten"], Fields(schemas, "RecordingMovesForgottenResponder"));
     }
 
+    [Fact(DisplayName = "7.4, 9.3: what a move waits for as a use is described as an encode of the recording or a job that reads it, and playing the recording, which holds no move, is described as holding none")]
+    public async Task WhatAMoveWaitsForAsAUseIsDescribedAsWhatHoldsIt()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        string described = (string)document["components"]!["schemas"]!["StorageDiskMoveResponder"]!["properties"]!["state"]!["description"]!;
+
+        Assert.All(
+            (string[])["an encode", "pictures", "captions", "data broadcast", "segments", "Playing a recording does not hold its move"],
+            word => Assert.Contains(word, described, StringComparison.Ordinal));
+        Assert.DoesNotContain("or played", described, StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "9.3: how many recordings one plan, move, stop or forgetting may name is described as at least one and at most 1000")]
     [InlineData("PlanRecordingMovesRequest")]
     [InlineData("AskRecordingMovesRequest")]
