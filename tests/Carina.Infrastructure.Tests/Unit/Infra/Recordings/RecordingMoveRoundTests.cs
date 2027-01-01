@@ -1031,8 +1031,10 @@ public sealed class RecordingMoveRoundTests : IDisposable
 
         if (because == "written")
         {
-            moving.Moves.Hold(RecordingMove.Asked(free.Id, Bulk, new OutputRoot("cellar-c-55667788"), Size, moving.Now.AddSeconds(9)));
-            moving.Driver.Disks.Add("cellar-c-55667788");
+            OutputRoot cellar = new("cellar-c-55667788");
+            moving.Moves.Hold(RecordingMove.Asked(free.Id, Bulk, cellar, Size, moving.Now.AddSeconds(9)));
+            moving.Driver.Disks.Add(cellar.Value);
+            moving.TheDriverFinds(cellar, "cellar-c");
         }
 
         await moving.TickAsync();
@@ -1138,6 +1140,137 @@ public sealed class RecordingMoveRoundTests : IDisposable
         await moving.TickAsync();
 
         Assert.Equal(RecordingMoveStep.Done, moving.Row(recording).Step);
+    }
+
+    [Fact(DisplayName = "7.4, 9.3: a recording is not copied to a disk the driver found and this process does not see, since it could not be played from there; the driver is not asked for the copy, a recording bound for another disk goes first, and it is copied once the disk is seen")]
+    public async Task NoCopyIsBegunToADiskOutOfSight()
+    {
+        moving.TheDriverFinds(Shelf, "shelf-a");
+        Recording unseen = moving.Kept(Bulk);
+        Recording free = moving.Kept(Bulk);
+        moving.Asked(unseen, Shelf);
+        moving.Asked(free, Attic);
+        moving.TheAppLosesSightOf(Shelf);
+
+        await moving.TickAsync();
+
+        Assert.Equal(
+            (RecordingMoveStep.Waiting, RecordingMoveStep.Copying),
+            (moving.Row(unseen).Step, moving.Row(free).Step));
+        Assert.Equal([Attic.Value], moving.Driver.Begun.Select(asked => asked.To));
+
+        moving.TheAppSeesAgain(Shelf);
+        moving.Driver.Places();
+        moving.Clock.Turn(PastTheRest);
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(unseen).Step);
+    }
+
+    [Fact(DisplayName = "7.4: while every row waits for a disk this process does not see, the driver is asked for its disks once a minute, which makes it write to each of them, and no round says that something changed")]
+    public async Task RowsThatWaitToSeeADiskAskForItOnceAMinute()
+    {
+        moving.TheDriverFinds(Shelf, "shelf-a");
+        moving.Asked(moving.Kept(Bulk), Shelf);
+        moving.Asked(moving.Kept(Bulk), Shelf);
+        moving.TheAppLosesSightOf(Shelf);
+        List<bool> changed = [];
+
+        for (int round = 0; round < 24; round++)
+        {
+            changed.Add((await moving.TickAsync()).ChangedSomething);
+            moving.Clock.Turn(RecordingMoveSettings.Default.BetweenTicks);
+        }
+
+        Assert.DoesNotContain(true, changed);
+        Assert.Equal(2, moving.Driver.DiskListings);
+        Assert.Empty(moving.Driver.Begun);
+    }
+
+    [Theory(DisplayName = "7.4: the driver is asked for its disks only when a copy could begin: not while a programme is recorded to the disk, a start is close by, the recording is encoded or a copy is under way")]
+    [InlineData("nothing", 1)]
+    [InlineData("written", 0)]
+    [InlineData("start near", 0)]
+    [InlineData("encoded", 0)]
+    [InlineData("copied", 0)]
+    public async Task TheDriverIsAskedForItsDisksOnlyWhenACopyCouldBegin(string because, int listings)
+    {
+        moving.TheDriverFinds(Shelf, "shelf-a");
+
+        if (because == "copied")
+        {
+            moving.Asked(moving.Kept(Bulk), Attic);
+            await moving.TickAsync();
+        }
+
+        Recording recording = because == "written" ? moving.BeingWritten(Bulk) : moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+
+        if (because == "start near")
+        {
+            moving.Reservations.Holding(RecordingTickFixture.Due(1, moving.Now.AddMinutes(1), moving.Now.AddMinutes(31)));
+        }
+
+        if (because == "encoded")
+        {
+            moving.Encodes.UnderWay.Add(recording.Id);
+        }
+
+        int before = moving.Driver.DiskListings;
+        await moving.TickAsync();
+
+        Assert.Equal(listings, moving.Driver.DiskListings - before);
+    }
+
+    [Fact(DisplayName = "7.4: a recording leaves a disk this process does not see, since the driver does the copying")]
+    public async Task ARecordingLeavesADiskOutOfSight()
+    {
+        moving.TheDriverFinds(Attic, "attic-b");
+        Recording recording = moving.Kept(Attic);
+        moving.Asked(recording, Bulk);
+        moving.TheAppLosesSightOf(Attic);
+
+        await moving.TickAsync();
+
+        Assert.Equal(RecordingMoveStep.Copying, moving.Row(recording).Step);
+    }
+
+    [Fact(DisplayName = "7.4: a copy under way goes on when this process loses sight of the disk it goes to, is switched and has its old file removed")]
+    public async Task ACopyUnderWayGoesOnToADiskOutOfSight()
+    {
+        moving.TheDriverFinds(Shelf, "shelf-a");
+        Recording recording = moving.Kept(Bulk);
+        moving.Asked(recording, Shelf);
+        await moving.TickAsync();
+        moving.TheAppLosesSightOf(Shelf);
+
+        await moving.TickAsync();
+        RecordingMoveStep copied = moving.Row(recording).Step;
+        moving.Driver.Places();
+        await moving.TickAsync();
+        RecordingMoveStep placed = moving.Row(recording).Step;
+        await moving.TickAsync();
+
+        Assert.Equal(
+            (RecordingMoveStep.Copying, RecordingMoveStep.Switched, RecordingMoveStep.Done),
+            (copied, placed, moving.Row(recording).Step));
+    }
+
+    [Fact(DisplayName = "7.4: while the driver does not say which disks it finds, no copy is begun to one of them, and one to a configured root is")]
+    public async Task WithoutTheDriversDisksOnlyAConfiguredRootIsCopiedTo()
+    {
+        moving.TheDriverFinds(Shelf, "shelf-a");
+        moving.Driver.KeepsItsDisksToItself = true;
+        Recording toAFoundDisk = moving.Kept(Bulk);
+        Recording toAConfiguredRoot = moving.Kept(Bulk);
+        moving.Asked(toAFoundDisk, Shelf);
+        moving.Asked(toAConfiguredRoot, Attic);
+
+        await moving.TickAsync();
+
+        Assert.Equal(
+            (RecordingMoveStep.Waiting, RecordingMoveStep.Copying),
+            (moving.Row(toAFoundDisk).Step, moving.Row(toAConfiguredRoot).Step));
     }
 
     [Fact(DisplayName = "7.4: while a ledger check runs no copy is begun, a copy already under way goes on, and copying begins once the check is over")]

@@ -56,6 +56,7 @@ public static class RecordingServices
         services.TryAddSingleton<IOutputRootMounts, OutputRootMounts>();
         services.TryAddSingleton<BoundedDiskReads>();
         services.TryAddSingleton<IDiskFolderSight, LocalDiskFolderSight>();
+        services.TryAddSingleton<DisksInSight>();
         services.TryAddSingleton<IRecordingFileWeigher, LocalRecordingFileWeigher>();
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();
         services.AddSingleton<RecordingStreamSupervisor>();

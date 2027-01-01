@@ -31,6 +31,12 @@ internal sealed class MovingDriver : IRecordingMoveDriver
 
     public HashSet<string> Unmeasured { get; } = [];
 
+    public Dictionary<string, string> Found { get; } = [];
+
+    public bool KeepsItsDisksToItself { get; set; }
+
+    public int DiskListings { get; private set; }
+
     public string AwayAnswer { get; set; } = SessionRefusalTitles.OutputUnavailable;
 
     public string? RefusingToBegin { get; set; }
@@ -148,7 +154,29 @@ internal sealed class MovingDriver : IRecordingMoveDriver
                     FreeBytes = 1_000_000,
                     TotalBytes = Unmeasured.Contains(disk) ? 0 : 2_000_000,
                     Writable = true,
+                    Folder = Found.GetValueOrDefault(disk),
                 })]));
+
+    public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
+    {
+        DiskListings++;
+
+        if (KeepsItsDisksToItself)
+        {
+            return Task.FromResult(Refused<IReadOnlyList<StorageDiskDto>>(SessionRefusalTitles.Refused));
+        }
+
+        return Task.FromResult(
+            Unanswering<IReadOnlyList<StorageDiskDto>>()
+            ?? DriverCall<IReadOnlyList<StorageDiskDto>>.Reached(
+                [.. Found.Where(disk => !Away.Contains(disk.Key)).Select(disk => new StorageDiskDto
+                {
+                    Name = disk.Key,
+                    Folder = disk.Value,
+                    FreeBytes = 1_000_000,
+                    TotalBytes = 2_000_000,
+                })]));
+    }
 
     public List<string> Disks { get; } = [];
 
@@ -376,6 +404,11 @@ internal sealed class RecordingMoveHarness : IDisposable
 
     public HeldOutputRootMounts Mounts { get; } = new();
 
+    public HeldDiskFolderSight Sight { get; } = new();
+
+    public IntegritySettings Mounted
+        => new() { OutputRoots = [.. Mounts.All().Where(mounted => !Driver.Found.ContainsKey(mounted.Root.Value))] };
+
     public BoundedDiskReads DiskReads { get; } = new BoundedDiskReads(TimeProvider.System);
 
     public RecordingSources Sources { get; }
@@ -399,6 +432,7 @@ internal sealed class RecordingMoveHarness : IDisposable
             Reservations,
             Encodes,
             Sources,
+            new DisksInSight(Sight, Mounted),
             Checks,
             Memory,
             RecordingMoveSettings.Default,
@@ -407,11 +441,26 @@ internal sealed class RecordingMoveHarness : IDisposable
 
     public void TheAppStartsAgain() => Memory = new RecordingMoveMemory();
 
-    public void TheAppLosesSightOf(OutputRoot disk) => Directory.Delete(seenByTheApp.Under(disk.Value), recursive: true);
+    public void TheDriverFinds(OutputRoot disk, string folder) => Driver.Found[disk.Value] = folder;
+
+    public void TheAppLosesSightOf(OutputRoot disk)
+    {
+        Directory.Delete(seenByTheApp.Under(disk.Value), recursive: true);
+
+        if (Driver.Found.TryGetValue(disk.Value, out string? folder))
+        {
+            Sight.Hidden.Add(folder);
+        }
+    }
 
     public void TheAppSeesAgain(OutputRoot disk, params RecordingId[] held)
     {
         seenByTheApp.HoldingDirectory(disk.Value);
+
+        if (Driver.Found.TryGetValue(disk.Value, out string? folder))
+        {
+            Sight.Hidden.Remove(folder);
+        }
 
         foreach (RecordingId recording in held.Where(recording => Driver.Has(disk, recording)))
         {

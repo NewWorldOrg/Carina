@@ -68,6 +68,13 @@ public sealed record MoveSurroundings(bool StartIsNear, IReadOnlySet<OutputRoot>
         return StorageRoots.Find(measured, disk.Value) is not null;
     }
 
+    public static IReadOnlySet<OutputRoot> DisksOf(IEnumerable<RecordingMove> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+
+        return rows.SelectMany(row => (OutputRoot[])[row.From, row.To]).ToHashSet();
+    }
+
     public MoveHold? HoldOn(RecordingMove row, bool isUsed)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -77,8 +84,10 @@ public sealed record MoveSurroundings(bool StartIsNear, IReadOnlySet<OutputRoot>
         bool used = isUsed && !copying;
         bool notConcluded = waiting && NotYetConcluded.Contains(row.RecordingId);
         bool away = Touches(copying ? Unlisted : Away, row);
+        bool targetUnseen = waiting && OutOfSight.Contains(row.To);
+        bool readingUnseen = (used || notConcluded) && OutOfSight.Contains(WhereItIsRead(row));
 
-        if (away || ((used || notConcluded) && OutOfSight.Contains(WhereItIsRead(row))))
+        if (away || targetUnseen || readingUnseen)
         {
             return MoveHold.Disk;
         }

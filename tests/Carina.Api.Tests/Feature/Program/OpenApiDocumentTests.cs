@@ -1463,6 +1463,17 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.DoesNotContain("or played", described, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "7.4, 9.3: what a move waits for as a disk is described as one that is away, one the app does not see and one that keeps the old file")]
+    public async Task WhatAMoveWaitsForAsADiskIsDescribedAsWhatHoldsIt()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        string described = (string)document["components"]!["schemas"]!["StorageDiskMoveResponder"]!["properties"]!["state"]!["description"]!;
+
+        Assert.All(
+            (string[])["a disk that is away", "that the app does not see", "that does not let go of the old file"],
+            word => Assert.Contains(word, described, StringComparison.Ordinal));
+    }
+
     [Theory(DisplayName = "9.3: how many recordings one plan, move, stop or forgetting may name is described as at least one and at most 1000")]
     [InlineData("PlanRecordingMovesRequest")]
     [InlineData("AskRecordingMovesRequest")]

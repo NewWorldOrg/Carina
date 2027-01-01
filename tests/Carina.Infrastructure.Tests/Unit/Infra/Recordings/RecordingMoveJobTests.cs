@@ -83,6 +83,7 @@ public sealed class RecordingMoveJobTests : IDisposable
             moving.Reservations,
             moving.Encodes,
             moving.Sources,
+            new DisksInSight(moving.Sight, moving.Mounted),
             moving.Checks,
             moving.Memory,
             RecordingMoveSettings.Default,

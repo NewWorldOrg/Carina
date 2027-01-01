@@ -29,6 +29,7 @@ public sealed class RecordingMoveRound(
     IReservationRecordingContract reservations,
     IRecordingEncodes encodes,
     RecordingSources sources,
+    DisksInSight inSight,
     IIntegrityCheckWatch checks,
     RecordingMoveMemory memory,
     RecordingMoveSettings settings,
@@ -38,6 +39,8 @@ public sealed class RecordingMoveRound(
     public static readonly TimeSpan WaitForEitherDisk = TimeSpan.FromMinutes(1);
 
     private RecordingMoveRun run = RecordingMoveRun.Idle;
+
+    private IReadOnlySet<OutputRoot>? rootsInSight;
 
     public async Task<RecordingMoveRun> RunAsync(CancellationToken cancellationToken)
     {
@@ -614,7 +617,35 @@ public sealed class RecordingMoveRound(
             return false;
         }
 
-        return !await encodes.AnyUnderWayAsync(id, cancellationToken);
+        return !await encodes.AnyUnderWayAsync(id, cancellationToken)
+            && await SeesWhereItGoesAsync(waiting, around, cancellationToken);
+    }
+
+    private async Task<bool> SeesWhereItGoesAsync(RecordingMove waiting, MoveSurroundings around, CancellationToken cancellationToken)
+    {
+        rootsInSight ??= await LookForTheRootsAsync(cancellationToken);
+
+        MoveSurroundings looked = around with
+        {
+            OutOfSight = MoveSurroundings.DisksOf([waiting]).Except(rootsInSight).ToHashSet(),
+        };
+
+        if (looked.HoldOn(waiting, isUsed: false) is not { } why)
+        {
+            return true;
+        }
+
+        memory.TurnedAway(waiting, why, clock.GetUtcNow());
+
+        return false;
+    }
+
+    private async Task<IReadOnlySet<OutputRoot>> LookForTheRootsAsync(CancellationToken cancellationToken)
+    {
+        DriverCall<IReadOnlyList<StorageDiskDto>> answer = await driver.GetDisksAsync(cancellationToken);
+        IReadOnlyList<StorageDiskDto> found = answer.TryGetValue(out IReadOnlyList<StorageDiskDto>? listed) ? listed : [];
+
+        return inSight.Roots(found, await inSight.FoldersAsync(found, cancellationToken));
     }
 
     private static bool BoundForTheSameDisk(RecordingMove row, RecordingMove full)

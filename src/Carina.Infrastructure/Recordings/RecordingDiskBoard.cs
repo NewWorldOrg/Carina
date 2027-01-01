@@ -39,7 +39,7 @@ public sealed class RecordingDiskBoard(
     IOutputRootMounts mounts,
     IIntegrityCheckWatch checks,
     RecordingMoveMemory memory,
-    IDiskFolderSight sight,
+    DisksInSight inSight,
     IntegritySettings mounted,
     ReservedDiskNames reserved,
     RecordingSettings settings,
@@ -117,9 +117,10 @@ public sealed class RecordingDiskBoard(
         [
             .. (await reservations.DueAtAsync(now, NextStartWithin, cancellationToken)).Where(tick => !tick.InFlight),
         ];
-        IReadOnlySet<string> seen = await SeenAsync(found, cancellationToken);
+        IReadOnlySet<string> seen = await inSight.FoldersAsync(found, cancellationToken);
         IReadOnlyList<RecordingMove> asked = canFind ? await moves.ListAsync(cancellationToken) : [];
         RecordingMove[] underWay = [.. asked.Where(row => row.IsUnderWay)];
+        IReadOnlySet<OutputRoot> touched = MoveSurroundings.DisksOf(underWay);
         DiskSights sights = new(
             rows,
             Configured(measured),
@@ -132,9 +133,9 @@ public sealed class RecordingDiskBoard(
             {
                 CheckIsRunning = checks.IsRunning,
                 ACopyIsUnderWay = underWay.Any(row => row.Step is RecordingMoveStep.Copying),
-                Away = Touched(underWay).Where(disk => !MoveSurroundings.IsThere(measured, disk)).ToHashSet(),
-                Unlisted = Touched(underWay).Where(disk => !MoveSurroundings.IsListed(measured, disk)).ToHashSet(),
-                OutOfSight = Touched(underWay).Where(disk => !IsSeen(disk, found, seen)).ToHashSet(),
+                Away = touched.Where(disk => !MoveSurroundings.IsThere(measured, disk)).ToHashSet(),
+                Unlisted = touched.Where(disk => !MoveSurroundings.IsListed(measured, disk)).ToHashSet(),
+                OutOfSight = touched.Except(inSight.Roots(found, seen)).ToHashSet(),
             },
             reserved)
         {
@@ -195,24 +196,6 @@ public sealed class RecordingDiskBoard(
             RecordingMoveStep.Switched when memory.TheOldFileStays(row.RecordingId) => MoveHold.Disk,
             _ => null,
         };
-
-    private static IEnumerable<OutputRoot> Touched(IReadOnlyList<RecordingMove> underWay)
-        => underWay.SelectMany(row => (OutputRoot[])[row.From, row.To]).Distinct();
-
-    private bool IsSeen(OutputRoot disk, IReadOnlyList<StorageDiskDto> found, IReadOnlySet<string> seen)
-        => mounted.OutputRoots.Any(root => root.Root.Equals(disk))
-            || found.Any(held => string.Equals(held.Name, disk.Value, StringComparison.Ordinal) && seen.Contains(held.Folder));
-
-    private async Task<IReadOnlySet<string>> SeenAsync(IReadOnlyList<StorageDiskDto> found, CancellationToken cancellationToken)
-    {
-        StorageDiskDto[] asked = [.. found.Where(disk => DiskFolder.IsUsable(disk.Folder))];
-        bool[] seen = await Task.WhenAll(asked.Select(disk => sight.SeesAsync(
-            new DiskFolder(disk.Folder),
-            disk.Name is not null,
-            cancellationToken)));
-
-        return asked.Where((_, index) => seen[index]).Select(disk => disk.Folder).ToHashSet(StringComparer.Ordinal);
-    }
 
     private static IReadOnlySet<string> OutOfSight(IReadOnlyList<StorageDiskDto> found, IReadOnlySet<string> seen)
         => found.Select(disk => disk.Folder).Where(folder => !seen.Contains(folder)).ToHashSet(StringComparer.Ordinal);

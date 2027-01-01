@@ -47,6 +47,9 @@ public sealed class RecordingDiskBoardTests
 
     private readonly HandTurnedClock clock = new();
 
+    private static IntegritySettings Mounted
+        => new() { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), "/made-up/bulk")] };
+
     private RecordingDiskBoard Board => new(
         new StorageMonitor(driver, clock, StorageMonitorSettings.Default),
         driver,
@@ -59,8 +62,8 @@ public sealed class RecordingDiskBoardTests
         mounts,
         checks,
         memory,
-        sight,
-        new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("bulk"), "/made-up/bulk")] },
+        new DisksInSight(sight, Mounted),
+        Mounted,
         new ReservedDiskNames([new OutputRoot("bulk"), Configured], [new OutputRoot("encoded")]),
         RecordingTickFixture.Settings,
         RecordingMoveSettings.Default,
@@ -164,7 +167,8 @@ public sealed class RecordingDiskBoardTests
     [InlineData("target away", DiskMoveState.WaitingForDisk)]
     [InlineData("target unmeasured", DiskMoveState.WaitingForDisk)]
     [InlineData("encoded out of sight", DiskMoveState.WaitingForDisk)]
-    [InlineData("out of sight", DiskMoveState.Moving)]
+    [InlineData("source out of sight", DiskMoveState.Moving)]
+    [InlineData("target out of sight", DiskMoveState.WaitingForDisk)]
     [InlineData("turned away", DiskMoveState.WaitingForDisk)]
     [InlineData("rested", DiskMoveState.Moving)]
     public async Task WhatHoldsAMoveIsReadWhereTheRoundReadsIt(string because, DiskMoveState state)
@@ -193,7 +197,7 @@ public sealed class RecordingDiskBoardTests
 
         if (because.EndsWith("out of sight", StringComparison.Ordinal))
         {
-            sight.Hidden.Add("shelf-a");
+            sight.Hidden.Add(because == "target out of sight" ? "attic-b" : "shelf-a");
         }
 
         if (because is "turned away" or "rested")
@@ -223,6 +227,13 @@ public sealed class RecordingDiskBoardTests
     [InlineData("target unmeasured", DiskMoveState.WaitingForDisk)]
     [InlineData("target just back", DiskMoveState.WaitingForDisk)]
     [InlineData("target back and rested", DiskMoveState.Moving)]
+    [InlineData("found target", DiskMoveState.Moving)]
+    [InlineData("found target away", DiskMoveState.WaitingForDisk)]
+    [InlineData("found target out of sight", DiskMoveState.WaitingForDisk)]
+    [InlineData("found target out of sight and encoded", DiskMoveState.WaitingForDisk)]
+    [InlineData("found target out of sight and start near", DiskMoveState.WaitingForDisk)]
+    [InlineData("found target just seen again", DiskMoveState.WaitingForDisk)]
+    [InlineData("found target seen again and rested", DiskMoveState.Moving)]
     [InlineData("another copied", DiskMoveState.WaitingForAnotherMove)]
     [InlineData("copied", DiskMoveState.Moving)]
     [InlineData("copied and checked", DiskMoveState.Moving)]
@@ -233,6 +244,7 @@ public sealed class RecordingDiskBoardTests
     [InlineData("copied and target away", DiskMoveState.WaitingForDisk)]
     [InlineData("copied and source unmeasured", DiskMoveState.Moving)]
     [InlineData("copied and target unmeasured", DiskMoveState.Moving)]
+    [InlineData("copied and found target out of sight", DiskMoveState.Moving)]
     [InlineData("copied and stopped for a start called off since", DiskMoveState.WaitingForAStart)]
     [InlineData("switched", DiskMoveState.Moving)]
     [InlineData("switched and start near", DiskMoveState.Moving)]
@@ -240,6 +252,7 @@ public sealed class RecordingDiskBoardTests
     [InlineData("switched and encoded", DiskMoveState.WaitingForUse)]
     [InlineData("switched and source away", DiskMoveState.WaitingForDisk)]
     [InlineData("switched and source unmeasured", DiskMoveState.WaitingForDisk)]
+    [InlineData("switched and found target out of sight", DiskMoveState.Moving)]
     [InlineData("switched and old file kept", DiskMoveState.WaitingForDisk)]
     [InlineData("switched and old file kept until now", DiskMoveState.Moving)]
     public async Task TheBoardSaysMovingExactlyWhenTheRoundGoesOn(string scene, DiskMoveState state)
@@ -251,7 +264,7 @@ public sealed class RecordingDiskBoardTests
         using IDisposable? reading = await ArrangedAsync(harness, moved, scene);
         RecordingMoveStep before = harness.Row(moved).Step;
 
-        DiskBoard board = (await BoardOf(harness).ReadAsync(Cancel)).Board!;
+        DiskBoard board = (await (await BoardOfAsync(harness)).ReadAsync(Cancel)).Board!;
         await harness.TickAsync();
 
         RecordingMoveStep after = harness.Row(moved).Step;
@@ -412,6 +425,11 @@ public sealed class RecordingDiskBoardTests
 
     private static async Task<IDisposable?> ArrangedAsync(RecordingMoveHarness harness, Recording moved, string scene)
     {
+        if (scene.Contains("found target", StringComparison.Ordinal))
+        {
+            harness.TheDriverFinds(RecordingMoveHarness.Shelf, "shelf-a");
+        }
+
         if (scene == "another copied")
         {
             harness.Asked(harness.Kept(RecordingMoveHarness.Attic), RecordingMoveHarness.Shelf);
@@ -452,6 +470,16 @@ public sealed class RecordingDiskBoardTests
             harness.Driver.Away.Add(RecordingMoveHarness.Shelf.Value);
             await harness.TickAsync();
             harness.Driver.Away.Clear();
+            harness.Clock.Turn(scene.EndsWith("rested", StringComparison.Ordinal)
+                ? RecordingMoveSettings.Default.RestAfterBeingPutBack
+                : TimeSpan.FromSeconds(1));
+        }
+
+        if (scene.Contains("seen again", StringComparison.Ordinal))
+        {
+            harness.TheAppLosesSightOf(RecordingMoveHarness.Shelf);
+            await harness.TickAsync();
+            harness.TheAppSeesAgain(RecordingMoveHarness.Shelf);
             harness.Clock.Turn(scene.EndsWith("rested", StringComparison.Ordinal)
                 ? RecordingMoveSettings.Default.RestAfterBeingPutBack
                 : TimeSpan.FromSeconds(1));
@@ -520,6 +548,11 @@ public sealed class RecordingDiskBoardTests
             harness.Driver.Away.Add(RecordingMoveHarness.Shelf.Value);
         }
 
+        if (scene.Contains("target out of sight", StringComparison.Ordinal))
+        {
+            harness.TheAppLosesSightOf(RecordingMoveHarness.Shelf);
+        }
+
         if (scene is "copied and source away" or "copied and target away")
         {
             harness.Driver.Fails(SessionRefusalTitles.OutputUnavailable);
@@ -535,19 +568,12 @@ public sealed class RecordingDiskBoardTests
         }
     }
 
-    private static RecordingDiskBoard BoardOf(RecordingMoveHarness harness)
+    private static async Task<RecordingDiskBoard> BoardOfAsync(RecordingMoveHarness harness)
     {
-        OutputRoot[] all = [RecordingMoveHarness.Bulk, RecordingMoveHarness.Shelf, RecordingMoveHarness.Attic];
         RecordingDriver measured = new()
         {
-            Roots =
-            [
-                .. all.Where(disk => !harness.Driver.Away.Contains(disk.Value)).Select(disk => DiskPlacing.Room(disk.Value, 90) with
-                {
-                    TotalBytes = harness.Driver.Unmeasured.Contains(disk.Value) ? 0 : 90,
-                }),
-            ],
-            Disks = [],
+            StorageSays = await harness.Driver.GetStorageAsync(Cancel),
+            DisksSay = await harness.Driver.GetDisksAsync(Cancel),
         };
 
         return new RecordingDiskBoard(
@@ -562,8 +588,8 @@ public sealed class RecordingDiskBoardTests
             harness.Mounts,
             harness.Checks,
             harness.Memory,
-            new HeldDiskFolderSight(),
-            new IntegritySettings { OutputRoots = harness.Mounts.All() },
+            new DisksInSight(harness.Sight, harness.Mounted),
+            harness.Mounted,
             ReservedDiskNames.None,
             RecordingTickFixture.Settings,
             RecordingMoveSettings.Default,

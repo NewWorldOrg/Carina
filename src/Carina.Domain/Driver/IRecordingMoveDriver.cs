@@ -12,6 +12,8 @@ public interface IRecordingMoveDriver
 
     Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken);
 
+    Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken);
+
     Task<DriverCall<RecordingErasedDto>> EraseMoveSourceAsync(
         string recordingId,
         string from,

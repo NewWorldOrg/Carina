@@ -93,7 +93,7 @@ public sealed class MoveSurroundingsTests
 
     [Theory(DisplayName = "7.4: an encode or a conclusion that itself waits for a disk this process does not see makes the move wait for that disk, which is the one the recording is read from")]
     [InlineData(RecordingMoveStep.Waiting, "shelf-a-0a1b2c3d", MoveHold.Disk)]
-    [InlineData(RecordingMoveStep.Waiting, "attic-b-11223344", MoveHold.Use)]
+    [InlineData(RecordingMoveStep.Waiting, "primary", MoveHold.Use)]
     [InlineData(RecordingMoveStep.Switched, "attic-b-11223344", MoveHold.Disk)]
     [InlineData(RecordingMoveStep.Switched, "shelf-a-0a1b2c3d", MoveHold.Use)]
     public void AUseThatWaitsForADiskIsAWaitForTheDisk(RecordingMoveStep step, string unseen, MoveHold told)
@@ -112,10 +112,24 @@ public sealed class MoveSurroundingsTests
             .HoldOn(Row(RecordingMoveStep.Waiting), isUsed: false));
     }
 
-    [Fact(DisplayName = "7.4: a disk this process does not see holds no row by itself, since the driver does the copying")]
-    public void ADiskOutOfSightHoldsNothingByItself()
-        => Assert.Null((MoveSurroundings.Clear with { OutOfSight = Of(Shelf, Attic, Third) })
-            .HoldOn(Row(RecordingMoveStep.Waiting), isUsed: false));
+    [Theory(DisplayName = "7.4, 9.3: a move that waits to go to a disk this process does not see waits for that disk, since the recording could not be played from there; one that leaves such a disk, and a copy under way or in place, go on, since the driver does the copying")]
+    [InlineData(RecordingMoveStep.Waiting, "attic-b-11223344", MoveHold.Disk)]
+    [InlineData(RecordingMoveStep.Waiting, "shelf-a-0a1b2c3d", null)]
+    [InlineData(RecordingMoveStep.Waiting, "primary", null)]
+    [InlineData(RecordingMoveStep.Copying, "attic-b-11223344", null)]
+    [InlineData(RecordingMoveStep.Copying, "shelf-a-0a1b2c3d", null)]
+    [InlineData(RecordingMoveStep.Switched, "attic-b-11223344", null)]
+    [InlineData(RecordingMoveStep.Switched, "shelf-a-0a1b2c3d", null)]
+    public void OnlyAWaitingMoveWaitsForItsTargetToBeSeen(RecordingMoveStep step, string unseen, MoveHold? told)
+        => Assert.Equal(
+            told,
+            (MoveSurroundings.Clear with { OutOfSight = Of(new OutputRoot(unseen)) }).HoldOn(Row(step), isUsed: false));
+
+    [Fact(DisplayName = "7.4: a target this process does not see is told before everything else that holds a waiting move")]
+    public void ATargetOutOfSightIsToldFirst()
+        => Assert.Equal(
+            MoveHold.Disk,
+            (Everything with { Away = Of(), OutOfSight = Of(Attic) }).HoldOn(Row(RecordingMoveStep.Waiting), isUsed: true));
 
     [Fact(DisplayName = "a disk is there when the driver measures it, and away when the driver leaves it out or has not measured it")]
     public void ADiskIsThereWhenTheDriverMeasuresIt()
