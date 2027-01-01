@@ -233,6 +233,7 @@ public sealed class RecordingDiskBoardTests
     [InlineData("copied and target away", DiskMoveState.WaitingForDisk)]
     [InlineData("copied and source unmeasured", DiskMoveState.Moving)]
     [InlineData("copied and target unmeasured", DiskMoveState.Moving)]
+    [InlineData("copied and stopped for a start called off since", DiskMoveState.WaitingForAStart)]
     [InlineData("switched", DiskMoveState.Moving)]
     [InlineData("switched and start near", DiskMoveState.Moving)]
     [InlineData("switched and checked", DiskMoveState.WaitingForCheck)]
@@ -470,6 +471,14 @@ public sealed class RecordingDiskBoardTests
         if (scene.Contains("old file kept", StringComparison.Ordinal))
         {
             await TheOldFileIsKeptAsync(harness, scene.EndsWith("until now", StringComparison.Ordinal));
+        }
+
+        if (scene.EndsWith("called off since", StringComparison.Ordinal))
+        {
+            harness.Reservations.Holding(RecordingTickFixture.Due(1, harness.Now.AddMinutes(1), harness.Now.AddMinutes(31)));
+            harness.Reservations.DueOnlyOnce = true;
+            await harness.TickAsync();
+            harness.Clock.Turn(TimeSpan.FromSeconds(1));
         }
     }
 

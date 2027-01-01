@@ -339,10 +339,11 @@ public sealed class RecordingMoveRound(
         CancellationToken cancellationToken)
     {
         bool toBeThrownAway = copying.StopAsked && !await StandsAtItsTargetAsync(copying, cancellationToken);
+        MoveHold? hold = around.HoldOn(copying, isUsed: false);
 
-        if (toBeThrownAway || around.HoldOn(copying, isUsed: false) is not null)
+        if (toBeThrownAway || hold is not null)
         {
-            await StopAsync(copying, toBeThrownAway, cancellationToken);
+            await StopAsync(copying, toBeThrownAway ? null : hold, cancellationToken);
 
             return;
         }
@@ -362,7 +363,7 @@ public sealed class RecordingMoveRound(
     private async Task<bool> StandsAtItsTargetAsync(RecordingMove row, CancellationToken cancellationToken)
         => (await sources.FindAsync(row.To, FileOf(row), cancellationToken)).Standing is RecordingSourceStanding.Found;
 
-    private async Task StopAsync(RecordingMove copying, bool toBeThrownAway, CancellationToken cancellationToken)
+    private async Task StopAsync(RecordingMove copying, MoveHold? madeWayFor, CancellationToken cancellationToken)
     {
         CopyReading reading = MoveReadings.OfTheList(copying, await driver.StopMovesAsync(cancellationToken));
 
@@ -378,16 +379,21 @@ public sealed class RecordingMoveRound(
             return;
         }
 
-        if (toBeThrownAway)
+        if (madeWayFor is not { } why)
         {
             await RemovedAsync(copying, cancellationToken);
 
             return;
         }
 
-        bool saidOfThisCopy = memory.WasAsked(copying) && reading.Standing is CopyStanding.Failed or CopyStanding.OutOfRoom;
+        if (memory.WasAsked(copying) && reading.Standing is CopyStanding.Failed or CopyStanding.OutOfRoom)
+        {
+            await ApplyAsync(copying, reading, cancellationToken);
 
-        await ApplyAsync(copying, saidOfThisCopy ? reading : new CopyReading(CopyStanding.ToWait, null), cancellationToken);
+            return;
+        }
+
+        await PutBackAsync(copying, why, cancellationToken);
     }
 
     private async Task<bool> RemovedAsync(RecordingMove stopped, CancellationToken cancellationToken)
@@ -470,7 +476,7 @@ public sealed class RecordingMoveRound(
 
                 break;
             case CopyStanding.ToWait:
-                await PutBackAsync(copying, reading, cancellationToken);
+                await TurnedAwayAsync(copying, reading, cancellationToken);
 
                 break;
             case CopyStanding.Failed:
@@ -503,7 +509,7 @@ public sealed class RecordingMoveRound(
         run = run with { Switched = run.Switched + 1 };
     }
 
-    private async Task PutBackAsync(RecordingMove copying, CopyReading reading, CancellationToken cancellationToken)
+    private async Task TurnedAwayAsync(RecordingMove copying, CopyReading reading, CancellationToken cancellationToken)
     {
         MoveHold why = MoveReadings.WhatHoldsIt(reading);
 
@@ -512,6 +518,11 @@ public sealed class RecordingMoveRound(
             memory.TurnedAway(copying, why, clock.GetUtcNow());
         }
 
+        await PutBackAsync(copying, why, cancellationToken);
+    }
+
+    private async Task PutBackAsync(RecordingMove copying, MoveHold why, CancellationToken cancellationToken)
+    {
         if (await moves.StepAsync(copying, copying.PutBack(Now()), cancellationToken))
         {
             memory.PutBack(copying.RecordingId, why, clock.GetUtcNow());
