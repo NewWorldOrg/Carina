@@ -388,6 +388,33 @@ public sealed class ReservationOutcomeServiceTests(RepositoryDatabase database) 
         Assert.Equal(ReservationState.Scheduled, await StateOfAsync(stopped.Id));
     }
 
+    [Fact(DisplayName = "5.2: a recording stopped by hand on a disk other than the fixed one is not written down as a failure, on the first pass and on a second")]
+    public async Task ARecordingStoppedByHandOnADiskOtherThanTheFixedOneIsNotWrittenDownAsAFailure()
+    {
+        DateTime opens = LongBefore.AddHours(128);
+        Reservation stopped = await LaidDownAsync(
+            ReservationState.Scheduled,
+            opens,
+            opens.AddHours(1),
+            claimedAt: opens,
+            outcome: RecordingOutcome.Truncated);
+        await EndedAsync(
+            stopped,
+            opens,
+            RecordingOutcome.Truncated,
+            RecordingFault.FixedDiskNotUsed,
+            RecordingFault.StoppedByHand);
+
+        Assert.DoesNotContain(
+            (await RecordingAsync(opens.AddHours(2))).Recorded,
+            recorded => recorded.Reservation.Equals(stopped.Id));
+        Assert.DoesNotContain(
+            (await RecordingAsync(opens.AddHours(3))).Recorded,
+            recorded => recorded.Reservation.Equals(stopped.Id));
+        Assert.Empty(await ForAsync(stopped.Id));
+        Assert.Equal(ReservationState.Scheduled, await StateOfAsync(stopped.Id));
+    }
+
     [Fact]
     public async Task BrRd012ARecordingStoppedByHandWithAGapStillLandsAsAFailureOfTheRecording()
     {
