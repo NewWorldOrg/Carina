@@ -3721,6 +3721,58 @@ namespace Carina.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Carina.Domain.Recordings.RecordingMove", b =>
+                {
+                    b.Property<Guid>("RecordingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recording_id");
+
+                    b.Property<DateTime>("AskedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("asked_at");
+
+                    b.Property<long?>("Bytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("bytes");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<string>("From")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("from_disk");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Step")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("step");
+
+                    b.Property<string>("To")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("to_disk");
+
+                    b.HasKey("RecordingId")
+                        .HasName("pk_recording_move");
+
+                    b.ToTable("recording_move", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_recording_move_disks", "to_disk <> from_disk");
+
+                            t.HasCheckConstraint("ck_recording_move_step", "step IN ('waiting', 'copying', 'switched', 'done', 'failed')");
+                        });
+                });
+
             modelBuilder.Entity("Carina.Domain.Reservations.Reservation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5355,6 +5407,16 @@ namespace Carina.Db.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_stream_visit_tally_stream_visit_network_id_transport_stream");
+                });
+
+            modelBuilder.Entity("Carina.Domain.Recordings.RecordingMove", b =>
+                {
+                    b.HasOne("Carina.Domain.Recordings.Recording", null)
+                        .WithOne()
+                        .HasForeignKey("Carina.Domain.Recordings.RecordingMove", "RecordingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_recording_move_recording_recording_id");
                 });
 
             modelBuilder.Entity("Carina.Domain.Reservations.Reservation", b =>
