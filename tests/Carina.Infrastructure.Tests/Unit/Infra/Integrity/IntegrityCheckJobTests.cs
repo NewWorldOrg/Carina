@@ -721,6 +721,7 @@ public sealed class IntegrityCheckJobTests
         services.AddScoped<IEncodeWorkLedger>(_ => working ?? new HeldEncodeWork());
         services.AddSingleton(written);
         services.AddSingleton(known);
+        services.AddSingleton<IRecordingMoveRepository>(new HeldRecordingMoves());
         services.AddScoped<IntegrityClaimDomainService>();
         services.AddScoped<IIntegrityCheckRepository>(_ => checks);
 

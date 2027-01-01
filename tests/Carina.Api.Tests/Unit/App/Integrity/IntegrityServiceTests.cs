@@ -45,7 +45,7 @@ public sealed class IntegrityServiceTests
         var service = new IntegrityService(
             sweeps,
             checks,
-            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces(), new HeldOutputRootMounts()),
+            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces(), new HeldOutputRootMounts(), new HeldRecordingMoves()),
             new EraserThatCancelsTheCaller(callerGaveUp),
             new FindingDisposals(),
             new IntegritySettings(),
@@ -79,7 +79,7 @@ public sealed class IntegrityServiceTests
         IntegrityService service = new(
             sweeps,
             new ThrowsWhenTheCallerHasGivenUp(check, finding),
-            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces(), new HeldOutputRootMounts()),
+            new IntegrityClaimDomainService(new NoLedgerRows(), new NoDeclaredFiles(), new NoWrittenPlaces(), new HeldOutputRootMounts(), new HeldRecordingMoves()),
             new EraserThatCouldNotReachTheDriver(thrown),
             new FindingDisposals(),
             new IntegritySettings(),

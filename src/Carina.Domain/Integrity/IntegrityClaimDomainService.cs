@@ -11,15 +11,23 @@ public sealed class IntegrityClaimDomainService(
     IRecordingLedger ledger,
     IEncodeWorkLedger encodeWork,
     IWrittenFileSurvey written,
-    IOutputRootMounts mounts)
+    IOutputRootMounts mounts,
+    IRecordingMoveRepository moves)
 {
     public async Task<IntegrityClaims> ReadAsync(CancellationToken cancellationToken)
     {
         IReadOnlyList<LedgerFile> rows = await ledger.ListAsync(cancellationToken);
         IReadOnlyList<DeclaredFile> declared = written.Claimed(rows, await encodeWork.ListAsync(cancellationToken));
 
-        return new IntegrityClaims(rows, [.. declared, .. MarksOfDisks(rows)]);
+        return new IntegrityClaims(
+            rows,
+            [.. declared, .. MarksOfDisks(rows), .. HeldByMoves(await moves.ListAsync(cancellationToken))]);
     }
+
+    private static IEnumerable<DeclaredFile> HeldByMoves(IReadOnlyList<RecordingMove> underWay)
+        => underWay
+            .SelectMany(move => move.FilesHeld)
+            .Select(file => new DeclaredFile(file.Root, file.Name));
 
     private IEnumerable<DeclaredFile> MarksOfDisks(IReadOnlyList<LedgerFile> rows)
         => mounts.All()

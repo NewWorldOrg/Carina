@@ -19,7 +19,55 @@ public sealed class IntegrityClaimDomainServiceTests
 
     private readonly HeldOutputRootMounts mounts = new();
 
-    private IntegrityClaimDomainService Claims => new(ledger, encodeWork, written, mounts);
+    private readonly HeldRecordingMoves moves = new();
+
+    private IntegrityClaimDomainService Claims => new(ledger, encodeWork, written, mounts, moves);
+
+    [Theory(DisplayName = "7.4: while a recording is being moved, its file on the disk it leaves, its file on the disk it goes to and the half-written file there are all claimed, so a check deletes none of them")]
+    [InlineData(RecordingMoveStep.Waiting)]
+    [InlineData(RecordingMoveStep.Copying)]
+    [InlineData(RecordingMoveStep.Switched)]
+    public async Task TheThreeFilesOfAMoveUnderWayAreClaimed(RecordingMoveStep step)
+    {
+        RecordingId moved = Id(7);
+        moves.Hold(Move(moved, step));
+
+        string file = RecordingMove.FileOf(moved);
+
+        Assert.True(await Claims.ClaimsAsync(Stray(Primary, file), Cancel));
+        Assert.True(await Claims.ClaimsAsync(Stray(Shelf, file), Cancel));
+        Assert.True(await Claims.ClaimsAsync(Stray(Shelf, RecordingMove.HalfWrittenPrefix + file), Cancel));
+        Assert.False(await Claims.ClaimsAsync(Stray(Primary, RecordingMove.HalfWrittenPrefix + file), Cancel));
+    }
+
+    [Theory(DisplayName = "7.4: a move that is done or failed claims nothing, so what it left behind is found like any other file")]
+    [InlineData(RecordingMoveStep.Done)]
+    [InlineData(RecordingMoveStep.Failed)]
+    public async Task AMoveThatHasEndedClaimsNothing(RecordingMoveStep step)
+    {
+        RecordingId moved = Id(7);
+        moves.Hold(Move(moved, step));
+
+        Assert.False(await Claims.ClaimsAsync(Stray(Shelf, RecordingMove.FileOf(moved)), Cancel));
+        Assert.False(await Claims.ClaimsAsync(Stray(Shelf, RecordingMove.HalfWrittenPrefix + RecordingMove.FileOf(moved)), Cancel));
+    }
+
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
+
+    private static RecordingMove Move(RecordingId moved, RecordingMoveStep step)
+    {
+        DateTime at = new(2026, 8, 24, 12, 0, 0, DateTimeKind.Utc);
+        RecordingMove waiting = RecordingMove.Asked(moved, Primary, Shelf, 100, at);
+
+        return step switch
+        {
+            RecordingMoveStep.Waiting => waiting,
+            RecordingMoveStep.Copying => waiting.Begun(at),
+            RecordingMoveStep.Switched => waiting.Begun(at).InPlace(at),
+            RecordingMoveStep.Done => waiting.Begun(at).InPlace(at).Finished(at),
+            _ => waiting.Begun(at).GivenUp("copyFailed", at),
+        };
+    }
 
     [Fact(DisplayName = "BR-KD-025: what the ledgers claim is the recording rows, the files encode work declares and what the places this process writes into add for every row")]
     public async Task TheClaimsAreTheRowsTheEncodeWorkAndWhatThePlacesAdd()
