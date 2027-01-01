@@ -11,6 +11,8 @@ public enum RecordingDisposalRefusal
     BeingMoved = 4,
 
     AlreadyBeingThrownAway = 5,
+
+    DiskOutOfReach = 6,
 }
 
 public sealed class RecordingDisposal : IDisposable

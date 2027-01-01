@@ -297,6 +297,20 @@ internal sealed class ScriptedEraser : IRecordingFileEraser
     }
 }
 
+internal sealed class ScriptedWeigher : IRecordingFileWeigher
+{
+    public FileWeighing Answer { get; set; } = FileWeighing.Of(null);
+
+    public Task<FileWeighing> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
+        => Task.FromResult(Answer);
+
+    public Task<DateTime?> LastWrittenAsync(
+        OutputRoot root,
+        RecordingFileName fileName,
+        CancellationToken cancellationToken)
+        => Task.FromResult<DateTime?>(null);
+}
+
 internal sealed class RecordingFeature : IAsyncDisposable
 {
     public static readonly DateTime Noon = new(2026, 8, 24, 12, 0, 0, DateTimeKind.Utc);
@@ -332,6 +346,7 @@ internal sealed class RecordingFeature : IAsyncDisposable
                 services.AddSingleton<IThumbnailRemaker>(Remaker);
                 services.AddSingleton(erasingWith);
                 services.AddSingleton<IRecordingEncodes>(Encodes);
+                services.AddSingleton<IRecordingFileWeigher>(Weigher);
                 services.AddSingleton<IRecordingMoveRepository>(Moves);
                 services.AddSingleton<IRecordingDisposals>(Disposals);
                 services.AddSingleton<IPlaybackPositionRepository>(Positions);
@@ -373,6 +388,8 @@ internal sealed class RecordingFeature : IAsyncDisposable
     public ScriptedEraser Eraser { get; } = new();
 
     public HeldRecordingEncodes Encodes { get; } = new();
+
+    public ScriptedWeigher Weigher { get; } = new();
 
     public HeldRecordingMoves Moves { get; } = new();
 

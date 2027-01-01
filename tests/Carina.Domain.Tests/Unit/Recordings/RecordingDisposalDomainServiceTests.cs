@@ -19,7 +19,11 @@ public sealed class RecordingDisposalDomainServiceTests
 
     private readonly RecordingDisposals disposals = new();
 
-    private RecordingDisposalDomainService Disposal => new(recordings, encodes, moves, disposals, new UnguardedWrites());
+    private readonly DiskThatMayBeAway files = new();
+
+    private readonly HandTurnedClock clock = new(RecordingFactory.Clock.GetUtcNow());
+
+    private RecordingDisposalDomainService Disposal => With(new UnguardedWrites());
 
     [Fact(DisplayName = "BR-LS-001: a recording that has ended and has no encode under way is thrown away")]
     public async Task ARecordingThatHasEndedIsThrownAway()
@@ -92,7 +96,7 @@ public sealed class RecordingDisposalDomainServiceTests
     {
         Recording ended = Ended();
         recordings.Recordings.Add(ended);
-        RecordingDisposalDomainService failing = new(recordings, encodes, moves, disposals, new WritesThatFailAtTheEnd());
+        RecordingDisposalDomainService failing = With(new WritesThatFailAtTheEnd());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => failing.WeighAsync(ended.Id, Cancel));
 
@@ -170,6 +174,55 @@ public sealed class RecordingDisposalDomainServiceTests
 
         Assert.Equal(RecordingDisposalRefusal.StillBeingWritten, disposal.Refusal);
         Assert.Null(disposal.Recording);
+        Assert.Empty(files.Asked);
+    }
+
+    [Theory(DisplayName = "BR-LS-001: a recording that is over and not concluded is refused for its disk while that disk does not answer, and as still being written while its file can be read")]
+    [InlineData(true, RecordingDisposalRefusal.DiskOutOfReach)]
+    [InlineData(false, RecordingDisposalRefusal.StillBeingWritten)]
+    public async Task ARecordingOverAndNotConcludedIsRefusedForItsDisk(bool away, RecordingDisposalRefusal refusal)
+    {
+        Recording over = RecordingFactory.Started();
+        recordings.Recordings.Add(over);
+        files.IsAway = away;
+        clock.Turn(over.ExpectedWindowEnd + Recording.WindingUp - RecordingFactory.Now);
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(over.Id, Cancel);
+
+        Assert.Equal(refusal, disposal.Refusal);
+        Assert.Null(disposal.Recording);
+        Assert.False(disposals.IsUnderWay(over.Id));
+        Assert.Equal([(over.OutputRoot, over.FileName)], files.Asked);
+    }
+
+    [Fact(DisplayName = "BR-LS-001: a recording that may still be written is refused as such though its disk does not answer, and the disk is not asked")]
+    public async Task ARecordingThatMayStillBeWrittenIsNotRefusedForItsDisk()
+    {
+        Recording running = RecordingFactory.Started();
+        recordings.Recordings.Add(running);
+        files.IsAway = true;
+        clock.Turn(running.ExpectedWindowEnd + Recording.WindingUp - RecordingFactory.Now - TimeSpan.FromSeconds(1));
+
+        using RecordingDisposal disposal = await Disposal.WeighAsync(running.Id, Cancel);
+
+        Assert.Equal(RecordingDisposalRefusal.StillBeingWritten, disposal.Refusal);
+        Assert.Empty(files.Asked);
+    }
+
+    [Fact(DisplayName = "1.5: the disk of a recording is asked outside the turn, so a disk that does not answer keeps no move waiting")]
+    public async Task TheDiskIsAskedOutsideTheTurn()
+    {
+        WritesThatSayWhenTheyAreOpen writes = new();
+        Recording over = RecordingFactory.Started();
+        recordings.Recordings.Add(over);
+        files.IsAway = true;
+        files.WhenAsked = () => Assert.False(writes.AreOpen);
+        clock.Turn(over.ExpectedWindowEnd + Recording.WindingUp - RecordingFactory.Now);
+
+        using RecordingDisposal disposal = await With(writes).WeighAsync(over.Id, Cancel);
+
+        Assert.Equal(RecordingDisposalRefusal.DiskOutOfReach, disposal.Refusal);
+        Assert.Single(files.Asked);
     }
 
     [Fact(DisplayName = "BR-LS-001: a recording with an encode waiting or running keeps its files until that encode is called off")]
@@ -351,6 +404,9 @@ public sealed class RecordingDisposalDomainServiceTests
 
     private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
 
+    private RecordingDisposalDomainService With(IAtomicWrite writes)
+        => new(recordings, encodes, moves, disposals, files, writes, clock);
+
     private static MoveCandidate On(OutputRoot disk, RecordingId id, long? bytes, bool inFlight = false)
         => new(id, disk, bytes, inFlight, RecordingFactory.Now.AddHours(-1), RecordingFactory.Now);
 
@@ -379,6 +435,43 @@ public sealed class RecordingDisposalDomainServiceTests
 
             throw new InvalidOperationException("The write was not kept.");
         }
+    }
+
+    private sealed class WritesThatSayWhenTheyAreOpen : IAtomicWrite
+    {
+        public bool AreOpen { get; private set; }
+
+        public async Task<T> AllOrNothingAsync<T>(Func<CancellationToken, Task<T>> write, CancellationToken cancellationToken)
+        {
+            AreOpen = true;
+            T written = await write(cancellationToken);
+            AreOpen = false;
+
+            return written;
+        }
+    }
+
+    private sealed class DiskThatMayBeAway : IRecordingFileWeigher
+    {
+        public bool IsAway { get; set; }
+
+        public Action? WhenAsked { get; set; }
+
+        public List<(OutputRoot Root, RecordingFileName File)> Asked { get; } = [];
+
+        public Task<FileWeighing> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
+        {
+            Asked.Add((root, fileName));
+            WhenAsked?.Invoke();
+
+            return Task.FromResult(IsAway ? FileWeighing.Unanswered : FileWeighing.Of(1_000));
+        }
+
+        public Task<DateTime?> LastWrittenAsync(
+            OutputRoot root,
+            RecordingFileName fileName,
+            CancellationToken cancellationToken)
+            => throw new NotSupportedException("A recording thrown away is not asked when it was written last.");
     }
 
     private sealed class EncodesUnderWay : IRecordingEncodes

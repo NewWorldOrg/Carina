@@ -537,6 +537,10 @@ public sealed class RecordingService(
                 $"Recording {id.Wire} is being thrown away already, so this asking waits rather than running "
                 + "beside it.",
                 RecordingFailure.OneIsAlreadyBeingDiscarded),
+            RecordingDisposalRefusal.DiskOutOfReach => ServiceResult<T, RecordingFailure>.Failure(
+                $"Recording {id.Wire} is over and the disk it was written to does not answer, so how it ended is not "
+                + "known yet. It is left as it was, and may be thrown away once the disk is back.",
+                RecordingFailure.RootOutOfReach),
             _ => Missing<T>(id),
         };
 

@@ -201,6 +201,24 @@ public sealed class DeleteRecordingActionTests
         Assert.Single(feature.Recordings.Recordings);
     }
 
+    [Theory(DisplayName = "BR-LS-001: a recording that is over and was not concluded because its disk does not answer is refused with rootOutOfReach, and one still waiting to be concluded from a file that can be read with stillRecording")]
+    [InlineData(true, "rootOutOfReach")]
+    [InlineData(false, "stillRecording")]
+    public async Task ARecordingOverOnADiskThatIsAwayIsRefusedForItsDisk(bool away, string refusal)
+    {
+        await using RecordingFeature feature = new();
+        Recording over = feature.Held();
+        feature.Clock.Now = over.ExpectedWindowEnd + Recording.WindingUp;
+        feature.Weigher.Answer = away ? FileWeighing.Unanswered : FileWeighing.Of(1_000);
+
+        (HttpStatusCode status, JsonElement body) = await feature.DeleteAsync($"/api/recordings/{over.Id.Wire}");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(refusal, body.GetProperty("data").GetProperty("refusal").GetString());
+        Assert.Empty(feature.Eraser.Asked);
+        Assert.Single(feature.Recordings.Recordings);
+    }
+
     [Fact]
     public async Task ARecordingWithAnEncodeWaitingOrRunningIsRefusedAndNothingOfItIsTouched()
     {

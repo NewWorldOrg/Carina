@@ -8,31 +8,20 @@ public sealed class RecordingDisposalDomainService(
     IRecordingEncodes encodes,
     IRecordingMoveRepository moves,
     IRecordingDisposals disposals,
-    IAtomicWrite writes)
+    IRecordingFileWeigher files,
+    IAtomicWrite writes,
+    TimeProvider clock)
 {
     public async Task<RecordingDisposal> WeighAsync(RecordingId id, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
 
-        RecordingDisposal? weighed = null;
+        RecordingDisposal weighed = await WeighInOneWriteAsync(id, cancellationToken);
 
-        try
-        {
-            return await writes.AllOrNothingAsync(
-                async writing =>
-                {
-                    await moves.TakeTurnAsync(writing);
-
-                    return weighed = await WeighInTurnAsync(id, writing);
-                },
-                cancellationToken);
-        }
-        catch
-        {
-            weighed?.Dispose();
-
-            throw;
-        }
+        return weighed.Refusal is RecordingDisposalRefusal.StillBeingWritten
+            && await WaitsForItsDiskToBeConcludedAsync(id, cancellationToken)
+            ? RecordingDisposal.Refused(RecordingDisposalRefusal.DiskOutOfReach)
+            : weighed;
     }
 
     public async Task<bool> RowMayGoAsync(RecordingId id, CancellationToken cancellationToken)
@@ -61,6 +50,40 @@ public sealed class RecordingDisposalDomainService(
                     : await recordings.DiscardAsync(erased.Id, erased.OutputRoot, writing);
             },
             cancellationToken);
+    }
+
+    private async Task<RecordingDisposal> WeighInOneWriteAsync(RecordingId id, CancellationToken cancellationToken)
+    {
+        RecordingDisposal? weighed = null;
+
+        try
+        {
+            return await writes.AllOrNothingAsync(
+                async writing =>
+                {
+                    await moves.TakeTurnAsync(writing);
+
+                    return weighed = await WeighInTurnAsync(id, writing);
+                },
+                cancellationToken);
+        }
+        catch
+        {
+            weighed?.Dispose();
+
+            throw;
+        }
+    }
+
+    private async Task<bool> WaitsForItsDiskToBeConcludedAsync(RecordingId id, CancellationToken cancellationToken)
+    {
+        if (await recordings.FindAsync(id, cancellationToken) is not { IsInFlight: true } recording
+            || recording.MayStillBeWritten(clock.GetUtcNow().UtcDateTime))
+        {
+            return false;
+        }
+
+        return (await files.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken)).IsUnanswered;
     }
 
     private async Task<RecordingDisposal> WeighInTurnAsync(RecordingId id, CancellationToken writing)
