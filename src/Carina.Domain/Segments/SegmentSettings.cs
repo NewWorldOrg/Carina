@@ -80,11 +80,12 @@ public sealed record SegmentSettingsStanding
             : SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, skipThreshold, at, SpeechModel);
     }
 
-    public SegmentSettings? Choose(SpeechModelId speechModel)
+    public SegmentSettings? Choose(SpeechModelId speechModel, SpeechModels models)
     {
         ArgumentNullException.ThrowIfNull(speechModel);
+        ArgumentNullException.ThrowIfNull(models);
 
-        return speechModel.Equals(SpeechModel)
+        return speechModel.Equals(models.Chosen(SpeechModel).Id)
             ? null
             : SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, SkipThreshold, SkipThresholdChangedAt, speechModel);
     }

@@ -127,7 +127,7 @@ internal sealed class SpeechModelHarness : IAsyncDisposable
     {
         SegmentSettingsStanding standing = SegmentSettingsStanding.Over(await Settings.Held.ReadAsync(CancellationToken.None));
 
-        if (standing.Choose(new SpeechModelId(id)) is { } chosen)
+        if (standing.Choose(new SpeechModelId(id), Models) is { } chosen)
         {
             await Settings.Held.SaveAsync(chosen, CancellationToken.None);
         }

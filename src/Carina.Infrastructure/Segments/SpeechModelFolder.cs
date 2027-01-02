@@ -174,9 +174,21 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, TimeProvide
 
     private Stamp? StampOf(SpeechModelFile file)
     {
-        FileInfo found = new(PathOf(file));
+        FileInfo placed = new(PathOf(file));
 
-        return found.Exists ? new Stamp(found.Length, found.LastWriteTimeUtc) : null;
+        return placed.Exists && TargetOf(placed) is { Exists: true } found ? new Stamp(found.Length, found.LastWriteTimeUtc) : null;
+    }
+
+    private static FileInfo? TargetOf(FileInfo placed)
+    {
+        try
+        {
+            return placed.ResolveLinkTarget(returnFinalTarget: true) as FileInfo ?? placed;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     private Exception? Delete(string path)

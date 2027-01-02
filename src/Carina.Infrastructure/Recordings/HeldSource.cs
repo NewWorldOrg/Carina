@@ -29,11 +29,7 @@ public sealed class HeldSource : IDisposable
 
         try
         {
-            string? path = mounts.WhereIs(reading.Root) is { } mounted
-                ? System.IO.Path.Combine(mounted, recording.FileName.Value)
-                : null;
-
-            if (path is not null && await IsThereAsync(reads, reading.Root, path, cancellationToken))
+            if (await FindAsync(mounts, reads, reading.Root, recording.FileName, cancellationToken) is { } path)
             {
                 held = new HeldSource(reading, path);
             }
@@ -49,12 +45,24 @@ public sealed class HeldSource : IDisposable
         }
     }
 
-    public void Dispose() => reading.Dispose();
-
-    private static async Task<bool> IsThereAsync(
+    public static async Task<string?> FindAsync(
+        IOutputRootMounts mounts,
         BoundedDiskReads reads,
-        OutputRoot disk,
-        string path,
+        OutputRoot root,
+        RecordingFileName fileName,
         CancellationToken cancellationToken)
-        => await reads.ReadAsync(disk, () => File.Exists(path), cancellationToken) is { Answered: true, Value: true };
+    {
+        ArgumentNullException.ThrowIfNull(mounts);
+        ArgumentNullException.ThrowIfNull(reads);
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(fileName);
+
+        return mounts.WhereIs(root) is { } mounted
+               && System.IO.Path.Combine(mounted, fileName.Value) is { } path
+               && await reads.ReadAsync(root, () => File.Exists(path), cancellationToken) is { Answered: true, Value: true }
+            ? path
+            : null;
+    }
+
+    public void Dispose() => reading.Dispose();
 }

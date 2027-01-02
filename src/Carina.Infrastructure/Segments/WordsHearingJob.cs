@@ -37,19 +37,6 @@ public sealed class WordsHearingJob(
 
     public IReadOnlyCollection<RecordingId> PassedOver => [.. passedOver.Keys];
 
-    public static string? SourceOf(IOutputRootMounts mounts, OutputRoot root, RecordingFileName file)
-    {
-        ArgumentNullException.ThrowIfNull(mounts);
-        ArgumentNullException.ThrowIfNull(root);
-        ArgumentNullException.ThrowIfNull(file);
-
-        return mounts.WhereIs(root) is { } mounted
-               && Path.Combine(mounted, file.Value) is { } source
-               && File.Exists(source)
-            ? source
-            : null;
-    }
-
     public async Task<WordsHearingLook> LookAsync(CancellationToken cancellationToken)
     {
         SpareTimeVerdict verdict = await turn.JudgeAsync(cancellationToken);

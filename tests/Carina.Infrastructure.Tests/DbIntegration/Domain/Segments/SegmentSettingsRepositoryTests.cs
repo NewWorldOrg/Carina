@@ -61,7 +61,7 @@ public sealed class SegmentSettingsRepositoryTests(RepositoryDatabase database) 
 
         await SaveAsync(SegmentSettingsStanding.Unset.Set(0.65, Noon)!);
         SegmentSettings? nobody = await ReadAsync();
-        await SaveAsync(SegmentSettingsStanding.Over(nobody).Choose(new SpeechModelId("second"))!);
+        await SaveAsync(SegmentSettingsStanding.Over(nobody).Choose(new SpeechModelId("second"), MadeUpSpeechModels.Both())!);
         SegmentSettings? chosen = await ReadAsync();
         await SaveAsync(SegmentSettingsStanding.Over(chosen).Set(0.8, Noon.AddHours(3))!);
         SegmentSettings? moved = await ReadAsync();

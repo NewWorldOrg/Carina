@@ -225,7 +225,46 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFailure.NotWritable, At(tree.Under("a file")).Make()!.Failure);
     }
 
+    [Fact(DisplayName = "BR-CD-039: a link to the file published is checked as that file, and stays a link")]
+    public async Task ALinkToTheFileIsCheckedAsThatFile()
+    {
+        Hold("first-encoder.bin");
+        Hold("first-decoder.bin");
+        File.Move(tree.Under("first-decoder.bin"), tree.Under("kept elsewhere.bin"));
+        File.CreateSymbolicLink(tree.Under("a link to it.bin"), tree.Under("kept elsewhere.bin"));
+        SpeechModelFolder linked = AnHourAfterLinking("first-decoder.bin", "a link to it.bin");
+
+        await linked.CheckAsync(Model, Cancel);
+
+        Assert.Equal(SpeechModelFiles.Checked, linked.StandingOf(Model));
+        Assert.Equal("a link to it.bin", new FileInfo(tree.Under("first-decoder.bin")).LinkTarget);
+        Assert.Empty(log.Lines);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: a link that leads to no file, or back to itself, is the same as no file, and is left alone")]
+    [InlineData("nothing is here.bin")]
+    [InlineData("first-decoder.bin")]
+    public async Task ALinkThatLeadsToNoFileIsTheSameAsNoFile(string target)
+    {
+        Hold("first-encoder.bin");
+        SpeechModelFolder linked = AnHourAfterLinking("first-decoder.bin", target);
+
+        await linked.CheckAsync(Model, Cancel);
+
+        Assert.Equal(SpeechModelFiles.Missing, linked.StandingOf(Model));
+        Assert.Null(linked.MakeWayFor(Model));
+        Assert.Equal(target, new FileInfo(tree.Under("first-decoder.bin")).LinkTarget);
+        Assert.Empty(log.Lines);
+    }
+
     private SpeechModelFolder At(string path, TimeProvider? told = null) => new(new WordsHearingSettings { Models = path }, told ?? clock, log);
+
+    private SpeechModelFolder AnHourAfterLinking(string name, string target)
+    {
+        FileSystemInfo link = File.CreateSymbolicLink(tree.Under(name), target);
+
+        return At(tree.Root, new HandTurnedClock(new DateTimeOffset(link.LastWriteTimeUtc).AddHours(1)));
+    }
 
     private void Hold(string name, TimeSpan? ago = null) => Hold(name, MadeUpSpeechModels.Content(name), ago ?? TimeSpan.FromHours(1));
 

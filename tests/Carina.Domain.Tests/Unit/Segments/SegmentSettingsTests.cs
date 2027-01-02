@@ -1,4 +1,5 @@
 using Carina.Domain.Segments;
+using Carina.TestSupport;
 
 namespace Carina.Domain.Tests.Unit.Segments;
 
@@ -104,8 +105,8 @@ public sealed class SegmentSettingsTests
     {
         SpeechModelId chosen = new("second");
 
-        SegmentSettings? first = SegmentSettingsStanding.Unset.Choose(chosen);
-        SegmentSettings? later = SegmentSettingsStanding.Over(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.65, Noon, new SpeechModelId("first"))).Choose(chosen);
+        SegmentSettings? first = SegmentSettingsStanding.Unset.Choose(chosen, MadeUpSpeechModels.Both());
+        SegmentSettings? later = SegmentSettingsStanding.Over(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.65, Noon, new SpeechModelId("first"))).Choose(chosen, MadeUpSpeechModels.Both());
 
         Assert.Equal((SegmentSettings.TheOnlyRow, 0.70, (DateTime?)null, chosen), (first!.Id, first.SkipThreshold, first.SkipThresholdChangedAt, first.SpeechModel));
         Assert.Equal((0.65, (DateTime?)Noon, chosen), (later!.SkipThreshold, later.SkipThresholdChangedAt, later.SpeechModel));
@@ -117,7 +118,19 @@ public sealed class SegmentSettingsTests
         SpeechModelId chosen = new("second");
         SegmentSettingsStanding standing = SegmentSettingsStanding.Over(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.65, Noon, chosen));
 
-        Assert.Null(standing.Choose(new SpeechModelId("second")));
+        Assert.Null(standing.Choose(new SpeechModelId("second"), MadeUpSpeechModels.Both()));
         Assert.Equal(chosen, standing.Set(0.8, Noon.AddHours(1))!.SpeechModel);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: choosing the standard speech model where it stands for no choice, or for one no list knows, writes no row")]
+    [InlineData(null)]
+    [InlineData("a model of a later version")]
+    public void ChoosingTheStandardSpeechModelWhereItStandsWritesNoRow(string? kept)
+    {
+        SpeechModelId? held = kept is null ? null : new SpeechModelId(kept);
+        SegmentSettingsStanding standing = SegmentSettingsStanding.Over(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.65, Noon, held));
+
+        Assert.Null(standing.Choose(new SpeechModelId("first"), MadeUpSpeechModels.Both()));
+        Assert.Equal(new SpeechModelId("second"), standing.Choose(new SpeechModelId("second"), MadeUpSpeechModels.Both())!.SpeechModel);
     }
 }

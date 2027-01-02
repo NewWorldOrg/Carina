@@ -6,7 +6,9 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Segments;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Unit.Infra.Segments;
 using Carina.TestSupport;
@@ -25,6 +27,8 @@ public sealed class HearingCounterTests : IClassFixture<MigratedRepositoryDataba
 
     private static readonly OutputRoot Root = new("primary");
 
+    private static readonly OutputRoot Spare = new("spare");
+
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
     private readonly TempTree tree = new();
@@ -32,6 +36,8 @@ public sealed class HearingCounterTests : IClassFixture<MigratedRepositoryDataba
     private readonly HashSet<RecordingId> unread = [];
 
     private readonly ServiceProvider container;
+
+    private BoundedDiskReads reads = new(TimeProvider.System);
 
     private int recorded;
 
@@ -41,7 +47,8 @@ public sealed class HearingCounterTests : IClassFixture<MigratedRepositoryDataba
 
         container = database.Infrastructure(services =>
         {
-            services.AddSingleton(new IntegritySettings { OutputRoots = [new StorageRootPath(Root, tree.Root)] });
+            services.AddSingleton(new IntegritySettings { OutputRoots = [new StorageRootPath(Root, tree.Under(Root.Value)), new StorageRootPath(Spare, tree.Under(Spare.Value))] });
+            services.AddSingleton(_ => reads);
             services.AddSingleton<IBusynessReader>(new HeldBusyness(() => new Busyness(false, false, null)));
             services.AddSingleton<IWordsListener>(new HeldListener());
             services.AddSingleton(MadeUpSpeechModels.Both());
@@ -110,6 +117,19 @@ public sealed class HearingCounterTests : IClassFixture<MigratedRepositoryDataba
         Assert.Equal(HearingCounts.None, await CountAsync(MadeUpSpeechModels.First));
     }
 
+    [Fact(DisplayName = "BR-CD-032: the recordings on a disk that does not answer are not counted, and those on the other disks are")]
+    public async Task ADiskThatDoesNotAnswerLeavesTheOthersCounted()
+    {
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Root);
+        reads = silent.Reads;
+        await HeardAsync(await HeldAsync(), MadeUpSpeechModels.First);
+        await HeldAsync();
+        await HeardAsync(await HeldAsync(root: Spare), MadeUpSpeechModels.First);
+        await HeldAsync(root: Spare);
+
+        Assert.Equal(new HearingCounts(2, 1), await CountAsync(MadeUpSpeechModels.First));
+    }
+
     private async Task<HearingCounts> CountAsync(SpeechModel model)
     {
         await using AsyncServiceScope scope = container.CreateAsyncScope();
@@ -155,7 +175,7 @@ public sealed class HearingCounterTests : IClassFixture<MigratedRepositoryDataba
 
         if (withAFile)
         {
-            tree.Holding(recording.FileName.Value, 188);
+            tree.Holding($"{recording.OutputRoot.Value}/{recording.FileName.Value}", 188);
         }
 
         return recording.Id;

@@ -50,6 +50,7 @@ public sealed class SpeechModelJob(
         if (folder.StandingOf(chosen) is SpeechModelFiles.Checked)
         {
             board.End();
+            Forget();
 
             return await LetTheOthersGoAsync(chosen, cancellationToken);
         }

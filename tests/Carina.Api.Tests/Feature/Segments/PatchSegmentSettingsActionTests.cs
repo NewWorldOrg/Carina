@@ -3,6 +3,7 @@ using System.Text.Json;
 
 using Carina.Api.Services;
 using Carina.Api.Tests.Support;
+using Carina.Domain.Segments;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
@@ -213,6 +214,23 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(1, feature.Settings.Saves);
     }
 
+    [Fact(DisplayName = "BR-CD-039: sending the standard speech model while nobody has chosen stores no choice, answers with it and wakes the download")]
+    public async Task SendingTheStandardSpeechModelWhileNobodyHasChosenStoresNoChoice()
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "first" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("first", body.GetProperty("data").GetProperty("speechModel").GetString());
+        Assert.Equal(0, feature.Settings.Saves);
+        Assert.True(feature.Told.TryTake());
+
+        await feature.PatchAsync(new { skipThreshold = 0.8, speechModel = "first" });
+
+        Assert.Equal((0.8, null), await KeptAsync(feature));
+    }
+
     [Theory(DisplayName = "BR-CD-039: sending a speech model wakes the download, the one already chosen included, and sending the threshold alone or something refused does not")]
     [InlineData("""{"speechModel":"second"}""", true)]
     [InlineData("""{"speechModel":"first"}""", true)]
@@ -302,5 +320,12 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(HttpStatusCode.Unauthorized, changed.StatusCode);
         Assert.Equal(0, feature.Settings.Reads);
         Assert.Equal(0, feature.Settings.Saves);
+    }
+
+    private static async Task<(double Threshold, SpeechModelId? Model)> KeptAsync(SegmentSettingsFeature feature)
+    {
+        SegmentSettings? kept = await feature.Settings.ReadAsync(CancellationToken.None);
+
+        return (kept!.SkipThreshold, kept.SpeechModel);
     }
 }

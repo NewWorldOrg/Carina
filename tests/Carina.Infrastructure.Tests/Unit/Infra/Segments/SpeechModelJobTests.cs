@@ -443,6 +443,24 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(2, harness.Log.Lines.Count(line => line.Level is LogLevel.Warning));
     }
 
+    [Fact(DisplayName = "BR-CD-039: a file put in by hand after a failed download ends the wait, and once it is taken away again the model is asked for at the next look")]
+    public async Task AFilePutInByHandEndsTheWait()
+    {
+        await using SpeechModelRun run = harness.Start();
+        harness.Server.Answer = Unreachable;
+        await run.LookAsync();
+        harness.Server.Answer = ModelServer.WholeAsync;
+
+        harness.Holding(First);
+        await run.LookAsync();
+        Assert.Equal(("first", 1), (run.InUse, harness.Asked.Length));
+
+        File.Delete(Path.Combine(harness.Path, First));
+        await run.LookAsync();
+
+        Assert.Equal(("first", 2), (run.InUse, harness.Asked.Length));
+    }
+
     [Fact(DisplayName = "BR-CD-039: files the list does not name are never deleted, parts of them included")]
     public async Task FilesTheListDoesNotNameAreNeverDeleted()
     {

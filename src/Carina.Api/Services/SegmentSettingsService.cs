@@ -69,7 +69,7 @@ public sealed class SegmentSettingsService(
         SegmentSettingsStanding before = await StandingAsync(cancellationToken);
         SegmentSettings? set = threshold is { } asked ? before.Set(asked, clock.GetUtcNow().UtcDateTime) : null;
         SegmentSettingsStanding between = set is null ? before : SegmentSettingsStanding.Over(set);
-        SegmentSettings? chosen = model is null ? null : between.Choose(model);
+        SegmentSettings? chosen = model is null ? null : between.Choose(model, models);
 
         if ((chosen ?? set) is not { } moved)
         {

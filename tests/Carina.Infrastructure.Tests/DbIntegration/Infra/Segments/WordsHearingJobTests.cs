@@ -169,7 +169,7 @@ public sealed class WordsHearingJobTests : IClassFixture<MigratedRepositoryDatab
         await using AsyncServiceScope scope = app.CreateAsyncScope();
         ISegmentSettingsRepository settings = scope.ServiceProvider.GetRequiredService<ISegmentSettingsRepository>();
 
-        await settings.SaveAsync(SegmentSettingsStanding.Over(await settings.ReadAsync(Cancel)).Choose(new SpeechModelId(model))!, Cancel);
+        await settings.SaveAsync(SegmentSettingsStanding.Over(await settings.ReadAsync(Cancel)).Choose(new SpeechModelId(model), app.GetRequiredService<SpeechModels>())!, Cancel);
     }
 
     private ServiceProvider WithModels(SpeechModels models, TempTree folder)
