@@ -5114,6 +5114,10 @@ namespace Carina.Db.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("skip_threshold_changed_at");
 
+                    b.Property<string>("SpeechModel")
+                        .HasColumnType("text")
+                        .HasColumnName("speech_model");
+
                     b.HasKey("Id")
                         .HasName("pk_segment_settings");
 

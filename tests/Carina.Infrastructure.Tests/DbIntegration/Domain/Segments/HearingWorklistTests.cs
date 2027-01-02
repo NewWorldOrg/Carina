@@ -5,6 +5,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
+using Carina.TestSupport;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,7 +91,26 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
         RecordingHearing hearing = (await Words(scope).FindHearingAsync(recording.Id, Cancel))!;
         RecordingId[] awaited = await AwaitedAsync(model, tried: tried ? [recording.Id] : []);
 
-        Assert.Equal((waits, waits), (RecordingHearing.IsAwaited(detection, hearing, model, tried), awaited.Contains(recording.Id)));
+        Assert.Equal((waits, waits), (RecordingHearing.IsAwaited(detection, hearing, MadeUpSpeechModels.InUse(model), tried), awaited.Contains(recording.Id)));
+
+        SpeechModelInUse inItsPlace = MadeUpSpeechModels.InUse(model, isChosen: false);
+
+        Assert.False(RecordingHearing.IsAwaited(detection, hearing, inItsPlace, tried));
+        Assert.Empty(await AwaitedAsync(inUse: inItsPlace, tried: tried ? [recording.Id] : []));
+    }
+
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: while the model chosen has not come, the store gives the one in its place only recordings no model has finished")]
+    public async Task TheModelInItsPlaceIsGivenOnlyWhatNoModelFinished()
+    {
+        Recording finished = Recorded(Started);
+        Recording never = Recorded(Started.AddDays(1));
+        await HoldAsync(finished, Record(finished), Detected(finished));
+        await HoldAsync(never, Record(never), Detected(never));
+        await using AsyncServiceScope scope = container.CreateAsyncScope();
+        await Words(scope).FinishAsync(RecordingHearing.Finished(finished.Id, Started, "another-model", [], 0, Started.AddHours(3)), Cancel);
+
+        Assert.Equal([never.Id], await AwaitedAsync(inUse: MadeUpSpeechModels.InUse(Model, isChosen: false)));
+        Assert.Equal([never.Id, finished.Id], await AwaitedAsync());
     }
 
     [Fact(DisplayName = "BR-CD-002, BR-CD-032: what was heard is kept once for each place and model, words and silence alike, and stays when the recording is thrown away")]
@@ -150,10 +170,10 @@ public sealed class HearingWorklistTests(MigratedRepositoryDatabase database)
         }
     }
 
-    private async Task<RecordingId[]> AwaitedAsync(string model = Model, int skip = 0, int atMost = 10, RecordingId[]? passedOver = null, RecordingId[]? tried = null)
+    private async Task<RecordingId[]> AwaitedAsync(string model = Model, int skip = 0, int atMost = 10, RecordingId[]? passedOver = null, RecordingId[]? tried = null, SpeechModelInUse? inUse = null)
     {
         await using AsyncServiceScope scope = container.CreateAsyncScope();
-        IReadOnlyList<AwaitedHearing> awaited = await scope.ServiceProvider.GetRequiredService<IHearingWorklist>().AwaitingAsync(model, passedOver ?? [], tried ?? [], skip, atMost, Cancel);
+        IReadOnlyList<AwaitedHearing> awaited = await scope.ServiceProvider.GetRequiredService<IHearingWorklist>().AwaitingAsync(inUse ?? MadeUpSpeechModels.InUse(model), passedOver ?? [], tried ?? [], skip, atMost, Cancel);
 
         Assert.All(awaited, one => Assert.Equal((one.Recording.Id, Started.AddHours(2)), (one.Record.RecordingId, one.DetectedAt)));
 

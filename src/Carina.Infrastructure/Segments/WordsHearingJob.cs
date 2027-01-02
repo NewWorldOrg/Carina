@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
@@ -14,6 +16,8 @@ public sealed record WordsHearingLook(SpareTimeVerdict Verdict, RecordingId? Rec
 public sealed class WordsHearingJob(
     IServiceScopeFactory scopes,
     IWordsListener listener,
+    SpeechModels models,
+    ISpeechModelStandings standings,
     LowestPriorityScheduler lowest,
     IOutputRootMounts mounts,
     BoundedDiskReads reads,
@@ -25,24 +29,28 @@ public sealed class WordsHearingJob(
 
     private readonly SpareTimeTurn turn = new(scopes, settings.WhileHearing, clock);
 
-    private readonly HashSet<RecordingId> passedOver = [];
+    private readonly ConcurrentDictionary<RecordingId, bool> passedOver = [];
 
     private readonly Dictionary<RecordingId, Failures> failures = [];
 
-    public IReadOnlyCollection<RecordingId> PassedOver => [.. passedOver];
+    private SpeechModelId? hearingWith;
+
+    public IReadOnlyCollection<RecordingId> PassedOver => [.. passedOver.Keys];
 
     public async Task<WordsHearingLook> LookAsync(CancellationToken cancellationToken)
     {
         SpareTimeVerdict verdict = await turn.JudgeAsync(cancellationToken);
 
-        if (verdict is not SpareTimeVerdict.Spare)
+        if (verdict is not SpareTimeVerdict.Spare || standings.InUse is not { } inUse)
         {
             return new WordsHearingLook(verdict);
         }
 
+        HearWith(inUse.Model);
+
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
 
-        if (await NextAsync(scope.ServiceProvider, cancellationToken) is not { } next)
+        if (await NextAsync(scope.ServiceProvider, inUse, cancellationToken) is not { } next)
         {
             return new WordsHearingLook(verdict);
         }
@@ -50,7 +58,7 @@ public sealed class WordsHearingJob(
         using HeldSource reading = next.Held;
 
         return await PlacesAsync(scope.ServiceProvider, next.Record, cancellationToken) is { } places
-            ? await HearAsync(scope.ServiceProvider.GetRequiredService<IHeardWordsRepository>(), next, places, cancellationToken)
+            ? await HearAsync(scope.ServiceProvider.GetRequiredService<IHeardWordsRepository>(), inUse.Model, next, places, cancellationToken)
             : new WordsHearingLook(verdict, next.Record.RecordingId);
     }
 
@@ -58,7 +66,7 @@ public sealed class WordsHearingJob(
     {
         TimeSpan waiting = settings.BeforeFirstLook;
 
-        while (listener.IsReady && await WaitAsync(waiting, stoppingToken))
+        while (models.Offered.Count > 0 && listener.IsReady && await WaitAsync(waiting, stoppingToken))
         {
             WordsHearingLook? look = null;
 
@@ -69,20 +77,30 @@ public sealed class WordsHearingJob(
         if (!stoppingToken.IsCancellationRequested)
         {
             logger.LogInformation(
-                "The words around adverts are not heard, because {Programme} or its model {Model} is not on this machine; adverts are detected without them.",
-                settings.Programme,
-                settings.Model);
+                "The words around adverts are not heard, because {Programme} is not on this machine; adverts are detected without them.",
+                settings.Programme);
         }
     }
 
-    private async Task<Awaited?> NextAsync(IServiceProvider services, CancellationToken cancellationToken)
+    private void HearWith(SpeechModel model)
+    {
+        if (!model.Id.Equals(hearingWith))
+        {
+            failures.Clear();
+            hearingWith = model.Id;
+        }
+    }
+
+    private bool IsStillInUse(SpeechModel model) => model.Id.Equals(standings.InUse?.Model.Id);
+
+    private async Task<Awaited?> NextAsync(IServiceProvider services, SpeechModelInUse inUse, CancellationToken cancellationToken)
     {
         IHearingWorklist worklist = services.GetRequiredService<IHearingWorklist>();
         int looked = 0;
 
         while (true)
         {
-            IReadOnlyList<AwaitedHearing> page = await worklist.AwaitingAsync(settings.ModelName, PassedOver, failures.Keys, looked, settings.AtMostALook, cancellationToken);
+            IReadOnlyList<AwaitedHearing> page = await worklist.AwaitingAsync(inUse, PassedOver, failures.Keys, looked, settings.AtMostALook, cancellationToken);
             Awaited? found = await FirstWithinAsync(page, cancellationToken);
 
             if (found is not null || page.Count < settings.AtMostALook)
@@ -125,20 +143,26 @@ public sealed class WordsHearingJob(
 
     private async Task<WordsHearingLook> HearAsync(
         IHeardWordsRepository words,
+        SpeechModel model,
         Awaited next,
         IReadOnlyList<PlaceToHear> places,
         CancellationToken cancellationToken)
     {
         RecordingId id = next.Record.RecordingId;
         IReadOnlyList<HeardWords> before = await words.ListAsync(id, cancellationToken);
-        HeardWords[] kept = [.. before.Where(heard => heard.Model == settings.ModelName)];
+        HeardWords[] kept = [.. before.Where(heard => heard.Model == model.Name)];
         List<HeardWords> now = [];
 
         foreach (PlaceToHear place in places.Where(place => !kept.Any(heard => heard.Place.Is(place)) && !HasFailed(id, place)))
         {
-            (SpareTimeVerdict verdict, WordsListened? listened) = await turn.TakeAsync(stopping => ListenAsync(WordsToHear.Of(next.Source, next.Record.Programme, place), stopping), cancellationToken);
+            if (!IsStillInUse(model))
+            {
+                break;
+            }
 
-            if (listened is null || (listened.Text is null && !listener.IsReady))
+            (SpareTimeVerdict verdict, WordsListened? listened) = await turn.TakeAsync(stopping => ListenAsync(model, WordsToHear.Of(next.Source, next.Record.Programme, place), stopping), cancellationToken);
+
+            if (listened is null || (listened.Text is null && !(listener.IsReady && IsStillInUse(model))))
             {
                 return new WordsHearingLook(verdict, null, now.Count);
             }
@@ -150,27 +174,32 @@ public sealed class WordsHearingJob(
                 continue;
             }
 
-            HeardWords heard = HeardWords.Of(id, place, settings.ModelName, text, Now());
+            HeardWords heard = HeardWords.Of(id, place, model.Name, text, Now());
 
             await words.KeepAsync(heard, cancellationToken);
             now.Add(heard);
         }
 
+        if (!IsStillInUse(model))
+        {
+            return new WordsHearingLook(SpareTimeVerdict.Spare, null, now.Count);
+        }
+
         int failed = places.Count(place => HasFailed(id, place));
 
         await words.FinishAsync(
-            RecordingHearing.Finished(id, next.DetectedAt, settings.ModelName, [.. before, .. now], failed, Now()),
+            RecordingHearing.Finished(id, next.DetectedAt, model.Name, [.. before, .. now], failed, Now(), await words.FindHearingAsync(id, cancellationToken)),
             cancellationToken);
         Tell(id, places.Count, now.Count, failed);
 
         return new WordsHearingLook(SpareTimeVerdict.Spare, id, now.Count, true);
     }
 
-    private async Task<WordsListened> ListenAsync(WordsToHear asked, CancellationToken cancellationToken)
+    private async Task<WordsListened> ListenAsync(SpeechModel model, WordsToHear asked, CancellationToken cancellationToken)
     {
         try
         {
-            return await listener.ListenAsync(asked, cancellationToken);
+            return await listener.ListenAsync(model, asked, cancellationToken);
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
@@ -219,7 +248,7 @@ public sealed class WordsHearingJob(
 
     private void PassOver(RecordingId id, Exception failure)
     {
-        passedOver.Add(id);
+        passedOver[id] = true;
         logger.LogError(
             failure,
             "The places to hear in recording {Recording} could not be chosen; it is passed over until the app starts again.",

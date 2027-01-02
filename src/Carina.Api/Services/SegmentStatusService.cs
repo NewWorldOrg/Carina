@@ -3,17 +3,23 @@ using Carina.Domain.Segments;
 
 namespace Carina.Api.Services;
 
+public sealed record SpeechStatus(SpeechModel Chosen, IReadOnlyList<SpeechModelStanding> Models, HearingCounts Counts);
+
 public sealed record SegmentStatus(
     SegmentSettingsStanding Settings,
     SkippableRecordings Skippable,
     ThemeStanding Opening,
-    ThemeStanding Ending);
+    ThemeStanding Ending,
+    SpeechStatus Speech);
 
 public sealed class SegmentStatusService(
     IRecordingDetectionRepository detections,
     ISegmentModelVersionRepository versions,
     ISegmentSettingsRepository settings,
-    ISegmentLearningRoundRepository rounds)
+    ISegmentLearningRoundRepository rounds,
+    SpeechModels models,
+    ISpeechModelStandings standings,
+    IHearingCounter hearings)
 {
     public async Task<ServiceResult<SegmentStatus>> ReadAsync(CancellationToken cancellationToken)
     {
@@ -26,6 +32,15 @@ public sealed class SegmentStatusService(
             standing,
             await detections.CountSkippableAsync(standing.SkipThreshold, cancellationToken),
             ThemeStanding.Of(SegmentKind.Opening, inUse, everAnsweredFor, tried),
-            ThemeStanding.Of(SegmentKind.Ending, inUse, everAnsweredFor, tried)));
+            ThemeStanding.Of(SegmentKind.Ending, inUse, everAnsweredFor, tried),
+            await SpeechAsync(models.Chosen(standing.SpeechModel), cancellationToken)));
+    }
+
+    private async Task<SpeechStatus> SpeechAsync(SpeechModel chosen, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<SpeechModelStanding> read = standings.Read();
+        SpeechModel hearing = standings.InUse?.Model ?? chosen;
+
+        return new SpeechStatus(chosen, read, read.Count is 0 ? HearingCounts.None : await hearings.CountAsync(hearing, cancellationToken));
     }
 }

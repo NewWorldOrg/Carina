@@ -73,6 +73,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<EncodeJobService>();
         services.AddScoped<EncodeAutoRunService>();
         services.AddScoped<SegmentSettingsService>();
+        services.AddScoped<SpeechModelService>();
         services.AddScoped<DataBroadcastSettingsService>();
         services.AddScoped<SegmentStatusService>();
         services.AddScoped<SkipEventService>();

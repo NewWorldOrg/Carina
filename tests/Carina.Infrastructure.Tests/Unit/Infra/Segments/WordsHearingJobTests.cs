@@ -4,6 +4,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging;
 
@@ -30,7 +31,7 @@ public sealed class WordsHearingJobTests
 
         Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 2, true), look);
         Assert.Equal(BothAdverts, harness.Heard);
-        Assert.All(harness.Detection.Words.All(), words => Assert.Equal((id, harness.Settings.ModelName, "架空の声"), (words.RecordingId, words.Model, words.Text)));
+        Assert.All(harness.Detection.Words.All(), words => Assert.Equal((id, MadeUpSpeechModels.First.Name, "架空の声"), (words.RecordingId, words.Model, words.Text)));
         Assert.Equal([(100, 130), (130, 160)], harness.Detection.Words.All().Select(words => (Math.Round(words.Starts.TotalSeconds, 1), Math.Round(words.Ends.TotalSeconds, 1))));
         Assert.Equal((LogLevel.Information, 1), (Assert.Single(harness.Log.Lines).Level, harness.Log.Lines.Count));
     }
@@ -328,7 +329,7 @@ public sealed class WordsHearingJobTests
         Assert.Equal([LogLevel.Information, LogLevel.Information], harness.Log.Lines.Select(line => line.Level));
     }
 
-    [Fact(DisplayName = "BR-CD-032: without the program or its model one line is written and nothing is heard, and the recordings are detected all the same")]
+    [Fact(DisplayName = "BR-CD-032: without the program one line is written and nothing is heard, and the recordings are detected all the same")]
     public async Task WithoutTheProgramNothingIsHeard()
     {
         using WordsHearingHarness harness = new();
@@ -342,6 +343,168 @@ public sealed class WordsHearingJobTests
         Assert.Equal(LogLevel.Information, Assert.Single(harness.Log.Lines).Level);
         Assert.Empty(harness.Listener.Asked);
         Assert.NotNull(harness.Detection.Detections.Of(id));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: with no speech model this machine can run one line is written and the job ends")]
+    public async Task WithNoModelToRunTheJobEnds()
+    {
+        using WordsHearingHarness harness = new() { Models = new SpeechModels([MadeUpSpeechModels.Of("first", runsHere: false)]) };
+        await harness.DetectedAsync(0);
+        WordsHearingJob job = harness.Job();
+
+        await job.StartAsync(Cancel);
+        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(LogLevel.Information, Assert.Single(harness.Log.Lines).Level);
+        Assert.Empty(harness.Listener.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: while no model is in use no recording is looked for, and once one comes the hearing begins without the app starting again")]
+    public async Task TheHearingBeginsOnceAModelComes()
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId id = await harness.DetectedAsync(0);
+        harness.Standings.InUse = null;
+        WordsHearingJob job = harness.Job();
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare), await job.LookAsync(Cancel));
+        Assert.Equal((0, 0), (harness.Detection.Hearings.Asked, harness.Listener.Asked.Count));
+
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.First, true);
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 2, true), await job.LookAsync(Cancel));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: a model that comes into use during a place keeps what the one before heard there, leaves the recording unfinished, and hears every place itself at the next look")]
+    public async Task AModelThatComesIntoUseDuringAPlaceStartsOver()
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId id = await harness.DetectedAsync(0);
+        harness.Listener.Answer = (_, _) =>
+        {
+            harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.Second, true);
+
+            return Task.FromResult(WordsListened.Heard("架空の声"));
+        };
+        WordsHearingJob job = harness.Job();
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, null, 1), await job.LookAsync(Cancel));
+        Assert.Equal([MadeUpSpeechModels.First.Name], harness.Detection.Words.All().Select(words => words.Model));
+        Assert.Null(harness.Detection.Words.HearingOf(id));
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 2, true), await job.LookAsync(Cancel));
+        Assert.Equal([MadeUpSpeechModels.First, MadeUpSpeechModels.Second, MadeUpSpeechModels.Second], harness.Listener.With);
+        Assert.Equal(MadeUpSpeechModels.Second.Name, harness.Detection.Words.HearingOf(id)!.Model);
+    }
+
+    [Theory(DisplayName = "BR-CD-032: a model that goes out of use during the last place, whether it heard the place or failed at it, does not finish the recording and records no failure")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AModelThatGoesOutOfUseDuringTheLastPlaceFinishesNothing(bool hears)
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId id = await harness.DetectedAsync(0);
+        harness.Listener.Answer = (asked, _) =>
+        {
+            bool isLast = asked.From > TimeSpan.FromSeconds(120);
+            harness.Standings.InUse = isLast ? null : harness.Standings.InUse;
+
+            return Task.FromResult(isLast && !hears ? WordsListened.Failed("whisper exited 3") : WordsListened.Heard("架空の声"));
+        };
+        WordsHearingJob job = harness.Job();
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, null, hears ? 2 : 1), await job.LookAsync(Cancel));
+        Assert.Null(harness.Detection.Words.HearingOf(id));
+        Assert.Empty(harness.Log.Lines);
+
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.First, true);
+        harness.Listener.Answer = (_, _) => Task.FromResult(WordsListened.Heard("架空の声"));
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, hears ? 0 : 1, true), await job.LookAsync(Cancel));
+        Assert.Equal(0, harness.Detection.Words.HearingOf(id)!.FailedPlaces);
+    }
+
+    [Fact(DisplayName = "BR-CD-032: a place one model failed at is heard by the next, and by the first once more when it comes back")]
+    public async Task APlaceOneModelFailedAtIsHeardByTheNext()
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId id = await harness.DetectedAsync(0);
+        harness.Listener.Answer = (_, _) => Task.FromResult(WordsListened.Failed("whisper exited 3"));
+        WordsHearingJob job = harness.Job();
+        await job.LookAsync(Cancel);
+        await job.LookAsync(Cancel);
+        Assert.Equal(2, harness.Listener.Asked.Count);
+
+        harness.Listener.Answer = (_, _) => Task.FromResult(WordsListened.Heard("架空の声"));
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.Second, true);
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 2, true), await job.LookAsync(Cancel));
+        Assert.Equal(0, harness.Detection.Words.HearingOf(id)!.FailedPlaces);
+
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.First, true);
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 2, true), await job.LookAsync(Cancel));
+    }
+
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: while the model chosen has not come, the one in its place hears only recordings no model has finished, and the model chosen then hears them all")]
+    public async Task TheModelInItsPlaceHearsOnlyWhatNoModelFinished()
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId finished = await harness.DetectedAsync(0);
+        await harness.Detection.Words.FinishAsync(
+            RecordingHearing.Finished(finished, SegmentDetectionHarness.Now.AddDays(-1), "a model of an earlier version", [], 1, SegmentDetectionHarness.Now),
+            Cancel);
+        RecordingId never = await harness.DetectedAsync(3);
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.First, false);
+        WordsHearingJob job = harness.Job();
+
+        Assert.Equal((never, null), ((await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording));
+
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.Second, true);
+
+        Assert.Equal((finished, never, null), ((await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: going to another model and back detects the recording again with what the model in use hears, hears nothing twice, and falls quiet after one detection each time")]
+    public async Task GoingToAnotherModelAndBackFallsQuiet()
+    {
+        using WordsHearingHarness harness = new();
+        RecordingId id = await harness.DetectedAsync(0);
+        double silent = harness.Detection.Detections.Of(id)!.CmShare;
+        HandTurnedClock clock = new(new DateTimeOffset(WordsHearingHarness.HeardAt));
+        WordsHearingJob job = harness.Job(clock);
+        harness.Listener.Answer = (_, _) => Task.FromResult(WordsListened.Heard(
+            harness.Standings.InUse!.Model == MadeUpSpeechModels.First && harness.Listener.Asked.Count is 2 ? Announcing : string.Empty));
+
+        Assert.Equal(silent / 2, await SettledAsync(), 3);
+
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.Second, true);
+        Assert.Equal(silent, await SettledAsync(), 3);
+
+        harness.Standings.InUse = new SpeechModelInUse(MadeUpSpeechModels.First, true);
+        Assert.Equal(silent / 2, await SettledAsync(), 3);
+        Assert.Equal(4, harness.Listener.Asked.Count);
+
+        async Task<double> SettledAsync()
+        {
+            await job.LookAsync(Cancel);
+            double share = (await DetectAsync())!.CmShare;
+
+            Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, 0, true), await job.LookAsync(Cancel));
+            Assert.Null(await DetectAsync());
+            Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare), await job.LookAsync(Cancel));
+
+            return share;
+        }
+
+        async Task<RecordingDetection?> DetectAsync()
+        {
+            clock.Turn(TimeSpan.FromMinutes(1));
+            RecordingDetection? detected = await harness.DetectAsync((int)(clock.GetUtcNow().UtcDateTime - SegmentDetectionHarness.Now).TotalMinutes);
+            clock.Turn(TimeSpan.FromMinutes(1));
+
+            return detected;
+        }
     }
 
     [Fact(DisplayName = "BR-CD-032: the job hears what waits by itself, and stopping the app drops the place being heard")]

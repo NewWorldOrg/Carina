@@ -16,7 +16,9 @@ public sealed class SegmentSettings
 
     public DateTime? SkipThresholdChangedAt { get; private set; }
 
-    public static SegmentSettings Rehydrate(int id, double skipThreshold, DateTime? skipThresholdChangedAt)
+    public SpeechModelId? SpeechModel { get; private set; }
+
+    public static SegmentSettings Rehydrate(int id, double skipThreshold, DateTime? skipThresholdChangedAt, SpeechModelId? speechModel = null)
     {
         if (!(skipThreshold is >= SegmentSettingsStanding.LowestSkipThreshold and <= SegmentSettingsStanding.HighestSkipThreshold))
         {
@@ -28,6 +30,7 @@ public sealed class SegmentSettings
             Id = id,
             SkipThreshold = skipThreshold,
             SkipThresholdChangedAt = UtcTimes.Optional(skipThresholdChangedAt, nameof(skipThresholdChangedAt)),
+            SpeechModel = speechModel,
         };
     }
 }
@@ -48,6 +51,8 @@ public sealed record SegmentSettingsStanding
 
     public DateTime? SkipThresholdChangedAt { get; init; }
 
+    public SpeechModelId? SpeechModel { get; init; }
+
     public static SegmentSettingsStanding Over(SegmentSettings? held)
         => held is null
             ? Unset
@@ -55,6 +60,7 @@ public sealed record SegmentSettingsStanding
             {
                 SkipThreshold = held.SkipThreshold,
                 SkipThresholdChangedAt = held.SkipThresholdChangedAt,
+                SpeechModel = held.SpeechModel,
             };
 
     public static double? SkipThresholdOf(double asked)
@@ -71,6 +77,16 @@ public sealed record SegmentSettingsStanding
 
         return skipThreshold == SkipThreshold
             ? null
-            : SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, skipThreshold, at);
+            : SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, skipThreshold, at, SpeechModel);
+    }
+
+    public SegmentSettings? Choose(SpeechModelId speechModel, SpeechModels models)
+    {
+        ArgumentNullException.ThrowIfNull(speechModel);
+        ArgumentNullException.ThrowIfNull(models);
+
+        return speechModel.Equals(models.Chosen(SpeechModel).Id)
+            ? null
+            : SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, SkipThreshold, SkipThresholdChangedAt, speechModel);
     }
 }

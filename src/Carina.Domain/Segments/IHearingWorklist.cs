@@ -7,7 +7,7 @@ public sealed record AwaitedHearing(Recording Recording, LearningExtraction Reco
 public interface IHearingWorklist
 {
     Task<IReadOnlyList<AwaitedHearing>> AwaitingAsync(
-        string model,
+        SpeechModelInUse inUse,
         IReadOnlyCollection<RecordingId> passedOver,
         IReadOnlyCollection<RecordingId> triedAgain,
         int skip,

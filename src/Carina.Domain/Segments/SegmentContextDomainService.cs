@@ -19,7 +19,7 @@ public sealed class SegmentContextDomainService(
             : await catalog.EntriesAsync([.. occurrences.Select(occurrence => occurrence.EntryId).Distinct()], cancellationToken);
         Dictionary<CatalogEntryId, CatalogEntry> entries = found.ToDictionary(entry => entry.Id);
         CatalogHeard[] known = [.. occurrences.Where(occurrence => entries.ContainsKey(occurrence.EntryId)).Select(occurrence => CatalogHeard.Of(occurrence, entries[occurrence.EntryId]))];
-        IReadOnlyList<HeardWords> heard = await words.ListAsync(record.RecordingId, cancellationToken);
+        IReadOnlyList<HeardWords> heard = await HeardAsync(record.RecordingId, cancellationToken);
         IReadOnlyList<SponsorSighting> seen = await sightings.ListAsync(record.RecordingId, cancellationToken);
 
         return SegmentContext.Of(record.Programme, known) with
@@ -29,6 +29,11 @@ public sealed class SegmentContextDomainService(
             Seen = [.. seen.OrderByDescending(place => place.SeenAt).Select(place => place.Place)],
         };
     }
+
+    private async Task<IReadOnlyList<HeardWords>> HeardAsync(RecordingId recording, CancellationToken cancellationToken)
+        => await words.FindHearingAsync(recording, cancellationToken) is { } finished
+            ? [.. (await words.ListAsync(recording, cancellationToken)).Where(heard => heard.Model == finished.Model)]
+            : [];
 
     private async Task<IReadOnlyList<OtherEpisode>> OthersAsync(LearningExtraction record, CancellationToken cancellationToken)
     {

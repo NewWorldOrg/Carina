@@ -124,8 +124,8 @@ walks past it.
 - **The process that writes a recording file is the only one that removes it.**
   The app's mount of the output roots is read-only, and throwing a recording away
   is a call over the socket naming one recording and one output root; there is no
-  call that throws away more than one. The app removes only what it made from the
-  recording — its picture, its captions and the record of its data broadcast —
+  call that throws away more than one. Of a recording the app removes only what it
+  made from it — its picture, its captions and the record of its data broadcast —
   the picture in a directory of its own, the other two side by side in the
   captions directory. A rule lists every way the source tree could change what
   is on disk, and the list holds no `FileStream` opened for writing: no recording
@@ -161,6 +161,15 @@ walks past it.
   unlinks. Such a place is not walked when it shares a name or a directory with a
   recording root, or holds a file under a recording's own file name, so a
   recording root seen from another path is never judged as one of them.
+
+  The speech models come from no recording. The app keeps their files in the
+  directory `Hearing__Models` names, which the check does not walk, and writes,
+  replaces and removes there only the files its own list of models names, one
+  placed by hand under such a name included, and the `.part` files it downloads
+  them into. It removes the files of a model only when a person asks for it, and
+  never those of the one chosen or in use, and it removes a file that is not the
+  one published once nothing was written to it for two minutes; a file it cannot
+  read it keeps.
 - **The version is declared once, in `Directory.Build.props`.** Every assembly
   built here carries it, the application answers with what it was built as, and a
   test holds the two together. The contract package carries the driver's version,

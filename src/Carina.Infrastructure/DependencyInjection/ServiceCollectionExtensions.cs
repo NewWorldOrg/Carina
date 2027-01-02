@@ -223,6 +223,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDetectionWorklist, DetectionWorklist>();
         services.AddScoped<IHeardWordsRepository, HeardWordsRepository>();
         services.AddScoped<IHearingWorklist, HearingWorklist>();
+        services.AddScoped<IHearingCounter, HearingCounter>();
         services.AddScoped<ISponsorSightingRepository, SponsorSightingRepository>();
         services.AddScoped<ISightingWorklist, SightingWorklist>();
         services.AddScoped<ISegmentSettingsRepository, SegmentSettingsRepository>();
@@ -303,6 +304,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CatalogMatchingDomainService>();
         services.AddScoped<NextProgrammeDomainService>();
         services.AddScoped<SegmentContextDomainService>();
+        services.AddScoped<SpeechModelDomainService>();
         services.AddScoped<CaptionTrackMux>();
         services.AddScoped<ICaptionTrackWorklist, CaptionTrackWorklist>();
         services.AddScoped<IArtefactCaptioning, ArtefactCaptionTracks>();
@@ -554,6 +556,16 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<SegmentDetectionJob>();
         services.TryAddSingleton<WordsHearingSettings>(provider =>
             provider.GetRequiredService<IOptions<HearingOptions>>().Value.Read());
+        services.TryAddSingleton<SpeechModels>(provider =>
+            KnownSpeechModels.On(provider.GetRequiredService<WordsHearingSettings>()));
+        services.TryAddSingleton(SpeechModelDownloadSettings.Default);
+        services.TryAddSingleton<SpeechModelFolder>();
+        services.TryAddSingleton<SpeechModelFetcher>();
+        services.TryAddSingleton<SpeechModelBoard>();
+        services.TryAddSingleton<ISpeechModelStandings>(provider =>
+            provider.GetRequiredService<SpeechModelBoard>());
+        services.TryAddSingleton<ChosenAtOnce>();
+        services.AddSingleton<SpeechModelJob>();
         services.TryAddSingleton<IWordsListener, WhisperWordsListener>();
         services.AddSingleton<WordsHearingJob>();
         services.TryAddSingleton(SponsorLettersSettings.Default);
@@ -612,6 +624,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(provider => provider.GetRequiredService<LearningBacklogJob>());
         services.AddHostedService(provider => provider.GetRequiredService<CatalogMatchingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentDetectionJob>());
+        services.AddHostedService(provider => provider.GetRequiredService<SpeechModelJob>());
         services.AddHostedService(provider => provider.GetRequiredService<WordsHearingJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SponsorLettersJob>());
         services.AddHostedService(provider => provider.GetRequiredService<SegmentTrainingJob>());

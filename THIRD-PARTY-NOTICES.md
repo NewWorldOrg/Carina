@@ -1,8 +1,9 @@
 # Third-party notices
 
 Carina is licensed under AGPL-3.0-only (`LICENSE`). This file names what the
-container image carries beside Carina. The image keeps this file, `LICENSE` and
-the license texts named below under `/usr/share/doc/carina/`.
+container image carries beside Carina, and what the app downloads once it runs.
+The image keeps this file, `LICENSE` and the license texts of what it carries under
+`/usr/share/doc/carina/`.
 
 Building the image fails when the NuGet and Ubuntu tables below differ from what
 the image carries.
@@ -67,15 +68,18 @@ an NVIDIA card; its archive as downloaded is at
 loads at run time for that (`libcuda`, `libnvidia-encode`) are not in the image:
 the NVIDIA container runtime mounts them from the host.
 
-## Models fetched into the image
+## Models the app downloads
 
-| Component | License | Obtained from | License text in the image |
+| Component | License | Obtained from | License text |
 | --- | --- | --- | --- |
-| Whisper large-v3-turbo by OpenAI, converted to ggml (`q5_0`) by the whisper.cpp project | MIT | <https://huggingface.co/ggerganov/whisper.cpp> | `/usr/share/doc/carina/whisper-model/` (from <https://github.com/openai/whisper>) |
+| Whisper large-v3-turbo by OpenAI, converted to ggml (`q5_0`) by the whisper.cpp project | MIT | <https://huggingface.co/ggerganov/whisper.cpp>, revision `5359861c739e955e79d9a303bcbc70fb988958b1` | <https://github.com/openai/whisper/blob/31243bad24cc746f07d4c8bfdd2d974872cb1803/LICENSE> |
 
-The model is fetched at the revision `WHISPER_MODEL_REVISION` names and checked
-against `WHISPER_MODEL_SHA256` in the `Dockerfile`. It is read on the machine it
-runs on, and nothing is sent anywhere.
+No model is in the image. The running app downloads the one it uses from the
+address above into the directory `Hearing__Models` names, and checks it against the
+size and the SHA-256 written in `src/Carina.Infrastructure/Segments/KnownSpeechModels.cs`
+before using it. The model runs on the machine the app runs on; the download is all
+that goes over the network, and it carries nothing about the recordings or their
+viewers.
 
 ## .NET
 

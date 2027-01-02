@@ -40,6 +40,10 @@ public sealed class SegmentSettingsConfiguration : IEntityTypeConfiguration<Segm
             .IsRequired();
 
         builder.Property(settings => settings.SkipThresholdChangedAt);
+
+        builder.Property(settings => settings.SpeechModel)
+            .HasConversion(id => id!.Value, stored => new SpeechModelId(stored))
+            .HasColumnType("text");
     }
 
     private static string Number(double threshold) => threshold.ToString("0.00", CultureInfo.InvariantCulture);

@@ -70,20 +70,6 @@ RUN curl -fsSLO "https://github.com/NewWorldOrg/denpa-font/releases/download/${D
     && mkdir -p /out/fonts/denpa-font \
     && cp denpa-font.ttf /out/fonts/denpa-font/
 
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS whisper-model
-ARG WHISPER_MODEL_REVISION=5359861c739e955e79d9a303bcbc70fb988958b1
-ARG WHISPER_MODEL_SHA256=394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
-ARG WHISPER_MODEL_LICENSE_COMMIT=31243bad24cc746f07d4c8bfdd2d974872cb1803
-ARG WHISPER_MODEL_LICENSE_SHA256=b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d
-RUN mkdir -p /out/model/opt/whisper /out/notices/whisper-model \
-    && curl -fsSL --retry 3 -o /out/model/opt/whisper/ggml-large-v3-turbo-q5_0.bin \
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/${WHISPER_MODEL_REVISION}/ggml-large-v3-turbo-q5_0.bin" \
-    && echo "${WHISPER_MODEL_SHA256}  /out/model/opt/whisper/ggml-large-v3-turbo-q5_0.bin" | sha256sum -c - \
-    && curl -fsSL --retry 3 -o /out/notices/whisper-model/LICENSE \
-        "https://raw.githubusercontent.com/openai/whisper/${WHISPER_MODEL_LICENSE_COMMIT}/LICENSE" \
-    && echo "${WHISPER_MODEL_LICENSE_SHA256}  /out/notices/whisper-model/LICENSE" | sha256sum -c - \
-    && find /out/model -exec touch -h -d @0 {} +
-
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS whisper-build
 ARG WHISPER_CPP_TAG=v1.9.6
 ARG WHISPER_CPP_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990
@@ -145,7 +131,6 @@ FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS runtime-base
 
 FROM runtime-base AS runtime-tools
 
-COPY --link --from=whisper-model /out/model/ /
 COPY --from=denpa-font /out/fonts/ /usr/local/share/fonts/
 RUN sed 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/ubuntu.sources > /etc/apt/sources.list.d/ubuntu-src.sources \
     && apt-get update \
@@ -164,11 +149,10 @@ RUN ldconfig
 COPY --from=whisper-build /out/whisper/ /opt/whisper/
 COPY --from=ffmpeg-build /out/notices/ /usr/share/doc/carina/
 COPY --from=whisper-build /out/notices/ /usr/share/doc/carina/
-COPY --from=whisper-model /out/notices/ /usr/share/doc/carina/
 
 RUN groupadd --gid 10001 carina \
     && useradd --uid 10001 --gid carina --no-create-home --shell /usr/sbin/nologin carina \
-    && install -d -o 10001 -g 10001 -m 0770 /var/lib/carina/keys
+    && install -d -o 10001 -g 10001 -m 0770 /var/lib/carina/keys /var/lib/carina/models
 
 FROM runtime-tools AS runtime
 

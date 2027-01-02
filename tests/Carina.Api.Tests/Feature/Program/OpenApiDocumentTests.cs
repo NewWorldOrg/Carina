@@ -114,6 +114,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "deleteReservation",
                 "deleteRule",
                 "deleteSession",
+                "deleteSpeechModel",
+                "downloadSpeechModel",
                 "exportLogLines",
                 "fetchLiveDataBroadcast",
                 "forgetArchivedService",
@@ -231,6 +233,7 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "startScan",
                 "stopRecording",
                 "stopRecordingMoves",
+                "stopSpeechModelDownload",
                 "switchRule",
                 "switchStorageDisk",
                 "testNotificationDestination",
@@ -832,18 +835,19 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal("byte", schemas["DataBroadcastEventResponder"]!["properties"]!["privateData"]!["format"]!.GetValue<string>());
     }
 
-    [Fact(DisplayName = "BR-CV-002: the segment settings are described with the skip threshold and when it last changed, and a change names the threshold alone")]
+    [Fact(DisplayName = "BR-CV-002: the segment settings are described with the skip threshold, when it last changed and the speech model, and a change names the threshold and the speech model, either of which may be left out")]
     public async Task TheSegmentSettingsAreDescribedWithTheSkipThreshold()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
         Assert.Equal(
-            ["skipThreshold", "skipThresholdChangedAt"],
+            ["skipThreshold", "skipThresholdChangedAt", "speechModel"],
             schemas["SegmentSettingsResponder"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
         Assert.Equal(
-            ["skipThreshold"],
+            ["skipThreshold", "speechModel"],
             schemas["PatchSegmentSettingsRequest"]!["properties"]!.AsObject().Select(entry => entry.Key).ToArray());
+        Assert.Null(schemas["PatchSegmentSettingsRequest"]!["required"]);
     }
 
     [Fact(DisplayName = "BR-BD-016: the data broadcast settings are described with the postal code, the prefecture, the five switches, when anything changed and when they were last switched, and a change names both, neither of which may be left out")]
@@ -998,10 +1002,26 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
         JsonNode schemas = document["components"]!["schemas"]!;
 
-        Assert.Equal(["skippable", "learning", "skipThreshold"], Properties(schemas, "SegmentStatusResponder"));
+        Assert.Equal(["skippable", "learning", "skipThreshold", "speech"], Properties(schemas, "SegmentStatusResponder"));
         Assert.Equal(["recordings", "cm", "opening", "ending"], Properties(schemas, "SkippableResponder"));
         Assert.Equal(["recordings", "byLearning"], Properties(schemas, "SkippableThemeResponder"));
         Assert.Equal(["current"], Properties(schemas, "SkipThresholdResponder"));
+    }
+
+    [Fact(DisplayName = "BR-CD-032: the status of CM, OP and ED detection describes the speech models, how each stands and why one could not be downloaded")]
+    public async Task TheSegmentStatusDescribesTheSpeechModels()
+    {
+        JsonNode document = await ServedOpenApi.FetchAsync(factory);
+        JsonNode schemas = document["components"]!["schemas"]!;
+
+        Assert.Equal(["chosen", "models", "recordings", "heard"], Properties(schemas, "SpeechResponder"));
+        Assert.Equal(["id", "bytes", "state", "received", "failure", "short"], Properties(schemas, "SpeechModelResponder"));
+        Assert.Equal(["missing", "waiting", "downloading", "failed", "checking", "ready", "inUse"], Named(schemas, "SpeechModelState"));
+        Assert.Equal(["noSpace", "unreachable", "notWritable", "damaged"], Named(schemas, "SpeechModelFailure").Where(name => name is not "absent"));
+        Assert.Equal(["refusal"], Properties(schemas, "SpeechModelRefusedResponder"));
+        Assert.Equal(["noSuchModel", "notReady", "chosen", "inUse", "downloading", "waiting", "notDeleted"], Named(schemas, "SpeechModelRefusal"));
+
+        static string[] Named(JsonNode schemas, string name) => [.. schemas[name]!["enum"]!.AsArray().Select(value => value?.GetValue<string>() ?? "absent")];
     }
 
     [Fact(DisplayName = "BR-CD-029: the status of CM, OP and ED detection describes, for the opening and the ending, whether what was learned is in use and how far it has come")]
@@ -1020,14 +1040,22 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
         Assert.Equal(["preparing", "inUse", "paused"], schemas["LearnedUse"]!["enum"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray());
     }
 
-    [Fact(DisplayName = "BR-CS-003: only the settings and the status are described under the segments, and neither a version to choose nor what a version was judged by is described any more")]
-    public async Task OnlyTheSettingsAndTheStatusAreDescribedUnderTheSegments()
+    [Fact(DisplayName = "BR-CS-003, BR-CD-039: the settings, the status and the speech models are described under the segments with the answers they give, and neither a version to choose nor what a version was judged by is described any more")]
+    public async Task TheSettingsTheStatusAndTheSpeechModelsAreDescribedUnderTheSegments()
     {
         JsonNode document = await ServedOpenApi.FetchAsync(factory);
-        string[] paths = [.. document["paths"]!.AsObject().Select(entry => entry.Key).Where(path => path.StartsWith("/api/segments", StringComparison.Ordinal))];
         string[] schemas = [.. document["components"]!["schemas"]!.AsObject().Select(entry => entry.Key)];
 
-        Assert.Equal(["/api/segments/settings", "/api/segments/status"], paths.Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [
+                "DELETE /api/segments/speech-models/{id} deleteSpeechModel 200 401 404 409 500",
+                "DELETE /api/segments/speech-models/{id}/download stopSpeechModelDownload 200 401 404 500",
+                "GET /api/segments/settings getSegmentSettings 200 401 500",
+                "GET /api/segments/status getSegmentStatus 200 401 500",
+                "PATCH /api/segments/settings patchSegmentSettings 200 400 401 409 500",
+                "POST /api/segments/speech-models/{id}/download downloadSpeechModel 202 401 404 500",
+            ],
+            Described(document, "/api/segments"));
         Assert.DoesNotContain(
             schemas,
             name => name.Contains("SegmentVersion", StringComparison.Ordinal)
@@ -1403,8 +1431,14 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                 "PUT /api/storage/destination putStorageDestination 200 400 401 404 409 500",
                 "PUT /api/storage/disks/{name} switchStorageDisk 200 400 401 404 409 500 502 503",
             ],
-            ServedOpenApi.Operations(document)
-                .Where(operation => operation.Path.StartsWith("/api/storage", StringComparison.Ordinal))
+            Described(document, "/api/storage"));
+    }
+
+    private static string[] Described(JsonNode document, string under)
+        =>
+        [
+            .. ServedOpenApi.Operations(document)
+                .Where(operation => operation.Path.StartsWith(under, StringComparison.Ordinal))
                 .Select(operation => string.Join(
                     ' ',
                     [
@@ -1413,9 +1447,8 @@ public sealed class OpenApiDocumentTests(TestingWebApplicationFactory factory)
                         operation.Value["operationId"]!.GetValue<string>(),
                         .. operation.Value["responses"]!.AsObject().Select(entry => entry.Key).Order(StringComparer.Ordinal),
                     ]))
-                .Order(StringComparer.Ordinal)
-                .ToArray());
-    }
+                .Order(StringComparer.Ordinal),
+        ];
 
     [Fact(DisplayName = "9.3: what the storage surface takes and answers is described field by field")]
     public async Task WhatTheStorageSurfaceTakesAndAnswersIsDescribedFieldByField()

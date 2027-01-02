@@ -23,6 +23,10 @@ public sealed class SegmentStatusServiceTests
 
     private readonly HeldSegmentLearningRounds rounds = new();
 
+    private readonly HeldSpeechModelStandings standings = new() { Standings = [new SpeechModelStanding(MadeUpSpeechModels.First, SpeechModelState.InUse)] };
+
+    private readonly HeldHearingCounter hearings = new() { Counts = new HearingCounts(40, 12) };
+
     [Theory(DisplayName = "BR-CD-029: the recordings a skip is offered in are counted at the threshold in force, 0.70 while the settings hold none")]
     [InlineData(null, SegmentSettingsStanding.DefaultSkipThreshold)]
     [InlineData(0.6, 0.6)]
@@ -111,6 +115,40 @@ public sealed class SegmentStatusServiceTests
         Assert.Equal((0, 0), Come(status));
     }
 
+    [Theory(DisplayName = "BR-CD-032, BR-CD-039: the recordings heard are counted with the model in use, and with the one chosen while none is in use")]
+    [InlineData(null, "first", "first", "first")]
+    [InlineData("second", "first", "second", "first")]
+    [InlineData("second", null, "second", "second")]
+    [InlineData("a model of a later version", null, "first", "first")]
+    public async Task TheRecordingsHeardAreCountedWithTheModelInUse(string? held, string? inUse, string chosen, string counted)
+    {
+        standings.InUse = inUse is null ? null : new SpeechModelInUse(MadeUpSpeechModels.First, inUse == chosen);
+
+        if (held is not null)
+        {
+            await settings.SaveAsync(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.7, null, new SpeechModelId(held)), CancellationToken.None);
+        }
+
+        SpeechStatus speech = (await ReadAsync()).Speech;
+
+        Assert.Equal((chosen, new HearingCounts(40, 12)), (speech.Chosen.Id.Value, speech.Counts));
+        Assert.Same(standings.Standings, speech.Models);
+        Assert.Equal([counted], hearings.CountedWith);
+    }
+
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: with no speech model this machine can run no recording is counted, and the standard model stands as the one chosen")]
+    public async Task WithNoSpeechModelNothingIsCounted()
+    {
+        standings.Standings = [];
+        standings.InUse = null;
+
+        SpeechStatus speech = (await ReadAsync()).Speech;
+
+        Assert.Equal(("first", HearingCounts.None), (speech.Chosen.Id.Value, speech.Counts));
+        Assert.Empty(speech.Models);
+        Assert.Empty(hearings.CountedWith);
+    }
+
     private static (double Opening, double Ending) Come(SegmentStatus status) => (status.Opening.Progress, status.Ending.Progress);
 
     private async Task<(LearnedUse Opening, LearnedUse Ending)> UsesAsync()
@@ -125,7 +163,7 @@ public sealed class SegmentStatusServiceTests
 
     private async Task<SegmentStatus> ReadAsync()
     {
-        ServiceResult<SegmentStatus> result = await new SegmentStatusService(detections, versions, settings, rounds).ReadAsync(CancellationToken.None);
+        ServiceResult<SegmentStatus> result = await new SegmentStatusService(detections, versions, settings, rounds, MadeUpSpeechModels.Both(), standings, hearings).ReadAsync(CancellationToken.None);
 
         Assert.True(result.IsSuccess);
 

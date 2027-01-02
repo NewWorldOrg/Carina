@@ -1,4 +1,3 @@
-using Carina.Domain.Segments;
 using Carina.Infrastructure.Segments;
 
 using Microsoft.Extensions.Configuration;
@@ -12,7 +11,7 @@ public sealed class HearingOptions
 
     public string? Programme { get; set; }
 
-    public string? Model { get; set; }
+    public string? Models { get; set; }
 
     public void ReadFrom(IConfiguration configuration)
     {
@@ -21,21 +20,15 @@ public sealed class HearingOptions
         IConfigurationSection section = configuration.GetSection(Section);
 
         Programme = section[nameof(Programme)];
-        Model = section[nameof(Model)];
+        Models = section[nameof(Models)];
     }
 
     public WordsHearingSettings Read()
-    {
-        WordsHearingSettings settings = new()
+        => new()
         {
             Programme = Absolute(Programme, nameof(Programme), WordsHearingSettings.InTheImage),
-            Model = Absolute(Model, nameof(Model), WordsHearingSettings.ModelInTheImage),
+            Models = Absolute(Models, nameof(Models), WordsHearingSettings.ModelsBesideTheImage),
         };
-
-        HeardWords.Named(settings.ModelName);
-
-        return settings;
-    }
 
     private static string Absolute(string? setting, string name, string otherwise)
     {

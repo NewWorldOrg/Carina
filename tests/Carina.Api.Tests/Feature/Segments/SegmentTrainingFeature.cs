@@ -34,6 +34,7 @@ internal sealed class SegmentTrainingFeature : IAsyncDisposable
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
             services.AddSingleton<ISegmentLearningRoundRepository>(Rounds);
             services.AddSingleton<ILearningMaterialChanges>(new HeldLearningMaterialChanges());
+            services.AddSingleton<IHearingCounter>(new HeldHearingCounter());
             services.AddSingleton<IAtomicWrite, UnguardedWrites>();
             services.AddSingleton<IOccupancyReader>(new Unoccupied());
             services.AddSingleton<IDetectionWorklist>(Worklist);

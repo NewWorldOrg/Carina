@@ -3,6 +3,7 @@ using System.Text.Json;
 
 using Carina.Domain.Base;
 using Carina.Domain.Machines;
+using Carina.Domain.Segments;
 using Carina.Infrastructure.Machines;
 
 namespace Carina.Infrastructure.Segments;
@@ -15,17 +16,18 @@ public sealed class WhisperWordsListener(MachineSettings machine, WordsHearingSe
 
     private const string Written = "heard";
 
-    public bool IsReady => AnotherProgramme.IsOnThisMachine(settings.Programme) && File.Exists(settings.Model);
+    public bool IsReady => AnotherProgramme.IsOnThisMachine(settings.Programme);
 
-    public async Task<WordsListened> ListenAsync(WordsToHear asked, CancellationToken cancellationToken)
+    public async Task<WordsListened> ListenAsync(SpeechModel model, WordsToHear asked, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(asked);
 
         string room = Directory.CreateTempSubdirectory(RoomPrefix).FullName;
 
         try
         {
-            return await ListenInAsync(room, asked, cancellationToken);
+            return await ListenInAsync(room, settings.PathOf(model.Files[0]), asked, cancellationToken);
         }
         finally
         {
@@ -49,7 +51,7 @@ public sealed class WhisperWordsListener(MachineSettings machine, WordsHearingSe
         }
     }
 
-    private async Task<WordsListened> ListenInAsync(string room, WordsToHear asked, CancellationToken cancellationToken)
+    private async Task<WordsListened> ListenInAsync(string room, string model, WordsToHear asked, CancellationToken cancellationToken)
     {
         string sound = Path.Combine(room, Sound);
         string written = Path.Combine(room, Written);
@@ -68,7 +70,7 @@ public sealed class WhisperWordsListener(MachineSettings machine, WordsHearingSe
         string answer = written + WhisperInvocation.Extension;
         ProgrammeSaid heard = await SayAsync(
             settings.Programme,
-            WhisperInvocation.Arguments(settings.Model, sound, written, settings.Threads, asked.Until - asked.From),
+            WhisperInvocation.Arguments(model, sound, written, settings.Threads, asked.Until - asked.From),
             settings.LongestHearing,
             cancellationToken);
 

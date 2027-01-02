@@ -12,7 +12,7 @@ public sealed class GetSegmentStatusActionTests
 {
     private static readonly DateTime Taken = new(2026, 11, 7, 18, 6, 0, DateTimeKind.Utc);
 
-    [Fact(DisplayName = "with no recording kept every count is zero, and only the counts, what was learned and the threshold are answered")]
+    [Fact(DisplayName = "with no recording kept every count is zero, and only the counts, what was learned, the threshold and the speech models are answered")]
     public async Task WithNoRecordingKeptEveryCountIsZero()
     {
         await using SegmentStatusFeature feature = new();
@@ -20,7 +20,7 @@ public sealed class GetSegmentStatusActionTests
         (HttpStatusCode status, JsonElement data) = await feature.DataAsync();
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal(["skippable", "learning", "skipThreshold"], Names(data));
+        Assert.Equal(["skippable", "learning", "skipThreshold", "speech"], Names(data));
         Assert.Equal(
             """{"recordings":0,"cm":0,"opening":{"recordings":0,"byLearning":0},"ending":{"recordings":0,"byLearning":0}}""",
             data.GetProperty("skippable").GetRawText());
@@ -111,6 +111,80 @@ public sealed class GetSegmentStatusActionTests
         Assert.Equal((0.70, 0.6), (before.GetProperty("skipThreshold").GetProperty("current").GetDouble(), after.GetProperty("skipThreshold").GetProperty("current").GetDouble()));
     }
 
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: the speech models are answered with the one chosen, how each stands, what came of one being downloaded, and how many recordings were heard of those that can be")]
+    public async Task TheSpeechModelsAreAnswered()
+    {
+        await using SegmentStatusFeature feature = new();
+        await feature.Settings.SaveAsync(SegmentSettings.Rehydrate(SegmentSettings.TheOnlyRow, 0.7, null, new SpeechModelId("second")), CancellationToken.None);
+        feature.Standings.Standings =
+        [
+            new SpeechModelStanding(MadeUpSpeechModels.First, SpeechModelState.InUse),
+            new SpeechModelStanding(MadeUpSpeechModels.Second, SpeechModelState.Downloading, 100),
+        ];
+        feature.Hearings.Counts = new HearingCounts(40, 12);
+
+        (HttpStatusCode status, JsonElement data) = await feature.DataAsync();
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(
+            $$"""{"chosen":"second","models":[{"id":"first","bytes":{{MadeUpSpeechModels.First.Bytes}},"state":"inUse","received":null,"failure":null,"short":null},{"id":"second","bytes":{{MadeUpSpeechModels.Second.Bytes}},"state":"downloading","received":100,"failure":null,"short":null}],"recordings":40,"heard":12}""",
+            data.GetProperty("speech").GetRawText());
+    }
+
+    [Theory(DisplayName = "BR-CD-032, BR-CD-039: while no model is in use, the one chosen is answered with why it could not be downloaded, and the recordings are counted with it")]
+    [InlineData(SpeechModelFailure.NoSpace, 4096L, """ "failure":"noSpace","short":4096 """)]
+    [InlineData(SpeechModelFailure.Unreachable, null, """ "failure":"unreachable","short":null """)]
+    [InlineData(SpeechModelFailure.NotWritable, null, """ "failure":"notWritable","short":null """)]
+    [InlineData(SpeechModelFailure.Damaged, null, """ "failure":"damaged","short":null """)]
+    public async Task WhileNoModelIsInUseTheFailureIsAnswered(SpeechModelFailure failure, long? lacking, string answered)
+    {
+        await using SegmentStatusFeature feature = new();
+        feature.Standings.InUse = null;
+        feature.Standings.Standings =
+        [
+            new SpeechModelStanding(MadeUpSpeechModels.First, SpeechModelState.Failed, null, new SpeechModelSetback(failure, lacking)),
+            new SpeechModelStanding(MadeUpSpeechModels.Second, SpeechModelState.Missing),
+        ];
+
+        (HttpStatusCode status, JsonElement data) = await feature.DataAsync();
+        JsonElement models = data.GetProperty("speech").GetProperty("models");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains($""" "state":"failed","received":null,{answered.Trim()} """.Trim(), models[0].GetRawText(), StringComparison.Ordinal);
+        Assert.Equal("missing", models[1].GetProperty("state").GetString());
+        Assert.Equal(["first"], feature.Hearings.CountedWith);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: every state a speech model can stand in is answered by its name")]
+    [InlineData(SpeechModelState.Missing, "missing")]
+    [InlineData(SpeechModelState.Waiting, "waiting")]
+    [InlineData(SpeechModelState.Downloading, "downloading")]
+    [InlineData(SpeechModelState.Failed, "failed")]
+    [InlineData(SpeechModelState.Checking, "checking")]
+    [InlineData(SpeechModelState.Ready, "ready")]
+    [InlineData(SpeechModelState.InUse, "inUse")]
+    public async Task EveryStateIsAnsweredByItsName(SpeechModelState state, string answered)
+    {
+        await using SegmentStatusFeature feature = new();
+        feature.Standings.Standings = [new SpeechModelStanding(MadeUpSpeechModels.First, state)];
+
+        (_, JsonElement data) = await feature.DataAsync();
+
+        Assert.Equal(answered, data.GetProperty("speech").GetProperty("models")[0].GetProperty("state").GetString());
+    }
+
+    [Fact(DisplayName = "BR-CD-032, BR-CD-039: a machine that can run no speech model is answered an empty list, and no recording is counted")]
+    public async Task AMachineThatCanRunNoneIsAnsweredAnEmptyList()
+    {
+        await using SegmentStatusFeature feature = new();
+        feature.Standings.InUse = null;
+
+        (_, JsonElement data) = await feature.DataAsync();
+
+        Assert.Equal("""{"chosen":"first","models":[],"recordings":0,"heard":0}""", data.GetProperty("speech").GetRawText());
+        Assert.Empty(feature.Hearings.CountedWith);
+    }
+
     [Fact(DisplayName = "a caller who has not signed in cannot read the status, and nothing is counted for them")]
     public async Task ACallerWhoHasNotSignedInCannotReadTheStatus()
     {
@@ -122,6 +196,7 @@ public sealed class GetSegmentStatusActionTests
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsByteArrayAsync());
         Assert.Empty(feature.Detections.CountedAt);
+        Assert.Empty(feature.Hearings.CountedWith);
         Assert.Equal(0, feature.Versions.Reads);
         Assert.Equal(0, feature.Settings.Reads);
     }
