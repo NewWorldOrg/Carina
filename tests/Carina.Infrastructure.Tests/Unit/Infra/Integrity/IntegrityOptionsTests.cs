@@ -18,7 +18,6 @@ public sealed class IntegrityOptionsTests
         Assert.Equal(TimeSpan.FromDays(1), read.BetweenSweeps);
         Assert.Equal(TimeSpan.FromMinutes(5), read.BetweenManualSweeps);
         Assert.Empty(read.OutputRoots);
-        Assert.False(read.WalksAnything);
     }
 
     [Fact]
@@ -71,7 +70,6 @@ public sealed class IntegrityOptionsTests
         IntegritySettings read = Read(new Dictionary<string, string?> { ["Integrity:OutputRoots"] = written });
 
         Assert.Empty(read.OutputRoots);
-        Assert.False(read.WalksAnything);
     }
 
     [Fact]

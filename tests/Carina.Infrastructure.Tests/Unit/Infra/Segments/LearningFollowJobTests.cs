@@ -153,6 +153,19 @@ public sealed class LearningFollowJobTests : IDisposable
         Assert.Equal(0, look.Began);
     }
 
+    [Fact(DisplayName = "a recording handed over under a root this process does not mount is not followed, though a file of its name is there")]
+    public async Task ARecordingHandedOverUnderARootNotMountedIsNotFollowed()
+    {
+        harness.Worklist.HandsOverWhatIsOutOfReach = true;
+        Recording unreached = harness.Recording(Unmounted, eventId: 7330);
+
+        LearningLook look = await harness.Job().LookAsync(Cancel);
+
+        Assert.Null(harness.Records.Row(unreached.Id));
+        Assert.Empty(harness.Follower.Asked);
+        Assert.Equal(0, look.Began);
+    }
+
     [Fact(DisplayName = "the first look comes after its wait, and the driver telling of a recording's progress wakes the next before its wait is over")]
     public async Task TheDriversProgressWakesTheNextLook()
     {

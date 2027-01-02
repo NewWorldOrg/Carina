@@ -7,6 +7,7 @@ using Carina.Domain.Recordings;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
+using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,8 @@ public sealed class CaptionJobTests : IDisposable
     private static readonly OutputRoot Bulk = new("bulk");
 
     private static readonly OutputRoot Elsewhere = new("elsewhere");
+
+    private static readonly OutputRoot Spare = new("spare");
 
     private static readonly ServiceId Service = new(1040);
 
@@ -152,7 +155,7 @@ public sealed class CaptionJobTests : IDisposable
         CaptionPass pass = await Job().RunAsync(Cancel);
 
         Assert.Empty(worklist.Written);
-        Assert.Equal((1, 0, 1), (pass.Read, pass.Settled, pass.LeftForNextTime));
+        Assert.Equal((0, 0, 1), (pass.Read, pass.Settled, pass.OutOfReach));
         Assert.Empty(events.Signalled);
     }
 
@@ -238,7 +241,7 @@ public sealed class CaptionJobTests : IDisposable
         Assert.Null(lost.Thrown);
         Assert.Equal((Bulk.Value, first.Id.Wire), (lost.Only("Root"), lost.Only("Recording")));
         Assert.Contains("holds nothing at all", lost.Text, StringComparison.Ordinal);
-        Assert.Equal(3, lines.At(LogLevel.Debug).Count(line => line.Text.Contains("holds nothing at all", StringComparison.Ordinal)));
+        Assert.Single(lines.At(LogLevel.Debug), line => line.Text.Contains("holds nothing at all", StringComparison.Ordinal));
         Assert.Empty(lines.Saying("holds files again"));
 
         File.WriteAllBytes(Path.Combine(recordings, first.FileName.Value), new byte[16]);
@@ -392,13 +395,33 @@ public sealed class CaptionJobTests : IDisposable
             transcriber,
             new CaptionShelf(Settings()),
             Settings(),
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, recordings), new StorageRootPath(Elsewhere, recordings)] },
+            Both(),
+            new RecordingSources(Both(), new BoundedDiskReads(TimeProvider.System), TimeProvider.System),
             turn,
             events,
             TimeProvider.System,
             NullLogger<CaptionJob>.Instance).RunAsync(Cancel);
 
-        Assert.Equal(1, pass.Read);
+        Assert.Empty(worklist.Written);
+        Assert.Equal((0, 1), (pass.Read, pass.OutOfReach));
+    }
+
+    [Fact(DisplayName = "a recording handed over under a root nothing says where to find is not read, keeps its place and is one warning that names the root and the recording")]
+    public async Task ARecordingHandedOverUnderARootNothingSaysWhereToFindKeepsItsPlace()
+    {
+        CaptionSubject subject = Subject(Elsewhere);
+        File.WriteAllBytes(Path.Combine(recordings, subject.FileName.Value), new byte[16]);
+        worklist.Awaiting.Add(subject);
+        worklist.HandsOverWhatIsOutOfReach = true;
+
+        CaptionPass pass = await Job().RunAsync(Cancel);
+
+        Assert.Empty(transcriber.Asked);
+        Assert.Empty(worklist.Written);
+        Assert.Equal((1, 0, 1), (pass.Read, pass.Settled, pass.LeftForNextTime));
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal((Elsewhere.Value, subject.Id.Wire), (told.Only("Root"), told.Only("Recording")));
+        Assert.Contains("nothing tells this process where it is mounted", told.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -657,21 +680,241 @@ public sealed class CaptionJobTests : IDisposable
         Assert.StartsWith("Taking the captions of recording", told.Text, StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "a recording missing from a found disk the driver does not name or does not answer for keeps its place, though another disk's files sit in the folder last held for it, and nothing is written about it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARecordingMissingFromADiskTheDriverDoesNotVouchForKeepsItsPlace(bool answered)
+    {
+        File.WriteAllBytes(Path.Combine(recordings, "another-disks.ts"), new byte[16]);
+        worklist.Awaiting.Add(Subject());
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, recordings));
+        mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
+
+        CaptionPass first = await Job(mounts: mounts).RunAsync(Cancel);
+        CaptionPass again = await Job(mounts: mounts).RunAsync(Cancel);
+
+        Assert.Empty(worklist.Written);
+        Assert.Empty(transcriber.Asked);
+        Assert.Equal((0, 0, 1), (first.Read, first.Settled, first.OutOfReach));
+        Assert.Equal((0, 0, 1), (again.Read, again.Settled, again.OutOfReach));
+    }
+
+    [Theory(DisplayName = "a pass that finds a disk it knows away tries only one of its recordings, counts every recording waiting on it as away in that same pass and warns of nothing, on each scheduled pass and not only within the minute the disk is set aside for")]
+    [InlineData(FolderOfADiskAway.Missing)]
+    [InlineData(FolderOfADiskAway.Empty)]
+    [InlineData(FolderOfADiskAway.HoldingAnotherDisksFiles)]
+    public async Task APassThatFindsADiskAwayTriesOneOfItsRecordingsAndCountsThemAll(FolderOfADiskAway folder)
+    {
+        using var disks = new TempTree();
+        HeldOutputRootMounts mounts = WithTheSpareDiskAway(disks, folder);
+        HandTurnedClock clock = new();
+        worklist.Awaiting.AddRange([Subject(Spare), Subject(Spare), Subject(Spare)]);
+        CaptionJob job = Job(mounts: mounts, clock: clock);
+
+        CaptionPass first = await job.RunAsync(Cancel);
+        int triedAtFirst = lines.Saying("is not within reach of this process").Count;
+        clock.Turn(Settings().BetweenPasses);
+        CaptionPass scheduled = await job.RunAsync(Cancel);
+
+        Assert.True(Settings().BetweenPasses > RecordingSources.SetAsideFor);
+        Assert.Equal((0, 3, 0), (first.Read, first.OutOfReach, first.LeftForNextTime));
+        Assert.Equal(first, scheduled);
+        Assert.Equal(1, triedAtFirst);
+        Assert.Equal(
+            [LogLevel.Information, LogLevel.Information],
+            lines.Saying("is not within reach of this process").Select(line => line.Level));
+        Assert.Equal([Spare, Spare], mounts.LookedAgainAt);
+        Assert.Empty(lines.At(LogLevel.Warning));
+        Assert.Empty(worklist.Written);
+        Assert.Empty(transcriber.Asked);
+    }
+
+    [Theory(DisplayName = "a pass whose newest waiting recordings are all on a disk that is away still takes the captions of those on the disks that are there, as many as one pass takes")]
+    [InlineData(FolderOfADiskAway.Missing)]
+    [InlineData(FolderOfADiskAway.Empty)]
+    [InlineData(FolderOfADiskAway.HoldingAnotherDisksFiles)]
+    public async Task APassStillReadsTheDisksThatAreThereWhenTheNewestWaitOnADiskAway(FolderOfADiskAway folder)
+    {
+        using var disks = new TempTree();
+        worklist.Awaiting.AddRange([Subject(Spare), Subject(Spare)]);
+        CaptionSubject[] there = [Recorded(), Recorded(), Recorded()];
+
+        CaptionPass pass = await Job(Settings() with { AtMostAPass = 2 }, mounts: WithTheSpareDiskAway(disks, folder)).RunAsync(Cancel);
+
+        Assert.Equal((2, 2, 2, 0), (pass.Read, pass.Absent, pass.OutOfReach, pass.LeftForNextTime));
+        Assert.Equal([there[0].Id, there[1].Id], worklist.Written.Select(written => written.Id));
+        Assert.Equal(2, transcriber.Asked.Count);
+    }
+
+    [Fact(DisplayName = "a configured root whose mount has gone takes one try of a pass and leaves the rest of the pass to the roots that are there")]
+    public async Task AConfiguredRootWhoseMountHasGoneTakesOneTryOfAPass()
+    {
+        using var disks = new TempTree();
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, recordings), new StorageRootPath(Spare, disks.Root));
+        worklist.Awaiting.AddRange([Subject(Spare), Subject(Spare)]);
+        CaptionSubject there = Recorded();
+
+        CaptionPass pass = await Job(Settings() with { AtMostAPass = 2 }, mounts: mounts).RunAsync(Cancel);
+
+        Assert.Equal((1, 1, 2), (pass.Read, pass.Absent, pass.OutOfReach));
+        Assert.Equal([there.Id], worklist.Written.Select(written => written.Id));
+        Assert.Single(lines.Saying("holds nothing at all"));
+    }
+
+    [Fact(DisplayName = "a disk the driver sees and this process finds empty is a warning once, because what is wrong is this process's view of it")]
+    public async Task ADiskTheDriverSeesAndThisProcessFindsEmptyIsAWarning()
+    {
+        using var disks = new TempTree();
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Spare, disks.Root));
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(disks.Root);
+        worklist.Awaiting.AddRange([Subject(Spare), Subject(Spare)]);
+
+        CaptionPass pass = await Job(mounts: mounts).RunAsync(Cancel);
+
+        Assert.Equal((0, 2), (pass.Read, pass.OutOfReach));
+        Assert.Contains("holds nothing at all", Assert.Single(lines.At(LogLevel.Warning)).Text, StringComparison.Ordinal);
+        Assert.Empty(worklist.Written);
+    }
+
+    [Fact(DisplayName = "a recording whose captions could not be taken is tried once a pass, however often the pass reads the queue again, and takes no other recording's place in it")]
+    public async Task ARecordingThatFailsIsTriedOnceAPassHoweverOftenTheQueueIsRead()
+    {
+        using var disks = new TempTree();
+        CaptionSubject failing = Recorded();
+        worklist.Awaiting.Add(Subject(Spare));
+        CaptionSubject behind = Recorded();
+        transcriber.Answer = source => source.Contains(failing.FileName.Value, StringComparison.Ordinal)
+            ? CaptionTranscription.Failed(CaptionFault.TimedOut, "it took too long")
+            : CaptionTranscription.NothingShown();
+
+        CaptionPass pass = await Job(
+            Settings() with { AtMostAPass = 2 },
+            mounts: WithTheSpareDiskAway(disks, FolderOfADiskAway.Missing)).RunAsync(Cancel);
+
+        Assert.Equal((2, 1, 1, 1), (pass.Read, pass.Failed, pass.Absent, pass.OutOfReach));
+        Assert.Equal([(failing.Id, CaptionState.Failed, (int?)null), (behind.Id, CaptionState.Absent, (int?)null)], worklist.Written);
+    }
+
+    [Fact(DisplayName = "a pass that gives way after it found a disk away counts as left for the next time only what waits on the disks that are there")]
+    public async Task APassThatGivesWayCountsTheRecordingsOnADiskAwayApart()
+    {
+        using var disks = new TempTree();
+        worklist.Awaiting.AddRange([Subject(Spare), Subject(Spare)]);
+        Recorded();
+        Recorded();
+        transcriber.Answer = _ =>
+        {
+            watching.Anyone = true;
+
+            return CaptionTranscription.NothingShown();
+        };
+
+        CaptionPass pass = await Job(mounts: WithTheSpareDiskAway(disks, FolderOfADiskAway.Missing)).RunAsync(Cancel);
+
+        Assert.True(pass.Yielded);
+        Assert.Equal((2, 1, 1, 2), (pass.Read, pass.Settled, pass.LeftForNextTime, pass.OutOfReach));
+    }
+
+    [Theory(DisplayName = "BR-PD-016: captions to be taken again for their text wait while their disk is away, one try a pass without a warning and without using up their tries, and those on the disks that are there are taken")]
+    [InlineData(FolderOfADiskAway.Missing)]
+    [InlineData(FolderOfADiskAway.Empty)]
+    [InlineData(FolderOfADiskAway.HoldingAnotherDisksFiles)]
+    public async Task CaptionsToBeTakenAgainWaitWhileTheirDiskIsAway(FolderOfADiskAway folder)
+    {
+        using var disks = new TempTree();
+        CaptionSubject[] away = [Retakable(Spare), Retakable(Spare)];
+        CaptionSubject there = Retakable();
+        transcriber.Answer = _ => CaptionTranscription.Transcribed(
+            new CaptionRecord(1440, 1080, TimeSpan.FromSeconds(2), Record(2).Cues, [new CaptionLine(0, "字")]));
+        HeldOutputRootMounts mounts = WithTheSpareDiskAway(disks, folder);
+        HandTurnedClock clock = new();
+        CaptionJob job = Job(Settings() with { AtMostAPass = 2 }, mounts: mounts, clock: clock);
+
+        CaptionPass first = await job.RunAsync(Cancel);
+
+        Assert.Equal((1, 1, 1), (first.Read, first.Kept, first.Retaken));
+        Assert.Equal([there.Id], worklist.Written.Select(written => written.Id));
+
+        for (int pass = 0; pass < CaptionSettings.TriesAtMost; pass++)
+        {
+            clock.Turn(Settings().BetweenPasses);
+            await job.RunAsync(Cancel);
+        }
+
+        Assert.Equal(1 + CaptionSettings.TriesAtMost, lines.Saying("is not within reach of this process").Count);
+        Assert.Empty(lines.At(LogLevel.Warning));
+
+        disks.Holding(Path.Combine("spare", away[0].FileName.Value), 16).Holding(Path.Combine("spare", away[1].FileName.Value), 16);
+        clock.Turn(Settings().BetweenPasses);
+        CaptionPass back = await job.RunAsync(Cancel);
+
+        Assert.Equal((2, 2, 2), (back.Read, back.Kept, back.Retaken));
+    }
+
+    [Fact(DisplayName = "the captions of a recording on a disk the driver now names in another folder are taken from that folder")]
+    public async Task TheCaptionsAreTakenFromTheFolderTheDriverNowNames()
+    {
+        string movedTo = Directory.CreateTempSubdirectory("carina-caption-moved-").FullName;
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(recordings, "another-disks.ts"), new byte[16]);
+            CaptionSubject subject = Subject();
+            File.WriteAllBytes(Path.Combine(movedTo, subject.FileName.Value), new byte[16]);
+            worklist.Awaiting.Add(subject);
+            transcriber.Answer = _ => CaptionTranscription.Transcribed(Record(1));
+            HeldOutputRootMounts mounts = new();
+            mounts.Hold(new StorageRootPath(Bulk, recordings));
+            mounts.SecondLook = _ => OutputRootSecondLook.Seen(movedTo);
+
+            await Job(mounts: mounts).RunAsync(Cancel);
+
+            Assert.Equal(Path.Combine(movedTo, subject.FileName.Value), Assert.Single(transcriber.Asked).Source);
+            Assert.Equal([(subject.Id, CaptionState.Ready, (int?)1)], worklist.Written);
+        }
+        finally
+        {
+            Directory.Delete(movedTo, recursive: true);
+        }
+    }
+
     private CaptionSettings Settings() => new() { WrittenTo = shelved };
 
-    private CaptionJob Job(CaptionSettings? settings = null, string? mountedAt = null)
+    private OutputRootMounts Both()
+        => new(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, recordings), new StorageRootPath(Elsewhere, recordings)] });
+
+    private HeldOutputRootMounts WithTheSpareDiskAway(TempTree disks, FolderOfADiskAway folder)
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Bulk, recordings), new StorageRootPath(Spare, FoldersOfDisksAway.Of(disks, "spare", folder)));
+        mounts.SecondLook = _ => OutputRootSecondLook.Unseen;
+
+        return mounts;
+    }
+
+    private CaptionJob Job(
+        CaptionSettings? settings = null,
+        string? mountedAt = null,
+        IOutputRootMounts? mounts = null,
+        TimeProvider? clock = null)
     {
         CaptionSettings chosen = settings ?? Settings();
+        IOutputRootMounts known = mounts
+            ?? new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] });
 
         return new CaptionJob(
             Scopes(),
             transcriber,
             new CaptionShelf(chosen),
             chosen,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, mountedAt ?? recordings)] },
+            known,
+            new RecordingSources(known, new BoundedDiskReads(TimeProvider.System), clock ?? TimeProvider.System),
             turn,
             events,
-            TimeProvider.System,
+            clock ?? TimeProvider.System,
             lines.For<CaptionJob>());
     }
 
@@ -696,10 +939,15 @@ public sealed class CaptionJobTests : IDisposable
         return subject;
     }
 
-    private CaptionSubject Retakable()
+    private CaptionSubject Retakable(OutputRoot? awayOn = null)
     {
-        CaptionSubject subject = Subject();
-        File.WriteAllBytes(Path.Combine(recordings, subject.FileName.Value), new byte[16]);
+        CaptionSubject subject = Subject(awayOn);
+
+        if (awayOn is null)
+        {
+            File.WriteAllBytes(Path.Combine(recordings, subject.FileName.Value), new byte[16]);
+        }
+
         new CaptionShelf(Settings()).KeepAsync(subject.Id, Record(1), Cancel).GetAwaiter().GetResult();
         worklist.Ready.Add(subject.Id);
         worklist.Retakable.Add(subject);
@@ -741,6 +989,8 @@ public sealed class CaptionJobTests : IDisposable
 
         public IReadOnlyList<OutputRoot> AskedWithin { get; private set; } = [];
 
+        public bool HandsOverWhatIsOutOfReach { get; set; }
+
         public TaskCompletionSource? Gate { get; set; }
 
         public Exception? CannotBeWritten { get; set; }
@@ -759,7 +1009,7 @@ public sealed class CaptionJobTests : IDisposable
                 await waiting.Task.WaitAsync(cancellationToken);
             }
 
-            return [.. Awaiting.Where(subject => withinReach.Contains(subject.Root)).Take(atMost)];
+            return [.. Awaiting.Where(subject => HandsOverWhatIsOutOfReach || withinReach.Contains(subject.Root)).Take(atMost)];
         }
 
         public Task<int> WaitingOutOfReachAsync(IReadOnlyList<OutputRoot> withinReach, CancellationToken cancellationToken)

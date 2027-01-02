@@ -29,6 +29,8 @@ public enum RecordingRefusalKind
     DriverUnreachable = 5,
 
     StartAbandoned = 6,
+
+    NoDiskInUse = 7,
 }
 
 public sealed record RecordingRefusal(
@@ -38,6 +40,8 @@ public sealed record RecordingRefusal(
     string Note)
 {
     public RecordingStartFailure? Reported { get; init; }
+
+    public DiskPassedOver? Disk { get; init; }
 
     public CandidateChannelId? TunedWith { get; init; }
 
@@ -68,6 +72,7 @@ public sealed class RecordingRound(
     IRecordingRepository recordings,
     IAnnouncedProgrammes programmes,
     IServiceTuningDirectory directory,
+    IRecordingDiskRepository diskRows,
     DiskPrecheckService disks,
     IDriverClient driver,
     ProgramExtensionFollower follower,
@@ -94,6 +99,10 @@ public sealed class RecordingRound(
 
     private const string AStopNotTaken = "a stop the driver did not take";
 
+    private const string ADiskThatRefused = "a disk that would not take a start";
+
+    private const string NoDiskWasInUse = "no disk is in use for new recordings";
+
     private enum SessionStanding
     {
         Standing = 1,
@@ -115,6 +124,8 @@ public sealed class RecordingRound(
         told.KeepOnly(AStartThatFailed, due.Select(tick => tick.Id.Value).ToHashSet());
         told.KeepOnly(ATickThatFailedForIt, due.Select(tick => tick.Id.Value).ToHashSet());
         told.KeepOnly(AStopNotTaken, running.Select(recording => recording.Id.Value).ToHashSet());
+        told.KeepOnly(ADiskThatRefused, due.Select(tick => tick.Id.Value).ToHashSet());
+        disks.KeepOnly(due.Where(tick => !tick.InFlight).Select(tick => tick.Id.Value).ToHashSet());
 
         IReadOnlyList<RecordingFollowed> followed = await follower.FollowAsync(
             running,
@@ -285,7 +296,9 @@ public sealed class RecordingRound(
             now,
             cancellationToken);
 
-        if (history is not null && starting.HeldBack.Count == heldBackBefore)
+        if (history is not null
+            && starting.HeldBack.Count == heldBackBefore
+            && !NoDiskTookIt(starting, refusedBefore))
         {
             await retries.TriedAsync(
                 due.Id,
@@ -315,7 +328,7 @@ public sealed class RecordingRound(
             due,
             history,
             resolution,
-            [.. running.Select(AtTheHeaviestRate)],
+            [.. running.Select(OnItsDisk)],
             now,
             cancellationToken);
 
@@ -347,10 +360,11 @@ public sealed class RecordingRound(
                 settings.TuningLead);
             TuneParams tune = tuning.Typed();
 
-            DiskPrecheckVerdict verdict = await disks.WeighAsync(
-                settings.OutputRoot,
+            RecordingPlacement placement = await disks.ForAStartAsync(
+                due.Id,
+                await diskRows.ListAsync(cancellationToken),
                 new RecordingDemand(tune.Kind, window.Start, window.End),
-                [.. running.Select(AtTheHeaviestRate)],
+                [.. running.Select(OnItsDisk)],
                 now,
                 cancellationToken);
 
@@ -358,15 +372,11 @@ public sealed class RecordingRound(
 
             issued = RecordingSessions.Named(id);
 
-            DriverCall<SessionSnapshot> answer = await driver.StartSessionAsync(
-                Request(id, tune, due.EffectiveEndAt),
-                cancellationToken);
-            (SessionStanding standing, SessionSnapshot? session) = await StandingAsync(
-                answer,
-                issued.Value,
-                cancellationToken);
+            StartTried tried = await StartOnTheFirstDiskThatTakesItAsync(due, id, tune, placement, cancellationToken);
 
-            if (standing is SessionStanding.NothingStarted)
+            if (tried.Standing is SessionStanding.NothingStarted
+                || tried.On is not { } on
+                || tried.Answer is not { } answer)
             {
                 issued = null;
 
@@ -379,7 +389,7 @@ public sealed class RecordingRound(
                     return;
                 }
 
-                starting.Refused.Add(Refusal(due.Id, answer, tunedWith, running));
+                starting.Refused.Add(Refusal(due.Id, tried.Answer, tunedWith, running));
 
                 return;
             }
@@ -388,7 +398,7 @@ public sealed class RecordingRound(
                 id,
                 due.Id,
                 due.Programme,
-                settings.OutputRoot,
+                on.Root,
                 RecordingFileName.For(id, RecordingSettings.FileExtension),
                 window.Start,
                 window.End,
@@ -396,18 +406,27 @@ public sealed class RecordingRound(
                 due.BroadcastGroupKey,
                 due.BroadcastGroupRole,
                 now,
-                session?.DeviceId is { Length: > 0 } named ? new TunerDeviceId(named) : null,
+                tried.Session?.DeviceId is { Length: > 0 } named ? new TunerDeviceId(named) : null,
                 due.EncodeWhenRecorded);
 
-            recording.Prechecked(verdict, now);
+            recording.Prechecked(on.Verdict, now);
+
+            DiskPassedOver? offTheFixedDisk = placement.WhyNotOnTheFixedDisk(on.Root, tried.FixedRefused);
+
+            if (offTheFixedDisk is not null)
+            {
+                recording.Note(RecordingPlacement.KeptOffTheFixedDisk(offTheFixedDisk.Value, now));
+            }
 
             await recordings.AddAsync(recording, cancellationToken);
 
             running.Add(recording);
             starting.Started.Add(id);
             told.Cleared(AStartThatFailed, due.Id.Value);
+            told.Cleared(ADiskThatRefused, due.Id.Value);
+            disks.Started(due.Id);
 
-            if (standing is SessionStanding.Unknowable)
+            if (tried.Standing is SessionStanding.Unknowable)
             {
                 starting.Unconfirmed.Add(id);
 
@@ -425,11 +444,24 @@ public sealed class RecordingRound(
 
             logger.LogInformation(
                 "Recording {Recording} started for reservation {Reservation} on tuner {Tuner}, to run until "
-                + "{EndsAt:O}.",
+                + "{EndsAt:O} and be kept on {Disk}.",
                 id.Wire,
                 due.Id.Value,
                 recording.TunerDeviceId?.Value ?? TunerNotNamed,
-                recording.ExpectedWindowEnd);
+                recording.ExpectedWindowEnd,
+                recording.OutputRoot.Value);
+
+            if (offTheFixedDisk is { } because)
+            {
+                logger.LogWarning(
+                    "Recording {Recording} of reservation {Reservation} is kept on {Disk} and not on the fixed disk "
+                    + "{Fixed}, which was passed over as {Reason}.",
+                    id.Wire,
+                    due.Id.Value,
+                    recording.OutputRoot.Value,
+                    placement.Fixed?.Value,
+                    because);
+            }
         }
         catch (Exception failure)
         {
@@ -464,6 +496,84 @@ public sealed class RecordingRound(
                 failure.GetType().Name));
         }
     }
+
+    private async Task<StartTried> StartOnTheFirstDiskThatTakesItAsync(
+        RecordingTick due,
+        RecordingId id,
+        TuneParams tune,
+        RecordingPlacement placement,
+        CancellationToken cancellationToken)
+    {
+        StartTried tried = StartTried.Nowhere;
+
+        foreach (PlacedDisk disk in placement.InOrder)
+        {
+            DriverCall<SessionSnapshot> answer = await driver.StartSessionAsync(
+                Request(id, tune, due.EffectiveEndAt, disk.Root),
+                cancellationToken);
+            (SessionStanding standing, SessionSnapshot? session) = await StandingAsync(
+                answer,
+                RecordingSessions.Named(id),
+                cancellationToken);
+
+            tried = tried with { Standing = standing, Session = session, Answer = answer, On = disk };
+
+            if (standing is not SessionStanding.NothingStarted)
+            {
+                return tried;
+            }
+
+            if (RecordingStartReading.DiskThatWouldNotTakeIt(answer.Problem) is not { } because)
+            {
+                SetAsideWhenTheStartWasNotAnswered(due.Id, disk.Root, answer);
+
+                return tried;
+            }
+
+            disks.Refused(due.Id, disk.Root, because);
+            DiskRefused(due.Id, disk.Root, answer);
+
+            tried = disk.Root.Equals(placement.Fixed) ? tried with { FixedRefused = because } : tried;
+        }
+
+        return tried;
+    }
+
+    private void SetAsideWhenTheStartWasNotAnswered(
+        ReservationId reservation,
+        OutputRoot disk,
+        DriverCall<SessionSnapshot> answer)
+    {
+        if (answer.Outcome is not DriverCallOutcome.Unreachable)
+        {
+            return;
+        }
+
+        disks.Refused(reservation, disk, DiskPassedOver.StartUnanswered);
+
+        logger.Log(
+            told.IsNews(ADiskThatRefused, reservation.Value, $"{disk.Value}|{Why(answer)}")
+                ? LogLevel.Warning
+                : LogLevel.Debug,
+            answer.Cause,
+            "The driver did not answer the start of the recording of reservation {Reservation} on disk {Disk} "
+            + "({Reason}) and holds no session for it; it may have begun writing there, so no other disk is tried "
+            + "within this tick, and this disk goes last the next time.",
+            reservation.Value,
+            disk.Value,
+            Why(answer));
+    }
+
+    private void DiskRefused(ReservationId reservation, OutputRoot disk, DriverCall<SessionSnapshot> answer)
+        => logger.Log(
+            told.IsNews(ADiskThatRefused, reservation.Value, $"{disk.Value}|{Why(answer)}")
+                ? LogLevel.Warning
+                : LogLevel.Debug,
+            "Disk {Disk} would not take the recording of reservation {Reservation} ({Reason}); nothing was written "
+            + "to it, the next disk in use is tried within this tick, and this disk goes last the next time.",
+            disk.Value,
+            reservation.Value,
+            Why(answer));
 
     private async Task<ProgrammeSnapshot> SoundedAsync(RecordingTick due, CancellationToken cancellationToken)
         => await programmes.FindAsync(due.Programme.Id, cancellationToken) is { } announced
@@ -563,11 +673,21 @@ public sealed class RecordingRound(
 
     private static RecordingRefusal Refusal(
         ReservationId reservation,
-        DriverCall<SessionSnapshot> answer,
+        DriverCall<SessionSnapshot>? answer,
         CandidateChannelId? tunedWith,
         IReadOnlyList<Recording> running)
     {
-        string title = Why(answer);
+        if (answer is null)
+        {
+            return new RecordingRefusal(
+                reservation,
+                RecordingRefusalKind.NoDiskInUse,
+                TuningRefusal.None,
+                NoDiskWasInUse)
+            {
+                TunedWith = tunedWith,
+            };
+        }
 
         RecordingRefusalKind kind = answer.Outcome is DriverCallOutcome.Unreachable
             ? RecordingRefusalKind.DriverUnreachable
@@ -575,14 +695,19 @@ public sealed class RecordingRound(
                 ? RecordingRefusalKind.TunerContended
                 : RecordingRefusalKind.DriverRefused;
 
-        return new RecordingRefusal(reservation, kind, TuningRefusal.None, title)
+        return new RecordingRefusal(reservation, kind, TuningRefusal.None, Why(answer))
         {
             Reported = RecordingStartReading.Of(answer.Problem),
+            Disk = RecordingStartReading.DiskThatWouldNotTakeIt(answer.Problem),
             TunedWith = tunedWith,
             RecordedInstead = RecordedInstead.AtTheRefusal(running),
             Cause = answer.Cause,
         };
     }
+
+    private static bool NoDiskTookIt(Starting starting, int refusedBefore)
+        => starting.Refused.Count > refusedBefore
+            && starting.Refused[^1] is { Disk: not null } or { Kind: RecordingRefusalKind.NoDiskInUse };
 
     private static RetryAttempt WhatCameOf(Starting starting, int startedBefore, int refusedBefore)
     {
@@ -594,20 +719,32 @@ public sealed class RecordingRound(
             refused?.Reported);
     }
 
-    private static RecordingDemand AtTheHeaviestRate(Recording recording)
-        => RecordingDemand.AtTheHeaviestRate(recording.ExpectedWindowStart, recording.ExpectedWindowEnd);
+    private static RootDemand OnItsDisk(Recording recording)
+        => new(
+            recording.OutputRoot,
+            RecordingDemand.AtTheHeaviestRate(recording.ExpectedWindowStart, recording.ExpectedWindowEnd));
 
-    private StartSessionRequest Request(RecordingId id, TuneParams tune, DateTime endsAt)
+    private static StartSessionRequest Request(RecordingId id, TuneParams tune, DateTime endsAt, OutputRoot disk)
         => new()
         {
             SessionId = RecordingSessions.Named(id),
             Purpose = SessionPurpose.Recording,
             Tuning = tune.ToLegacyRequest(),
             Tune = tune,
-            OutputRoot = settings.OutputRoot.Value,
+            OutputRoot = disk.Value,
             RecordingId = id.Wire,
             EndsAt = endsAt,
         };
+
+    private sealed record StartTried(
+        SessionStanding Standing,
+        SessionSnapshot? Session,
+        DriverCall<SessionSnapshot>? Answer,
+        PlacedDisk? On,
+        DiskPassedOver? FixedRefused)
+    {
+        public static StartTried Nowhere { get; } = new(SessionStanding.NothingStarted, null, null, null, null);
+    }
 
     private sealed class Starting
     {

@@ -52,6 +52,7 @@ builder.Services.AddOpenApi(options =>
     options.AddSchemaTransformer<StringEnumSchemaTransformer>();
     options.AddSchemaTransformer<WireChoicesSchemaTransformer>();
     options.AddSchemaTransformer<RuleKindsSchemaTransformer>();
+    options.AddSchemaTransformer<MoveIdsSchemaTransformer>();
     options.AddOperationTransformer<DefaultDenyResponseTransformer>();
     options.AddOperationTransformer<UnhandledFailureResponseTransformer>();
     options.AddOperationTransformer<OperationNamingTransformer>();

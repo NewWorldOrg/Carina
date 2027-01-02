@@ -34,6 +34,4 @@ public sealed record IntegritySettings
     public TimeSpan BetweenManualSweeps { get; init; } = TimeSpan.FromMinutes(5);
 
     public IReadOnlyList<StorageRootPath> OutputRoots { get; init; } = [];
-
-    public bool WalksAnything => OutputRoots.Count > 0;
 }

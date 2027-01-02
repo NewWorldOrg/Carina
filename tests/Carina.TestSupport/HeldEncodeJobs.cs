@@ -22,6 +22,8 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
 
     public EncodeJob? HandedOut { get; private set; }
 
+    public Dictionary<RecordingId, OutputRoot> SourceRoots { get; } = [];
+
     public Task<EncodeJob?> FindAsync(EncodeJobId id, CancellationToken cancellationToken)
     {
         EncodeJob? row = Jobs.FirstOrDefault(job => job.Id.Equals(id));
@@ -117,8 +119,13 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
         return Task.FromResult(listed);
     }
 
-    public Task<EncodeClaim> ClaimNextAsync(DateTime at, CancellationToken cancellationToken)
+    public Task<EncodeClaim> ClaimNextAsync(
+        DateTime at,
+        IReadOnlyCollection<OutputRoot> sourcesWithinReach,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(sourcesWithinReach);
+
         if (AnotherIsRunningElsewhere || Jobs.Any(job => job.Status is EncodeJobStatus.Running))
         {
             Moves.Add("claim refused: another is running");
@@ -128,8 +135,16 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
 
         EncodeJob? next = Jobs
             .Where(job => job.Status is EncodeJobStatus.Queued)
+            .Where(job => !SourceRoots.TryGetValue(job.RecordingId, out OutputRoot? root) || sourcesWithinReach.Contains(root))
             .OrderBy(job => job.QueuedAt)
             .FirstOrDefault();
+
+        if (next is null && Jobs.Any(job => job.Status is EncodeJobStatus.Queued))
+        {
+            Moves.Add("claim found every waiting job's source out of reach");
+
+            return Task.FromResult(EncodeClaim.SourcesOutOfReach());
+        }
 
         if (next is null)
         {
@@ -267,6 +282,23 @@ public sealed class HeldEncodeJobs : IEncodeJobRepository, IEncodeStandingReader
         ];
 
         return Task.FromResult(made);
+    }
+
+    public Task<IReadOnlyList<RecordingId>> ListRecordingsWithUnfinishedJobsAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        IReadOnlyList<RecordingId> unfinished =
+        [
+            .. Jobs
+                .Where(job => recordings.Contains(job.RecordingId) && !job.HasEnded)
+                .Select(job => job.RecordingId)
+                .Distinct(),
+        ];
+
+        return Task.FromResult(unfinished);
     }
 
     public Task<IReadOnlyList<EncodeSpell>> RecentSpellsAsync(int most, CancellationToken cancellationToken)

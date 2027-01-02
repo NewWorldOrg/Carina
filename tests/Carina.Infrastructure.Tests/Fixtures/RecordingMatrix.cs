@@ -3,6 +3,7 @@ using Carina.Domain.Captions;
 using Carina.Domain.Channels;
 using Carina.Domain.DataBroadcast;
 using Carina.Domain.Programmes;
+using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Persistence;
@@ -218,6 +219,28 @@ internal static class RecordingMatrix
             Began));
         recording.Abort(Ended);
         recording.Settle(outcome, outcome is RecordingOutcome.Failed ? 0 : 1_000, Ended);
+
+        return recording;
+    }
+
+    public static Recording LeftUnwatched(Recording recording)
+    {
+        recording.SettleOnWhatWasLeft(false, null, QualityThresholdStanding.Bands(QualityThresholdStanding.Over([], Ended)), Ended);
+
+        return recording;
+    }
+
+    public static Recording EndedWithoutAFile(Recording recording)
+    {
+        recording.FailOnAFullDisk(null, Ended);
+
+        return recording;
+    }
+
+    public static Recording EndedUnweighed(Recording recording)
+    {
+        recording.Wrote(TimeSpan.FromHours(1));
+        recording.FailOnAFullDisk(null, Ended);
 
         return recording;
     }

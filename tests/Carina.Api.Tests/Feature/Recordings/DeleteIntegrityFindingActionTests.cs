@@ -11,6 +11,8 @@ using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
+using Carina.TestSupport;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -530,11 +532,15 @@ public sealed class DeleteIntegrityFindingActionTests
                     services.RemoveAll<IHostedService>();
                     services.AddSingleton(settings);
                     services.AddSingleton<IRecordingFileSurvey>(
-                        new LocalRecordingFileSurvey(settings, NullLogger<LocalRecordingFileSurvey>.Instance));
+                        new LocalRecordingFileSurvey(
+                            new OutputRootMounts(settings),
+                            new BoundedDiskReads(TimeProvider.System),
+                            NullLogger<LocalRecordingFileSurvey>.Instance));
                     services.AddSingleton<IRecordingRepository>(new HeldInFlightRecordings());
                     services.AddScoped<IRecordingLedger>(_ => Ledger);
                     services.AddScoped<IEncodeWorkLedger>(_ => Working);
                     services.AddScoped<IIntegrityCheckRepository>(_ => Checks);
+                    services.AddSingleton<IRecordingMoveRepository>(new HeldRecordingMoves());
                 }))
                 .WithTestScheme();
 

@@ -274,6 +274,13 @@ public sealed class OrphanRecoveryService(
             + "the pass that watches the stream to judge rather than marked for what was left of it.",
             recording.Id.Wire);
 
+    private void LeaveUnweighed(Recording recording)
+        => logger.LogWarning(
+            "The file of recording {Recording} under output root {Root} did not say how large it is in time, so "
+            + "the recording is not concluded here and is left for the pass that watches the stream.",
+            recording.Id.Wire,
+            recording.OutputRoot.Value);
+
     private async Task MarkAsync(
         Recording recording,
         bool another,
@@ -282,7 +289,16 @@ public sealed class OrphanRecoveryService(
         Tally tally,
         CancellationToken cancellationToken)
     {
-        long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        FileWeighing weighing = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+
+        if (weighing.IsUnanswered)
+        {
+            LeaveUnweighed(recording);
+
+            return;
+        }
+
+        long? weighed = weighing.Bytes;
         QualityBands bands = await BandsAsync(now, cancellationToken);
         RecordingOutcome outcome = OrphanRecovery.WhatIsLeftOf(weighed);
 
@@ -320,7 +336,16 @@ public sealed class OrphanRecoveryService(
         Tally tally,
         CancellationToken cancellationToken)
     {
-        long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        FileWeighing weighing = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+
+        if (weighing.IsUnanswered)
+        {
+            LeaveUnweighed(recording);
+
+            return;
+        }
+
+        long? weighed = weighing.Bytes;
 
         bool failed = await ApplyAsync(
             recording.Id,

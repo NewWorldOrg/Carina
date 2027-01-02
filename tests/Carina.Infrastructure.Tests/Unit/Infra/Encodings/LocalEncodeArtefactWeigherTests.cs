@@ -2,6 +2,7 @@ using Carina.Domain.Encodings;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -52,7 +53,7 @@ public sealed class LocalEncodeArtefactWeigherTests : IDisposable
     private LocalEncodeArtefactWeigher Weigher()
         => new(
             new EncodePlaces(
-                new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), room)] },
+                new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(new OutputRoot("primary"), room)] }),
                 new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, room)] }),
             NullLogger<LocalEncodeArtefactWeigher>.Instance);
 }

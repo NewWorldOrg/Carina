@@ -11,7 +11,7 @@ internal static class NoticeVocabulary
     private static readonly IReadOnlyDictionary<RecordingFault, string> RecordingFaults = new Dictionary<RecordingFault, string>
     {
         [RecordingFault.TuneFailed] = "選局失敗",
-        [RecordingFault.RefusedByDiskPrecheck] = "ディスク不足で開始せず",
+        [RecordingFault.RefusedByDiskPrecheck] = "ディスクの空き不足",
         [RecordingFault.DiskExhausted] = "書き込み中にディスクが尽きた",
         [RecordingFault.DriverLost] = "チューナーとの接続が切れた",
         [RecordingFault.DrainGraceExpired] = "終了処理が時間切れ",
@@ -27,6 +27,13 @@ internal static class NoticeVocabulary
         [RecordingFault.EndStillUndecided] = "終わりが決まらないまま時間切れになった",
         [RecordingFault.LeftRunningUnwatched] = "録画の監視が途切れた",
         [RecordingFault.DriverReplaced] = "チューナーの制御が入れ替わった",
+        [RecordingFault.StorageUnavailable] = "録画の保存先に書けなくなった",
+        [RecordingFault.FixedDiskNotFound] = "固定したディスクが見つからず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskUnmeasured] = "固定したディスクの空きを測れず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskNotWritable] = "固定したディスクに書けず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskShortOfRoom] = "固定したディスクの空きが足りず、ほかのディスクに録った",
+        [RecordingFault.FixedDiskStartUnanswered] = "固定したディスクでの開始に応答が無く、ほかのディスクに録った",
+        [RecordingFault.UnconfirmedByDiskPrecheck] = "開始前にディスクへ書けることを確かめられなかった",
     };
 
     private static readonly IReadOnlyDictionary<EncodeFailure, string> EncodeFailures = new Dictionary<EncodeFailure, string>

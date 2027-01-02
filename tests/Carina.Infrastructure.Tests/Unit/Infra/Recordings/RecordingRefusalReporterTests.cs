@@ -215,7 +215,7 @@ public sealed class RecordingRefusalReporterTests
         HeldRecordings recordings)
     {
         var clock = new HeldMoment(Airs);
-        var disks = new DiskPrecheckService(new StorageMonitor(driver, clock, StorageMonitorSettings.Default));
+        DiskPrecheckService disks = DiskPlacing.Service(driver, clock);
         var programmes = new HeldProgrammes();
 
         return new RecordingRound(
@@ -223,6 +223,7 @@ public sealed class RecordingRefusalReporterTests
             recordings,
             programmes,
             new ResolvedTuning(Terrestrial),
+            ledger.Disks,
             disks,
             driver,
             new ProgramExtensionFollower(

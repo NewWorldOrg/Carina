@@ -9,6 +9,7 @@ using Carina.Domain.Playback;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Playback;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Streaming;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.TestSupport;
@@ -677,7 +678,7 @@ public sealed class OnTheFlyPlayerTests : IDisposable
 
     private LocalPlaybackFileStore Store()
         => new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Root, standIns.Room)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Root, standIns.Room)] }),
             new EncodeSettings(),
             NullLogger<LocalPlaybackFileStore>.Instance);
 

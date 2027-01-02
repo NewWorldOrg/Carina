@@ -19,6 +19,10 @@ public enum RecordingDiscard
     NoSuchRecording = 2,
 
     StillRecording = 3,
+
+    OnAnotherDisk = 4,
+
+    BeingMoved = 5,
 }
 
 public enum RecordingErasureNote
@@ -51,5 +55,5 @@ public interface IRecordingDirectory
         DateTime at,
         CancellationToken cancellationToken);
 
-    Task<RecordingDiscard> DiscardAsync(RecordingId id, CancellationToken cancellationToken);
+    Task<RecordingDiscard> DiscardAsync(RecordingId id, OutputRoot erasedFrom, CancellationToken cancellationToken);
 }

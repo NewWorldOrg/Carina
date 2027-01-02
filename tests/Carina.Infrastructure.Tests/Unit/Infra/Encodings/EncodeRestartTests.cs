@@ -3,6 +3,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -198,7 +199,7 @@ public sealed class EncodeRestartTests
         HandTurnedClock clock = new(new DateTimeOffset(Now));
         EncodeScratchCleaner cleaner = new(
             scratch,
-            new EncodePlaces(new IntegritySettings(), new EncodeSettings()),
+            new EncodePlaces(new OutputRootMounts(new IntegritySettings()), new EncodeSettings()),
             clock,
             NullLogger<EncodeScratchCleaner>.Instance);
 

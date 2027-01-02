@@ -1,8 +1,8 @@
 using Carina.Domain.Captions;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -28,7 +28,8 @@ public sealed class LearningBacklogJob(
     ReducedCopyImports imports,
     LearningRecords records,
     ICaptionRecords captions,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     LearningBacklogSettings settings,
     TimeProvider clock,
     ILogger<LearningBacklogJob> logger) : BackgroundService
@@ -229,7 +230,7 @@ public sealed class LearningBacklogJob(
         CancellationToken cancellationToken)
     {
         ProgrammeEndDomainService programmeEnds = scope.ServiceProvider.GetRequiredService<ProgrammeEndDomainService>();
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
+        IReadOnlyList<OutputRoot> withinReach = [.. mounts.All().Select(mounted => mounted.Root)];
         int outOfReach = 0;
         int looked = 0;
 
@@ -239,14 +240,14 @@ public sealed class LearningBacklogJob(
 
             foreach (BackloggedRecording next in page)
             {
-                if (Source(next.Recording) is not { } source || !File.Exists(source))
+                if (await HeldSource.OfAsync(mounts, reads, next.Recording, cancellationToken) is not { } held)
                 {
                     outOfReach++;
 
                     continue;
                 }
 
-                if (await BeganAsync(programmeEnds, next, source, cancellationToken) is { } claimed)
+                if (await BeganAsync(programmeEnds, next, held, cancellationToken) is { } claimed)
                 {
                     return (claimed ? next.Recording.Id : null, outOfReach);
                 }
@@ -264,24 +265,40 @@ public sealed class LearningBacklogJob(
     private async Task<bool?> BeganAsync(
         ProgrammeEndDomainService programmeEnds,
         BackloggedRecording next,
-        string source,
+        HeldSource held,
         CancellationToken cancellationToken)
     {
-        switch (await ClaimAsync(programmeEnds, next, cancellationToken))
+        ExtractionChange? change = null;
+
+        try
         {
-            case ExtractionChange.Written:
-                Begin(next.Recording, source);
-
-                return true;
-            case ExtractionChange.AnotherIsReading:
-                logger.LogWarning(
-                    "Recording {Recording} was not read for its learning data, because another recording is recorded as being read.",
-                    next.Recording.Id.Wire);
-
-                return false;
-            default:
-                return null;
+            change = await ClaimAsync(programmeEnds, next, cancellationToken);
         }
+        finally
+        {
+            if (change is not ExtractionChange.Written)
+            {
+                held.Dispose();
+            }
+        }
+
+        if (change is ExtractionChange.Written)
+        {
+            Begin(next.Recording, held);
+
+            return true;
+        }
+
+        if (change is not ExtractionChange.AnotherIsReading)
+        {
+            return null;
+        }
+
+        logger.LogWarning(
+            "Recording {Recording} was not read for its learning data, because another recording is recorded as being read.",
+            next.Recording.Id.Wire);
+
+        return false;
     }
 
     private async Task<ExtractionChange> ClaimAsync(
@@ -313,13 +330,20 @@ public sealed class LearningBacklogJob(
         return true;
     }
 
-    private void Begin(Recording recording, string source)
+    private void Begin(Recording recording, HeldSource held)
     {
-        FollowedRecording read = FollowedRecording.Recorded(recording.Id, source, recording.ServiceId, ExtractionVersion.Current);
+        FollowedRecording read = FollowedRecording.Recorded(recording.Id, held.Path, recording.ServiceId, ExtractionVersion.Current);
         CancellationTokenSource stopping = new();
-        Task running = Task.Run(() => follower.FollowAsync(read, stopping.Token), CancellationToken.None);
+        Task running = Task.Run(() => ReadToTheEndAsync(read, held, stopping.Token), CancellationToken.None);
 
         run = new Run(recording.Id, read, stopping, running);
+    }
+
+    private async Task ReadToTheEndAsync(FollowedRecording read, HeldSource held, CancellationToken cancellationToken)
+    {
+        using HeldSource reading = held;
+
+        await follower.FollowAsync(read, cancellationToken);
     }
 
     private async Task ReapAsync(CancellationToken cancellationToken)
@@ -360,11 +384,6 @@ public sealed class LearningBacklogJob(
 
     private static async Task EndedAsync(Run running)
         => await running.Task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-
-    private string? Source(Recording recording)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(recording.OutputRoot)) is { } mounted
-            ? Path.Combine(mounted.Path, recording.FileName.Value)
-            : null;
 
     private DateTime Now() => clock.GetUtcNow().UtcDateTime;
 

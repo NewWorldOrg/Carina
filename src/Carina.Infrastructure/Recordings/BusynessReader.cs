@@ -11,7 +11,8 @@ public sealed class BusynessReader(
 {
     public async Task<Busyness> ReadAsync(DateTime now, CancellationToken cancellationToken)
     {
-        bool recording = (await recordings.ListInFlightAsync(cancellationToken)).Count > 0;
+        bool recording = (await recordings.ListInFlightAsync(cancellationToken))
+            .Any(inFlight => inFlight.MayStillBeWritten(now));
         IReadOnlyList<Reservation> pending = await reservations.ListPendingAsync(
             new ReservationWindow(now, now + Idleness.NoReservationWithin + Margin.Longest),
             cancellationToken);

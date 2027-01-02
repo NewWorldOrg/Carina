@@ -18,7 +18,10 @@ public sealed class ReservationRepository(CarinaDbContext context) : IReservatio
         $$"""[{"fault":"{{nameof(RecordingFault.ScramblingUnresolved)}}"}]""";
 
     private static readonly RecordingFault[] FaultsBesideTheHand =
-        [.. Enum.GetValues<RecordingFault>().Where(fault => fault is not RecordingFault.StoppedByHand)];
+    [
+        .. Enum.GetValues<RecordingFault>()
+            .Where(fault => fault is not RecordingFault.StoppedByHand && !RecordingFaults.ThatExplainTheDisk.Contains(fault)),
+    ];
 
     private const string MarginAfterProperty = nameof(Reservation.MarginAfter);
 

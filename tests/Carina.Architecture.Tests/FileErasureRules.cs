@@ -10,6 +10,11 @@ public static partial class FileErasureRules
         "/Carina.Infrastructure/Recordings/DriverRecordingFileEraser.cs",
     ];
 
+    public static readonly IReadOnlyList<string> TheMoverThatAsksTheDriver =
+    [
+        "/Carina.Infrastructure/Recordings/RecordingMoveRound.cs",
+    ];
+
     public static readonly IReadOnlyList<string> TheErasersOfThePlacesTheAppWrites =
     [
         "/Carina.Infrastructure/Integrity/LocalStrayFileEraser.cs",
@@ -74,7 +79,7 @@ public static partial class FileErasureRules
         return segments.Contains("obj", StringComparer.Ordinal) || segments.Contains("bin", StringComparer.Ordinal);
     }
 
-    [GeneratedRegex(@"\.\s*Erase(?:Recording|StrayFile)Async\s*\(")]
+    [GeneratedRegex(@"\.\s*Erase(?:Recording|StrayFile|MoveSource)Async\s*\(")]
     private static partial Regex AsksTheDriverToErase();
 
     [GeneratedRegex(@"(?:\)|\bclass\s+\w+)\s*:\s*(?:[\w.<>]+\s*,\s*)*I(?:RecordingFile|StrayFile)Eraser\b")]

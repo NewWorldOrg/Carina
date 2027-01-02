@@ -12,15 +12,18 @@ public sealed class IntegrityCheckJob(
     IServiceScopeFactory scopes,
     IRecordingFileSurvey survey,
     IWrittenFileSurvey written,
+    IOutputRootMounts mounts,
     IntegritySettings settings,
     TimeProvider clock,
-    ILogger<IntegrityCheckJob> logger) : BackgroundService
+    ILogger<IntegrityCheckJob> logger) : BackgroundService, IIntegrityCheckWatch
 {
     private readonly JobRounds rounds = new(logger, clock, "A ledger check");
 
     private readonly Lock gate = new();
 
     private IntegrityCheckId? running;
+
+    private bool toldNothingToWalk;
 
     public IntegrityCheckId? RunningCheck
     {
@@ -32,6 +35,8 @@ public sealed class IntegrityCheckJob(
             }
         }
     }
+
+    public bool IsRunning => RunningCheck is not null;
 
     public async Task<IntegrityRun> RunAsync(CancellationToken cancellationToken)
     {
@@ -62,14 +67,6 @@ public sealed class IntegrityCheckJob(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!settings.WalksAnything)
-        {
-            logger.LogWarning(
-                "No output root is mounted into this process, so the ledger is never checked against the files.");
-
-            return;
-        }
-
         TimeSpan waiting = settings.BeforeFirstSweep;
 
         while (!stoppingToken.IsCancellationRequested)
@@ -85,11 +82,32 @@ public sealed class IntegrityCheckJob(
 
             waiting = settings.BetweenSweeps;
 
+            if (NothingToWalk())
+            {
+                continue;
+            }
+
             if (await rounds.RunAsync(() => RunAsync(stoppingToken), stoppingToken) is RoundEnd.Stopped)
             {
                 break;
             }
         }
+    }
+
+    private bool NothingToWalk()
+    {
+        bool nothing = mounts.All().Count is 0;
+
+        if (nothing && !toldNothingToWalk)
+        {
+            logger.LogWarning(
+                "No output root is mounted into this process and no disk has been found, so the ledger is not "
+                + "checked against the files until one is.");
+        }
+
+        toldNothingToWalk = nothing;
+
+        return nothing;
     }
 
     private async Task<IntegrityReport> SweepAsync(IntegrityCheckId id, CancellationToken cancellationToken)
@@ -120,7 +138,7 @@ public sealed class IntegrityCheckJob(
         IntegrityReport swept = IntegrityScan.Compare(
             id,
             ledger,
-            claims.Declared,
+            written.Claimed(ledger, claims.Declared),
             listings,
             startedAt,
             clock.GetUtcNow().UtcDateTime,

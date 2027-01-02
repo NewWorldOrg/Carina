@@ -21,6 +21,8 @@ public enum EncodeClaimStanding
     TakenMeanwhile = 4,
 
     AViewerHoldsTheCard = 5,
+
+    SourcesOutOfReach = 6,
 }
 
 public sealed record EncodeClaim
@@ -52,6 +54,8 @@ public sealed record EncodeClaim
     public static EncodeClaim AnotherIsRunning() => new(null, EncodeClaimStanding.AnotherIsRunning);
 
     public static EncodeClaim TakenMeanwhile() => new(null, EncodeClaimStanding.TakenMeanwhile);
+
+    public static EncodeClaim SourcesOutOfReach() => new(null, EncodeClaimStanding.SourcesOutOfReach);
 }
 
 public interface IEncodeJobRepository
@@ -68,7 +72,10 @@ public interface IEncodeJobRepository
 
     Task<IReadOnlyList<EncodeJob>> ListForRecordingAsync(RecordingId recordingId, CancellationToken cancellationToken);
 
-    Task<EncodeClaim> ClaimNextAsync(DateTime at, CancellationToken cancellationToken);
+    Task<EncodeClaim> ClaimNextAsync(
+        DateTime at,
+        IReadOnlyCollection<OutputRoot> sourcesWithinReach,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyList<EncodeJob>> ListRunningAsync(CancellationToken cancellationToken);
 
@@ -77,6 +84,10 @@ public interface IEncodeJobRepository
     Task<int> TakeTheNameOverAsync(EncodeJob job, EncodeFileName name, DateTime at, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<RecordingId>> ListRecordingsMadeMoreThanOnceAsync(CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<RecordingId>> ListRecordingsWithUnfinishedJobsAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyList<EncodeSpell>> RecentSpellsAsync(int most, CancellationToken cancellationToken);
 }

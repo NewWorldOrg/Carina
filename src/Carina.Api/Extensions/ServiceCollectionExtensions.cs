@@ -68,6 +68,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<LiveService>();
         services.AddSingleton<LiveWires>();
         services.AddScoped<StorageService>();
+        services.AddScoped<StorageDiskService>();
+        services.AddScoped<RecordingMoveService>();
         services.AddScoped<EncodeJobService>();
         services.AddScoped<EncodeAutoRunService>();
         services.AddScoped<SegmentSettingsService>();
@@ -89,7 +91,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<LogSettingsService>();
         services.AddScoped<LogLineService>();
         services.TryAddSingleton(LogExportLimits.Default);
-        services.TryAddSingleton(provider => new LogRedactionTargets(
+        services.TryAddTransient(provider => new LogRedactionTargets(
             [
                 .. provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.HostNames(),
                 .. provider.GetRequiredService<PublicOrigin>().Address is { } origin ? [origin.Host] : Array.Empty<string>(),

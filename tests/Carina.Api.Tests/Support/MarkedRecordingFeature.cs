@@ -43,6 +43,7 @@ internal sealed class MarkedRecordingFeature : IAsyncDisposable
                 services.AddSingleton<IEncodeJobRepository>(Jobs);
                 services.AddSingleton<IEncodeProfileRepository>(Profiles);
                 services.AddSingleton<IPlaybackPositionRepository>(new HeldPlaybackPositions());
+                services.AddSingleton<IRecordingMoveRepository>(new HeldRecordingMoves());
                 services.AddSingleton<IQualityThresholdRepository>(Thresholds);
                 services.AddSingleton<IAppEventPublisher>(Events);
                 services.AddSingleton(new IntegritySettings

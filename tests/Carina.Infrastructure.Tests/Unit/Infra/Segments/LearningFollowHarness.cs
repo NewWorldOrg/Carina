@@ -8,6 +8,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Driver;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Segments;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -22,9 +23,11 @@ internal sealed class HeldLearningWorklist : ILearningWorklist
 {
     public List<Recording> Recordings { get; } = [];
 
+    public bool HandsOverWhatIsOutOfReach { get; set; }
+
     public Task<IReadOnlyList<Recording>> BeingRecordedAsync(IReadOnlyList<OutputRoot> withinReach, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<Recording>>(
-            [.. Recordings.Where(recording => recording.IsInFlight && withinReach.Contains(recording.OutputRoot))]);
+            [.. Recordings.Where(recording => recording.IsInFlight && (HandsOverWhatIsOutOfReach || withinReach.Contains(recording.OutputRoot)))]);
 
     public Task<RecordingStanding?> StandingAsync(RecordingId id, CancellationToken cancellationToken)
         => Task.FromResult(Recordings.FirstOrDefault(recording => recording.Id.Equals(id)) switch
@@ -153,7 +156,8 @@ internal sealed class LearningFollowHarness : IDisposable
             Follower,
             Finished,
             Store,
-            Mounts,
+            new OutputRootMounts(Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             settings ?? LearningFollowSettings.Default,
             Signals,
             new StillClock(Now),

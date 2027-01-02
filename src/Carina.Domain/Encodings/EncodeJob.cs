@@ -526,6 +526,20 @@ public sealed class EncodeJob
         }
     }
 
+    public void WaitForItsSource()
+    {
+        Only(EncodeJobStatus.Running, "wait for the disk its recording is on");
+
+        if (Route is not null || Programme is not null)
+        {
+            throw new InvalidOperationException(
+                "A job that has begun its run is not put back to wait for its source; it ends, and is tried again as any other.");
+        }
+
+        Status = EncodeJobStatus.Queued;
+        StartedAt = null;
+    }
+
     public void Requeue(DateTime at)
     {
         Only(EncodeJobStatus.Running, "put back in the queue");

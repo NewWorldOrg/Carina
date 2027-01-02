@@ -8,6 +8,8 @@ using Carina.Domain.Playback;
 using Carina.Domain.Recordings;
 using Carina.Domain.Streaming;
 using Carina.Infrastructure.Playback;
+using Carina.Infrastructure.Recordings;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -96,6 +98,24 @@ public sealed class LocalPlaybackFileStoreTests : IDisposable
         Assert.Null(search.Absence);
         Assert.Equal(900, search.Found!.Bytes);
         Assert.Equal(Path.Combine(mounted.FullName, artefact.Value), store.SourceOf(search.Found)!.Value);
+    }
+
+    [Fact(DisplayName = "a name held both as a recording root and for writing artefacts is looked for where the recording root is mounted")]
+    public void ANameHeldAsBothIsLookedForWhereTheRecordingRootIsMounted()
+    {
+        string recorded = Directory.CreateDirectory(Path.Combine(mounted.FullName, "recorded")).FullName;
+        string encoded = Directory.CreateDirectory(Path.Combine(mounted.FullName, "encoded")).FullName;
+        File.WriteAllBytes(Path.Combine(recorded, Named.Value), new byte[700]);
+        File.WriteAllBytes(Path.Combine(encoded, Named.Value), new byte[300]);
+
+        LocalPlaybackFileStore store = Store(
+            new IntegritySettings { OutputRoots = [new StorageRootPath(Root, recorded)] },
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Root, encoded)] });
+
+        PlaybackFileSearch search = store.Find(Root, Named);
+
+        Assert.Equal(700, search.Found!.Bytes);
+        Assert.Equal(Path.Combine(recorded, Named.Value), store.SourceOf(search.Found)!.Value);
     }
 
     [Fact]
@@ -232,6 +252,98 @@ public sealed class LocalPlaybackFileStoreTests : IDisposable
         return forged;
     }
 
+    [Fact(DisplayName = "a file that is where the table says is found without the driver being asked, so a recording plays while the driver is stopped")]
+    public async Task AFileThatIsWhereTheTableSaysIsFoundWithoutAsking()
+    {
+        Write(4_000);
+        HeldOutputRootMounts mounts = Held(mounted.FullName);
+
+        PlaybackFileSearch search = await Store(mounts).FindAsync(Root, Named, CancellationToken.None);
+
+        Assert.Equal(4_000, search.Found?.Bytes);
+        Assert.Empty(mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "a file on a disk that was connected again under another folder is found there by the first search, after one look at what the driver now says")]
+    public async Task AFileOnADiskConnectedAgainElsewhereIsFoundByTheFirstSearch()
+    {
+        Write(4_000);
+        DirectoryInfo before = mounted.CreateSubdirectory("where-it-was");
+        HeldOutputRootMounts mounts = Held(before.FullName);
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(mounted.FullName);
+
+        PlaybackFileSearch search = await Store(mounts).FindAsync(Root, Named, CancellationToken.None);
+
+        Assert.Equal(4_000, search.Found?.Bytes);
+        Assert.Equal([Root], mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "a file that is not in the folder the driver now names either is gone")]
+    public async Task AFileThatIsNotInTheFolderTheDriverNowNamesEitherIsGone()
+    {
+        DirectoryInfo before = mounted.CreateSubdirectory("where-it-was");
+        HeldOutputRootMounts mounts = Held(before.FullName);
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(mounted.FullName);
+
+        PlaybackFileSearch search = await Store(mounts).FindAsync(Root, Named, CancellationToken.None);
+
+        Assert.Equal(PlaybackFileAbsence.Gone, search.Absence);
+    }
+
+    [Fact(DisplayName = "a file missing from a disk the driver no longer names, or does not answer about, is out of reach rather than gone")]
+    public async Task AFileMissingFromADiskTheDriverDoesNotNameIsOutOfReach()
+    {
+        HeldOutputRootMounts unseen = Held(mounted.FullName);
+        unseen.SecondLook = _ => OutputRootSecondLook.Unseen;
+        HeldOutputRootMounts unanswered = Held(mounted.FullName);
+        unanswered.SecondLook = _ => OutputRootSecondLook.Unanswered;
+
+        PlaybackFileSearch notNamed = await Store(unseen).FindAsync(Root, Named, CancellationToken.None);
+        PlaybackFileSearch notAnswered = await Store(unanswered).FindAsync(Root, Named, CancellationToken.None);
+
+        Assert.Equal(PlaybackFileAbsence.OutOfReach, notNamed.Absence);
+        Assert.Equal(PlaybackFileAbsence.OutOfReach, notAnswered.Absence);
+    }
+
+    [Fact(DisplayName = "where nobody is asked again, as for a root the setting names or with an older driver, the first answer stands")]
+    public async Task WhereNobodyIsAskedAgainTheFirstAnswerStands()
+    {
+        PlaybackFileSearch search = await Store().FindAsync(Root, Named, CancellationToken.None);
+        PlaybackFileSearch nowhere = await Store(new IntegritySettings()).FindAsync(Root, Named, CancellationToken.None);
+
+        Assert.Equal(PlaybackFileAbsence.Gone, search.Absence);
+        Assert.Equal(PlaybackFileAbsence.OutOfReach, nowhere.Absence);
+    }
+
+    [Fact(DisplayName = "an artefact missing from the root artefacts are written to is not asked of the driver, which knows no such root")]
+    public async Task AnArtefactMissingFromItsRootIsNotAskedOfTheDriver()
+    {
+        OutputRoot shelf = new("encodes");
+        HeldOutputRootMounts mounts = new();
+        mounts.SecondLook = _ => OutputRootSecondLook.Unanswered;
+        LocalPlaybackFileStore store = new(
+            mounts,
+            new EncodeSettings { OutputRoots = [new StorageRootPath(shelf, mounted.FullName)] },
+            NullLogger<LocalPlaybackFileStore>.Instance);
+
+        PlaybackFileSearch search = await store.FindAsync(shelf, Named, CancellationToken.None);
+
+        Assert.Equal(PlaybackFileAbsence.Gone, search.Absence);
+        Assert.Empty(mounts.LookedAgainAt);
+    }
+
+    private static HeldOutputRootMounts Held(string path)
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Root, path));
+        mounts.SecondLook = _ => throw new InvalidOperationException("Nothing here is looked at again.");
+
+        return mounts;
+    }
+
+    private static LocalPlaybackFileStore Store(HeldOutputRootMounts mounts)
+        => new(mounts, new EncodeSettings(), NullLogger<LocalPlaybackFileStore>.Instance);
+
     private PlaybackFile Found()
     {
         PlaybackFile? found = Store().Find(Root, Named).Found;
@@ -250,7 +362,7 @@ public sealed class LocalPlaybackFileStoreTests : IDisposable
         => Store(mounts, new EncodeSettings());
 
     private static LocalPlaybackFileStore Store(IntegritySettings mounts, EncodeSettings encodes)
-        => new(mounts, encodes, NullLogger<LocalPlaybackFileStore>.Instance);
+        => new(new OutputRootMounts(mounts), encodes, NullLogger<LocalPlaybackFileStore>.Instance);
 
     private byte[] Write(int count)
     {

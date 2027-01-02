@@ -1,7 +1,7 @@
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,7 +15,8 @@ public sealed class WordsHearingJob(
     IServiceScopeFactory scopes,
     IWordsListener listener,
     LowestPriorityScheduler lowest,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     WordsHearingSettings settings,
     TimeProvider clock,
     ILogger<WordsHearingJob> logger) : BackgroundService
@@ -45,6 +46,8 @@ public sealed class WordsHearingJob(
         {
             return new WordsHearingLook(verdict);
         }
+
+        using HeldSource reading = next.Held;
 
         return await PlacesAsync(scope.ServiceProvider, next.Record, cancellationToken) is { } places
             ? await HearAsync(scope.ServiceProvider.GetRequiredService<IHeardWordsRepository>(), next, places, cancellationToken)
@@ -80,7 +83,7 @@ public sealed class WordsHearingJob(
         while (true)
         {
             IReadOnlyList<AwaitedHearing> page = await worklist.AwaitingAsync(settings.ModelName, PassedOver, failures.Keys, looked, settings.AtMostALook, cancellationToken);
-            Awaited? found = page.Select(Within).FirstOrDefault(next => next is not null);
+            Awaited? found = await FirstWithinAsync(page, cancellationToken);
 
             if (found is not null || page.Count < settings.AtMostALook)
             {
@@ -91,12 +94,18 @@ public sealed class WordsHearingJob(
         }
     }
 
-    private Awaited? Within(AwaitedHearing awaited)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(awaited.Recording.OutputRoot)) is { } mounted
-           && Path.Combine(mounted.Path, awaited.Recording.FileName.Value) is { } source
-           && File.Exists(source)
-            ? new Awaited(awaited.Record, awaited.DetectedAt, source)
-            : null;
+    private async Task<Awaited?> FirstWithinAsync(IReadOnlyList<AwaitedHearing> page, CancellationToken cancellationToken)
+    {
+        foreach (AwaitedHearing awaited in page)
+        {
+            if (await HeldSource.OfAsync(mounts, reads, awaited.Recording, cancellationToken) is { } held)
+            {
+                return new Awaited(awaited.Record, awaited.DetectedAt, held.Path, held);
+            }
+        }
+
+        return null;
+    }
 
     private async Task<IReadOnlyList<PlaceToHear>?> PlacesAsync(IServiceProvider services, LearningExtraction record, CancellationToken cancellationToken)
     {
@@ -226,7 +235,7 @@ public sealed class WordsHearingJob(
         return !stoppingToken.IsCancellationRequested;
     }
 
-    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source);
+    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source, HeldSource Held);
 
     private sealed class Failures(WordsListened first)
     {

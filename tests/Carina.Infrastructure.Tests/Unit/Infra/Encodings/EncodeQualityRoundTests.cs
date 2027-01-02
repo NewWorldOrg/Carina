@@ -4,6 +4,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
@@ -421,7 +422,7 @@ public sealed class EncodeQualityRoundTests : IDisposable
     private EncodeSettings Settings()
         => new() { OutputRoots = holdsARoot ? [new StorageRootPath(Encodes, shelf.Root)] : [], Prefer = prefer };
 
-    private EncodePlaces Places() => new(new IntegritySettings(), Settings());
+    private EncodePlaces Places() => new(new OutputRootMounts(new IntegritySettings()), Settings());
 
     private EncodeSetDomainService Sets() => new(rows, profiles, destinations, measurements, new UnguardedWrites());
 

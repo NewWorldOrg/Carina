@@ -19,16 +19,28 @@ public sealed class DriverRecordingFileEraser(
     CaptionSettings captions,
     ILogger<DriverRecordingFileEraser> logger) : IRecordingFileEraser
 {
-    public async Task<RecordingErasure> EraseAsync(
+    public Task<RecordingErasure> EraseAsync(RecordingId id, OutputRoot root, CancellationToken cancellationToken)
+        => EraseAsync(id, root, aFileIsExpected: true, cancellationToken);
+
+    public Task<RecordingErasure> EraseWhereNoFileIsExpectedAsync(
         RecordingId id,
         OutputRoot root,
+        CancellationToken cancellationToken)
+        => EraseAsync(id, root, aFileIsExpected: false, cancellationToken);
+
+    private async Task<RecordingErasure> EraseAsync(
+        RecordingId id,
+        OutputRoot root,
+        bool aFileIsExpected,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(root);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (await AbsentAsync(id, root, cancellationToken) is { } absent)
+        RootLook look = await LookAsync(id, root, aFileIsExpected, cancellationToken);
+
+        if (look.Refusal is { } absent)
         {
             return absent;
         }
@@ -36,7 +48,8 @@ public sealed class DriverRecordingFileEraser(
         DriverCall<RecordingErasedDto> call =
             await driver.EraseRecordingAsync(id.Wire, root.Value, cancellationToken);
 
-        if (!call.TryGetValue(out RecordingErasedDto? erased))
+        if (!call.TryGetValue(out RecordingErasedDto? erased)
+            && !(look.IsEmptyAsExpected && FaultIn(call) is ErasureFault.RootOutOfReach))
         {
             ErasureFault fault = FaultIn(call);
 
@@ -47,7 +60,7 @@ public sealed class DriverRecordingFileEraser(
                 call.Cause);
         }
 
-        int removed = erased.FileRemoved ? 1 : 0;
+        int removed = erased is { FileRemoved: true } ? 1 : 0;
 
         foreach ((string shelf, string derived, string what) in Derived(id))
         {
@@ -62,8 +75,11 @@ public sealed class DriverRecordingFileEraser(
         }
 
         logger.LogInformation(
-            "Recording {Recording} was asked for by hand and the process that owns output root {Root} took "
-            + "its file off the disk.",
+            erased is null
+                ? "Recording {Recording} was asked for by hand; output root {Root} is empty and the ledger expects "
+                    + "no file there, so only what was made from the recording was removed."
+                : "Recording {Recording} was asked for by hand and the process that owns output root {Root} took "
+                    + "its file off the disk.",
             id.Wire,
             root.Value);
 
@@ -142,16 +158,17 @@ public sealed class DriverRecordingFileEraser(
             "A root that is not there is missing in one of the ways this type holds."),
     };
 
-    private async Task<RecordingErasure?> AbsentAsync(
+    private async Task<RootLook> LookAsync(
         RecordingId id,
         OutputRoot root,
+        bool aFileIsExpected,
         CancellationToken cancellationToken)
     {
         DriverCall<IReadOnlyList<StorageRootDto>> call = await driver.GetStorageAsync(cancellationToken);
 
         if (!call.TryGetValue(out IReadOnlyList<StorageRootDto>? declared))
         {
-            return RecordingErasure.Refused(FaultIn(call), Describe(call), cause: call.Cause);
+            return new RootLook(RecordingErasure.Refused(FaultIn(call), Describe(call), cause: call.Cause), false);
         }
 
         RootListing listing = await survey.ListAsync(root, cancellationToken);
@@ -162,7 +179,14 @@ public sealed class DriverRecordingFileEraser(
                 listing.Reachable,
                 [.. listing.Files.Select(file => file.Path)]) is not { } absence)
         {
-            return null;
+            return new RootLook(null, false);
+        }
+
+        bool measured = StorageRoots.Find(declared, root.Value) is { TotalBytes: > 0 };
+
+        if (absence is RootAbsence.HoldsNothing && measured && !aFileIsExpected)
+        {
+            return new RootLook(null, true);
         }
 
         logger.LogDebug(
@@ -172,7 +196,7 @@ public sealed class DriverRecordingFileEraser(
             root.Value,
             absence);
 
-        return OutOfReach(root, absence);
+        return new RootLook(OutOfReach(root, absence), false);
     }
 
     private RecordingErasure? Unlink(RecordingId id, string shelf, string path, string what)
@@ -212,4 +236,6 @@ public sealed class DriverRecordingFileEraser(
                 1);
         }
     }
+
+    private sealed record RootLook(RecordingErasure? Refusal, bool IsEmptyAsExpected);
 }

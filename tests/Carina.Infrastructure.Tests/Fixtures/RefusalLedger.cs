@@ -19,6 +19,8 @@ internal sealed class RefusalLedger
 
     public HeldCandidates Candidates { get; } = new();
 
+    public HeldRecordingDisks Disks { get; } = new();
+
     public WrittenLines? Log { get; init; }
 
     public RecordingRefusalReporter Reporter
@@ -38,6 +40,7 @@ internal sealed class RefusalLedger
             Outcomes,
             Candidates,
             programmes,
+            Disks,
             disks,
             settings,
             policy ?? RetryPolicy.Default,

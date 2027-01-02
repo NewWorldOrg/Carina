@@ -7,6 +7,7 @@ using Carina.Domain.Base;
 using Carina.Domain.Channels;
 using Carina.Domain.Encodings;
 using Carina.Domain.Programmes;
+using Carina.Domain.Quality;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Infrastructure.Persistence;
@@ -27,6 +28,8 @@ public sealed class RecordingServiceTests(AppDatabase database) : IAsyncLifetime
     private static readonly DateTime Noon = new(2026, 8, 24, 12, 0, 0, DateTimeKind.Utc);
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
+
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
 
     private readonly RaisedApplication application = database.Application(new HandTurnedClock(new DateTimeOffset(Noon)), Screens);
 
@@ -155,6 +158,85 @@ public sealed class RecordingServiceTests(AppDatabase database) : IAsyncLifetime
         Assert.Equal("notEncoded", Standing(none));
     }
 
+    [Fact(DisplayName = "1.5: while a recording's file is being taken off its disk, a move asked for that recording is refused and writes no row")]
+    public async Task AMoveAskedWhileTheFileIsBeingTakenAwayIsRefused()
+    {
+        HeldEraser eraser = new();
+        await using RaisedApplication erasing = Erasing(eraser);
+        Recording written = await WrittenAsync(6);
+        Task<ServiceResult<RecordingDiscarded, RecordingFailure>> discarding = DiscardAsync(erasing, written.Id);
+        await eraser.Reached.Task;
+
+        MoveAsked asked = await AskAsync(erasing, written.Id);
+
+        eraser.Release.SetResult();
+
+        Assert.NotNull(asked.Refusal);
+        Assert.True((await discarding).IsSuccess);
+        Assert.DoesNotContain(await MovesAsync(), row => row.RecordingId.Equals(written.Id));
+    }
+
+    [Fact(DisplayName = "1.5: when the process stops after the file is gone and before the row is, the next process holds nothing against the recording — a move may be asked, and throwing it away again withdraws that move and takes the row")]
+    public async Task AProcessThatStoppedBetweenTheFileAndTheRowLeavesNothingHeld()
+    {
+        Recording written = await WrittenAsync(7);
+        HeldEraser before = Free();
+
+        await using (RaisedApplication stopping = database.Application(
+            new HandTurnedClock(new DateTimeOffset(Noon)),
+            Screens,
+            services =>
+            {
+                services.AddSingleton<IRecordingFileEraser>(before);
+                RegisteredServices.Wrap<IRecordingDirectory>(services, inner => new DirectoryThatStopsBeforeTheRowGoes(inner));
+            }))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => DiscardAsync(stopping, written.Id));
+        }
+
+        HeldEraser after = Free();
+        await using RaisedApplication started = Erasing(after);
+        bool rowLeft = await IsInTheLedgerAsync(written.Id);
+
+        MoveAsked asked = await AskAsync(started, written.Id);
+        ServiceResult<RecordingDiscarded, RecordingFailure> again = await DiscardAsync(started, written.Id);
+
+        Assert.True(rowLeft);
+        Assert.Equal(new MoveAsked(null, Shelf, 1, 0), asked);
+        Assert.True(again.IsSuccess);
+        Assert.Equal([written.OutputRoot], before.ErasedFrom);
+        Assert.Equal([written.OutputRoot], after.ErasedFrom);
+        Assert.False(await IsInTheLedgerAsync(written.Id));
+        Assert.DoesNotContain(await MovesAsync(), row => row.RecordingId.Equals(written.Id));
+    }
+
+    [Fact(DisplayName = "1.5: when the process stops after the switch and before the old file is removed, the next process does not throw the recording away until the move has ended, and then takes the file from the disk it was moved to")]
+    public async Task AProcessThatStoppedBetweenTheSwitchAndTheSourceRemovalKeepsTheRecording()
+    {
+        Recording written = await WrittenAsync(8);
+
+        await using (RaisedApplication stopping = Erasing(Free()))
+        {
+            await SwitchedAsync(stopping, written.Id);
+        }
+
+        HeldEraser eraser = Free();
+        await using RaisedApplication started = Erasing(eraser);
+
+        ServiceResult<RecordingDiscarded, RecordingFailure> refused = await DiscardAsync(started, written.Id);
+
+        Assert.Equal((false, RecordingFailure.BeingMoved), (refused.IsSuccess, refused.ErrorType));
+        Assert.Empty(eraser.ErasedFrom);
+        Assert.True(await IsInTheLedgerAsync(written.Id));
+
+        await TheSourceIsRemovedAsync(started, written.Id);
+        ServiceResult<RecordingDiscarded, RecordingFailure> taken = await DiscardAsync(started, written.Id);
+
+        Assert.True(taken.IsSuccess);
+        Assert.Equal([Shelf], eraser.ErasedFrom);
+        Assert.False(await IsInTheLedgerAsync(written.Id));
+    }
+
     private static string? Standing(JsonElement wire)
         => wire.GetProperty("recording").GetProperty("encode").GetProperty("standing").GetString();
 
@@ -274,6 +356,82 @@ public sealed class RecordingServiceTests(AppDatabase database) : IAsyncLifetime
         return seen.Data ?? throw new InvalidOperationException("The recording this test wrote is not in the ledger.");
     }
 
+    private RaisedApplication Erasing(IRecordingFileEraser eraser)
+        => database.Application(
+            new HandTurnedClock(new DateTimeOffset(Noon)),
+            Screens,
+            services => services.AddSingleton(eraser));
+
+    private static async Task<ServiceResult<RecordingDiscarded, RecordingFailure>> DiscardAsync(
+        RaisedApplication raised,
+        RecordingId id)
+    {
+        await using AsyncServiceScope scope = raised.Services.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<RecordingService>().DiscardAsync(id, Cancel);
+    }
+
+    private static async Task<MoveAsked> AskAsync(RaisedApplication raised, RecordingId id)
+    {
+        await using AsyncServiceScope scope = raised.Services.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<RecordingMoveDomainService>()
+            .AskAsync(MoveWish.These([id]), Shelf, [new MoveTarget(Shelf, long.MaxValue, Int128.Zero)], Cancel);
+    }
+
+    private static HeldEraser Free()
+    {
+        HeldEraser eraser = new();
+        eraser.Release.SetResult();
+
+        return eraser;
+    }
+
+    private static async Task SwitchedAsync(RaisedApplication raised, RecordingId id)
+    {
+        await AskAsync(raised, id);
+
+        await using AsyncServiceScope scope = raised.Services.CreateAsyncScope();
+        RecordingMoveDomainService service = scope.ServiceProvider.GetRequiredService<RecordingMoveDomainService>();
+        IRecordingMoveRepository moves = scope.ServiceProvider.GetRequiredService<IRecordingMoveRepository>();
+        RecordingMove waiting = await moves.FindAsync(id, Cancel)
+            ?? throw new InvalidOperationException("The move this test asked for left no row.");
+        RecordingMove copying = await service.BeginAsync(waiting, Cancel)
+            ?? throw new InvalidOperationException("The copy this test needs was not begun.");
+
+        if (!await service.SwitchAsync(copying, Cancel))
+        {
+            throw new InvalidOperationException("The switch this test needs was not made.");
+        }
+    }
+
+    private static async Task TheSourceIsRemovedAsync(RaisedApplication raised, RecordingId id)
+    {
+        await using AsyncServiceScope scope = raised.Services.CreateAsyncScope();
+        IRecordingMoveRepository moves = scope.ServiceProvider.GetRequiredService<IRecordingMoveRepository>();
+        RecordingMove switched = await moves.FindAsync(id, Cancel)
+            ?? throw new InvalidOperationException("The switched row this test needs is gone.");
+
+        if (!await moves.StepAsync(switched, switched.Finished(Noon.AddHours(3)), Cancel))
+        {
+            throw new InvalidOperationException("The move this test needs was not ended.");
+        }
+    }
+
+    private async Task<bool> IsInTheLedgerAsync(RecordingId id)
+    {
+        await using AsyncServiceScope scope = application.Services.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<IRecordingDirectory>().FindAsync(id, Cancel) is not null;
+    }
+
+    private async Task<IReadOnlyList<RecordingMove>> MovesAsync()
+    {
+        await using AsyncServiceScope scope = application.Services.CreateAsyncScope();
+
+        return await scope.ServiceProvider.GetRequiredService<IRecordingMoveRepository>().ListAsync(Cancel);
+    }
+
     private async Task<RecordingPage> ListAsync(RecordingQuery query)
     {
         await using AsyncServiceScope scope = application.Services.CreateAsyncScope();
@@ -281,5 +439,50 @@ public sealed class RecordingServiceTests(AppDatabase database) : IAsyncLifetime
             .ListAsync(query, null, Cancel);
 
         return page.Data ?? throw new InvalidOperationException("The list this test asked for was refused.");
+    }
+
+    private sealed class HeldEraser : IRecordingFileEraser
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<OutputRoot> ErasedFrom { get; } = [];
+
+        public async Task<RecordingErasure> EraseAsync(RecordingId id, OutputRoot root, CancellationToken cancellationToken)
+        {
+            ErasedFrom.Add(root);
+            Reached.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+
+            return RecordingErasure.Erased(1);
+        }
+
+        public Task<RecordingErasure> EraseWhereNoFileIsExpectedAsync(
+            RecordingId id,
+            OutputRoot root,
+            CancellationToken cancellationToken)
+            => EraseAsync(id, root, cancellationToken);
+    }
+
+    private sealed class DirectoryThatStopsBeforeTheRowGoes(IRecordingDirectory inner) : IRecordingDirectory
+    {
+        public Task<RecordingErasureNote> NoteErasureAsync(
+            RecordingId id,
+            RecordingErasure erasure,
+            DateTime at,
+            CancellationToken cancellationToken)
+            => inner.NoteErasureAsync(id, erasure, at, cancellationToken);
+
+        public Task<RecordingListing> ListAsync(RecordingQuery query, QualityBands bands, CancellationToken cancellationToken)
+            => inner.ListAsync(query, bands, cancellationToken);
+
+        public Task<Recording?> FindAsync(RecordingId id, CancellationToken cancellationToken) => inner.FindAsync(id, cancellationToken);
+
+        public Task<RecordingHalt> HaltAsync(RecordingId id, RecordingStopReason reason, DateTime at, CancellationToken cancellationToken)
+            => inner.HaltAsync(id, reason, at, cancellationToken);
+
+        public Task<RecordingDiscard> DiscardAsync(RecordingId id, OutputRoot erasedFrom, CancellationToken cancellationToken)
+            => Task.FromException<RecordingDiscard>(new InvalidOperationException("The process stopped before the row was taken away."));
     }
 }

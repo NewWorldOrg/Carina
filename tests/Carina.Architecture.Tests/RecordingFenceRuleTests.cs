@@ -92,11 +92,19 @@ public sealed class RecordingFenceRuleTests
             "Services",
             "RecordingService.cs"));
 
+        string disposal = File.ReadAllText(Path.Combine(
+            RepositoryLayout.SourceDirectory,
+            "Carina.Domain",
+            "Recordings",
+            "RecordingDisposalDomainService.cs"));
+
+        int erased = service.IndexOf("eraser.EraseAsync(", StringComparison.Ordinal);
+
         Assert.Contains("recordings.DiscardAsync(recordingId", action, StringComparison.Ordinal);
         Assert.Contains("IRecordingFileEraser eraser", service, StringComparison.Ordinal);
-        Assert.True(
-            service.IndexOf("eraser.EraseAsync(", StringComparison.Ordinal)
-            < service.IndexOf("recordings.DiscardAsync(id", StringComparison.Ordinal));
+        Assert.True(erased >= 0);
+        Assert.True(erased < service.IndexOf("disposal.DiscardAsync(weighed", StringComparison.Ordinal));
+        Assert.Contains("recordings.DiscardAsync(erased.Id, erased.OutputRoot", disposal, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "one place can erase a ledger row, and it is the one the guarded route reaches")]

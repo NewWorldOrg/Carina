@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 
 using Carina.Domain.Captions;
 using Carina.Domain.Events;
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Hosting;
 using Carina.Infrastructure.Recordings;
@@ -13,6 +12,8 @@ using Microsoft.Extensions.Logging;
 
 using Puppis.Contracts;
 
+using Worked = Carina.Infrastructure.Recordings.RecordingWorked<Carina.Domain.Recordings.CaptionState>;
+
 namespace Carina.Infrastructure.Captions;
 
 public sealed class CaptionJob(
@@ -20,7 +21,8 @@ public sealed class CaptionJob(
     ICaptionTranscriber transcriber,
     CaptionShelf shelf,
     CaptionSettings settings,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
+    RecordingSources sources,
     RecordingReadTurn turn,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -97,19 +99,32 @@ public sealed class CaptionJob(
         CaptionRequeue requeued = await RequeueLostAsync(
             scope.ServiceProvider.GetRequiredService<CaptionRequeueDomainService>(),
             cancellationToken);
-        IReadOnlyList<OutputRoot> withinReach = [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
-        IReadOnlyList<CaptionSubject> awaiting =
-            await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
-        int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
+        IReadOnlyList<OutputRoot> known = [.. mounts.All().Select(mounted => mounted.Root)];
+        RecordingPassTally<CaptionState> tally = new();
 
-        Tally tally = await TakeEachAsync(worklist, busyness, awaiting, false, new Tally(), cancellationToken);
-        IReadOnlyList<CaptionSubject> again = tally.Yielded || awaiting.Count >= settings.AtMostAPass
-            ? []
-            : await TextlessAsync(worklist, requeued.StillReady, withinReach, settings.AtMostAPass - awaiting.Count, cancellationToken);
+        await TakeAllAsync(
+            withinReach => worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken),
+            subject => TakeAsync(worklist, subject, false, cancellationToken),
+            busyness,
+            known,
+            tally,
+            cancellationToken);
 
-        tally = await TakeEachAsync(worklist, busyness, again, true, tally, cancellationToken);
+        int takenFirst = tally.Read;
 
-        if (!tally.Yielded)
+        await TakeAllAsync(
+            withinReach => TextlessAsync(worklist, requeued.StillReady, withinReach, cancellationToken),
+            subject => TakeAsync(worklist, subject, true, cancellationToken),
+            busyness,
+            known,
+            tally,
+            cancellationToken);
+
+        int outOfReach = await worklist.WaitingOutOfReachAsync(
+            tally.StillWithinReach(sources.NotSetAside(known)),
+            cancellationToken);
+
+        if (!tally.GaveWay)
         {
             Told(await scope.ServiceProvider
                 .GetRequiredService<IArtefactCaptioning>()
@@ -117,14 +132,14 @@ public sealed class CaptionJob(
         }
 
         CaptionPass pass = CaptionPass.Of(
-            awaiting.Count + again.Count,
-            tally.Kept,
-            tally.Absent,
-            tally.Failed,
+            tally.Read,
+            tally.TalliedAs(CaptionState.Ready),
+            tally.TalliedAs(CaptionState.Absent),
+            tally.TalliedAs(CaptionState.Failed),
             outOfReach,
-            tally.Yielded,
+            tally.GaveWay,
             requeued.Requeued,
-            again.Count);
+            tally.Read - takenFirst);
 
         if (pass.Settled > 0 || pass.Requeued > 0)
         {
@@ -136,46 +151,81 @@ public sealed class CaptionJob(
         return pass;
     }
 
-    private async Task<Tally> TakeEachAsync(
-        ICaptionWorklist worklist,
+    private async Task TakeAllAsync(
+        Func<IReadOnlyList<OutputRoot>, Task<IReadOnlyList<CaptionSubject>>> waiting,
+        Func<CaptionSubject, Task<Worked>> take,
         IBusynessReader busyness,
-        IReadOnlyList<CaptionSubject> subjects,
-        bool retaking,
-        Tally tally,
+        IReadOnlyList<OutputRoot> known,
+        RecordingPassTally<CaptionState> tally,
         CancellationToken cancellationToken)
     {
-        if (tally.Yielded)
-        {
-            return tally;
-        }
+        bool aDiskWentAway = true;
 
-        foreach (CaptionSubject subject in subjects)
+        while (aDiskWentAway && !tally.GaveWay && tally.Read < settings.AtMostAPass)
+        {
+            int disksAwayBefore = tally.DisksAway;
+            IReadOnlyList<CaptionSubject> queued = await waiting(tally.StillWithinReach(sources.NotSetAside(known)));
+
+            await TakeEachAsync(
+                [.. queued.Where(subject => tally.IsStillToTake(subject.Id, subject.Root)).Take(settings.AtMostAPass - tally.Read)],
+                take,
+                busyness,
+                tally,
+                cancellationToken);
+
+            aDiskWentAway = tally.DisksAway > disksAwayBefore;
+        }
+    }
+
+    private async Task TakeEachAsync(
+        IReadOnlyList<CaptionSubject> subjects,
+        Func<CaptionSubject, Task<Worked>> take,
+        IBusynessReader busyness,
+        RecordingPassTally<CaptionState> tally,
+        CancellationToken cancellationToken)
+    {
+        foreach (CaptionSubject subject in subjects.Where(subject => tally.IsStillToTake(subject.Id, subject.Root)))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (await BusyAsync(busyness, cancellationToken))
+            if (await TakenInTurnAsync(subject, take, busyness, cancellationToken) is not { } worked)
             {
-                return tally with { Yielded = true };
+                tally.GiveWay(subjects.Count(left => tally.IsStillToTake(left.Id, left.Root)));
+
+                return;
             }
 
-            using IDisposable reading = await turn.TakeAsync(cancellationToken);
+            tally.Count(subject.Id, worked);
+        }
+    }
 
-            if (await BusyAsync(busyness, cancellationToken))
-            {
-                return tally with { Yielded = true };
-            }
-
-            tally = tally.Counting(await TakeAsync(worklist, subject, retaking, cancellationToken));
+    private async Task<Worked?> TakenInTurnAsync(
+        CaptionSubject subject,
+        Func<CaptionSubject, Task<Worked>> take,
+        IBusynessReader busyness,
+        CancellationToken cancellationToken)
+    {
+        if (await BusyAsync(busyness, cancellationToken))
+        {
+            return null;
         }
 
-        return tally;
+        using IDisposable reading = await turn.TakeAsync(cancellationToken);
+
+        if (await BusyAsync(busyness, cancellationToken))
+        {
+            return null;
+        }
+
+        using RecordingRead held = mounts.Reads.Begin(subject.Id, subject.Root);
+
+        return await take(subject with { Root = held.Root });
     }
 
     private async Task<IReadOnlyList<CaptionSubject>> TextlessAsync(
         ICaptionWorklist worklist,
         IReadOnlyList<RecordingId> ready,
         IReadOnlyList<OutputRoot> withinReach,
-        int atMost,
         CancellationToken cancellationToken)
     {
         IReadOnlySet<string> textless = shelf.Textless();
@@ -185,7 +235,9 @@ public sealed class CaptionJob(
                                  && retakesFailed.GetValueOrDefault(id) < CaptionSettings.TriesAtMost),
         ];
 
-        return among.Length is 0 ? [] : await worklist.ReadyAmongAsync(among, withinReach, atMost, cancellationToken);
+        return among.Length is 0
+            ? []
+            : await worklist.ReadyAmongAsync(among, withinReach, settings.AtMostAPass, cancellationToken);
     }
 
     private async Task<CaptionRequeue> RequeueLostAsync(
@@ -267,7 +319,7 @@ public sealed class CaptionJob(
            && before.Requeued == pass.Requeued
            && before.Retaken == pass.Retaken;
 
-    private async Task<CaptionState?> TakeAsync(
+    private async Task<Worked> TakeAsync(
         ICaptionWorklist worklist,
         CaptionSubject subject,
         bool retaking,
@@ -304,13 +356,13 @@ public sealed class CaptionJob(
         }
     }
 
-    private Task<CaptionState?> FailedAsync(
+    private Task<Worked> FailedAsync(
         ICaptionWorklist worklist,
         RecordingId id,
         CancellationToken cancellationToken)
         => SettledAsync(worklist, id, CaptionState.Failed, null, cancellationToken);
 
-    private async Task<CaptionState?> SettledAsync(
+    private async Task<Worked> SettledAsync(
         ICaptionWorklist worklist,
         RecordingId id,
         CaptionState state,
@@ -319,7 +371,7 @@ public sealed class CaptionJob(
     {
         if (await worklist.CaptionAsync(id, state, pictures, cancellationToken))
         {
-            return state;
+            return Worked.Settling(state);
         }
 
         logger.LogInformation(
@@ -328,23 +380,27 @@ public sealed class CaptionJob(
 
         shelf.Forget(id);
 
-        return null;
+        return Worked.LeftAsItWas;
     }
 
-    private async Task<CaptionState?> RetakenAsync(
+    private async Task<Worked> RetakenAsync(
         ICaptionWorklist worklist,
         CaptionSubject subject,
         CancellationToken cancellationToken)
     {
-        if (Mounted(subject.Root) is not { } root || !File.Exists(Path.Combine(root, subject.FileName.Value)))
+        Looked looked = await LookForAsync(subject, cancellationToken);
+
+        if (looked.LeftUnread is { } unread)
+        {
+            return unread;
+        }
+
+        if (looked.File is not { } file)
         {
             return LeftAsItWas(subject.Id, "its file is not within reach");
         }
 
-        CaptionTranscription transcription = await transcriber.TranscribeAsync(
-            Path.Combine(root, subject.FileName.Value),
-            subject.Service,
-            cancellationToken);
+        CaptionTranscription transcription = await transcriber.TranscribeAsync(file.FullName, subject.Service, cancellationToken);
 
         if (transcription.Record is not { } record)
         {
@@ -357,7 +413,7 @@ public sealed class CaptionJob(
         return await SettledAsync(worklist, subject.Id, CaptionState.Ready, record.Pictures, cancellationToken);
     }
 
-    private CaptionState? LeftAsItWas(RecordingId id, string why, Exception? thrown = null)
+    private Worked LeftAsItWas(RecordingId id, string why, Exception? thrown = null)
     {
         int failed = retakesFailed.AddOrUpdate(id, 1, (_, before) => before + 1);
 
@@ -370,45 +426,27 @@ public sealed class CaptionJob(
             failed,
             CaptionSettings.TriesAtMost);
 
-        return null;
+        return Worked.LeftAsItWas;
     }
 
-    private async Task<CaptionState?> TranscribedAsync(
+    private async Task<Worked> TranscribedAsync(
         ICaptionWorklist worklist,
         CaptionSubject subject,
         CancellationToken cancellationToken)
     {
-        if (Mounted(subject.Root) is not { } root)
-        {
-            logger.LogWarning(
-                "Output root {Root} is named by the ledger and nothing tells this process where it is mounted, "
-                + "so recording {Recording} keeps its place in the queue.",
-                subject.Root.Value,
-                subject.Id.Wire);
+        Looked looked = await LookForAsync(subject, cancellationToken);
 
-            return null;
+        if (looked.LeftUnread is { } unread)
+        {
+            return unread;
         }
 
-        string source = Path.Combine(root, subject.FileName.Value);
-
-        if (!File.Exists(source) && LostOutputRoots.Look(root) is { HoldsAnything: false } look)
-        {
-            return LostMount(subject, look.Unreadable);
-        }
-
-        if (lostRoots.CameBack(subject.Root))
-        {
-            logger.LogInformation(
-                "Output root {Root} holds files again; the recordings that waited under it are read from now on.",
-                subject.Root.Value);
-        }
-
-        if (!File.Exists(source))
+        if (looked.File is not { } file)
         {
             return await AbsentAsync(worklist, subject.Id, cancellationToken);
         }
 
-        CaptionTranscription transcription = await transcriber.TranscribeAsync(source, subject.Service, cancellationToken);
+        CaptionTranscription transcription = await transcriber.TranscribeAsync(file.FullName, subject.Service, cancellationToken);
 
         if (transcription.Fault is { } fault)
         {
@@ -431,7 +469,67 @@ public sealed class CaptionJob(
         return await SettledAsync(worklist, subject.Id, CaptionState.Ready, record.Pictures, cancellationToken);
     }
 
-    private async Task<CaptionState?> AbsentAsync(
+    private async Task<Looked> LookForAsync(CaptionSubject subject, CancellationToken cancellationToken)
+    {
+        if (Mounted(subject.Root) is not { } root)
+        {
+            logger.LogWarning(
+                "Output root {Root} is named by the ledger and nothing tells this process where it is mounted, "
+                + "so recording {Recording} keeps its place in the queue.",
+                subject.Root.Value,
+                subject.Id.Wire);
+
+            return new Looked(null, Worked.LeftAsItWas);
+        }
+
+        string source = Path.Combine(root, subject.FileName.Value);
+
+        if (!File.Exists(source) && LostOutputRoots.Look(root) is { HoldsAnything: false } look)
+        {
+            return new Looked(null, await HoldingNothingAsync(subject, look.Unreadable, cancellationToken));
+        }
+
+        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
+
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
+        {
+            return new Looked(null, DiskAway(subject));
+        }
+
+        if (lostRoots.CameBack(subject.Root))
+        {
+            logger.LogInformation(
+                "Output root {Root} holds files again; the recordings that waited under it are read from now on.",
+                subject.Root.Value);
+        }
+
+        return new Looked(found.File, null);
+    }
+
+    private async Task<Worked> HoldingNothingAsync(
+        CaptionSubject subject,
+        Exception? unreadable,
+        CancellationToken cancellationToken)
+    {
+        OutputRootSecondLook look = await mounts.LookAgainAsync(subject.Root, cancellationToken);
+
+        return look.Standing is SecondLookStanding.Unseen or SecondLookStanding.Unanswered
+            ? DiskAway(subject)
+            : LostMount(subject, unreadable);
+    }
+
+    private Worked DiskAway(CaptionSubject subject)
+    {
+        logger.LogInformation(
+            "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
+            + "this process, so the recording keeps its place in the queue and is not held to have no captions.",
+            subject.Id.Wire,
+            subject.Root.Value);
+
+        return Worked.FindingAway(subject.Root);
+    }
+
+    private async Task<Worked> AbsentAsync(
         ICaptionWorklist worklist,
         RecordingId id,
         CancellationToken cancellationToken)
@@ -441,7 +539,7 @@ public sealed class CaptionJob(
         return await SettledAsync(worklist, id, CaptionState.Absent, null, cancellationToken);
     }
 
-    private CaptionState? LostMount(CaptionSubject subject, Exception? unreadable)
+    private Worked LostMount(CaptionSubject subject, Exception? unreadable)
     {
         LogLevel level = lostRoots.IsNews(subject.Root, unreadable) ? LogLevel.Warning : LogLevel.Debug;
 
@@ -454,7 +552,7 @@ public sealed class CaptionJob(
                 subject.Root.Value,
                 subject.Id.Wire);
 
-            return null;
+            return Worked.FindingAway(subject.Root);
         }
 
         logger.Log(
@@ -464,21 +562,10 @@ public sealed class CaptionJob(
             subject.Root.Value,
             subject.Id.Wire);
 
-        return null;
+        return Worked.FindingAway(subject.Root);
     }
 
-    private string? Mounted(OutputRoot root)
-        => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
+    private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 
-    private sealed record Tally(int Kept = 0, int Absent = 0, int Failed = 0, bool Yielded = false)
-    {
-        public Tally Counting(CaptionState? settled)
-            => settled switch
-            {
-                CaptionState.Ready => this with { Kept = Kept + 1 },
-                CaptionState.Absent => this with { Absent = Absent + 1 },
-                CaptionState.Failed => this with { Failed = Failed + 1 },
-                _ => this,
-            };
-    }
+    private readonly record struct Looked(FileInfo? File, Worked? LeftUnread);
 }

@@ -35,6 +35,7 @@ driver とは同じボリュームのソケット(`/run/carina/driver.sock`)で�
 | `CARINA_PUBLIC_ORIGIN` | ブラウザから見たアドレス(`https://host`)。OIDC と Web Push、通知のリンクに要る |
 | `CARINA_KNOWN_NETWORKS` | 信頼するリバースプロキシのネットワーク(`10.42.0.0/16` など)。無いと Cookie に Secure が付かない |
 | `Integrity__OutputRoots` | app から見た録画の置き場(`primary=/srv/recordings`) |
+| `Recording__DisksFolder` | 録画用に足したディスクをマウントしてある親のフォルダ。既定は `/srv/disks` |
 | `Encodings__OutputRoots` | エンコードの置き場(`encodes=/srv/encodes`) |
 | `Thumbnails__WrittenTo` / `Captions__WrittenTo` | サムネイルと字幕の置き場。空なら作らない |
 | `Encodings__Prefer` / `Transcoding__Prefer` | エンコードとライブの変換に使うもの。`Software`・`Vaapi`・`Nvenc`。既定は `Software` |

@@ -11,6 +11,7 @@ using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Captions;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.TestSupport;
@@ -33,6 +34,8 @@ internal sealed class EncodeHarness : IDisposable
     public static readonly TimeSpan Whole = TimeSpan.FromSeconds(10);
 
     public const string Broadcast = "the broadcast";
+
+    private RecordingSources? sources;
 
     public EncodeHarness(bool workingBeside = true)
     {
@@ -69,7 +72,14 @@ internal sealed class EncodeHarness : IDisposable
 
     public IntegritySettings Mounts { get; }
 
-    public EncodePlaces Places => new(Mounts, Settings);
+    public IOutputRootMounts? MountsAsSeen { get; set; }
+
+    public EncodePlaces Places => new(MountsAsSeen ?? new OutputRootMounts(Mounts), Settings);
+
+    public RecordingSources Sources => sources ??= new RecordingSources(
+        MountsAsSeen ?? new OutputRootMounts(Mounts),
+        new BoundedDiskReads(TimeProvider.System),
+        Clock);
 
     public TimeProvider Clock { get; set; }
 
@@ -127,7 +137,7 @@ internal sealed class EncodeHarness : IDisposable
         Jobs,
         Profiles,
         Recordings,
-        Places,
+        Sources,
         ScratchFiles,
         Placer,
         Succession,
@@ -360,6 +370,7 @@ internal sealed class EncodeHarness : IDisposable
     public void StandIn(IServiceCollection services)
     {
         services.AddSingleton(Places);
+        services.AddSingleton(Sources);
         services.AddSingleton(Settings);
         services.AddSingleton(Programmes);
         services.AddSingleton(MachineReader);

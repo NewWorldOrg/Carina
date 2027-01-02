@@ -7,6 +7,7 @@ using Carina.Domain.Streaming;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -70,5 +71,5 @@ public sealed class MigrationEncodeSettings
         => new(
             new MachineCapabilityReader(Machine, clock, NullLogger<MachineCapabilityReader>.Instance),
             Machine,
-            new EncodePlaces(new IntegritySettings(), Encodes));
+            new EncodePlaces(new OutputRootMounts(new IntegritySettings()), Encodes));
 }

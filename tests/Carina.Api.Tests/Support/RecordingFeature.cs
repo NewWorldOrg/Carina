@@ -147,6 +147,9 @@ internal sealed class WritingDriver : IDriverClient
         CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
+    public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
@@ -245,6 +248,11 @@ internal sealed class HeldRecordingEncodes : IRecordingEncodes
     public Task<bool> AnyUnderWayAsync(RecordingId recordingId, CancellationToken cancellationToken)
         => Task.FromResult(UnderWayWhenAsked?.Invoke() ?? UnderWay);
 
+    public Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlySet<RecordingId>>(UnderWay ? recordings.ToHashSet() : []);
+
     public Task<EncodesErased> EraseAsync(RecordingId recordingId, CancellationToken cancellationToken)
     {
         Asked.Add(recordingId);
@@ -275,12 +283,32 @@ internal sealed class ScriptedEraser : IRecordingFileEraser
         return NeverFinishes ? WaitingAsync(cancellationToken) : Task.FromResult(Answer);
     }
 
+    public Task<RecordingErasure> EraseWhereNoFileIsExpectedAsync(
+        RecordingId id,
+        OutputRoot root,
+        CancellationToken cancellationToken)
+        => EraseAsync(id, root, cancellationToken);
+
     private static async Task<RecordingErasure> WaitingAsync(CancellationToken cancellationToken)
     {
         await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
 
         return RecordingErasure.Erased(0);
     }
+}
+
+internal sealed class ScriptedWeigher : IRecordingFileWeigher
+{
+    public FileWeighing Answer { get; set; } = FileWeighing.Of(null);
+
+    public Task<FileWeighing> WeighAsync(OutputRoot root, RecordingFileName fileName, CancellationToken cancellationToken)
+        => Task.FromResult(Answer);
+
+    public Task<DateTime?> LastWrittenAsync(
+        OutputRoot root,
+        RecordingFileName fileName,
+        CancellationToken cancellationToken)
+        => Task.FromResult<DateTime?>(null);
 }
 
 internal sealed class RecordingFeature : IAsyncDisposable
@@ -318,6 +346,9 @@ internal sealed class RecordingFeature : IAsyncDisposable
                 services.AddSingleton<IThumbnailRemaker>(Remaker);
                 services.AddSingleton(erasingWith);
                 services.AddSingleton<IRecordingEncodes>(Encodes);
+                services.AddSingleton<IRecordingFileWeigher>(Weigher);
+                services.AddSingleton<IRecordingMoveRepository>(Moves);
+                services.AddSingleton<IRecordingDisposals>(Disposals);
                 services.AddSingleton<IPlaybackPositionRepository>(Positions);
                 services.AddSingleton(new RecordingDeletions(longestDeletion));
                 services.AddSingleton<TimeProvider>(Clock);
@@ -357,6 +388,12 @@ internal sealed class RecordingFeature : IAsyncDisposable
     public ScriptedEraser Eraser { get; } = new();
 
     public HeldRecordingEncodes Encodes { get; } = new();
+
+    public ScriptedWeigher Weigher { get; } = new();
+
+    public HeldRecordingMoves Moves { get; } = new();
+
+    public RecordingDisposals Disposals { get; } = new();
 
     public static Recording Begin(
         RecordingId id,

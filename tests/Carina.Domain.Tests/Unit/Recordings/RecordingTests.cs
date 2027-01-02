@@ -22,6 +22,8 @@ public sealed class RecordingTests
 {
     private static readonly DateTime Now = RecordingFactory.Now;
 
+    private static readonly OutputRoot AnotherDisk = new("shelf-a-0a1b2c3d");
+
     private static readonly DateTime Later = RecordingFactory.Now.AddHours(2);
 
     private static readonly DateTime Began = RecordingFactory.Now;
@@ -1871,6 +1873,28 @@ public sealed class RecordingTests
         Assert.True(recording.IsOver(recording.ExpectedWindowStart));
     }
 
+    [Fact(DisplayName = "a recording may still be written until its session has had time to wind up after its window closed or after it was asked to stop, and not after that, though nothing has concluded it")]
+    public void ARecordingMayStillBeWrittenUntilItsSessionHasWoundUp()
+    {
+        Recording left = RecordingFactory.Started();
+        Recording stopped = RecordingFactory.Started();
+        DateTime closed = left.ExpectedWindowEnd;
+        DateTime asked = Now.AddMinutes(10);
+        stopped.Abort(asked);
+
+        Assert.Equal(
+            (true, true, false),
+            (left.MayStillBeWritten(Now), left.MayStillBeWritten(closed), left.MayStillBeWritten(closed + Recording.WindingUp)));
+        Assert.Equal(
+            (true, false),
+            (stopped.MayStillBeWritten(asked), stopped.MayStillBeWritten(asked + Recording.WindingUp)));
+        Assert.True(left.IsInFlight && stopped.IsInFlight);
+    }
+
+    [Fact(DisplayName = "a recording that was concluded is written no more, whatever its window says")]
+    public void AConcludedRecordingIsWrittenNoMore()
+        => Assert.False(SettledWithScramblingUnresolved().MayStillBeWritten(Now));
+
     [Fact(DisplayName = "BR-KD-009: a recording that follows its programme later is over when the later end comes")]
     public void ARecordingThatFollowsItsProgrammeIsOverWhenTheLaterEndComes()
     {
@@ -2060,7 +2084,7 @@ public sealed class RecordingTests
             [
                 "Abort", "Acquire", "Adopt", "Caption", "Conclude", "DataBroadcastAgain", "DataBroadcastFailed",
                 "DataBroadcastTaken", "Descrambled", "Erased", "Extend", "FailOnAFullDisk", "Illustrate", "Interrupt", "Measure",
-                "Missed", "Note", "NoteEndUndecided", "Prechecked", "ReachedItsEnd", "Resume", "Settle", "SettleOnWhatWasLeft",
+                "Missed", "MovedTo", "Note", "NoteEndUndecided", "Prechecked", "ReachedItsEnd", "Resume", "Settle", "SettleOnWhatWasLeft",
                 "Wrote", "WroteUntilItsEnd", "WroteUntilStoppedByHand",
             ],
             offered);
@@ -2070,7 +2094,7 @@ public sealed class RecordingTests
     [Fact]
     public void ARecordingAnswersTheseQuestionsAndNothingElse()
         => Assert.Equal(
-            ["Follows", "IsDueToStop", "IsOver", "KeepsCountingAt", "StoppedWritingAt"],
+            ["Follows", "IsDueToStop", "IsOver", "KeepsCountingAt", "MayStillBeWritten", "StoppedWritingAt"],
             Named(Declared(BindingFlags.Public | BindingFlags.Instance).Where(method => !Changes(method))));
 
     [Fact]
@@ -2084,6 +2108,7 @@ public sealed class RecordingTests
             _ = recording.IsDueToStop(AnHourLater);
             _ = recording.IsOver(AnHourLater);
             _ = recording.KeepsCountingAt(AnHourLater);
+            _ = recording.MayStillBeWritten(AnHourLater);
             _ = recording.StoppedWritingAt(Now, AnHourLater);
 
             Assert.Equal(before, Read(recording));
@@ -2129,7 +2154,7 @@ public sealed class RecordingTests
             .Where(method => !method.IsSpecialName)];
 
     [Fact]
-    public void EveryOneOfThemButThePictureTheCaptionsTheDataBroadcastTheErasureAndTheDescramblingRefusesOnceTheRecordingHasEnded()
+    public void EveryOneOfThemButThePictureTheCaptionsTheDataBroadcastTheErasureTheDescramblingAndTheMoveRefusesOnceTheRecordingHasEnded()
     {
         Recording recording = SettledWithScramblingUnresolved();
 
@@ -2168,12 +2193,46 @@ public sealed class RecordingTests
         recording.DataBroadcastTaken(3, AnHourLater);
         recording.Erased(RecordingErasure.Refused(ErasureFault.FileLeftBehind, "permission denied", 1), AnHourLater);
         recording.Descrambled(AnHourLater);
+        recording.MovedTo(AnotherDisk);
 
         Assert.Equal(ThumbnailState.Ready, recording.ThumbnailState);
         Assert.Equal(CaptionState.Ready, recording.CaptionState);
         Assert.Equal(DataBroadcastState.Coming, recording.DataBroadcastState);
         Assert.Equal(AnHourLater, recording.LeftBehindAt);
         Assert.Equal(AnHourLater, recording.DescrambledAt);
+        Assert.Equal(AnotherDisk, recording.OutputRoot);
+    }
+
+    [Fact(DisplayName = "moving a recording that has ended to another disk moves the column that names its disk and no others")]
+    public void MovingARecordingMovesTheColumnThatNamesItsDiskAndNoOthers()
+    {
+        Recording recording = SettledWithScramblingUnresolved();
+        IReadOnlyDictionary<string, string> before = Read(recording);
+
+        recording.MovedTo(AnotherDisk);
+
+        IReadOnlyDictionary<string, string> after = Read(recording);
+        string[] moved =
+        [
+            .. before.Where(held => !string.Equals(after[held.Key], held.Value, StringComparison.Ordinal))
+                .Select(held => held.Key)
+                .Order(StringComparer.Ordinal),
+        ];
+
+        Assert.Equal([nameof(Recording.OutputRoot)], moved);
+        Assert.Equal(AnotherDisk, recording.OutputRoot);
+    }
+
+    [Fact(DisplayName = "a recording still being written is not moved, and one that has ended is not moved to the disk it is on")]
+    public void ARecordingStillBeingWrittenIsNotMovedNorOneToItsOwnDisk()
+    {
+        Recording written = RecordingFactory.Started();
+        Recording ended = SettledWithScramblingUnresolved();
+        OutputRoot whereItIs = ended.OutputRoot;
+
+        Assert.Throws<InvalidOperationException>(() => written.MovedTo(AnotherDisk));
+        Assert.Throws<InvalidOperationException>(() => ended.MovedTo(whereItIs));
+        Assert.Equal(whereItIs, ended.OutputRoot);
     }
 
     [Fact]
@@ -2796,6 +2855,22 @@ public sealed class RecordingTests
         Assert.Equal(
             [new OutcomeDetail(RecordingFault.RefusedByDiskPrecheck, null, string.Empty, Now)],
             tight.OutcomeDetail);
+    }
+
+    [Theory(DisplayName = "BR-KD-010: a recording that starts on a disk nothing could confirm says the disk was not confirmed, and does not say the disk was short of room")]
+    [InlineData(DiskShortfall.RootsUnknown)]
+    [InlineData(DiskShortfall.RootUndeclared)]
+    [InlineData(DiskShortfall.RootUnmeasured)]
+    [InlineData(DiskShortfall.RootNotWritable)]
+    public void ARecordingOnADiskNothingCouldConfirmDoesNotSayTheDiskWasShort(DiskShortfall unconfirmed)
+    {
+        Recording recording = RecordingFactory.Started();
+
+        recording.Prechecked(DiskPrecheckVerdict.Of(unconfirmed, 10_000, 0, 1), Now);
+
+        Assert.Equal(
+            [new OutcomeDetail(RecordingFault.UnconfirmedByDiskPrecheck, null, string.Empty, Now)],
+            recording.OutcomeDetail);
     }
 
     [Fact]
@@ -3850,6 +3925,7 @@ public sealed class RecordingTests
 
     [Theory]
     [InlineData(RecordingFault.RefusedByDiskPrecheck)]
+    [InlineData(RecordingFault.UnconfirmedByDiskPrecheck)]
     [InlineData(RecordingFault.DiskExhausted)]
     [InlineData(RecordingFault.StoppedByHand)]
     [InlineData(RecordingFault.DrainGraceExpired)]
@@ -4219,20 +4295,24 @@ public sealed class RecordingTests
         => Assert.Empty(RecordingFaults.ThatCanInterrupt.Intersect(CompletionFactory.FaultsTheCrossCheckNames));
 
     [Fact]
-    public void EveryFaultTheLedgerHoldsBreaksARecordingOrConcludesOneOrExplainsItsWindow()
+    public void EveryFaultTheLedgerHoldsBreaksARecordingOrConcludesOneOrExplainsItsWindowOrItsDisk()
         => Assert.Equal(
             Enum.GetValues<RecordingFault>().Order().ToArray(),
             RecordingFaults.ThatCanInterrupt
                 .Concat(CompletionFactory.FaultsTheCrossCheckNames)
                 .Concat(RecordingFaults.ThatExplainTheWindow)
+                .Concat(RecordingFaults.ThatExplainTheDisk)
                 .Order()
                 .ToArray());
 
     [Fact]
-    public void NoFaultIsInTwoOfThoseThreeAtOnce()
+    public void NoFaultIsInTwoOfThoseFourAtOnce()
     {
         Assert.Empty(RecordingFaults.ThatCanInterrupt.Intersect(RecordingFaults.ThatExplainTheWindow));
         Assert.Empty(CompletionFactory.FaultsTheCrossCheckNames.Intersect(RecordingFaults.ThatExplainTheWindow));
+        Assert.Empty(RecordingFaults.ThatCanInterrupt.Intersect(RecordingFaults.ThatExplainTheDisk));
+        Assert.Empty(CompletionFactory.FaultsTheCrossCheckNames.Intersect(RecordingFaults.ThatExplainTheDisk));
+        Assert.Empty(RecordingFaults.ThatExplainTheWindow.Intersect(RecordingFaults.ThatExplainTheDisk));
     }
 
     [Fact]

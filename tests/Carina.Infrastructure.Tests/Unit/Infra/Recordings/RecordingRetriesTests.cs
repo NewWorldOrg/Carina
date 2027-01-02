@@ -139,7 +139,7 @@ public sealed class RecordingRetriesTests
     private static RecordingRetries Retries(RefusalLedger ledger, IAnnouncedProgrammes programmes, RecordingDriver driver)
         => ledger.Retries(
             programmes,
-            new DiskPrecheckService(new StorageMonitor(driver, new HeldMoment(Airs), StorageMonitorSettings.Default)),
+            DiskPlacing.Service(driver, new HeldMoment(Airs)),
             Settings,
             Policy);
 

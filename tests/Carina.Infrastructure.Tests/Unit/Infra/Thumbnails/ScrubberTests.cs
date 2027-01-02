@@ -6,6 +6,7 @@ using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Thumbnails;
 using Carina.Infrastructure.Thumbnails;
 using Carina.TestSupport;
@@ -239,7 +240,7 @@ public sealed class ScrubberTests
         return new Scrubber(
             recordings,
             renderer,
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/mounted/bulk")] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Bulk, "/mounted/bulk")] }),
             lately,
             heard);
     }

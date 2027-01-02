@@ -18,8 +18,8 @@
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
-    <PackageVersion Include="Puppis.Contracts" Version="0.10.1" />
-    <PackageVersion Include="Puppis.Driver" Version="0.10.1" />
+    <PackageVersion Include="Puppis.Contracts" Version="0.11.0" />
+    <PackageVersion Include="Puppis.Driver" Version="0.11.0" />
   </ItemGroup>
 
   <ItemGroup Label="Test">

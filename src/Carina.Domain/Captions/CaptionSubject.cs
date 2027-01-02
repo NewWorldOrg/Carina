@@ -20,7 +20,7 @@ public sealed record CaptionSubject
 
     public RecordingId Id { get; }
 
-    public OutputRoot Root { get; }
+    public OutputRoot Root { get; init; }
 
     public RecordingFileName FileName { get; }
 

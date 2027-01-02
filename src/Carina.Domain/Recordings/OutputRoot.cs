@@ -11,15 +11,25 @@ public sealed class OutputRoot : CommonValueObject<string>
     {
     }
 
+    public static bool IsUsable(string? value) => !string.IsNullOrWhiteSpace(value) && Refusal(value) is null;
+
     private static string Validated(string value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
 
+        if (Refusal(value) is { } refusal)
+        {
+            throw new ArgumentException(refusal, nameof(value));
+        }
+
+        return value;
+    }
+
+    private static string? Refusal(string value)
+    {
         if (value.Length > MaxLength)
         {
-            throw new ArgumentException(
-                $"An output root is at most {MaxLength} characters, but this one has {value.Length}.",
-                nameof(value));
+            return $"An output root is at most {MaxLength} characters, but this one has {value.Length}.";
         }
 
         foreach (char letter in value)
@@ -33,17 +43,12 @@ public sealed class OutputRoot : CommonValueObject<string>
 
             if (!allowed)
             {
-                throw new ArgumentException(
-                    $"An output root is a name the driver declared, not a path, so '{letter}' has no place in one.",
-                    nameof(value));
+                return $"An output root is a name the driver declared, not a path, so '{letter}' has no place in one.";
             }
         }
 
-        if (value.Contains("..", StringComparison.Ordinal))
-        {
-            throw new ArgumentException("An output root names a room, never the way out of one.", nameof(value));
-        }
-
-        return value;
+        return value.Contains("..", StringComparison.Ordinal)
+            ? "An output root names a room, never the way out of one."
+            : null;
     }
 }

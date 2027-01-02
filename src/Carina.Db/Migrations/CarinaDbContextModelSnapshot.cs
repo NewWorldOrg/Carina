@@ -3637,7 +3637,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_recording_gaps", "jsonb_typeof(gaps) = 'array' AND missed_ms >= 0 AND (missed_ms = 0) = (jsonb_array_length(gaps) = 0)");
 
-                            t.HasCheckConstraint("ck_recording_history", "recording_history_holds(interruptions, resume_count, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'LeftRunningUnwatched', 'DriverReplaced']::text[], started_at_actual)");
+                            t.HasCheckConstraint("ck_recording_history", "recording_history_holds(interruptions, resume_count, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'LeftRunningUnwatched', 'DriverReplaced', 'StorageUnavailable', 'UnconfirmedByDiskPrecheck']::text[], started_at_actual)");
 
                             t.HasCheckConstraint("ck_recording_identifiers", "network_id BETWEEN 0 AND 65535\nAND service_id BETWEEN 0 AND 65535\nAND event_id BETWEEN 1 AND 65534");
 
@@ -3655,7 +3655,7 @@ namespace Carina.Db.Migrations
 
                             t.HasCheckConstraint("ck_recording_reanchors", "recording_reanchors_hold(pcr_reanchors, 8589934592)");
 
-                            t.HasCheckConstraint("ck_recording_reasons", "recording_reasons_hold(outcome_detail, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'ShortOfTheWindow', 'NothingLanded', 'SizeUnobserved', 'StoppedUnasked', 'LighterThanTheStream', 'HeavierThanTheStream', 'EndStillUndecided', 'LeftRunningUnwatched', 'DriverReplaced']::text[], ARRAY['NoLock', 'NoData', 'IncompletePsi', 'StreamMismatch']::text[], started_at_actual)");
+                            t.HasCheckConstraint("ck_recording_reasons", "recording_reasons_hold(outcome_detail, ARRAY['TuneFailed', 'RefusedByDiskPrecheck', 'DiskExhausted', 'DriverLost', 'DrainGraceExpired', 'StoppedByHand', 'TunerContended', 'ScramblingUnresolved', 'ShortOfTheWindow', 'NothingLanded', 'SizeUnobserved', 'StoppedUnasked', 'LighterThanTheStream', 'HeavierThanTheStream', 'EndStillUndecided', 'LeftRunningUnwatched', 'DriverReplaced', 'StorageUnavailable', 'FixedDiskNotFound', 'FixedDiskUnmeasured', 'FixedDiskNotWritable', 'FixedDiskShortOfRoom', 'FixedDiskStartUnanswered', 'UnconfirmedByDiskPrecheck']::text[], ARRAY['NoLock', 'NoData', 'IncompletePsi', 'StreamMismatch']::text[], started_at_actual)");
 
                             t.HasCheckConstraint("ck_recording_runs_forwards", "(stopped_at_actual IS NULL OR stopped_at_actual >= started_at_actual)\nAND (aborted_at IS NULL OR aborted_at >= started_at_actual)\nAND (observed_at IS NULL OR observed_at >= started_at_actual)\nAND (measured_updated_at IS NULL OR measured_updated_at >= started_at_actual)");
 
@@ -3672,6 +3672,104 @@ namespace Carina.Db.Migrations
                             t.HasCheckConstraint("ck_recording_window", "expected_window_end > expected_window_start");
 
                             t.HasCheckConstraint("ck_recording_window_promised", "promised_window_end > expected_window_start AND promised_window_end <= expected_window_end");
+                        });
+                });
+
+            modelBuilder.Entity("Carina.Domain.Recordings.RecordingDisk", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<bool>("Fixed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("fixed");
+
+                    b.Property<string>("Folder")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("folder");
+
+                    b.Property<bool>("InUse")
+                        .HasColumnType("boolean")
+                        .HasColumnName("in_use");
+
+                    b.HasKey("Name")
+                        .HasName("pk_recording_disk");
+
+                    b.HasIndex("Fixed")
+                        .IsUnique()
+                        .HasDatabaseName("ux_recording_disk_fixed")
+                        .HasFilter("fixed");
+
+                    b.HasIndex("Folder")
+                        .IsUnique()
+                        .HasDatabaseName("ux_recording_disk_folder");
+
+                    b.ToTable("recording_disk", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_recording_disk_fixed", "NOT fixed OR in_use");
+
+                            t.HasCheckConstraint("ck_recording_disk_name", "btrim(name) = name\nAND length(name) > 0\nAND name <> '.'\nAND strpos(name, '/') = 0\nAND strpos(name, chr(92)) = 0\nAND strpos(name, '..') = 0");
+                        });
+                });
+
+            modelBuilder.Entity("Carina.Domain.Recordings.RecordingMove", b =>
+                {
+                    b.Property<Guid>("RecordingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recording_id");
+
+                    b.Property<DateTime>("AskedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("asked_at");
+
+                    b.Property<long?>("Bytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("bytes");
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<string>("From")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("from_disk");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Step")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("step");
+
+                    b.Property<string>("To")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("to_disk");
+
+                    b.HasKey("RecordingId")
+                        .HasName("pk_recording_move");
+
+                    b.ToTable("recording_move", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_recording_move_disks", "to_disk <> from_disk");
+
+                            t.HasCheckConstraint("ck_recording_move_step", "step IN ('waiting', 'copying', 'switched', 'done', 'failed')");
                         });
                 });
 
@@ -4026,7 +4124,7 @@ namespace Carina.Db.Migrations
                         {
                             t.HasCheckConstraint("ck_reservation_outcome_descrambled", "descrambled_at IS NULL\nOR (faults @> '[\"ScramblingUnresolved\"]'::jsonb\n    AND descrambled_at >= occurred_at)");
 
-                            t.HasCheckConstraint("ck_reservation_outcome_faults", "faults <@ '[\"TuneFailed\", \"RefusedByDiskPrecheck\", \"DiskExhausted\", \"DriverLost\", \"DrainGraceExpired\", \"StoppedByHand\", \"TunerContended\", \"ScramblingUnresolved\", \"ShortOfTheWindow\", \"NothingLanded\", \"SizeUnobserved\", \"StoppedUnasked\", \"LighterThanTheStream\", \"HeavierThanTheStream\", \"EndStillUndecided\", \"LeftRunningUnwatched\", \"DriverReplaced\"]'::jsonb\nAND (kind <> 'TuneFailure' OR faults @> '[\"TuneFailed\"]'::jsonb)");
+                            t.HasCheckConstraint("ck_reservation_outcome_faults", "faults <@ '[\"TuneFailed\", \"RefusedByDiskPrecheck\", \"DiskExhausted\", \"DriverLost\", \"DrainGraceExpired\", \"StoppedByHand\", \"TunerContended\", \"ScramblingUnresolved\", \"ShortOfTheWindow\", \"NothingLanded\", \"SizeUnobserved\", \"StoppedUnasked\", \"LighterThanTheStream\", \"HeavierThanTheStream\", \"EndStillUndecided\", \"LeftRunningUnwatched\", \"DriverReplaced\", \"StorageUnavailable\", \"FixedDiskNotFound\", \"FixedDiskUnmeasured\", \"FixedDiskNotWritable\", \"FixedDiskShortOfRoom\", \"FixedDiskStartUnanswered\", \"UnconfirmedByDiskPrecheck\"]'::jsonb\nAND (kind <> 'TuneFailure' OR faults @> '[\"TuneFailed\"]'::jsonb)");
 
                             t.HasCheckConstraint("ck_reservation_outcome_gave_up", "(gave_up_because IS NULL OR gave_up_because IN ('NotTransient', 'PrecheckFailed', 'CandidateNeedsAttention', 'BroadcastOver', 'AttemptsSpent'))\nAND (kind = 'GaveUpRetrying') = (gave_up_because IS NOT NULL)\nAND (kind <> 'GaveUpRetrying'\n     OR (gave_up_because = 'NotTransient') = (tune_failure IS NOT NULL))");
 
@@ -5309,6 +5407,16 @@ namespace Carina.Db.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_stream_visit_tally_stream_visit_network_id_transport_stream");
+                });
+
+            modelBuilder.Entity("Carina.Domain.Recordings.RecordingMove", b =>
+                {
+                    b.HasOne("Carina.Domain.Recordings.Recording", null)
+                        .WithOne()
+                        .HasForeignKey("Carina.Domain.Recordings.RecordingMove", "RecordingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_recording_move_recording_recording_id");
                 });
 
             modelBuilder.Entity("Carina.Domain.Reservations.Reservation", b =>

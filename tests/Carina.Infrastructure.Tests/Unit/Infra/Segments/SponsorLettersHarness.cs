@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Segments;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
 using Carina.TestSupport;
@@ -84,12 +85,13 @@ internal sealed class SponsorLettersHarness : IDisposable
             Detection.Scopes,
             Reader,
             Detection.Lowest,
-            made.Mounts,
+            new OutputRootMounts(made.Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             Settings,
             new FixedClock(WordsHearingHarness.HeardAt),
             Log);
 
-    public Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true) => made.DetectedAsync(daysAgo, withAFile, ABreak);
+    public Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true, OutputRoot? under = null) => made.DetectedAsync(daysAgo, withAFile, ABreak, under);
 
     public Task<RecordingDetection?> DetectAsync(int minutesLater) => made.DetectAsync(minutesLater);
 

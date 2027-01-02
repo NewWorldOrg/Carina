@@ -27,6 +27,7 @@ public sealed class ThumbnailRemakesTests
     [InlineData(RecordingFailure.OneIsAlreadyBeingDiscarded, ThumbnailRemakeOutcome.Refused)]
     [InlineData(RecordingFailure.TookTooLong, ThumbnailRemakeOutcome.Refused)]
     [InlineData(RecordingFailure.BeingEncoded, ThumbnailRemakeOutcome.Refused)]
+    [InlineData(RecordingFailure.BeingMoved, ThumbnailRemakeOutcome.Refused)]
     public void ARefusalOfTheSinglePathReadsAsTheOutcomeOfARow(RecordingFailure failure, ThumbnailRemakeOutcome outcome)
         => Assert.Equal(outcome, ThumbnailRemakes.Outcome(failure));
 
@@ -48,6 +49,7 @@ public sealed class ThumbnailRemakesTests
             RecordingFailure.OneIsAlreadyBeingDiscarded,
             RecordingFailure.TookTooLong,
             RecordingFailure.BeingEncoded,
+            RecordingFailure.BeingMoved,
         ];
 
         Assert.Equal(named.Order(), Enum.GetValues<RecordingFailure>().Order());

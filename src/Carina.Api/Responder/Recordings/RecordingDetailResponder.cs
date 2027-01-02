@@ -1,4 +1,7 @@
+using System.ComponentModel;
+
 using Carina.Api.Services;
+using Carina.Domain.Recordings;
 using Carina.Infrastructure.Thumbnails;
 
 using RecordedProgramme = Carina.Domain.Recordings.Recording;
@@ -24,11 +27,30 @@ public sealed record RecordingPositionsResponder(
     IReadOnlyList<DropBucketResponder> Buckets,
     IReadOnlyList<PcrReanchorResponder> Reanchors);
 
+public sealed record RecordingMoveResponder(
+    string To,
+    RecordingMoveState State,
+    RecordingMoveFailure? Reason,
+    [property: Description(RecordingMoveResponder.WhichDiskItLeaves)] string From,
+    [property: Description(RecordingMoveResponder.WhenItIsStopping)] bool Stopping)
+{
+    public const string WhichDiskItLeaves = "The name of the disk the recording is moved from.";
+
+    public const string WhenItIsStopping =
+        "Whether the move was asked to stop and is still being put away. The move goes from the answer once it is.";
+
+    public static RecordingMoveResponder? Of(RecordingMoveStanding? move)
+        => move is null
+            ? null
+            : new RecordingMoveResponder(move.To.Value, move.State, move.Reason, move.From.Value, move.Stopping);
+}
+
 public sealed record RecordingDetailResponder(
     RecordingResponder Recording,
     RecordingReconciliationResponder Reconciliation,
     IReadOnlyList<RecordingInterruptionResponder> Interruptions,
-    RecordingPositionsResponder Positions)
+    RecordingPositionsResponder Positions,
+    RecordingMoveResponder? Move)
 {
     internal static double CoverageOf(RecordedProgramme recording)
     {
@@ -82,7 +104,8 @@ public sealed record RecordingDetailResponder(
                         reanchor.Second,
                         reanchor.Before,
                         reanchor.After)),
-                ]));
+                ]),
+            RecordingMoveResponder.Of(seen.Move));
     }
 }
 

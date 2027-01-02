@@ -87,4 +87,9 @@ public interface IRecordingFileEraser
         RecordingId id,
         OutputRoot root,
         CancellationToken cancellationToken);
+
+    Task<RecordingErasure> EraseWhereNoFileIsExpectedAsync(
+        RecordingId id,
+        OutputRoot root,
+        CancellationToken cancellationToken);
 }

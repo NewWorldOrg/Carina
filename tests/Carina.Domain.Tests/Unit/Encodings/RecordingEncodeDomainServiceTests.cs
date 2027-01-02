@@ -33,6 +33,17 @@ public sealed class RecordingEncodeDomainServiceTests
         Assert.False(await Service.AnyUnderWayAsync(RecordingId.New(), Cancel));
     }
 
+    [Fact(DisplayName = "which of several recordings have an encode under way is answered by the same jobs that answer it for one")]
+    public async Task WhichRecordingsHaveAnEncodeUnderWayIsAnsweredTogether()
+    {
+        RecordingId free = RecordingId.New();
+        jobs.Jobs.Add(Queued(recording, EncodeProfileId.New()));
+        jobs.Jobs.Add(Completed(free, EncodeProfileId.New()));
+        jobs.Jobs.Add(Queued(RecordingId.New(), EncodeProfileId.New()));
+
+        Assert.Equal(new HashSet<RecordingId> { recording }, await Service.WhichAreUnderWayAsync([recording, free], Cancel));
+    }
+
     [Fact(DisplayName = "BR-ED2-017: erasing a recording sweeps every job that ended and removes each artefact that stands once per name, leaving the replaced one to its sweep")]
     public async Task ErasingARecordingSweepsTheEndedJobsAndRemovesWhatStands()
     {

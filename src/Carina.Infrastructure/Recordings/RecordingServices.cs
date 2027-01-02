@@ -1,3 +1,6 @@
+using Carina.Domain.Driver;
+using Carina.Domain.Encodings;
+using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
 using Carina.Infrastructure.Logs;
@@ -17,9 +20,19 @@ public static class RecordingServices
 
         services.AddScoped<IRecordingRepository, RecordingRepository>();
         services.AddScoped<IRecordingDirectory, RecordingDirectory>();
+        services.AddScoped<IRecordingDiskRepository, RecordingDiskRepository>();
+        services.AddScoped<RecordingDiskDomainService>();
+        services.AddScoped<IRecordingMoveRepository, RecordingMoveRepository>();
+        services.AddScoped<RecordingMoveDomainService>();
+        services.TryAddSingleton(RecordingMoveSettings.Default);
+        services.TryAddSingleton<RecordingMoveMemory>();
+        services.AddScoped<RecordingMoveRound>();
+        services.AddScoped<MoveTargets>();
+        services.AddScoped<RecordingDiskBoard>();
         services.AddScoped<IRecordingTitles, InFlightRecordingTitles>();
         services.AddScoped<ProgrammeEndDomainService>();
         services.AddScoped<RecordingSettlementDomainService>();
+        services.TryAddSingleton<IRecordingDisposals, RecordingDisposals>();
         services.AddScoped<RecordingDisposalDomainService>();
         services.AddScoped<IBusynessReader, BusynessReader>();
         services.AddScoped<ProgramExtensionFollower>();
@@ -33,12 +46,31 @@ public static class RecordingServices
         services.TryAddSingleton(RecordingWatchSettings.Default);
         services.TryAddSingleton<RecordingProgressSettings>(provider =>
             provider.GetRequiredService<IOptions<RecordingProgressOptions>>().Value.Read());
+        services.TryAddSingleton<ReservedDiskNames>(provider => PlacesOfThisProcess.Names(
+            provider.GetRequiredService<IntegritySettings>(),
+            provider.GetRequiredService<RecordingSettings>(),
+            provider.GetRequiredService<EncodeSettings>()));
+        services.TryAddSingleton<KnownRecordingDisks>();
+        services.TryAddSingleton<IDiskAnswerHook>(provider => provider.GetRequiredService<KnownRecordingDisks>());
+        services.TryAddSingleton<FoundDiskMounts>();
+        services.TryAddSingleton<IOutputRootMounts, OutputRootMounts>();
+        services.TryAddSingleton<BoundedDiskReads>();
+        services.TryAddSingleton<IDiskFolderSight, LocalDiskFolderSight>();
+        services.TryAddSingleton<DisksInSight>();
         services.TryAddSingleton<IRecordingFileWeigher, LocalRecordingFileWeigher>();
         services.TryAddSingleton<IRecordingFileEraser, DriverRecordingFileEraser>();
         services.AddSingleton<RecordingStreamSupervisor>();
         services.AddHostedService<RecordingTickJob>();
+        services.AddHostedService<RecordingMoveJob>();
         services.AddHostedService<RecordingStreamJob>();
 
         return services;
+    }
+
+    public static IEnumerable<string> WhereRecordingsAreMounted(this IServiceProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+
+        return provider.GetRequiredService<IOutputRootMounts>().All().Select(mounted => mounted.Path);
     }
 }

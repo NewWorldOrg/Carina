@@ -1,6 +1,8 @@
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
+using Carina.Domain.Recordings;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -16,6 +18,7 @@ public sealed class EncodeDispatch(
     IServiceScopeFactory scopes,
     EncodeSettings settings,
     EncodeQueueTurn turn,
+    RecordingSources sources,
     IAppEventPublisher events,
     TimeProvider clock,
     ILogger<EncodeDispatch> logger) : BackgroundService
@@ -64,7 +67,10 @@ public sealed class EncodeDispatch(
 
     private void TellTheWait(EncodeClaimStanding standing)
     {
-        EncodeClaimStanding? waits = standing is EncodeClaimStanding.AnotherIsRunning or EncodeClaimStanding.AViewerHoldsTheCard
+        EncodeClaimStanding? waits = standing
+            is EncodeClaimStanding.AnotherIsRunning
+            or EncodeClaimStanding.AViewerHoldsTheCard
+            or EncodeClaimStanding.SourcesOutOfReach
             ? standing
             : null;
         EncodeClaimStanding? waited = waitsOn;
@@ -92,6 +98,14 @@ public sealed class EncodeDispatch(
             return;
         }
 
+        if (waits is EncodeClaimStanding.SourcesOutOfReach)
+        {
+            logger.LogInformation(
+                "Every job waiting in the encode queue is for a recording on an output root that is not within reach of this process, so the queue waits for one to come back.");
+
+            return;
+        }
+
         logger.LogInformation("The encode queue no longer waits; what held it back ({Waited}) is over.", waited);
     }
 
@@ -115,7 +129,8 @@ public sealed class EncodeDispatch(
 
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IEncodeJobRepository jobs = scope.ServiceProvider.GetRequiredService<IEncodeJobRepository>();
-        EncodeClaim claim = await jobs.ClaimNextAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
+        IReadOnlyList<OutputRoot> withinReach = await sources.WithinReachAsync(cancellationToken);
+        EncodeClaim claim = await jobs.ClaimNextAsync(clock.GetUtcNow().UtcDateTime, withinReach, cancellationToken);
 
         if (claim.Job is not { } job)
         {

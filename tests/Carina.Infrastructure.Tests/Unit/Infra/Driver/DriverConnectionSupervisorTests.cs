@@ -89,7 +89,8 @@ public sealed class DriverConnectionSupervisorTests
 
             var client = new DriverIpcClient(
                 Options.Create(new DriverOptions { SocketPath = socketPath }),
-                NullLogger<DriverIpcClient>.Instance);
+                NullLogger<DriverIpcClient>.Instance,
+                new HeardDiskAnswers());
             var monitor = new DriverConnectionMonitor();
             var signals = new DriverSignalRelay(NullLogger<DriverSignalRelay>.Instance);
             var hook = new RecordingResyncHook { Failure = resyncFailure };
