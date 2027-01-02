@@ -36,7 +36,16 @@ public sealed class StorageMonitor(
 
     private DateTimeOffset heldAt;
 
-    public async Task<DriverCall<IReadOnlyList<StorageRootDto>>> ReadAsync(CancellationToken cancellationToken)
+    private volatile IReadOnlyList<StorageRootDto> lastMeasured = [];
+
+    public IReadOnlyList<StorageRootDto> LastMeasured => lastMeasured;
+
+    public Task<DriverCall<IReadOnlyList<StorageRootDto>>> ReadAsync(CancellationToken cancellationToken)
+        => ReadNoOlderThanAsync(settings.RestBetweenReads, cancellationToken);
+
+    public async Task<DriverCall<IReadOnlyList<StorageRootDto>>> ReadNoOlderThanAsync(
+        TimeSpan age,
+        CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken);
 
@@ -44,7 +53,7 @@ public sealed class StorageMonitor(
         {
             DateTimeOffset now = timeProvider.GetUtcNow();
 
-            if (held is { } answer && now - heldAt < settings.RestBetweenReads)
+            if (held is { } answer && now - heldAt < age)
             {
                 return answer;
             }
@@ -54,11 +63,29 @@ public sealed class StorageMonitor(
             held = fresh;
             heldAt = now;
 
+            if (fresh.TryGetValue(out IReadOnlyList<StorageRootDto>? roots))
+            {
+                lastMeasured = Measured(roots, lastMeasured);
+            }
+
             return fresh;
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    private static IReadOnlyList<StorageRootDto> Measured(
+        IReadOnlyList<StorageRootDto> answered,
+        IReadOnlyList<StorageRootDto> before)
+    {
+        List<StorageRootDto> measured = [.. answered.Where(root => root.TotalBytes > 0)];
+
+        return
+        [
+            .. measured,
+            .. before.Where(root => StorageRoots.Find(measured, root.Name) is null),
+        ];
     }
 }

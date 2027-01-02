@@ -40,6 +40,8 @@ public enum RecordingFailure
     TookTooLong = 12,
 
     BeingEncoded = 13,
+
+    BeingMoved = 14,
 }
 
 public sealed record ThumbnailRemade(Recording Recording, ThumbnailRemake Remake);
@@ -94,14 +96,16 @@ public sealed record RecordingSeen(
     Recording Recording,
     EncodeStanding Encode,
     QualityBands Quality,
-    PlaybackPosition? Watched = null);
+    PlaybackPosition? Watched = null,
+    RecordingMoveStanding? Move = null);
 
 public sealed record RecordingPage(
     PaginatedList<Recording> Found,
     EncodeStandingBoard Encoding,
     QualityBands Quality,
     RecordingCursor? Next = null,
-    IReadOnlyDictionary<RecordingId, PlaybackPosition>? Watched = null);
+    IReadOnlyDictionary<RecordingId, PlaybackPosition>? Watched = null,
+    IReadOnlyDictionary<RecordingId, RecordingMove>? Moves = null);
 
 public sealed record RecordingStopAsked(RecordingSeen Seen, RecordingStopReason Reason, DateTime AskedAt);
 
@@ -117,6 +121,7 @@ public sealed class RecordingService(
     IRecordingEncodes encodes,
     RecordingDisposalDomainService disposal,
     IPlaybackPositionRepository positions,
+    IRecordingMoveRepository moves,
     RecordingDeletions deletions,
     IAppEventPublisher events,
     TimeProvider clock,
@@ -134,9 +139,12 @@ public sealed class RecordingService(
         IReadOnlyDictionary<RecordingId, PlaybackPosition> watched = viewer is null || ids.Count == 0
             ? new Dictionary<RecordingId, PlaybackPosition>()
             : await positions.FindEachAsync(ids, viewer, cancellationToken);
+        IReadOnlyDictionary<RecordingId, RecordingMove>? moving = ids.Count == 0
+            ? null
+            : await moves.FindEachAsync(ids, cancellationToken);
 
         return ServiceResult<RecordingPage>.Success(
-            new RecordingPage(listed.Found, standings, bands, listed.Next, watched));
+            new RecordingPage(listed.Found, standings, bands, listed.Next, watched, moving));
     }
 
     public async Task<ServiceResult<RecordingSeen, RecordingFailure>> DetailAsync(
@@ -350,7 +358,7 @@ public sealed class RecordingService(
     {
         ArgumentNullException.ThrowIfNull(id);
 
-        RecordingDisposal weighed = await disposal.WeighAsync(id, cancellationToken);
+        using RecordingDisposal weighed = await disposal.WeighAsync(id, cancellationToken);
 
         if (weighed.Recording is not { } recording)
         {
@@ -375,7 +383,9 @@ public sealed class RecordingService(
 
         try
         {
-            erasure = await eraser.EraseAsync(id, recording.OutputRoot, asking.Token);
+            erasure = weighed.NoFileIsExpectedOnItsDisk
+                ? await eraser.EraseWhereNoFileIsExpectedAsync(id, recording.OutputRoot, asking.Token)
+                : await eraser.EraseAsync(id, recording.OutputRoot, asking.Token);
 
             if (erasure.EverythingIsGone)
             {
@@ -426,7 +436,7 @@ public sealed class RecordingService(
                 Failed(fault));
         }
 
-        RecordingDiscard discard = await recordings.DiscardAsync(id, cancellationToken);
+        RecordingDiscard discard = await disposal.DiscardAsync(weighed, cancellationToken);
 
         if (discard is RecordingDiscard.Discarded)
         {
@@ -442,6 +452,11 @@ public sealed class RecordingService(
             RecordingDiscard.StillRecording => ServiceResult<RecordingDiscarded, RecordingFailure>.Failure(
                 $"Recording {id.Wire} is still being written, so it is stopped before it is thrown away.",
                 RecordingFailure.StillRecording),
+            RecordingDiscard.BeingMoved or RecordingDiscard.OnAnotherDisk
+                => ServiceResult<RecordingDiscarded, RecordingFailure>.Failure(
+                    $"Recording {id.Wire} was taken up by a move to another disk while its file was being taken "
+                    + $"off {recording.OutputRoot.Value}, so its row stays in the ledger.",
+                    RecordingFailure.BeingMoved),
             _ => Missing<RecordingDiscarded>(id),
         };
     }
@@ -472,7 +487,8 @@ public sealed class RecordingService(
             recording,
             standings.For(recording.Id),
             await BandsAsync(cancellationToken),
-            watched);
+            watched,
+            RecordingMoveStanding.Of(await moves.FindAsync(recording.Id, cancellationToken)));
     }
 
     private async Task<QualityBands> BandsAsync(CancellationToken cancellationToken)
@@ -513,6 +529,18 @@ public sealed class RecordingService(
                 $"Recording {id.Wire} has an encode waiting or running, so that is called off before the recording "
                 + "is thrown away.",
                 RecordingFailure.BeingEncoded),
+            RecordingDisposalRefusal.BeingMoved => ServiceResult<T, RecordingFailure>.Failure(
+                $"Recording {id.Wire} is being moved to another disk, so the move is stopped or left to finish "
+                + "before the recording is thrown away.",
+                RecordingFailure.BeingMoved),
+            RecordingDisposalRefusal.AlreadyBeingThrownAway => ServiceResult<T, RecordingFailure>.Failure(
+                $"Recording {id.Wire} is being thrown away already, so this asking waits rather than running "
+                + "beside it.",
+                RecordingFailure.OneIsAlreadyBeingDiscarded),
+            RecordingDisposalRefusal.DiskOutOfReach => ServiceResult<T, RecordingFailure>.Failure(
+                $"Recording {id.Wire} is over and the disk it was written to does not answer, so how it ended is not "
+                + "known yet. It is left as it was, and may be thrown away once the disk is back.",
+                RecordingFailure.RootOutOfReach),
             _ => Missing<T>(id),
         };
 

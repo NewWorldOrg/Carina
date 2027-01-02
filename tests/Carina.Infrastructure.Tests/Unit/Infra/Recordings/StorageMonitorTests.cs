@@ -124,6 +124,73 @@ public sealed class StorageMonitorTests
         Assert.Equal(TimeSpan.FromSeconds(60), StorageMonitorSettings.Default.RestBetweenReads);
     }
 
+    [Fact(DisplayName = "a caller that will not take an answer older than its own limit makes the driver measure again sooner than the rest")]
+    public async Task ACallerMayRefuseAnAnswerOlderThanItsOwnLimit()
+    {
+        ScriptedDriverClient client = Answering();
+        WoundClock clock = new(DateTimeOffset.UnixEpoch);
+        StorageMonitor monitor = Watching(client, clock);
+        TimeSpan limit = TimeSpan.FromSeconds(5);
+
+        await monitor.ReadAsync(CancellationToken.None);
+        clock.Wind(limit - TimeSpan.FromTicks(1));
+        await monitor.ReadNoOlderThanAsync(limit, CancellationToken.None);
+
+        Assert.Equal(1, client.StorageReads);
+
+        clock.Wind(TimeSpan.FromTicks(1));
+        await monitor.ReadNoOlderThanAsync(limit, CancellationToken.None);
+        await monitor.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(2, client.StorageReads);
+    }
+
+    [Fact(DisplayName = "what was last measured of a disk is kept while later answers cannot measure it, leave it out, or do not come")]
+    public async Task WhatWasLastMeasuredOfADiskIsKept()
+    {
+        ScriptedDriverClient client = new() { StorageAnswer = Reached(Root("first", 70, 100), Root("second", 30, 100)) };
+        WoundClock clock = new(DateTimeOffset.UnixEpoch);
+        StorageMonitor monitor = Watching(client, clock);
+
+        Assert.Empty(monitor.LastMeasured);
+
+        await monitor.ReadAsync(CancellationToken.None);
+
+        client.StorageAnswer = Reached(Root("first", 0, 0), Root("third", 5, 9));
+        clock.Wind(Rest);
+        await monitor.ReadAsync(CancellationToken.None);
+
+        client.StorageAnswer = DriverCall<IReadOnlyList<StorageRootDto>>.Unreachable("The socket was not there.");
+        clock.Wind(Rest);
+        await monitor.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(
+            [("first", 70L), ("second", 30L), ("third", 5L)],
+            monitor.LastMeasured.Select(root => (root.Name, root.FreeBytes)).Order());
+    }
+
+    [Fact(DisplayName = "a newer measurement of a disk replaces the one kept")]
+    public async Task ANewerMeasurementReplacesTheOneKept()
+    {
+        ScriptedDriverClient client = new() { StorageAnswer = Reached(Root("first", 70, 100)) };
+        WoundClock clock = new(DateTimeOffset.UnixEpoch);
+        StorageMonitor monitor = Watching(client, clock);
+
+        await monitor.ReadAsync(CancellationToken.None);
+
+        client.StorageAnswer = Reached(Root("first", 40, 100));
+        clock.Wind(Rest);
+        await monitor.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(40L, Assert.Single(monitor.LastMeasured).FreeBytes);
+    }
+
+    private static DriverCall<IReadOnlyList<StorageRootDto>> Reached(params StorageRootDto[] roots)
+        => DriverCall<IReadOnlyList<StorageRootDto>>.Reached(roots);
+
+    private static StorageRootDto Root(string name, long free, long total)
+        => new() { Name = name, FreeBytes = free, TotalBytes = total, Writable = true };
+
     private static async Task<int> ReadsWithAGapOf(TimeSpan gap)
     {
         ScriptedDriverClient client = Answering();

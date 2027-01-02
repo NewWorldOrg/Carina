@@ -167,6 +167,19 @@ public sealed class WordsHearingJobTests
             new[] { (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording });
     }
 
+    [Fact(DisplayName = "a recording under a root this process does not mount is not heard, though a file of its name is there, and the next one is")]
+    public async Task ARecordingUnderARootNotMountedIsNotHeard()
+    {
+        using WordsHearingHarness harness = new() { Settings = new WordsHearingSettings { AtMostALook = 1, WhileHearing = TimeSpan.FromMilliseconds(5) } };
+        RecordingId mounted = await harness.DetectedAsync(9);
+        await harness.DetectedAsync(2, under: WordsHearingHarness.Unmounted);
+        WordsHearingJob job = harness.Job();
+
+        Assert.Equal(
+            [mounted, null],
+            new[] { (await job.LookAsync(Cancel)).Recording, (await job.LookAsync(Cancel)).Recording });
+    }
+
     [Fact(DisplayName = "BR-CD-032: a place that could not be heard is passed by, the others are heard, the recording is detected again with their words, and one line tells how many failed and why")]
     public async Task AFailedPlaceDoesNotKeepTheOthersFromBeingHeard()
     {

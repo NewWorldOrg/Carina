@@ -4,7 +4,7 @@ using Puppis.Contracts;
 
 namespace Carina.TestSupport;
 
-public sealed class RecordingDriver : IDriverClient
+public sealed class RecordingDriver : IDriverClient, IRecordingDiskDriver
 {
     private static readonly DateTimeOffset Epoch = new(2026, 8, 26, 20, 0, 0, TimeSpan.Zero);
 
@@ -16,7 +16,21 @@ public sealed class RecordingDriver : IDriverClient
 
     public string RootName { get; set; } = "primary";
 
+    public IReadOnlyList<StorageRootDto>? Roots { get; set; }
+
+    public DriverCall<IReadOnlyList<StorageRootDto>>? StorageSays { get; set; }
+
+    public IReadOnlyList<StorageDiskDto>? Disks { get; set; }
+
+    public DriverCall<IReadOnlyList<StorageDiskDto>>? DisksSay { get; set; }
+
+    public Func<string, DriverCall<StorageDiskDto>>? Prepares { get; set; }
+
+    public List<string> Prepared { get; } = [];
+
     public DriverCall<SessionSnapshot>? RefusesToStart { get; set; }
+
+    public Dictionary<string, DriverCall<SessionSnapshot>> RefusesToStartOn { get; } = [];
 
     public DriverCall<SessionSnapshot>? RefusesToStop { get; set; }
 
@@ -58,6 +72,35 @@ public sealed class RecordingDriver : IDriverClient
         CancellationToken cancellationToken)
         => throw new NotSupportedException();
 
+    public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            Log.Add("disks");
+        }
+
+        if (DisksSay is { } said)
+        {
+            return Task.FromResult(said);
+        }
+
+        return Disks is { } disks
+            ? Task.FromResult(DriverCall<IReadOnlyList<StorageDiskDto>>.Reached(disks))
+            : throw new NotSupportedException();
+    }
+
+    public Task<DriverCall<StorageDiskDto>> PrepareDiskAsync(string folder, CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            Prepared.Add(folder);
+        }
+
+        return Prepares is { } prepares
+            ? Task.FromResult(prepares(folder))
+            : throw new NotSupportedException();
+    }
+
     public Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(CancellationToken cancellationToken)
     {
         lock (gate)
@@ -68,6 +111,16 @@ public sealed class RecordingDriver : IDriverClient
         if (RefusingStorage is { } refusal)
         {
             return Task.FromException<DriverCall<IReadOnlyList<StorageRootDto>>>(refusal);
+        }
+
+        if (StorageSays is { } said)
+        {
+            return Task.FromResult(said);
+        }
+
+        if (Roots is { } roots)
+        {
+            return Task.FromResult(DriverCall<IReadOnlyList<StorageRootDto>>.Reached(roots));
         }
 
         return Task.FromResult(DriverCall<IReadOnlyList<StorageRootDto>>.Reached(
@@ -95,6 +148,11 @@ public sealed class RecordingDriver : IDriverClient
         if (ThrowingOnStart is { } thrown)
         {
             return Task.FromException<DriverCall<SessionSnapshot>>(thrown);
+        }
+
+        if (request.OutputRoot is { } root && RefusesToStartOn.TryGetValue(root, out DriverCall<SessionSnapshot>? refusal))
+        {
+            return Task.FromResult(refusal);
         }
 
         return Task.FromResult(RefusesToStart ?? DriverCall<SessionSnapshot>.Reached(

@@ -4,6 +4,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
 
@@ -149,7 +150,8 @@ public sealed class LocalStrayFileEraserTests
             new DriverStrayFileEraser(
                 driver,
                 new LocalRecordingFileSurvey(
-                    new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] },
+                    new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
+                    new BoundedDiskReads(TimeProvider.System),
                     NullLogger<LocalRecordingFileSurvey>.Instance),
                 NullLogger<DriverStrayFileEraser>.Instance));
         FileInfo tmp = new(recordings.Under("left.tmp"));
@@ -172,10 +174,11 @@ public sealed class LocalStrayFileEraserTests
 
     private static LocalWrittenFileSurvey Survey(TempTree recordings, TempTree encodes)
         => new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
             new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
             new ThumbnailSettings(),
             new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalWrittenFileSurvey>.Instance);
 
     private static IntegrityFinding Found(TempTree encodes, string path)

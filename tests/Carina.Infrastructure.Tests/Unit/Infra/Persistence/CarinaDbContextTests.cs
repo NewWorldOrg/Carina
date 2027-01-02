@@ -103,6 +103,8 @@ public sealed class CarinaDbContextTests
                 "quality_threshold",
                 "quality_threshold_change",
                 "recording",
+                "recording_disk",
+                "recording_move",
                 "reservation",
                 "reservation_outcome",
                 "rule",
@@ -253,7 +255,7 @@ public sealed class CarinaDbContextTests
         using CarinaDbContext context = Context();
 
         Assert.Equal(
-            ["recording"],
+            ["recording", "recording_disk", "recording_move"],
             PersistenceBoundaryRules.TablesOf(context.Model, PersistenceFamily.Recordings));
     }
 

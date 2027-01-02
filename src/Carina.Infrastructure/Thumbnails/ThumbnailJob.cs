@@ -1,13 +1,15 @@
 using System.Threading.Channels;
 
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+
+using Worked = Carina.Infrastructure.Recordings.RecordingWorked<Carina.Domain.Recordings.ThumbnailState>;
 
 namespace Carina.Infrastructure.Thumbnails;
 
@@ -15,7 +17,8 @@ public sealed class ThumbnailJob(
     IServiceScopeFactory scopes,
     IThumbnailRenderer renderer,
     ThumbnailSettings settings,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
+    RecordingSources sources,
     TimeProvider clock,
     ILogger<ThumbnailJob> logger) : BackgroundService, IThumbnailRemaker
 {
@@ -72,7 +75,7 @@ public sealed class ThumbnailJob(
             return ThumbnailRemake.NothingToAskAbout;
         }
 
-        return await WorkOnAsync(worklist, subject, cancellationToken) switch
+        return (await WorkOnAsync(worklist, subject, cancellationToken)).Settled switch
         {
             ThumbnailState.Ready => ThumbnailRemake.Drawn,
             ThumbnailState.Skipped => ThumbnailRemake.Skipped,
@@ -152,12 +155,20 @@ public sealed class ThumbnailJob(
                 pass.Read);
         }
 
-        if (pass.OutOfReach > 0)
+        if (pass.OnDisksAway > 0)
+        {
+            logger.LogInformation(
+                "{Away} recording(s) are waiting for a picture under an output root this process knows and does not "
+                + "find now, as when its disk is not attached, so they are left unread and tried again once it is back.",
+                pass.OnDisksAway);
+        }
+
+        if (pass.UnderRootsNothingNames > 0)
         {
             logger.LogWarning(
                 "{OutOfReach} recording(s) are waiting for a picture under an output root nothing tells this process "
                 + "where to find, so they are not read at all until it is mounted.",
-                pass.OutOfReach);
+                pass.UnderRootsNothingNames);
         }
     }
 
@@ -165,49 +176,63 @@ public sealed class ThumbnailJob(
     {
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         IThumbnailWorklist worklist = scope.ServiceProvider.GetRequiredService<IThumbnailWorklist>();
-        IReadOnlyList<OutputRoot> withinReach = WithinReach();
-        IReadOnlyList<ThumbnailSubject> awaiting =
-            await worklist.AwaitingAsync(withinReach, settings.AtMostAPass, cancellationToken);
-        int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
+        IReadOnlyList<OutputRoot> known = [.. mounts.All().Select(mounted => mounted.Root)];
+        RecordingPassTally<ThumbnailState> tally = new();
+        bool aDiskWentAway = true;
 
-        int drawn = 0;
-        int skipped = 0;
-        int failed = 0;
-
-        foreach (ThumbnailSubject subject in awaiting)
+        while (aDiskWentAway && tally.Read < settings.AtMostAPass)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            switch (await WorkOnAsync(worklist, subject, cancellationToken))
-            {
-                case ThumbnailState.Ready:
-                    drawn++;
-                    break;
-                case ThumbnailState.Skipped:
-                    skipped++;
-                    break;
-                case ThumbnailState.Failed:
-                    failed++;
-                    break;
-                default:
-                    break;
-            }
+            aDiskWentAway = await ReadOnAsync(worklist, known, tally, cancellationToken);
         }
 
+        IReadOnlyList<OutputRoot> withinReach = tally.StillWithinReach(sources.NotSetAside(known));
+        int outOfReach = await worklist.WaitingOutOfReachAsync(withinReach, cancellationToken);
+        int nowhere = withinReach.Count == known.Count
+            ? outOfReach
+            : Math.Min(outOfReach, await worklist.WaitingOutOfReachAsync(known, cancellationToken));
+        int drawn = tally.TalliedAs(ThumbnailState.Ready);
+        int skipped = tally.TalliedAs(ThumbnailState.Skipped);
+        int failed = tally.TalliedAs(ThumbnailState.Failed);
+
         logger.Log(
-            awaiting.Count == 0 && outOfReach == 0 ? LogLevel.Debug : LogLevel.Information,
+            tally.Read == 0 && outOfReach == 0 ? LogLevel.Debug : LogLevel.Information,
             "A thumbnail pass read {Read} recording(s): {Drawn} drawn, {Skipped} skipped, {Failed} failed, "
             + "{OutOfReach} left unread under a root out of reach.",
-            awaiting.Count,
+            tally.Read,
             drawn,
             skipped,
             failed,
             outOfReach);
 
-        return ThumbnailPass.Of(awaiting.Count, drawn, skipped, failed, outOfReach);
+        return ThumbnailPass.Of(tally.Read, drawn, skipped, failed, outOfReach, outOfReach - nowhere);
     }
 
-    private async Task<ThumbnailState?> WorkOnAsync(
+    private async Task<bool> ReadOnAsync(
+        IThumbnailWorklist worklist,
+        IReadOnlyList<OutputRoot> known,
+        RecordingPassTally<ThumbnailState> tally,
+        CancellationToken cancellationToken)
+    {
+        int disksAwayBefore = tally.DisksAway;
+        IReadOnlyList<ThumbnailSubject> awaiting = await worklist.AwaitingAsync(
+            tally.StillWithinReach(sources.NotSetAside(known)),
+            settings.AtMostAPass - tally.Read,
+            cancellationToken);
+
+        foreach (ThumbnailSubject subject in awaiting)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (tally.IsStillToTake(subject.Id, subject.Root))
+            {
+                tally.Count(subject.Id, await WorkOnAsync(worklist, subject, cancellationToken));
+            }
+        }
+
+        return tally.DisksAway > disksAwayBefore;
+    }
+
+    private async Task<Worked> WorkOnAsync(
         IThumbnailWorklist worklist,
         ThumbnailSubject subject,
         CancellationToken cancellationToken)
@@ -216,7 +241,9 @@ public sealed class ThumbnailJob(
 
         try
         {
-            return await DrawAsync(worklist, subject, cancellationToken);
+            using RecordingRead reading = mounts.Reads.Begin(subject.Id, subject.Root);
+
+            return await DrawAsync(worklist, subject with { Root = reading.Root }, cancellationToken);
         }
         finally
         {
@@ -224,7 +251,7 @@ public sealed class ThumbnailJob(
         }
     }
 
-    private async Task<ThumbnailState?> DrawAsync(
+    private async Task<Worked> DrawAsync(
         IThumbnailWorklist worklist,
         ThumbnailSubject subject,
         CancellationToken cancellationToken)
@@ -237,7 +264,7 @@ public sealed class ThumbnailJob(
             {
                 await worklist.IllustrateAsync(subject.Id, ThumbnailState.Skipped, null, cancellationToken);
 
-                return ThumbnailState.Skipped;
+                return Worked.Settling(ThumbnailState.Skipped);
             }
 
             if (Mounted(subject.Root) is not { } source)
@@ -248,16 +275,13 @@ public sealed class ThumbnailJob(
                     subject.Root.Value,
                     subject.Id.Wire);
 
-                return null;
+                return Worked.LeftAsItWas;
             }
 
-            ThumbnailRender render = await renderer.RenderAsync(
-                new ThumbnailRequest(
-                    Path.Combine(source, subject.FileName.Value),
-                    Path.Combine(settings.WrittenTo!, subject.Id.Wire + Extension),
-                    subject.Service,
-                    plan.At),
-                cancellationToken);
+            if (await RenderedAsync(subject, source, plan, cancellationToken) is not { } render)
+            {
+                return Worked.FindingAway(subject.Root);
+            }
 
             if (render.Fault is { } fault)
             {
@@ -270,7 +294,7 @@ public sealed class ThumbnailJob(
 
                 await worklist.IllustrateAsync(subject.Id, ThumbnailState.Failed, fault, cancellationToken);
 
-                return ThumbnailState.Failed;
+                return Worked.Settling(ThumbnailState.Failed);
             }
 
             await worklist.IllustrateAsync(subject.Id, ThumbnailState.Ready, null, cancellationToken);
@@ -282,7 +306,7 @@ public sealed class ThumbnailJob(
                     subject.Id.Wire);
             }
 
-            return ThumbnailState.Ready;
+            return Worked.Settling(ThumbnailState.Ready);
         }
         catch (OperationCanceledException)
         {
@@ -295,12 +319,48 @@ public sealed class ThumbnailJob(
                 "Illustrating recording {Recording} threw, which leaves the recording itself untouched.",
                 subject.Id.Wire);
 
-            return null;
+            return Worked.LeftAsItWas;
         }
     }
 
-    private IReadOnlyList<OutputRoot> WithinReach() => [.. mounts.OutputRoots.Select(mounted => mounted.Root)];
+    private async Task<ThumbnailRender?> RenderedAsync(
+        ThumbnailSubject subject,
+        string room,
+        ThumbnailPlan plan,
+        CancellationToken cancellationToken)
+    {
+        string held = Path.Combine(room, subject.FileName.Value);
+        ThumbnailRender render = await renderer.RenderAsync(Request(subject, held, plan), cancellationToken);
 
-    private string? Mounted(OutputRoot root)
-        => mounts.OutputRoots.FirstOrDefault(candidate => candidate.Root.Equals(root))?.Path;
+        if (render.Fault is not ThumbnailFault.SourceOutOfReach)
+        {
+            return render;
+        }
+
+        RecordingSource found = await sources.FindAsync(subject.Root, subject.FileName, cancellationToken);
+
+        if (found.Standing is RecordingSourceStanding.OutOfReach)
+        {
+            logger.LogInformation(
+                "Recording {Recording} was not found under output root {Root}, and that root is not within reach of "
+                + "this process, so the recording keeps its place in the queue and is not given up on.",
+                subject.Id.Wire,
+                subject.Root.Value);
+
+            return null;
+        }
+
+        return found.File is { } moved && !string.Equals(moved.FullName, held, StringComparison.Ordinal)
+            ? await renderer.RenderAsync(Request(subject, moved.FullName, plan), cancellationToken)
+            : render;
+    }
+
+    private ThumbnailRequest Request(ThumbnailSubject subject, string source, ThumbnailPlan plan)
+        => new(
+            source,
+            Path.Combine(settings.WrittenTo!, subject.Id.Wire + Extension),
+            subject.Service,
+            plan.At);
+
+    private string? Mounted(OutputRoot root) => mounts.WhereIs(root);
 }

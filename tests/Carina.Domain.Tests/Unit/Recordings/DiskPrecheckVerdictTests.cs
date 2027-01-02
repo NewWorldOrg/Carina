@@ -76,6 +76,31 @@ public sealed class DiskPrecheckVerdictTests
         Assert.Contains(detail.Fault, RecordingFaults.ThatCanInterrupt);
     }
 
+    [Theory(DisplayName = "BR-KD-010: a precheck names a shortage only where it measured one; where it could not confirm the disk — no answer, a disk the answer does not name, one not measured, one that cannot be written — it names that and not a shortage")]
+    [InlineData(DiskShortfall.NoRoomLeft, RecordingFault.RefusedByDiskPrecheck)]
+    [InlineData(DiskShortfall.ShortOfTheEstimate, RecordingFault.RefusedByDiskPrecheck)]
+    [InlineData(DiskShortfall.RootsUnknown, RecordingFault.UnconfirmedByDiskPrecheck)]
+    [InlineData(DiskShortfall.RootUndeclared, RecordingFault.UnconfirmedByDiskPrecheck)]
+    [InlineData(DiskShortfall.RootUnmeasured, RecordingFault.UnconfirmedByDiskPrecheck)]
+    [InlineData(DiskShortfall.RootNotWritable, RecordingFault.UnconfirmedByDiskPrecheck)]
+    public void APrecheckNamesAShortageOnlyWhereItMeasuredOne(DiskShortfall shortfall, RecordingFault named)
+    {
+        OutcomeDetail detail = DiskPrecheckVerdict.Of(shortfall, 10, 20, 1).Detail(Noon);
+
+        Assert.Equal(named, detail.Fault);
+        Assert.Equal(string.Empty, detail.Note);
+        Assert.Equal(Noon, detail.NoticedAt);
+        Assert.Contains(detail.Fault, RecordingFaults.ThatCanInterrupt);
+    }
+
+    [Fact(DisplayName = "BR-KD-010: every class a precheck can find is named as a shortage or as a disk not confirmed, none is left out")]
+    public void EveryClassAPrecheckCanFindIsNamedOneWayOrTheOther()
+        => Assert.All(
+            Enum.GetValues<DiskShortfall>(),
+            shortfall => Assert.Contains(
+                DiskPrecheckVerdict.Of(shortfall, 10, 20, 1).Detail(Noon).Fault,
+                new[] { RecordingFault.RefusedByDiskPrecheck, RecordingFault.UnconfirmedByDiskPrecheck }));
+
     [Fact]
     public void NoDetailAPrecheckHandsTheLedgerCarriesWordsOfItsOwn()
     {

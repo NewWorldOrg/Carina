@@ -32,7 +32,12 @@ public sealed class DriverIpcClientTests
         => ClientFor(socketPath, NullLogger<DriverIpcClient>.Instance);
 
     private static DriverIpcClient ClientFor(string socketPath, ILogger<DriverIpcClient> logger)
-        => new(Options.Create(new DriverOptions { SocketPath = socketPath }), logger);
+        => ClientFor(socketPath, logger, new HeardDiskAnswers());
+
+    private static DriverIpcClient ClientFor(string socketPath, ILogger<DriverIpcClient> logger, HeardDiskAnswers heard)
+        => new(Options.Create(new DriverOptions { SocketPath = socketPath }), logger, heard);
+
+    private const string MovedRecording = "0a1b2c3d-0000-4000-8000-000000000001";
 
     private static string[] TunerKeepingCapabilities =>
     [
@@ -205,6 +210,331 @@ public sealed class DriverIpcClientTests
         Assert.Equal("adapter0", devices[0].DeviceId);
         Assert.Equal([TunerKind.Terrestrial], devices[0].Kinds);
         Assert.Equal(DeviceDetection.Busy, devices[1].Detection);
+    }
+
+    [Fact(DisplayName = "reads the disks the driver found, with the name of each one that carries a mark")]
+    public async Task ReadsTheDisksTheDriverFound()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.Disks =
+        [
+            new StorageDiskDto { Folder = "shelf-a", Filesystem = "ext4", FreeBytes = 40, TotalBytes = 100, Name = "shelf-a-0a1b2c3d" },
+            new StorageDiskDto { Folder = "shelf-b", FreeBytes = 0, TotalBytes = 0, Problem = DiskProblems.Unmeasured },
+        ];
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<IReadOnlyList<StorageDiskDto>> call = await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out IReadOnlyList<StorageDiskDto>? disks));
+        Assert.Equal(
+            [("shelf-a", "shelf-a-0a1b2c3d", null), ("shelf-b", null, DiskProblems.Unmeasured)],
+            disks.Select(disk => (disk.Folder, disk.Name, disk.Problem)));
+        Assert.Equal(("ext4", 40L, 100L), (disks[0].Filesystem, disks[0].FreeBytes, disks[0].TotalBytes));
+    }
+
+    [Fact(DisplayName = "every answer about storage and about disks is handed, as the driver gave it, to whoever keeps the disks")]
+    public async Task EveryAnswerAboutStorageAndDisksIsHandedOn()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.Storage, DriverCapabilities.RecordingDisks]));
+        driver.Storage =
+        [
+            new StorageRootDto { Name = "primary", FreeBytes = 10, TotalBytes = 20, Writable = true },
+            new StorageRootDto { Name = "shelf-a-0a1b2c3d", Folder = "shelf-a", FreeBytes = 5, TotalBytes = 9, Writable = true },
+        ];
+        driver.Disks = [new StorageDiskDto { Folder = "shelf-a", FreeBytes = 5, TotalBytes = 9, Name = "shelf-a-0a1b2c3d" }];
+        HeardDiskAnswers heard = new();
+        using DriverIpcClient client = ClientFor(socketPath, NullLogger<DriverIpcClient>.Instance, heard);
+
+        await client.GetStorageAsync(CancellationToken.None);
+        await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.Equal(
+            [("primary", null), ("shelf-a-0a1b2c3d", "shelf-a")],
+            Assert.Single(heard.Storage).Select(root => (root.Name, root.Folder)));
+        Assert.Equal(
+            [("shelf-a-0a1b2c3d", "shelf-a")],
+            Assert.Single(heard.Disks).Select(disk => (disk.Name, (string?)disk.Folder)));
+    }
+
+    [Fact(DisplayName = "an answer the driver did not give is handed to nobody")]
+    public async Task AnAnswerTheDriverDidNotGiveIsHandedToNobody()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Recording]));
+        HeardDiskAnswers heard = new();
+        using DriverIpcClient client = ClientFor(socketPath, NullLogger<DriverIpcClient>.Instance, heard);
+
+        await client.GetStorageAsync(CancellationToken.None);
+        await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.Empty(heard.Storage);
+        Assert.Empty(heard.Disks);
+    }
+
+    [Fact(DisplayName = "a driver that does not declare recordingDisks is not asked for its disks")]
+    public async Task ADriverThatDoesNotFindDisksIsNotAskedForThem()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Storage]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<IReadOnlyList<StorageDiskDto>> call = await client.GetDisksAsync(CancellationToken.None);
+
+        Assert.Equal(DriverCallOutcome.Refused, call.Outcome);
+        Assert.Equal("capabilityMissing", call.Problem?.Title);
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Disks));
+    }
+
+    [Fact(DisplayName = "4.3: a disk is prepared by naming its folder, and the name the driver marked it with is read")]
+    public async Task ADiskIsPreparedByNamingItsFolder()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.Prepared = new StorageDiskDto { Folder = "shelf-a", FreeBytes = 40, TotalBytes = 100, Name = "shelf-a-0a1b2c3d" };
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<StorageDiskDto> call = await client.PrepareDiskAsync("shelf-a", CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out StorageDiskDto? prepared));
+        Assert.Equal(("shelf-a", "shelf-a-0a1b2c3d", 40L, 100L), (prepared.Folder, prepared.Name, prepared.FreeBytes, prepared.TotalBytes));
+        Assert.Equal("shelf-a", driver.LastPrepareRequest?.Folder);
+    }
+
+    [Theory(DisplayName = "9.2: what the driver says against preparing a disk comes back as its refusal, with the word it used")]
+    [InlineData(404, DiskRefusalTitles.UnknownDisk)]
+    [InlineData(409, DiskRefusalTitles.DiskNotUsable)]
+    [InlineData(503, DiskRefusalTitles.DiskNotWritable)]
+    public async Task WhatTheDriverSaysAgainstPreparingADiskComesBackAsItsRefusal(int status, string title)
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.RefusalsByPath[DriverEndpoints.Disks] = new FakeDriver.Refusal(status, new DriverProblem(title, ["why"]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<StorageDiskDto> call = await client.PrepareDiskAsync("shelf-a", CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, title), (call.Outcome, call.Problem?.Title));
+    }
+
+    [Fact(DisplayName = "a driver that does not declare recordingDisks is asked to prepare no disk, and one that is not there is told apart from it")]
+    public async Task ADriverThatDoesNotFindDisksIsAskedToPrepareNone()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Storage]));
+        using DriverIpcClient client = ClientFor(socketPath);
+        using DriverIpcClient nowhere = ClientFor(NewSocketPath());
+
+        DriverCall<StorageDiskDto> old = await client.PrepareDiskAsync("shelf-a", CancellationToken.None);
+        DriverCall<StorageDiskDto> unreached = await nowhere.PrepareDiskAsync("shelf-a", CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, "capabilityMissing"), (old.Outcome, old.Problem?.Title));
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Disks));
+        Assert.Null(driver.LastPrepareRequest);
+        Assert.Equal(DriverCallOutcome.Unreachable, unreached.Outcome);
+    }
+
+    [Fact(DisplayName = "a move is asked of the driver by naming the recording and the two disks, and its first answer is read")]
+    public async Task AMoveIsAskedByNamingTheRecordingAndTheTwoDisks()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.Move = new RecordingMoveDto
+        {
+            RecordingId = MovedRecording,
+            From = "primary",
+            To = "shelf-a-0a1b2c3d",
+            BytesCopied = 8,
+            BytesTotal = 64,
+            State = MoveStates.Copying,
+        };
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<RecordingMoveDto> call = await client.BeginMoveAsync(
+            new RecordingMoveRequest { RecordingId = MovedRecording, From = "primary", To = "shelf-a-0a1b2c3d" },
+            CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out RecordingMoveDto? move));
+        Assert.Equal((MoveStates.Copying, 8L, 64L), (move.State, move.BytesCopied, move.BytesTotal));
+        Assert.Equal(
+            (MovedRecording, "primary", "shelf-a-0a1b2c3d"),
+            (driver.LastMoveRequest?.RecordingId, driver.LastMoveRequest?.From, driver.LastMoveRequest?.To));
+    }
+
+    [Theory(DisplayName = "what the driver says against a move comes back as its refusal, with the word it used")]
+    [InlineData(409, "moveUnderWay")]
+    [InlineData(409, "targetHoldsAnotherFile")]
+    [InlineData(503, "outputUnavailable")]
+    [InlineData(400, "unknownOutputRoot")]
+    [InlineData(400, "rejected")]
+    [InlineData(404, "sourceMissing")]
+    public async Task WhatTheDriverSaysAgainstAMoveComesBackAsItsRefusal(int status, string title)
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.RefusalsByPath[DriverEndpoints.Moves] = new FakeDriver.Refusal(status, new DriverProblem(title, ["why"]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<RecordingMoveDto> begun = await client.BeginMoveAsync(
+            new RecordingMoveRequest { RecordingId = MovedRecording, From = "primary", To = "shelf-a-0a1b2c3d" },
+            CancellationToken.None);
+        DriverCall<IReadOnlyList<RecordingMoveDto>> stopped = await client.StopMovesAsync(CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, title), (begun.Outcome, begun.Problem?.Title));
+        Assert.Equal((DriverCallOutcome.Refused, title), (stopped.Outcome, stopped.Problem?.Title));
+    }
+
+    [Fact(DisplayName = "the moves the driver holds are read as it gives them, and so is what it holds once told to stop")]
+    public async Task TheMovesTheDriverHoldsAreReadAsItGivesThem()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        RecordingMoveDto held = new() { RecordingId = MovedRecording, From = "primary", To = "shelf-a-0a1b2c3d", State = MoveStates.Verifying };
+        driver.Moves = [held];
+        driver.MovesOnceStopped = [held with { State = MoveStates.Failed, Problem = MoveProblems.CopyFailed }];
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<IReadOnlyList<RecordingMoveDto>> listed = await client.GetMovesAsync(CancellationToken.None);
+        DriverCall<IReadOnlyList<RecordingMoveDto>> stopped = await client.StopMovesAsync(CancellationToken.None);
+
+        Assert.True(listed.TryGetValue(out IReadOnlyList<RecordingMoveDto>? moves));
+        Assert.Equal([(MovedRecording, MoveStates.Verifying, null)], moves.Select(move => (move.RecordingId, move.State, move.Problem)));
+        Assert.True(stopped.TryGetValue(out IReadOnlyList<RecordingMoveDto>? after));
+        Assert.Equal(
+            [(MovedRecording, MoveStates.Failed, MoveProblems.CopyFailed)],
+            after.Select(move => (move.RecordingId, move.State, move.Problem)));
+    }
+
+    [Theory(DisplayName = "the source of a move is erased by naming the recording and the two disks, and the driver says whether a file went")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheSourceOfAMoveIsErasedByNamingTheRecordingAndTheTwoDisks(bool wasThere)
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.SourceWasThere = wasThere;
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<RecordingErasedDto> call = await client.EraseMoveSourceAsync(
+            MovedRecording,
+            "primary",
+            "shelf-a-0a1b2c3d",
+            CancellationToken.None);
+
+        Assert.True(call.TryGetValue(out RecordingErasedDto? erased));
+        Assert.Equal((MovedRecording, wasThere), (erased.RecordingId, erased.FileRemoved));
+        Assert.Equal($"{MovedRecording} primary shelf-a-0a1b2c3d", driver.LastSourceErased);
+    }
+
+    [Fact(DisplayName = "a source whose target is not in place stays, and the refusal comes back with the driver's word")]
+    public async Task ASourceWhoseTargetIsNotInPlaceStays()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        driver.RefusalsByPath[$"{DriverEndpoints.Moves}/{MovedRecording}/{DriverEndpoints.MoveSourceSegment}"] =
+            new FakeDriver.Refusal(409, new DriverProblem(MoveProblems.TargetNotInPlace, ["why"]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<RecordingErasedDto> call = await client.EraseMoveSourceAsync(
+            MovedRecording,
+            "primary",
+            "shelf-a-0a1b2c3d",
+            CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, MoveProblems.TargetNotInPlace), (call.Outcome, call.Problem?.Title));
+        Assert.Null(driver.LastSourceErased);
+    }
+
+    [Fact(DisplayName = "a driver that does not declare recordingDisks is asked to move nothing, to stop nothing and to erase no source")]
+    public async Task ADriverThatDoesNotKeepSeveralDisksIsAskedToMoveNothing()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-old", capabilities: [DriverCapabilities.Storage, DriverCapabilities.RecordingErasure]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<RecordingMoveDto> begun = await client.BeginMoveAsync(
+            new RecordingMoveRequest { RecordingId = MovedRecording, From = "primary", To = "shelf-a-0a1b2c3d" },
+            CancellationToken.None);
+        DriverCall<IReadOnlyList<RecordingMoveDto>> listed = await client.GetMovesAsync(CancellationToken.None);
+        DriverCall<IReadOnlyList<RecordingMoveDto>> stopped = await client.StopMovesAsync(CancellationToken.None);
+        DriverCall<RecordingErasedDto> erased = await client.EraseMoveSourceAsync(
+            MovedRecording,
+            "primary",
+            "shelf-a-0a1b2c3d",
+            CancellationToken.None);
+
+        Assert.Equal(
+            ("capabilityMissing", "capabilityMissing", "capabilityMissing", "capabilityMissing"),
+            (begun.Problem?.Title, listed.Problem?.Title, stopped.Problem?.Title, erased.Problem?.Title));
+        Assert.Equal(0, driver.RequestsFor(DriverEndpoints.Moves));
+        Assert.Null(driver.LastMoveRequest);
+        Assert.Null(driver.LastSourceErased);
+    }
+
+    [Fact(DisplayName = "a driver that is not there answers no move, and the caller is told it could not be reached")]
+    public async Task ADriverThatIsNotThereAnswersNoMove()
+    {
+        using DriverIpcClient client = ClientFor(NewSocketPath());
+
+        DriverCall<RecordingMoveDto> begun = await client.BeginMoveAsync(
+            new RecordingMoveRequest { RecordingId = MovedRecording, From = "primary", To = "shelf-a-0a1b2c3d" },
+            CancellationToken.None);
+        DriverCall<IReadOnlyList<RecordingMoveDto>> listed = await client.GetMovesAsync(CancellationToken.None);
+        DriverCall<RecordingErasedDto> erased = await client.EraseMoveSourceAsync(
+            MovedRecording,
+            "primary",
+            "shelf-a-0a1b2c3d",
+            CancellationToken.None);
+
+        Assert.Equal(
+            [DriverCallOutcome.Unreachable, DriverCallOutcome.Unreachable, DriverCallOutcome.Unreachable],
+            [begun.Outcome, listed.Outcome, erased.Outcome]);
+    }
+
+    [Fact(DisplayName = "a source named in a way no path can carry is refused without asking the driver")]
+    public async Task ASourceNamedInAWayNoPathCanCarryIsRefused()
+    {
+        string socketPath = NewSocketPath();
+        await using FakeDriver driver = await FakeDriver.StartAsync(
+            socketPath,
+            FakeDriver.HelloFor("instance-a", capabilities: [DriverCapabilities.RecordingDisks]));
+        using DriverIpcClient client = ClientFor(socketPath);
+
+        DriverCall<RecordingErasedDto> call = await client.EraseMoveSourceAsync(
+            MovedRecording,
+            "primary",
+            "../elsewhere",
+            CancellationToken.None);
+
+        Assert.Equal((DriverCallOutcome.Refused, "rejected"), (call.Outcome, call.Problem?.Title));
+        Assert.Null(driver.LastSourceErased);
     }
 
     [Fact(DisplayName = "FR-002: reads the driver's lines after the one named, as many as asked for")]

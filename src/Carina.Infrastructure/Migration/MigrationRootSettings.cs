@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Configuration;
+using Carina.Infrastructure.Recordings;
 
 namespace Carina.Infrastructure.Migration;
 
@@ -24,11 +25,11 @@ public sealed class MigrationRootSettings
         ArgumentException.ThrowIfNullOrWhiteSpace(into);
 
         read = null;
-        IntegritySettings declared;
+        IOutputRootMounts declared;
 
         try
         {
-            declared = new IntegrityOptions { OutputRoots = environment(DeclarationVariable) }.Read();
+            declared = new OutputRootMounts(new IntegrityOptions { OutputRoots = environment(DeclarationVariable) }.Read());
         }
         catch (ArgumentException unusable)
         {
@@ -38,7 +39,7 @@ public sealed class MigrationRootSettings
             return false;
         }
 
-        if (!declared.WalksAnything)
+        if (declared.All().Count is 0)
         {
             problem = $"{DeclarationVariable} declares no output root, and a recording carried into a root "
                 + "nothing declares can afterwards be neither played, swept, weighed nor deleted. Declare the "
@@ -48,13 +49,13 @@ public sealed class MigrationRootSettings
         }
 
         string wanted = Settled(into);
-        StorageRootPath? mounted = declared.OutputRoots
+        StorageRootPath? mounted = declared.All()
             .FirstOrDefault(candidate => string.Equals(Settled(candidate.Path), wanted, StringComparison.Ordinal));
 
         if (mounted is null)
         {
             problem = $"'{into}' is none of the output roots {DeclarationVariable} declares "
-                + $"({string.Join(", ", declared.OutputRoots.Select(root => root.Path))}), and a recording "
+                + $"({string.Join(", ", declared.All().Select(root => root.Path))}), and a recording "
                 + "carried into a root nothing declares can afterwards be neither played, swept, weighed nor "
                 + "deleted. Carry into one of the declared roots, or declare this one, and run this again.";
 

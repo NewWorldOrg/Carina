@@ -10,6 +10,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Logs;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -144,6 +145,33 @@ public sealed class ExportLogLinesActionTests
         Assert.Equal(
             "2031-03-04 21:00:01.000 INFO API Carina.Made.Up <path-1>.ts <path-2>.mp4 <path-3>.tmp <path-4>.jpg <path-5>.captions /srv/made-up/other/f.ts\n",
             Body(await response.Content.ReadAsStringAsync()));
+    }
+
+    [Fact(DisplayName = "S-4: the recordings' places hidden are those mounted when the export is asked for")]
+    public async Task TheRecordingsPlacesHiddenAreThoseMountedWhenTheExportIsAskedFor()
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(new OutputRoot("primary"), "/srv/made-up/recorded"));
+        await using LogsFeature feature = new(services => services.AddSingleton<IOutputRootMounts>(mounts));
+        feature.Lines.Hold(Line(
+            1,
+            LogLevel.Information,
+            LogSource.Api,
+            "/srv/made-up/recorded/a.ts /srv/made-up/added/b.ts",
+            at: 1));
+
+        using HttpResponseMessage before = await GetAsync(feature, "/api/logs/export?redact=true");
+        mounts.Hold(
+            new StorageRootPath(new OutputRoot("primary"), "/srv/made-up/recorded"),
+            new StorageRootPath(new OutputRoot("added"), "/srv/made-up/added"));
+        using HttpResponseMessage after = await GetAsync(feature, "/api/logs/export?redact=true");
+
+        Assert.Equal(
+            "2031-03-04 21:00:01.000 INFO API Carina.Made.Up <path-1>.ts /srv/made-up/added/b.ts\n",
+            Body(await before.Content.ReadAsStringAsync()));
+        Assert.Equal(
+            "2031-03-04 21:00:01.000 INFO API Carina.Made.Up <path-1>.ts <path-2>.ts\n",
+            Body(await after.Content.ReadAsStringAsync()));
     }
 
     [Fact(DisplayName = "S-4: above the size for compressing, the file comes as .log.gz and holds the same text")]

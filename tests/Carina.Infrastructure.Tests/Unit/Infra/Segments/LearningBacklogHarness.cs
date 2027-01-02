@@ -33,7 +33,7 @@ internal sealed class HeldLearningBacklog(
         => Task.FromResult<IReadOnlyList<BackloggedRecording>>(
         [
             .. worklist.Recordings
-                .Where(recording => recording.Outcome is not (null or RecordingOutcome.Failed) && withinReach.Contains(recording.OutputRoot))
+                .Where(recording => recording.Outcome is not (null or RecordingOutcome.Failed) && (worklist.HandsOverWhatIsOutOfReach || withinReach.Contains(recording.OutputRoot)))
                 .Select(recording => new BackloggedRecording(recording, records.Row(recording.Id)))
                 .Where(next => next.Record?.AwaitsReading(ExtractionVersion.Current, next.Recording.StoppedAtActual) ?? true)
                 .OrderByDescending(next => next.Recording.StartedAtActual)
@@ -319,7 +319,8 @@ internal sealed class LearningBacklogHarness : IDisposable
                 NullLogger<ReducedCopyImports>.Instance),
             clock is null ? Store : new LearningRecords(provider.GetRequiredService<IServiceScopeFactory>(), clock),
             Captions,
-            Mounts,
+            new OutputRootMounts(Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             settings ?? LearningBacklogSettings.Default,
             clock ?? new StillClock(Now),
             Log);

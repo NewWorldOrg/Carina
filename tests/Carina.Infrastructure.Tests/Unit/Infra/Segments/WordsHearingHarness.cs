@@ -6,6 +6,7 @@ using Carina.Domain.Programmes;
 using Carina.Domain.Recordings;
 using Carina.Domain.Reservations;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Segments;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.Infrastructure.Tests.Fixtures.Reservations;
@@ -78,6 +79,8 @@ internal sealed class WordsHearingHarness : IDisposable
 
     public static readonly DateTime HeardAt = SegmentDetectionHarness.Now.AddMinutes(1);
 
+    public static readonly OutputRoot Unmounted = new("elsewhere");
+
     private static readonly OutputRoot Root = new("primary");
 
     private readonly TempTree tree = new();
@@ -112,12 +115,13 @@ internal sealed class WordsHearingHarness : IDisposable
             Models,
             Standings,
             Detection.Lowest,
-            Mounts,
+            new OutputRootMounts(Mounts),
+            new BoundedDiskReads(TimeProvider.System),
             Settings,
             clock ?? new FixedClock(HeardAt),
             Log);
 
-    public async Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true, double[]? cuts = null)
+    public async Task<RecordingId> DetectedAsync(int daysAgo, bool withAFile = true, double[]? cuts = null, OutputRoot? under = null)
     {
         RecordingId id = await Detection.ReadAsync(daysAgo, "架空の物語", cuts: cuts ?? ABreak);
         ProgrammeCopy copy = Detection.Records.Row(id)!.Programme;
@@ -125,7 +129,7 @@ internal sealed class WordsHearingHarness : IDisposable
             id,
             null,
             new ProgrammeRef(copy.NetworkId, copy.ServiceId, new EventId(700 + daysAgo), copy.ProgrammeStartsAt),
-            Root,
+            under ?? Root,
             RecordingFileName.For(id, ".m2ts"),
             copy.RecordingStartedAt,
             copy.RecordingStartedAt.AddHours(1),

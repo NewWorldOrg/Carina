@@ -853,6 +853,7 @@ public sealed class RecordingsSchemaTests(MigratedScratchDatabase database)
 
     [Theory]
     [InlineData("RefusedByDiskPrecheck", 40051)]
+    [InlineData("UnconfirmedByDiskPrecheck", 40059)]
     [InlineData("DiskExhausted", 40052)]
     [InlineData("StoppedByHand", 40053)]
     [InlineData("DrainGraceExpired", 40054)]

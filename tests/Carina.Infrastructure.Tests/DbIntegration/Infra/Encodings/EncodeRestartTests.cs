@@ -76,7 +76,7 @@ public sealed class EncodeRestartTests(RepositoryDatabase database) : IAsyncLife
 
         await using (AsyncServiceScope looking = standingIn.CreateAsyncScope())
         {
-            before = (await Jobs(looking).ClaimNextAsync(EncodeHarness.Started.AddMinutes(1), Cancel)).Standing;
+            before = (await Jobs(looking).ClaimNextAsync(EncodeHarness.Started.AddMinutes(1), [EncodeHarness.Primary], Cancel)).Standing;
         }
 
         await using (AsyncServiceScope looking = standingIn.CreateAsyncScope())
@@ -85,7 +85,7 @@ public sealed class EncodeRestartTests(RepositoryDatabase database) : IAsyncLife
         }
 
         await using AsyncServiceScope claiming = container.CreateAsyncScope();
-        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(harness.Clock.GetUtcNow().UtcDateTime.AddMinutes(1), Cancel);
+        EncodeClaim claim = await Jobs(claiming).ClaimNextAsync(harness.Clock.GetUtcNow().UtcDateTime.AddMinutes(1), [EncodeHarness.Primary], Cancel);
         EncodeJob putBackJob = (await Jobs(claiming).FindAsync(written.Id, Cancel))!;
 
         Assert.Equal(EncodeClaimStanding.AnotherIsRunning, before);

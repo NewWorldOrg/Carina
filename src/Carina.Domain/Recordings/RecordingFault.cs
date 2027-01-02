@@ -38,6 +38,20 @@ public enum RecordingFault
     LeftRunningUnwatched = 16,
 
     DriverReplaced = 17,
+
+    StorageUnavailable = 18,
+
+    FixedDiskNotFound = 19,
+
+    FixedDiskUnmeasured = 20,
+
+    FixedDiskNotWritable = 21,
+
+    FixedDiskShortOfRoom = 22,
+
+    FixedDiskStartUnanswered = 23,
+
+    UnconfirmedByDiskPrecheck = 24,
 }
 
 public sealed record OutcomeDetail(RecordingFault Fault, TuneFailureKind? TuneFailure, string Note, DateTime NoticedAt)
@@ -76,11 +90,22 @@ public static class RecordingFaults
         RecordingFault.ScramblingUnresolved,
         RecordingFault.LeftRunningUnwatched,
         RecordingFault.DriverReplaced,
+        RecordingFault.StorageUnavailable,
+        RecordingFault.UnconfirmedByDiskPrecheck,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatExplainTheWindow =
     [
         RecordingFault.EndStillUndecided,
+    ];
+
+    public static readonly IReadOnlyList<RecordingFault> ThatExplainTheDisk =
+    [
+        RecordingFault.FixedDiskNotFound,
+        RecordingFault.FixedDiskUnmeasured,
+        RecordingFault.FixedDiskNotWritable,
+        RecordingFault.FixedDiskShortOfRoom,
+        RecordingFault.FixedDiskStartUnanswered,
     ];
 
     public static readonly IReadOnlyList<RecordingFault> ThatReachedTheTuner =
@@ -91,10 +116,27 @@ public static class RecordingFaults
         RecordingFault.ScramblingUnresolved,
     ];
 
+    public static readonly IReadOnlyList<RecordingFault> ThatNobodyWatched =
+    [
+        RecordingFault.LeftRunningUnwatched,
+        RecordingFault.DriverReplaced,
+    ];
+
     public static bool CutShortOnlyByHand(RecordingOutcome? outcome, IReadOnlyCollection<RecordingFault> faults)
         => outcome is RecordingOutcome.Truncated
-            && faults.Count > 0
-            && faults.All(fault => fault is RecordingFault.StoppedByHand);
+            && faults.Any(fault => fault is RecordingFault.StoppedByHand)
+            && faults.All(fault => fault is RecordingFault.StoppedByHand || ThatExplainTheDisk.Contains(fault));
+
+    public static RecordingFault OfTheFixedDiskPassedOver(DiskPassedOver because)
+        => because switch
+        {
+            DiskPassedOver.NotFound => RecordingFault.FixedDiskNotFound,
+            DiskPassedOver.Unmeasured => RecordingFault.FixedDiskUnmeasured,
+            DiskPassedOver.NotWritable => RecordingFault.FixedDiskNotWritable,
+            DiskPassedOver.ShortOfRoom => RecordingFault.FixedDiskShortOfRoom,
+            DiskPassedOver.StartUnanswered => RecordingFault.FixedDiskStartUnanswered,
+            _ => throw new ArgumentOutOfRangeException(nameof(because), because, "A disk is passed over for one of the five reasons."),
+        };
 
     public static IReadOnlyList<RecordingFault> OfTheFileAsWeighed(long? fileSizeBytes)
         => fileSizeBytes switch
@@ -103,6 +145,27 @@ public static class RecordingFaults
             0 => [RecordingFault.NothingLanded],
             _ => [],
         };
+
+    public static long? SizeAsWeighed(long? fileSizeObserved, IEnumerable<OutcomeDetail> detail)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+
+        return detail.Any(noted => noted.Fault is RecordingFault.SizeUnobserved) ? null : fileSizeObserved;
+    }
+
+    public static bool MayHaveLeftAFile(
+        long? fileSizeObserved,
+        long writtenDurationMs,
+        long? packetsCounted,
+        IReadOnlyCollection<OutcomeDetail> detail)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+
+        return SizeAsWeighed(fileSizeObserved, detail) is not null
+            || writtenDurationMs > 0
+            || packetsCounted > 0
+            || detail.Any(noted => ThatNobodyWatched.Contains(noted.Fault));
+    }
 
     public static IReadOnlyList<RecordingFault> OfAFullDisk(long? fileSizeBytes)
         => [RecordingFault.DiskExhausted, .. OfTheFileAsWeighed(fileSizeBytes)];

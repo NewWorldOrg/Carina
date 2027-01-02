@@ -60,9 +60,12 @@ public sealed class RecordingStreamSupervisor(
 
     private const string NotJudgedYet = "an end that could not be judged yet";
 
+    private const string NotWeighedYet = "a file that did not say how large it is";
+
     private const string NotStoodDown = "a session that could not be asked to stop";
 
-    private static readonly string[] Troubles = [OutOfTouchWith, LeftWithoutAStream, NotTunable, NotJudgedYet, NotStoodDown];
+    private static readonly string[] Troubles =
+        [OutOfTouchWith, LeftWithoutAStream, NotTunable, NotJudgedYet, NotWeighedYet, NotStoodDown];
 
     private readonly TroublesAlreadyTold told = new();
 
@@ -205,7 +208,16 @@ public sealed class RecordingStreamSupervisor(
         Tally tally,
         CancellationToken cancellationToken)
     {
-        long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        FileWeighing weighing = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+
+        if (weighing.IsUnanswered)
+        {
+            LeaveUnweighed(recording);
+
+            return;
+        }
+
+        long? weighed = weighing.Bytes;
 
         bool failed = await ApplyAsync(
             recording.Id,
@@ -558,13 +570,30 @@ public sealed class RecordingStreamSupervisor(
         }
     }
 
+    private void LeaveUnweighed(Recording recording)
+        => logger.Log(
+            told.IsNews(NotWeighedYet, recording.Id.Value, recording.OutputRoot.Value) ? LogLevel.Warning : LogLevel.Debug,
+            "The file of recording {Recording} under output root {Root} did not say how large it is in time, so "
+            + "the recording is not concluded on this pass and is weighed again on the next.",
+            recording.Id.Wire,
+            recording.OutputRoot.Value);
+
     private async Task MarkWhatWasLeftBehindAsync(
         Recording recording,
         DateTime now,
         Tally tally,
         CancellationToken cancellationToken)
     {
-        long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        FileWeighing weighing = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+
+        if (weighing.IsUnanswered)
+        {
+            LeaveUnweighed(recording);
+
+            return;
+        }
+
+        long? weighed = weighing.Bytes;
         QualityBands bands = await BandsAsync(now, cancellationToken);
         RecordingOutcome outcome = OrphanRecovery.WhatIsLeftOf(weighed);
 
@@ -613,7 +642,16 @@ public sealed class RecordingStreamSupervisor(
             return;
         }
 
-        long? weighed = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+        FileWeighing weighing = await weigher.WeighAsync(recording.OutputRoot, recording.FileName, cancellationToken);
+
+        if (weighing.IsUnanswered)
+        {
+            LeaveUnweighed(recording);
+
+            return;
+        }
+
+        long? weighed = weighing.Bytes;
         DateTime? lastWritten = await weigher.LastWrittenAsync(
             recording.OutputRoot,
             recording.FileName,
@@ -800,6 +838,7 @@ public sealed class RecordingStreamSupervisor(
         {
             SessionStopReason.Preempted => RecordingFault.TunerContended,
             SessionStopReason.DrainCapReached => RecordingFault.DrainGraceExpired,
+            SessionStopReason.RecordingFailed => RecordingFault.StorageUnavailable,
             _ => SessionRefusalReading.TuneFailureIn(session) is null
                 ? RecordingFault.DriverLost
                 : RecordingFault.TuneFailed,

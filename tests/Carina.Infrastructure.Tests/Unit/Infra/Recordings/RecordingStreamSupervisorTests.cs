@@ -167,6 +167,7 @@ public sealed class RecordingStreamSupervisorTests
     {
         Assert.Equal(RecordingFault.TunerContended, await BrokeBy(SessionStopReason.Preempted));
         Assert.Equal(RecordingFault.DrainGraceExpired, await BrokeBy(SessionStopReason.DrainCapReached));
+        Assert.Equal(RecordingFault.StorageUnavailable, await BrokeBy(SessionStopReason.RecordingFailed));
         Assert.Equal(RecordingFault.DriverLost, await BrokeBy(SessionStopReason.DeviceFailed));
         Assert.Equal(RecordingFault.DriverLost, await BrokeBy(null));
     }
@@ -957,6 +958,84 @@ public sealed class RecordingStreamSupervisorTests
         Assert.Equal(0, read.FileSizeObserved);
     }
 
+    [Fact(DisplayName = "a recording whose file did not say how large it is in time is not judged on that pass, and is judged on the pass that reads it")]
+    public async Task ARecordingWhoseFileWasNotWeighedInTimeIsJudgedOnThePassThatReadsIt()
+    {
+        Recording recording = CountedUntilTheLastPass();
+        StreamLedger ledger = new();
+        ledger.Hold(recording);
+        WeighedFiles files = new() { Weighs = 3_400_000_000, Unanswered = true };
+        RecordingStreamSupervisor supervisor = Supervisor(
+            ledger,
+            Ending(recording, WhatTheSessionEndedWith),
+            new WatchClock(Ended),
+            files);
+
+        RecordingWatch unread = await supervisor.WatchAsync(Cancel);
+        Recording left = ledger.Read(recording.Id);
+        files.Unanswered = false;
+        RecordingWatch read = await supervisor.WatchAsync(Cancel);
+        Recording judged = ledger.Read(recording.Id);
+
+        Assert.Equal(0, unread.Settled);
+        Assert.True(left.IsInFlight);
+        Assert.Null(left.Outcome);
+        Assert.Null(left.FileSizeObserved);
+        Assert.Equal(1, read.Settled);
+        Assert.NotNull(judged.Outcome);
+        Assert.Equal(3_400_000_000, judged.FileSizeObserved);
+    }
+
+    [Fact(DisplayName = "a recording whose disk filled is not failed on a pass that could not weigh its file in time, and is failed with its weight on the pass that could")]
+    public async Task ARecordingWhoseDiskFilledIsFailedOnThePassThatWeighsItsFile()
+    {
+        Recording recording = InFlight();
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        var driver = new WatchedDriver();
+        driver.Holding[RecordingSessions.Named(recording.Id)] =
+            Over(recording, SessionStopReason.RecordingFailed, SessionRefusalTitles.DiskFull);
+        WeighedFiles files = new() { Weighs = WhatLandedBeforeTheDiskFilled, Unanswered = true };
+        RecordingStreamSupervisor supervisor = Supervisor(ledger, driver, new WatchClock(Airs.AddMinutes(10)), files);
+
+        RecordingWatch unread = await supervisor.WatchAsync(Cancel);
+        Recording left = ledger.Read(recording.Id);
+        files.Unanswered = false;
+        RecordingWatch read = await supervisor.WatchAsync(Cancel);
+        Recording failed = ledger.Read(recording.Id);
+
+        Assert.Equal(0, unread.Settled);
+        Assert.True(left.IsInFlight);
+        Assert.Empty(left.OutcomeDetail);
+        Assert.Empty(driver.Started);
+        Assert.Equal(1, read.Settled);
+        Assert.Equal(RecordingOutcome.Failed, failed.Outcome);
+        Assert.Equal(WhatLandedBeforeTheDiskFilled, failed.FileSizeObserved);
+    }
+
+    [Fact(DisplayName = "a recording over and unknown to the driver is not marked on a pass that could not weigh its file in time, and is marked with its weight on the pass that could")]
+    public async Task ARecordingLeftBehindIsMarkedOnThePassThatWeighsItsFile()
+    {
+        Recording recording = Ready(TimeSpan.FromMinutes(30), asked: true);
+        var ledger = new StreamLedger();
+        ledger.Hold(recording);
+        WeighedFiles files = new() { Weighs = 3_400_000_000, Unanswered = true };
+        RecordingStreamSupervisor supervisor = Supervisor(ledger, new WatchedDriver(), new WatchClock(Ended), files);
+
+        RecordingWatch unread = await supervisor.WatchAsync(Cancel);
+        Recording left = ledger.Read(recording.Id);
+        files.Unanswered = false;
+        RecordingWatch read = await supervisor.WatchAsync(Cancel);
+        Recording marked = ledger.Read(recording.Id);
+
+        Assert.Equal(0, unread.Settled);
+        Assert.True(left.IsInFlight);
+        Assert.Null(left.Outcome);
+        Assert.Equal(1, read.Settled);
+        Assert.Contains(marked.OutcomeDetail, detail => detail.Fault is RecordingFault.LeftRunningUnwatched);
+        Assert.Equal(3_400_000_000, marked.FileSizeObserved);
+    }
+
     [Fact]
     public async Task ARecordingThatFailedOnAFullDiskIsNotOpenedAgainOnTheNextPass()
     {
@@ -1005,9 +1084,13 @@ public sealed class RecordingStreamSupervisorTests
     }
 
     [Theory]
-    [InlineData(SessionStopReason.RecordingFailed, null)]
-    [InlineData(SessionStopReason.DeviceFailed, SessionRefusalTitles.DiskFull)]
-    public async Task AStreamThatDidNotEndOnAFullDiskIsStillABreakToMend(SessionStopReason reason, string? title)
+    [InlineData(SessionStopReason.RecordingFailed, null, RecordingFault.StorageUnavailable)]
+    [InlineData(SessionStopReason.RecordingFailed, SessionRefusalTitles.OutputUnavailable, RecordingFault.StorageUnavailable)]
+    [InlineData(SessionStopReason.DeviceFailed, SessionRefusalTitles.DiskFull, RecordingFault.DriverLost)]
+    public async Task AStreamThatDidNotEndOnAFullDiskIsStillABreakToMend(
+        SessionStopReason reason,
+        string? title,
+        RecordingFault brokenBy)
     {
         Recording recording = InFlight();
         var ledger = new StreamLedger();
@@ -1023,7 +1106,8 @@ public sealed class RecordingStreamSupervisorTests
         Assert.NotEmpty(driver.Started);
         Assert.Equal(1, watch.Broken);
         Assert.Null(read.Outcome);
-        Assert.Equal(RecordingFault.DriverLost, Assert.Single(read.Interruptions).Fault);
+        Assert.Equal(brokenBy, Assert.Single(read.Interruptions).Fault);
+        Assert.Empty(read.OutcomeDetail);
     }
 
     [Theory]

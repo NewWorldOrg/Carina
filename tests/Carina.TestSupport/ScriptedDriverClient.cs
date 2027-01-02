@@ -380,6 +380,9 @@ public sealed class ScriptedDriverClient : IDriverClient
         }
     }
 
+    public Task<DriverCall<IReadOnlyList<StorageDiskDto>>> GetDisksAsync(CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
     public async Task<DriverCall<IReadOnlyList<StorageRootDto>>> GetStorageAsync(
         CancellationToken cancellationToken)
     {

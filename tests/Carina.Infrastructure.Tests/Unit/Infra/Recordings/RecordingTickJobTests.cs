@@ -508,7 +508,7 @@ public sealed class RecordingTickJobTests
 
         services.AddScoped(_ =>
         {
-            var disks = new DiskPrecheckService(new StorageMonitor(driver, clock, StorageMonitorSettings.Default));
+            DiskPrecheckService disks = DiskPlacing.Service(driver, clock, settings: held);
             var programmes = new HeldProgrammes();
             RefusalLedger kept = ledger ?? new RefusalLedger();
 
@@ -517,6 +517,7 @@ public sealed class RecordingTickJobTests
                 recordings,
                 programmes,
                 new ResolvedTuning(Terrestrial),
+                kept.Disks,
                 disks,
                 driver,
                 new ProgramExtensionFollower(

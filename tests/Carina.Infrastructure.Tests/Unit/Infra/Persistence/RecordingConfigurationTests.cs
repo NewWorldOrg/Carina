@@ -38,13 +38,27 @@ public sealed class RecordingConfigurationTests
     {
         using CarinaDbContext context = Context();
 
-        Assert.Empty(context.Model
-            .GetEntityTypes()
-            .SelectMany(entityType => entityType.GetForeignKeys())
-            .Where(key => key.DeclaringEntityType.GetTableName() == Ledger
-                || key.PrincipalEntityType.GetTableName() == Ledger)
-            .Select(key => $"{key.DeclaringEntityType.GetTableName()} -> {key.PrincipalEntityType.GetTableName()}")
-            .Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["recording_move -> recording"],
+            context.Model
+                .GetEntityTypes()
+                .SelectMany(entityType => entityType.GetForeignKeys())
+                .Where(key => key.DeclaringEntityType.GetTableName() == Ledger
+                    || key.PrincipalEntityType.GetTableName() == Ledger)
+                .Select(key => $"{key.DeclaringEntityType.GetTableName()} -> {key.PrincipalEntityType.GetTableName()}")
+                .Order(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "the one key that points at the ledger is the move of a recording, which goes when its recording goes")]
+    public void TheOneKeyThatPointsAtTheLedgerIsTheMoveOfARecording()
+    {
+        using CarinaDbContext context = Context();
+
+        IForeignKey key = Assert.Single(TableOf(context, "recording_move").GetForeignKeys());
+
+        Assert.Equal(
+            (Ledger, DeleteBehavior.Cascade, "recording_id"),
+            (key.PrincipalEntityType.GetTableName(), key.DeleteBehavior, Assert.Single(key.Properties).GetColumnName()));
     }
 
     [Fact(DisplayName = "the three tables it must not point at are in the model, for the rule to have weighed them")]

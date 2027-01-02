@@ -4,6 +4,7 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Machines;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Encodings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 using Carina.TestSupport;
@@ -309,7 +310,7 @@ public sealed class EncodeQualityMeasurerTests : IDisposable
         Func<CancellationToken, Task<bool>>? givesWay = null)
     {
         var settings = new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, shelf.Root)] };
-        var room = new EncodeQualityRoom(new EncodePlaces(new IntegritySettings(), settings), NullLogger<EncodeQualityRoom>.Instance);
+        var room = new EncodeQualityRoom(new EncodePlaces(new OutputRootMounts(new IntegritySettings()), settings), NullLogger<EncodeQualityRoom>.Instance);
         var measurer = new EncodeQualityMeasurer(
             samples,
             programme,

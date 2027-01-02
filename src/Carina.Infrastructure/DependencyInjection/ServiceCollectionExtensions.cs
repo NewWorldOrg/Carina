@@ -392,6 +392,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDriverStatusReader, MonitoredDriverStatusReader>();
         services.AddSingleton<DriverIpcClient>();
         services.AddSingleton<IDriverClient>(provider => provider.GetRequiredService<DriverIpcClient>());
+        services.AddSingleton<IRecordingMoveDriver>(provider => provider.GetRequiredService<DriverIpcClient>());
+        services.AddSingleton<IRecordingDiskDriver>(provider => provider.GetRequiredService<DriverIpcClient>());
         services.AddSingleton<IConditionalAccessCardReader>(provider => provider.GetRequiredService<DriverIpcClient>());
         services.AddSingleton<ICardReaderStatusReader>(provider => provider.GetRequiredService<DriverIpcClient>());
         services.AddSingleton<DriverConnectionMonitor>();
@@ -403,6 +405,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(DriverSupervisionSettings.Default);
         services.TryAddSingleton(StorageMonitorSettings.Default);
         services.TryAddSingleton<StorageMonitor>();
+        services.TryAddSingleton<DiskFolderLooks>();
         services.TryAddSingleton<DiskPrecheckService>();
         services.TryAddSingleton<RecordingSettings>(provider =>
             provider.GetRequiredService<IOptions<RecordingOptions>>().Value.Read());
@@ -424,6 +427,7 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<MachineSettings>(),
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IntegrityCheckJob>();
+        services.AddSingleton<IIntegrityCheckWatch>(provider => provider.GetRequiredService<IntegrityCheckJob>());
         services.TryAddSingleton<ThumbnailSettings>(provider =>
             provider.GetRequiredService<IOptions<ThumbnailOptions>>().Value.Read());
         services.TryAddSingleton<IThumbnailRenderer, FfmpegThumbnailRenderer>();
@@ -484,9 +488,11 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<EncodeSettings>(provider =>
             provider.GetRequiredService<IOptions<EncodingOptions>>().Value.Read());
         services.TryAddSingleton<EncodePlaces>();
-        services.TryAddSingleton(provider => LogStoragePlaces.Of(
+        services.TryAddSingleton<RecordingSources>();
+        services.TryAddTransient(provider => LogStoragePlaces.Of(
         [
-            .. provider.GetRequiredService<IntegritySettings>().OutputRoots.Select(root => root.Path),
+            .. provider.WhereRecordingsAreMounted(),
+            provider.GetRequiredService<RecordingSettings>().DisksFolder,
             .. provider.GetRequiredService<EncodeSettings>().OutputRoots.Select(root => root.Path),
             provider.GetRequiredService<EncodeSettings>().WorkedIn,
             provider.GetRequiredService<ThumbnailSettings>().WrittenTo,
@@ -588,6 +594,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<LocalAccountBootstrap>();
         services.AddHostedService<ClientSecretSealing>();
         services.AddHostedService<AuthUpkeepJob>();
+        services.AddHostedService(provider => provider.GetRequiredService<KnownRecordingDisks>());
         services.AddHostedService<DriverConnectionSupervisor>();
         services.AddHostedService<AppEventHubLifetime>();
         services.AddHostedService(provider => provider.GetRequiredService<ScanRunner>());

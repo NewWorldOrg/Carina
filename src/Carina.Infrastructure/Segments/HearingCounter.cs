@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Carina.Infrastructure.Segments;
 
-public sealed class HearingCounter(CarinaDbContext context, IntegritySettings mounts, WordsHearingJob job) : IHearingCounter
+public sealed class HearingCounter(CarinaDbContext context, IOutputRootMounts mounts, WordsHearingJob job) : IHearingCounter
 {
     public async Task<HearingCounts> CountAsync(SpeechModel model, CancellationToken cancellationToken)
     {

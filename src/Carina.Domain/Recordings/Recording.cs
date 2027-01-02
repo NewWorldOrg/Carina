@@ -10,6 +10,8 @@ namespace Carina.Domain.Recordings;
 
 public sealed class Recording
 {
+    public static readonly TimeSpan WindingUp = TimeSpan.FromMinutes(2);
+
     private List<Interruption> interruptions = [];
 
     private List<RecordingGap> gaps = [];
@@ -196,6 +198,8 @@ public sealed class Recording
     public TimeSpan Written => TimeSpan.FromMilliseconds(WrittenDurationMs);
 
     public bool IsOver(DateTime now) => AbortedAt is not null || ExpectedWindowEnd <= now;
+
+    public bool MayStillBeWritten(DateTime now) => IsInFlight && now < (AbortedAt ?? ExpectedWindowEnd) + WindingUp;
 
     public bool IsDueToStop(DateTime now) => AbortedAt is null && ExpectedWindowEnd <= now;
 
@@ -631,6 +635,25 @@ public sealed class Recording
 
         ThumbnailState = thumbnailState;
         ThumbnailFault = thumbnailFault;
+    }
+
+    public void MovedTo(OutputRoot disk)
+    {
+        ArgumentNullException.ThrowIfNull(disk);
+
+        if (IsInFlight)
+        {
+            throw new InvalidOperationException(
+                "A recording still being written stays on the disk it is written to, so it is never moved.");
+        }
+
+        if (disk.Equals(OutputRoot))
+        {
+            throw new InvalidOperationException(
+                $"The recording is on '{disk.Value}' already; a move takes it to another disk.");
+        }
+
+        OutputRoot = disk;
     }
 
     public void Erased(RecordingErasure erasure, DateTime at)

@@ -8,6 +8,7 @@ using Carina.Domain.DriverStatus;
 using Carina.Domain.Encodings;
 using Carina.Domain.Events;
 using Carina.Domain.Integrity;
+using Carina.Domain.Logs;
 using Carina.Domain.Machines;
 using Carina.Domain.Migration;
 using Carina.Domain.Notifications;
@@ -153,6 +154,34 @@ public sealed class ServiceCollectionExtensionsTests
         using ServiceProvider provider = Build(ValidSettings());
 
         Assert.Single(provider.GetServices<IHostedService>().OfType<RecordingTickJob>());
+    }
+
+    [Fact(DisplayName = "9.3: everything the list of disks and its switches reach for is registered, and preparing a disk goes through the one client that talks to the driver")]
+    public void RegistersEverythingTheListOfDisksReachesFor()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+        using IServiceScope scope = provider.CreateScope();
+
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingDiskBoard>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingDiskDomainService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingMoveDomainService>());
+        Assert.IsType<LocalDiskFolderSight>(provider.GetRequiredService<IDiskFolderSight>());
+        Assert.Same(provider.GetRequiredService<IDriverClient>(), provider.GetRequiredService<IRecordingDiskDriver>());
+        Assert.Same(provider.GetRequiredService<KnownRecordingDisks>(), provider.GetRequiredService<IDiskAnswerHook>());
+    }
+
+    [Fact(DisplayName = "7.1: one job moves recordings between disks, and the host starts it once")]
+    public void TheMoveOfRecordingsIsOneOfTheJobsTheHostStarts()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+        using IServiceScope scope = provider.CreateScope();
+
+        Assert.Single(provider.GetServices<IHostedService>().OfType<RecordingMoveJob>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<RecordingMoveRound>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<MoveTargets>());
+        Assert.Same(
+            provider.GetRequiredService<IntegrityCheckJob>(),
+            provider.GetRequiredService<IIntegrityCheckWatch>());
     }
 
     [Fact]
@@ -707,6 +736,99 @@ public sealed class ServiceCollectionExtensionsTests
 
         Assert.Equal("primary", Assert.Single(read.OutputRoots).Root.Value);
         Assert.Equal("/srv/recordings", read.OutputRoots[0].Path);
+    }
+
+    [Fact(DisplayName = "where an output root is mounted is answered by one registration, made once, from what Integrity:OutputRoots says")]
+    public void AnswersWhereAnOutputRootIsMountedFromOneRegistration()
+    {
+        Dictionary<string, string?> settings = ValidSettings();
+        settings["Integrity:OutputRoots"] = "primary=/srv/recordings;bulk=/mnt/bulk";
+        IServiceCollection registered = Registered(settings);
+        using ServiceProvider provider = registered.BuildServiceProvider();
+
+        IOutputRootMounts mounts = provider.GetRequiredService<IOutputRootMounts>();
+
+        Assert.IsType<OutputRootMounts>(mounts);
+        Assert.Same(mounts, provider.GetRequiredService<IOutputRootMounts>());
+        Assert.Single(registered, service => service.ServiceType == typeof(IOutputRootMounts));
+        Assert.DoesNotContain(registered, service => service.ServiceType == typeof(OutputRootMounts));
+        Assert.Equal("/srv/recordings", mounts.WhereIs(new OutputRoot("primary")));
+        Assert.Equal("/mnt/bulk", mounts.WhereIs(new OutputRoot("bulk")));
+        Assert.Null(mounts.WhereIs(new OutputRoot("elsewhere")));
+        Assert.Equal(["primary", "bulk"], mounts.All().Select(mounted => mounted.Root.Value));
+    }
+
+    [Fact(DisplayName = "the disks the driver found are kept by one registration, which hears the driver's answers, is started with the host and is what the mounts look names up in")]
+    public void KeepsTheFoundDisksInOneRegistration()
+    {
+        Dictionary<string, string?> settings = ValidSettings();
+        settings["Integrity:OutputRoots"] = "primary=/srv/recordings";
+        settings["Recording:DisksFolder"] = "/mnt/shelves";
+        IServiceCollection registered = Registered(settings);
+        using ServiceProvider provider = registered.BuildServiceProvider();
+
+        KnownRecordingDisks kept = provider.GetRequiredService<KnownRecordingDisks>();
+
+        Assert.Same(kept, provider.GetRequiredService<IDiskAnswerHook>());
+        Assert.Contains(kept, provider.GetServices<IHostedService>());
+        Assert.Single(registered, service => service.ServiceType == typeof(FoundDiskMounts));
+        Assert.Contains("/mnt/shelves", provider.GetRequiredService<LogStoragePlaces>().Paths);
+        Assert.Equal(["primary"], provider.GetRequiredService<IOutputRootMounts>().All().Select(mounted => mounted.Root.Value));
+    }
+
+    [Fact(DisplayName = "the names a found disk may not carry are read once from the settings: the roots recorded to, the roots artefacts go into, and the places of pictures and captions")]
+    public void ReadsTheNamesAFoundDiskMayNotCarryFromTheSettings()
+    {
+        Dictionary<string, string?> settings = ValidSettings();
+        settings["Integrity:OutputRoots"] = "primary=/srv/recordings;bulk=/mnt/bulk";
+        settings["Recording:OutputRoot"] = "primary";
+        settings["Encodings:OutputRoots"] = "encoded=/srv/encoded";
+        using ServiceProvider provider = Build(settings);
+
+        ReservedDiskNames reserved = provider.GetRequiredService<ReservedDiskNames>();
+
+        Assert.Same(reserved, provider.GetRequiredService<ReservedDiskNames>());
+        Assert.All(["primary", "bulk", "encoded", "thumbnails", "captions", "Encoded"], name => Assert.True(reserved.Holds(name)));
+        Assert.False(reserved.Holds("shelf-a-0a1b2c3d"));
+        Assert.False(reserved.SetsAside(new OutputRoot("bulk")));
+        Assert.True(reserved.SetsAside(new OutputRoot("encoded")));
+    }
+
+    [Fact(DisplayName = "the folder the found disks are mounted under is kept out of an exported log even when nothing writes it")]
+    public void KeepsTheFolderOfDisksOutOfAnExportedLog()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+
+        Assert.Contains("/srv/disks", provider.GetRequiredService<LogStoragePlaces>().Paths);
+    }
+
+    [Fact(DisplayName = "with no output root written the registration lists nothing")]
+    public void AnswersThatNothingIsMountedWhenNoOutputRootIsWritten()
+    {
+        using ServiceProvider provider = Build(ValidSettings());
+
+        Assert.Empty(provider.GetRequiredService<IOutputRootMounts>().All());
+    }
+
+    [Fact(DisplayName = "the storage places kept out of an exported log take the recordings' places from the mounts each time they are asked for")]
+    public void TakesTheRecordingsPlacesFromTheMountsEachTimeTheStoragePlacesAreAskedFor()
+    {
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(new OutputRoot("primary"), "/srv/recordings"));
+        using ServiceProvider provider = Registered(ValidSettings())
+            .AddSingleton<IOutputRootMounts>(mounts)
+            .BuildServiceProvider();
+        IReadOnlyList<string> before = provider.GetRequiredService<LogStoragePlaces>().Paths;
+
+        mounts.Hold(
+            new StorageRootPath(new OutputRoot("primary"), "/srv/recordings"),
+            new StorageRootPath(new OutputRoot("bulk"), "/mnt/bulk"));
+        IReadOnlyList<string> after = provider.GetRequiredService<LogStoragePlaces>().Paths;
+
+        Assert.Contains("/srv/recordings", before);
+        Assert.DoesNotContain("/mnt/bulk", before);
+        Assert.Contains("/srv/recordings", after);
+        Assert.Contains("/mnt/bulk", after);
     }
 
     [Fact]

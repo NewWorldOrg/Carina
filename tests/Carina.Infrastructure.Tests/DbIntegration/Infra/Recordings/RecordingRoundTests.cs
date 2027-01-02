@@ -149,6 +149,85 @@ public sealed class RecordingRoundTests(MigratedRepositoryDatabase database)
         Assert.True(written.IsInFlight);
     }
 
+    [Fact(DisplayName = "5.2: a recording that went to another disk than the fixed one is a row the database takes, on the disk that took it")]
+    public async Task ARecordingThatWentToAnotherDiskThanTheFixedOneIsARowTheDatabaseTakes()
+    {
+        await Clear();
+        await Plan(51601, ReservationState.Scheduled);
+        await Execute(
+            """
+            INSERT INTO recording_disk (name, folder, in_use, fixed, changed_at) VALUES
+                ('primary', NULL, false, false, now()),
+                ('disk-a-0000000a', 'shelf-a', true, true, now()),
+                ('disk-b-0000000b', 'shelf-b', true, false, now())
+            """);
+        var driver = new RecordingDriver
+        {
+            Roots =
+            [
+                new Puppis.Contracts.StorageRootDto { Name = "disk-a-0000000a" },
+                new Puppis.Contracts.StorageRootDto
+                {
+                    Name = "disk-b-0000000b",
+                    FreeBytes = 900_000_000_000L,
+                    TotalBytes = 1_000_000_000_000L,
+                    Writable = true,
+                },
+            ],
+        };
+
+        await using ServiceProvider container = Container(driver);
+
+        await using (AsyncServiceScope scope = container.CreateAsyncScope())
+        {
+            Assert.Single((await Round(scope).RunAsync(CancellationToken.None)).Started);
+        }
+
+        await using AsyncServiceScope reading = container.CreateAsyncScope();
+        Recording written = await Store(reading).Set<Recording>().SingleAsync();
+        OutcomeDetail reason = Assert.Single(written.OutcomeDetail);
+
+        Assert.Equal("disk-b-0000000b", written.OutputRoot.Value);
+        Assert.Equal("disk-b-0000000b", Assert.Single(driver.Started).OutputRoot);
+        Assert.Equal(RecordingFault.FixedDiskUnmeasured, reason.Fault);
+        Assert.Equal(string.Empty, reason.Note);
+        Assert.True(written.IsInFlight);
+    }
+
+    [Fact(DisplayName = "6: a start every disk refused leaves no row and no line, and the reservation as it was, for the next tick")]
+    public async Task AStartEveryDiskRefusedLeavesTheReservationAsItWasForTheNextTick()
+    {
+        await Clear();
+        ReservationId airing = await Plan(51701, ReservationState.Scheduled);
+        var driver = new RecordingDriver
+        {
+            RefusesToStart = Carina.Domain.Driver.DriverCall<Puppis.Contracts.SessionSnapshot>.Refused(
+                new Puppis.Contracts.DriverProblem("outputUnavailable", [])),
+        };
+
+        await using ServiceProvider container = Container(driver);
+
+        await using (AsyncServiceScope scope = container.CreateAsyncScope())
+        {
+            RecordingRun run = await Round(scope).RunAsync(CancellationToken.None);
+
+            Assert.Empty(run.Started);
+            Assert.Equal(DiskPassedOver.NotWritable, Assert.Single(run.Refused).Disk);
+        }
+
+        Assert.Equal(0L, await Count("SELECT count(*) FROM recording"));
+        Assert.Equal(0L, await Count("SELECT count(*) FROM reservation_outcome"));
+        Assert.Null(await Read(airing, "started_at"));
+        Assert.Equal("Scheduled", await Read(airing, "composite_state"));
+
+        driver.RefusesToStart = null;
+
+        await using AsyncServiceScope next = container.CreateAsyncScope();
+
+        Assert.Single((await Round(next).RunAsync(CancellationToken.None)).Started);
+        Assert.Equal(1L, await Count("SELECT count(*) FROM recording"));
+    }
+
     [Fact]
     public async Task AReservationTheDriverWouldNotTakeIsLeftForTheNextTick()
     {
@@ -252,6 +331,7 @@ public sealed class RecordingRoundTests(MigratedRepositoryDatabase database)
     private async Task Clear()
     {
         await Execute("DELETE FROM recording");
+        await Execute("DELETE FROM recording_disk");
         await Execute("DELETE FROM reservation_outcome");
         await Execute("DELETE FROM reservation");
     }

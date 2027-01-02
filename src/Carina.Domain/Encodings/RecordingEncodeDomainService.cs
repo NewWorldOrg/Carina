@@ -10,9 +10,16 @@ public sealed class RecordingEncodeDomainService(IEncodeJobRepository jobs)
     {
         ArgumentNullException.ThrowIfNull(recording);
 
-        IReadOnlyList<EncodeJob> held = await jobs.ListForRecordingAsync(recording, cancellationToken);
+        return (await WhichAreUnderWayAsync([recording], cancellationToken)).Count > 0;
+    }
 
-        return held.Any(job => !job.HasEnded);
+    public async Task<IReadOnlySet<RecordingId>> WhichAreUnderWayAsync(
+        IReadOnlyCollection<RecordingId> recordings,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(recordings);
+
+        return (await jobs.ListRecordingsWithUnfinishedJobsAsync(recordings, cancellationToken)).ToHashSet();
     }
 
     public async Task<RecordingEncodeErasure> WhatToEraseAsync(RecordingId recording, CancellationToken cancellationToken)

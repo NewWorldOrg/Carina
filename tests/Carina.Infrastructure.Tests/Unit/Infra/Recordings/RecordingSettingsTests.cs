@@ -107,6 +107,20 @@ public sealed class RecordingSettingsTests
         Assert.Equal(RecordingSettings.Default.OutputRoot, read.OutputRoot);
         Assert.Equal(RecordingSettings.Default.UndecidedEndAhead, read.UndecidedEndAhead);
         Assert.Equal(RecordingSettings.Default.StartingAhead, read.StartingAhead);
+        Assert.Equal("/srv/disks", read.DisksFolder);
+        Assert.Equal("/srv/disks", RecordingSettings.Default.DisksFolder);
+    }
+
+    [Theory(DisplayName = "the folder the found disks are mounted under is an absolute path, and anything else is refused naming the setting")]
+    [InlineData("srv/disks")]
+    [InlineData("./disks")]
+    [InlineData("disks")]
+    public void AFolderOfDisksThatIsNotAbsoluteIsRefused(string written)
+    {
+        ArgumentException refused = Assert.Throws<ArgumentException>(
+            () => Read(new Dictionary<string, string?> { ["Recording:DisksFolder"] = written }));
+
+        Assert.Contains("Recording:DisksFolder", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -140,6 +154,7 @@ public sealed class RecordingSettingsTests
             ["Recording:OutputRoot"] = "archive",
             ["Recording:UndecidedEndAhead"] = "00:25:00",
             ["Recording:StartingAhead"] = "00:00:15",
+            ["Recording:DisksFolder"] = " /mnt/shelves ",
         });
 
         Assert.Equal(TimeSpan.FromSeconds(20), read.BeforeFirstTick);
@@ -148,6 +163,7 @@ public sealed class RecordingSettingsTests
         Assert.Equal("archive", read.OutputRoot.Value);
         Assert.Equal(TimeSpan.FromMinutes(25), read.UndecidedEndAhead);
         Assert.Equal(TimeSpan.FromSeconds(15), read.StartingAhead);
+        Assert.Equal("/mnt/shelves", read.DisksFolder);
     }
 
     [Fact]

@@ -93,6 +93,12 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
     public static TheoryData<RecordingFault> EveryFaultBesideTheHand
         => new(Enum.GetValues<RecordingFault>().Where(fault => fault is not RecordingFault.StoppedByHand));
 
+    public static TheoryData<RecordingFault> EveryFaultThatCutsShortBesideTheHand
+        => new(Enum.GetValues<RecordingFault>().Where(fault => !CutShortOnlyByHandWith(fault)));
+
+    public static TheoryData<RecordingFault> EveryFaultThatOnlyExplainsTheDisk
+        => new(RecordingFaults.ThatExplainTheDisk);
+
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
@@ -557,7 +563,7 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         {
             Assert.Equal(
                 RecordingDiscard.Discarded,
-                await Directories(throwing).DiscardAsync(written.Id, Cancel));
+                await Directories(throwing).DiscardAsync(written.Id, written.OutputRoot, Cancel));
         }
 
         Assert.True(recorded.EffectiveEndAt > Now);
@@ -598,7 +604,7 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
         {
             Assert.Equal(
                 RecordingDiscard.Discarded,
-                await Directories(throwing).DiscardAsync(written.Id, Cancel));
+                await Directories(throwing).DiscardAsync(written.Id, written.OutputRoot, Cancel));
         }
 
         Assert.Equal(ReservationDiscard.Discarded, await DiscardAsync(recorded.Id));
@@ -1106,7 +1112,7 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
     }
 
     [Theory]
-    [MemberData(nameof(EveryFaultBesideTheHand))]
+    [MemberData(nameof(EveryFaultThatCutsShortBesideTheHand))]
     public async Task BrRd012AReservationStoppedByHandAndCutShortByAnythingElseStillAwaitsItsOutcome(
         RecordingFault another)
     {
@@ -1115,6 +1121,54 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
 
         ReservationAwaitingOutcome awaiting = Assert.IsType<ReservationAwaitingOutcome>(
             await AwaitingOutcomeAsync(stopped.Id));
+
+        Assert.False(awaiting.StoppedOnlyByHand);
+    }
+
+    [Theory(DisplayName = "BR-RD-012: the ledger and the recording agree, fault by fault, on whether a recording stopped by hand was cut short only by hand")]
+    [MemberData(nameof(EveryFaultBesideTheHand))]
+    public async Task BrRd012TheLedgerAndTheRecordingAgreeOnWhatWasCutShortOnlyByHand(RecordingFault another)
+    {
+        Reservation stopped = await SettledAsync(RecordingOutcome.Truncated);
+        await EndedAsync(stopped, RecordingOutcome.Truncated, another, RecordingFault.StoppedByHand);
+
+        Assert.Equal(CutShortOnlyByHandWith(another), await AwaitingOutcomeAsync(stopped.Id) is null);
+    }
+
+    [Theory(DisplayName = "5.2: a reservation stopped by hand on a disk other than the fixed one is not awaiting an outcome, as one stopped by hand on the fixed disk is not")]
+    [MemberData(nameof(EveryFaultThatOnlyExplainsTheDisk))]
+    public async Task AReservationStoppedByHandOnADiskOtherThanTheFixedOneIsNotAwaitingAnOutcome(RecordingFault ofTheDisk)
+    {
+        Reservation stopped = await SettledAsync(RecordingOutcome.Truncated);
+        await EndedAsync(stopped, RecordingOutcome.Truncated, ofTheDisk, RecordingFault.StoppedByHand);
+
+        Assert.Null(await AwaitingOutcomeAsync(stopped.Id));
+    }
+
+    [Theory(DisplayName = "5.2: a reservation that failed after being stopped by hand on a disk other than the fixed one still awaits its outcome and says it was stopped only by hand")]
+    [MemberData(nameof(EveryFaultThatOnlyExplainsTheDisk))]
+    public async Task AFailedReservationStoppedByHandOnADiskOtherThanTheFixedOneSaysItWasStoppedOnlyByHand(
+        RecordingFault ofTheDisk)
+    {
+        Reservation failed = await SettledAsync(RecordingOutcome.Failed);
+        await EndedAsync(failed, RecordingOutcome.Failed, ofTheDisk, RecordingFault.StoppedByHand);
+
+        ReservationAwaitingOutcome awaiting = Assert.IsType<ReservationAwaitingOutcome>(
+            await AwaitingOutcomeAsync(failed.Id));
+
+        Assert.True(awaiting.StoppedOnlyByHand);
+    }
+
+    [Theory(DisplayName = "5.2: a reservation cut short on a disk other than the fixed one with no hand in it still awaits its outcome")]
+    [MemberData(nameof(EveryFaultThatOnlyExplainsTheDisk))]
+    public async Task AReservationCutShortOnADiskOtherThanTheFixedOneWithoutAHandStillAwaitsItsOutcome(
+        RecordingFault ofTheDisk)
+    {
+        Reservation broken = await SettledAsync(RecordingOutcome.Truncated);
+        await EndedAsync(broken, RecordingOutcome.Truncated, ofTheDisk);
+
+        ReservationAwaitingOutcome awaiting = Assert.IsType<ReservationAwaitingOutcome>(
+            await AwaitingOutcomeAsync(broken.Id));
 
         Assert.False(awaiting.StoppedOnlyByHand);
     }
@@ -1142,6 +1196,9 @@ public sealed class ReservationRepositoryTests(RepositoryDatabase database, Migr
 
         Assert.True(awaiting.StoppedOnlyByHand);
     }
+
+    private static bool CutShortOnlyByHandWith(RecordingFault another)
+        => RecordingFaults.CutShortOnlyByHand(RecordingOutcome.Truncated, [another, RecordingFault.StoppedByHand]);
 
     private static async Task<NpgsqlConnection> OpenAsync(CarinaDbContext context)
     {

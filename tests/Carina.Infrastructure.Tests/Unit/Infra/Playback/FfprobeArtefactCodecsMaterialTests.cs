@@ -8,6 +8,7 @@ using Carina.Domain.Recordings;
 using Carina.Infrastructure.Encodings;
 using Carina.Infrastructure.Machines;
 using Carina.Infrastructure.Playback;
+using Carina.Infrastructure.Recordings;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -105,7 +106,7 @@ public sealed class FfprobeArtefactCodecsMaterialTests : IDisposable
     private FfprobeArtefactCodecs Codecs()
         => new(
             new LocalPlaybackFileStore(
-                new IntegritySettings(),
+                new OutputRootMounts(new IntegritySettings()),
                 new EncodeSettings { OutputRoots = [new StorageRootPath(Shelf, room.Root)] },
                 NullLogger<LocalPlaybackFileStore>.Instance),
             new MachineSettings(),

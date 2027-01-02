@@ -53,6 +53,8 @@ public sealed class EncodeQualityMeasurer(
             return EncodeQualityMeasurement.NoSample(measured, Now());
         }
 
+        using EncodeQualitySource reading = source;
+
         int cores = (await autoRun.ReadAsync(cancellationToken)).CoresARunTakes(machine);
         var bench = new Bench(measured, worked, cores, givesWay);
 

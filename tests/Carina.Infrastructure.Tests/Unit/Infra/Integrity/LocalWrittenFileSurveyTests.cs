@@ -4,8 +4,12 @@ using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Thumbnails;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
+using Carina.TestSupport;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Carina.Infrastructure.Tests.Unit.Infra.Integrity;
@@ -140,6 +144,25 @@ public sealed class LocalWrittenFileSurveyTests
         Assert.Empty(Survey(outer.Under("recordings"), outer.Root, null).Places);
     }
 
+    [Fact(DisplayName = "a place this process writes into that lies on a disk that does not answer is out of reach, and is not waited for")]
+    public async Task APlaceOnADiskThatDoesNotAnswerIsOutOfReach()
+    {
+        using TempTree encodes = new();
+        encodes.Holding("kept.mp4", 9);
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Encodes);
+        LocalWrittenFileSurvey survey = new(
+            new HeldOutputRootMounts(),
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
+            new ThumbnailSettings(),
+            new CaptionSettings(),
+            silent.Reads,
+            NullLogger<LocalWrittenFileSurvey>.Instance);
+
+        RootListing listed = await survey.ListAsync(Encodes, Cancel);
+
+        Assert.Equal((false, StoragePlace.Encodes), (listed.Reachable, listed.Place));
+    }
+
     [Fact]
     public void AnEncodeRootNamedLikeARecordingRootIsNotWalked()
     {
@@ -147,13 +170,65 @@ public sealed class LocalWrittenFileSurveyTests
         using var encodes = new TempTree();
 
         LocalWrittenFileSurvey survey = new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
             new EncodeSettings { OutputRoots = [new StorageRootPath(Primary, encodes.Root)] },
             new ThumbnailSettings(),
             new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalWrittenFileSurvey>.Instance);
 
         Assert.Empty(survey.Places);
+    }
+
+    [Fact(DisplayName = "a place left unwalked because it lies on a recording root is one warning, written when the survey is made and not again each time it is asked")]
+    public async Task APlaceLeftUnwalkedIsSaidOnceWhenTheSurveyIsMade()
+    {
+        using TempTree recordings = new();
+        using TempTree pictures = new();
+        WrittenLines lines = new();
+
+        LocalWrittenFileSurvey survey = new(
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings.Root)] }),
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, recordings.Root)] },
+            new ThumbnailSettings { WrittenTo = pictures.Root },
+            new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
+            lines.For<LocalWrittenFileSurvey>());
+
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal(("encodes", "primary"), (told.Only("Root"), told.Only("OtherRoot")));
+
+        Assert.Equal(["thumbnails"], survey.Places.Select(place => place.Value).ToArray());
+        Assert.Null(survey.WhereIs(Encodes));
+        Assert.Empty(survey.Claimed([], []));
+        Assert.Empty(survey.Drawn([]));
+        await survey.ListAsync(LocalWrittenFileSurvey.ThumbnailPlace, Cancel);
+
+        Assert.Single(lines.At(LogLevel.Warning));
+    }
+
+    [Fact(DisplayName = "a place a recording root comes to lie on after the survey was made is left unwalked from then on, and that is one warning")]
+    public void APlaceARecordingRootComesToLieOnLaterIsLeftUnwalkedFromThenOn()
+    {
+        using TempTree encodes = new();
+        HeldOutputRootMounts mounts = new();
+        WrittenLines lines = new();
+        LocalWrittenFileSurvey survey = new(
+            mounts,
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
+            new ThumbnailSettings(),
+            new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
+            lines.For<LocalWrittenFileSurvey>());
+        string[] before = [.. survey.Places.Select(place => place.Value)];
+
+        mounts.Hold(new StorageRootPath(Primary, encodes.Root));
+
+        Assert.Equal(["encodes"], before);
+        Assert.Empty(survey.Places);
+        Assert.Null(survey.WhereIs(Encodes));
+        WrittenLine told = Assert.Single(lines.At(LogLevel.Warning));
+        Assert.Equal(("encodes", "primary"), (told.Only("Root"), told.Only("OtherRoot")));
     }
 
     [Fact]
@@ -196,6 +271,29 @@ public sealed class LocalWrittenFileSurveyTests
 
         Assert.False(listing.Reachable);
         Assert.Equal(StoragePlace.Encodes, listing.Place);
+    }
+
+    [Fact(DisplayName = "a place a recording root has come to lie on since it was offered is out of reach when it is listed, as the kind of place it is, and nothing under it is read")]
+    public async Task APlaceARecordingRootHasComeToLieOnIsOutOfReachWhenItIsListed()
+    {
+        using TempTree encodes = new();
+        encodes.Holding("one.mp4", 5);
+        HeldOutputRootMounts mounts = new();
+        LocalWrittenFileSurvey survey = new(
+            mounts,
+            new EncodeSettings { OutputRoots = [new StorageRootPath(Encodes, encodes.Root)] },
+            new ThumbnailSettings(),
+            new CaptionSettings(),
+            new BoundedDiskReads(TimeProvider.System),
+            NullLogger<LocalWrittenFileSurvey>.Instance);
+        OutputRoot offered = Assert.Single(survey.Places);
+
+        mounts.Hold(new StorageRootPath(Primary, encodes.Root));
+        RootListing listing = await survey.ListAsync(offered, Cancel);
+
+        Assert.False(listing.Reachable);
+        Assert.Equal(StoragePlace.Encodes, listing.Place);
+        Assert.Empty(listing.Files);
     }
 
     [Fact]
@@ -310,12 +408,13 @@ public sealed class LocalWrittenFileSurveyTests
 
     private static LocalWrittenFileSurvey Survey(string recordings, string? encodes, string? pictures, string? captions = null)
         => new(
-            new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings)] },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = [new StorageRootPath(Primary, recordings)] }),
             new EncodeSettings
             {
                 OutputRoots = encodes is null ? [] : [new StorageRootPath(Encodes, encodes)],
             },
             new ThumbnailSettings { WrittenTo = pictures },
             new CaptionSettings { WrittenTo = captions },
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalWrittenFileSurvey>.Instance);
 }

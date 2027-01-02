@@ -248,6 +248,18 @@ public sealed class LearningBacklogJobTests : IDisposable
         Assert.Null(harness.Records.Row(unmounted.Id));
     }
 
+    [Fact(DisplayName = "a recording handed over under a root this process does not mount is counted out of reach and keeps waiting, though a file of its name is there")]
+    public async Task ARecordingHandedOverUnderARootNotMountedIsPassedOver()
+    {
+        harness.Worklist.HandsOverWhatIsOutOfReach = true;
+        Recording unmounted = harness.Ended(20, 7640, root: Unmounted);
+
+        LearningBacklogLook look = await harness.Job().LookAsync(Cancel);
+
+        Assert.Equal((null, 1), (look.Began, look.OutOfReach));
+        Assert.Null(harness.Records.Row(unmounted.Id));
+    }
+
     [Fact(DisplayName = "more recordings out of reach than a look takes at once are passed over, and an older one whose file is there is read")]
     public async Task MoreRecordingsOutOfReachThanALookTakesArePassedOver()
     {

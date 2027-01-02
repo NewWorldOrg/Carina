@@ -61,6 +61,35 @@ internal sealed class HeldPlaces(params RootListing[] listings) : IWrittenFileSu
     public IReadOnlyList<DrawnPicture> Drawn(IReadOnlyList<LedgerFile> ledger) => [];
 }
 
+internal sealed class PlacesThatMove(IWrittenFileSurvey inner, Action onceOffered) : IWrittenFileSurvey
+{
+    private bool moved;
+
+    public IReadOnlyList<OutputRoot> Places
+    {
+        get
+        {
+            IReadOnlyList<OutputRoot> offered = inner.Places;
+
+            if (!moved)
+            {
+                moved = true;
+                onceOffered();
+            }
+
+            return offered;
+        }
+    }
+
+    public Task<RootListing> ListAsync(OutputRoot place, CancellationToken cancellationToken)
+        => inner.ListAsync(place, cancellationToken);
+
+    public IReadOnlyList<DeclaredFile> Claimed(IReadOnlyList<LedgerFile> ledger, IReadOnlyList<DeclaredFile> declared)
+        => inner.Claimed(ledger, declared);
+
+    public IReadOnlyList<DrawnPicture> Drawn(IReadOnlyList<LedgerFile> ledger) => inner.Drawn(ledger);
+}
+
 internal sealed class HeldSurvey : IRecordingFileSurvey
 {
     private readonly Dictionary<string, RootListing> listings = new(StringComparer.Ordinal);

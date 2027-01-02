@@ -9,7 +9,8 @@ public sealed record ThumbnailPass
         int drawn,
         int skipped,
         int failed,
-        int outOfReach)
+        int outOfReach,
+        int onDisksAway)
     {
         AlreadyRunning = alreadyRunning;
         NowhereToPutThem = nowhereToPutThem;
@@ -18,6 +19,7 @@ public sealed record ThumbnailPass
         Skipped = skipped;
         Failed = failed;
         OutOfReach = outOfReach;
+        OnDisksAway = onDisksAway;
     }
 
     public bool AlreadyRunning { get; }
@@ -34,15 +36,28 @@ public sealed record ThumbnailPass
 
     public int OutOfReach { get; }
 
+    public int OnDisksAway { get; }
+
+    public int UnderRootsNothingNames => OutOfReach - OnDisksAway;
+
     public int LeftForNextTime => Read - Drawn - Skipped - Failed;
 
-    public static ThumbnailPass Of(int read, int drawn, int skipped, int failed, int outOfReach)
+    public static ThumbnailPass Of(int read, int drawn, int skipped, int failed, int outOfReach, int onDisksAway = 0)
     {
         Counted(read, nameof(read));
         Counted(drawn, nameof(drawn));
         Counted(skipped, nameof(skipped));
         Counted(failed, nameof(failed));
         Counted(outOfReach, nameof(outOfReach));
+        Counted(onDisksAway, nameof(onDisksAway));
+
+        if (onDisksAway > outOfReach)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(onDisksAway),
+                onDisksAway,
+                $"Of the {outOfReach} recording(s) a pass left out of reach, no more than that wait on a disk that is away.");
+        }
 
         if (drawn + skipped + failed > read)
         {
@@ -52,12 +67,12 @@ public sealed record ThumbnailPass
                 $"A pass that read {read} recording(s) settled no more than that, not {drawn + skipped + failed}.");
         }
 
-        return new ThumbnailPass(false, false, read, drawn, skipped, failed, outOfReach);
+        return new ThumbnailPass(false, false, read, drawn, skipped, failed, outOfReach, onDisksAway);
     }
 
-    public static ThumbnailPass RefusedBecauseOneIsRunning() => new(true, false, 0, 0, 0, 0, 0);
+    public static ThumbnailPass RefusedBecauseOneIsRunning() => new(true, false, 0, 0, 0, 0, 0, 0);
 
-    public static ThumbnailPass RefusedBecauseThereIsNowhereToPutThem() => new(false, true, 0, 0, 0, 0, 0);
+    public static ThumbnailPass RefusedBecauseThereIsNowhereToPutThem() => new(false, true, 0, 0, 0, 0, 0, 0);
 
     private static void Counted(int counted, string name)
     {

@@ -6,6 +6,7 @@ using Carina.Domain.Machines;
 using Carina.Domain.Playback;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Playback;
+using Carina.Infrastructure.Recordings;
 using Carina.TestSupport;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -188,7 +189,7 @@ public sealed class FfprobeArtefactCodecsTests : IDisposable
     private FfprobeArtefactCodecs Codecs(string prober, TimeProvider? clock = null)
         => new(
             new LocalPlaybackFileStore(
-                new IntegritySettings(),
+                new OutputRootMounts(new IntegritySettings()),
                 new EncodeSettings { OutputRoots = [new StorageRootPath(Shelf, shelved.FullName)] },
                 NullLogger<LocalPlaybackFileStore>.Instance),
             new MachineSettings { Prober = prober, LongestRead = TimeSpan.FromSeconds(30) },

@@ -1,7 +1,7 @@
-using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Hosting;
+using Carina.Infrastructure.Recordings;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,7 +15,8 @@ public sealed class SponsorLettersJob(
     IServiceScopeFactory scopes,
     ISponsorLettersReader reader,
     LowestPriorityScheduler lowest,
-    IntegritySettings mounts,
+    IOutputRootMounts mounts,
+    BoundedDiskReads reads,
     SponsorLettersSettings settings,
     TimeProvider clock,
     ILogger<SponsorLettersJob> logger) : BackgroundService
@@ -46,6 +47,8 @@ public sealed class SponsorLettersJob(
             return new SponsorLettersLook(verdict);
         }
 
+        using HeldSource reading = next.Held;
+
         return await PlacesAsync(scope.ServiceProvider, next.Record, cancellationToken) is { } places
             ? await ReadAsync(scope.ServiceProvider.GetRequiredService<ISponsorSightingRepository>(), next, places, cancellationToken)
             : new SponsorLettersLook(verdict, next.Record.RecordingId);
@@ -72,7 +75,7 @@ public sealed class SponsorLettersJob(
         while (true)
         {
             IReadOnlyList<AwaitedSighting> page = await worklist.AwaitingAsync(SponsorLetters.Version, PassedOver, failures.Keys, looked, settings.AtMostALook, cancellationToken);
-            Awaited? found = page.Select(Within).FirstOrDefault(next => next is not null);
+            Awaited? found = await FirstWithinAsync(page, cancellationToken);
 
             if (found is not null || page.Count < settings.AtMostALook)
             {
@@ -83,12 +86,18 @@ public sealed class SponsorLettersJob(
         }
     }
 
-    private Awaited? Within(AwaitedSighting awaited)
-        => mounts.OutputRoots.FirstOrDefault(mounted => mounted.Root.Equals(awaited.Recording.OutputRoot)) is { } mounted
-           && Path.Combine(mounted.Path, awaited.Recording.FileName.Value) is { } source
-           && File.Exists(source)
-            ? new Awaited(awaited.Record, awaited.DetectedAt, source)
-            : null;
+    private async Task<Awaited?> FirstWithinAsync(IReadOnlyList<AwaitedSighting> page, CancellationToken cancellationToken)
+    {
+        foreach (AwaitedSighting awaited in page)
+        {
+            if (await HeldSource.OfAsync(mounts, reads, awaited.Recording, cancellationToken) is { } held)
+            {
+                return new Awaited(awaited.Record, awaited.DetectedAt, held.Path, held);
+            }
+        }
+
+        return null;
+    }
 
     private async Task<IReadOnlyList<PlaceToSee>?> PlacesAsync(IServiceProvider services, LearningExtraction record, CancellationToken cancellationToken)
     {
@@ -217,7 +226,7 @@ public sealed class SponsorLettersJob(
         return !stoppingToken.IsCancellationRequested;
     }
 
-    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source);
+    private sealed record Awaited(LearningExtraction Record, DateTime DetectedAt, string Source, HeldSource Held);
 
     private sealed class Failures(SponsorLettersRead first)
     {

@@ -3,10 +3,13 @@ namespace Carina.Architecture.Tests;
 public sealed class FileErasureRuleTests
 {
     [Fact]
-    public void TheOnlyPlacesThatAskForAFileToBeErasedAreTheTwoErasersThatAskTheDriver()
+    public void TheOnlyPlacesThatAskForAFileToBeErasedAreTheTwoErasersAndTheMoverThatAskTheDriver()
     {
         Assert.Equal(
-            FileErasureRules.TheErasersThatAskTheDriver,
+            FileErasureRules.TheErasersThatAskTheDriver
+                .Concat(FileErasureRules.TheMoverThatAsksTheDriver)
+                .Order(StringComparer.Ordinal)
+                .ToArray(),
             FileErasureRules.WhatAsksTheDriverToEraseAFile(RepositoryLayout.SourceDirectory));
     }
 

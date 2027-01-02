@@ -69,7 +69,11 @@ public sealed record DiskPrecheckVerdict
     }
 
     public OutcomeDetail Detail(DateTime noticedAt)
-        => HasRoom
-            ? throw new InvalidOperationException("A precheck that found room has nothing to write down.")
-            : new OutcomeDetail(RecordingFault.RefusedByDiskPrecheck, null, string.Empty, noticedAt);
+        => Shortfall switch
+        {
+            null => throw new InvalidOperationException("A precheck that found room has nothing to write down."),
+            DiskShortfall.NoRoomLeft or DiskShortfall.ShortOfTheEstimate
+                => new OutcomeDetail(RecordingFault.RefusedByDiskPrecheck, null, string.Empty, noticedAt),
+            _ => new OutcomeDetail(RecordingFault.UnconfirmedByDiskPrecheck, null, string.Empty, noticedAt),
+        };
 }

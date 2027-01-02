@@ -280,7 +280,7 @@ public sealed class RecordingDirectoryTests(MigratedRepositoryDatabase database)
 
         await using (AsyncServiceScope context = container.CreateAsyncScope())
         {
-            Assert.Equal(RecordingDiscard.Discarded, await Directory(context).DiscardAsync(thrownAway, CancellationToken.None));
+            Assert.Equal(RecordingDiscard.Discarded, await Directory(context).DiscardAsync(thrownAway, first.Found.Items[0].OutputRoot, CancellationToken.None));
         }
 
         IReadOnlyList<RecordingId> rest = await WalkAsync(Query(
@@ -900,7 +900,7 @@ public sealed class RecordingDirectoryTests(MigratedRepositoryDatabase database)
         {
             Assert.Equal(
                 RecordingDiscard.Discarded,
-                await Directory(discarding).DiscardAsync(ended.Id, Cancel));
+                await Directory(discarding).DiscardAsync(ended.Id, ended.OutputRoot, Cancel));
         }
 
         await using AsyncServiceScope reading = container.CreateAsyncScope();
@@ -920,7 +920,7 @@ public sealed class RecordingDirectoryTests(MigratedRepositoryDatabase database)
         {
             Assert.Equal(
                 RecordingDiscard.StillRecording,
-                await Directory(discarding).DiscardAsync(writing.Id, Cancel));
+                await Directory(discarding).DiscardAsync(writing.Id, writing.OutputRoot, Cancel));
         }
 
         Assert.Equal(1, await Rows(writing.Id));
@@ -933,7 +933,7 @@ public sealed class RecordingDirectoryTests(MigratedRepositoryDatabase database)
 
         Assert.Equal(
             RecordingDiscard.NoSuchRecording,
-            await Directory(discarding).DiscardAsync(RecordingId.New(), Cancel));
+            await Directory(discarding).DiscardAsync(RecordingId.New(), new OutputRoot("bulk"), Cancel));
     }
 
     [Fact]
@@ -944,8 +944,23 @@ public sealed class RecordingDirectoryTests(MigratedRepositoryDatabase database)
         await using AsyncServiceScope discarding = container.CreateAsyncScope();
         IRecordingDirectory directory = Directory(discarding);
 
-        Assert.Equal(RecordingDiscard.Discarded, await directory.DiscardAsync(ended.Id, Cancel));
-        Assert.Equal(RecordingDiscard.NoSuchRecording, await directory.DiscardAsync(ended.Id, Cancel));
+        Assert.Equal(RecordingDiscard.Discarded, await directory.DiscardAsync(ended.Id, ended.OutputRoot, Cancel));
+        Assert.Equal(RecordingDiscard.NoSuchRecording, await directory.DiscardAsync(ended.Id, ended.OutputRoot, Cancel));
+    }
+
+    [Fact(DisplayName = "1.5: the store keeps the row of a recording that is on another disk than the one its file was taken from")]
+    public async Task TheRowOfARecordingOnAnotherDiskThanItsFileWasTakenFromStays()
+    {
+        Recording ended = await WrittenAsync(5031, settled: true);
+
+        await using (AsyncServiceScope discarding = container.CreateAsyncScope())
+        {
+            Assert.Equal(
+                RecordingDiscard.OnAnotherDisk,
+                await Directory(discarding).DiscardAsync(ended.Id, new OutputRoot("shelf-a-0a1b2c3d"), Cancel));
+        }
+
+        Assert.Equal(1, await Rows(ended.Id));
     }
 
     [Fact(DisplayName = "BR-LS-001: the store throws away a recording's row only when the recording says it is no longer being written")]
@@ -961,7 +976,7 @@ public sealed class RecordingDirectoryTests(MigratedRepositoryDatabase database)
 
             Assert.Equal(
                 recording.IsInFlight ? RecordingDiscard.StillRecording : RecordingDiscard.Discarded,
-                await Directory(context).DiscardAsync(recording.Id, CancellationToken.None));
+                await Directory(context).DiscardAsync(recording.Id, recording.OutputRoot, CancellationToken.None));
         }
     }
 

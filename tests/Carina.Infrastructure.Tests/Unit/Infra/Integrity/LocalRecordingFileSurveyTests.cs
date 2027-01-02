@@ -1,7 +1,10 @@
 using Carina.Domain.Integrity;
 using Carina.Domain.Recordings;
 using Carina.Infrastructure.Integrity;
+using Carina.Infrastructure.Recordings;
+using Carina.Infrastructure.Tests.Fixtures;
 using Carina.Infrastructure.Tests.Fixtures.Integrity;
+using Carina.TestSupport;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,6 +17,8 @@ public sealed class LocalRecordingFileSurveyTests
     private static readonly OutputRoot Primary = new("primary");
 
     private static readonly OutputRoot Bulk = new("bulk");
+
+    private static readonly OutputRoot Shelf = new("shelf-a-0a1b2c3d");
 
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
@@ -233,8 +238,117 @@ public sealed class LocalRecordingFileSurveyTests
         Assert.Equal(FileAttributes.ReparsePoint, LocalRecordingFileSurvey.HowItWalks.AttributesToSkip);
     }
 
+    [Theory(DisplayName = "a found disk the driver does not name, or does not answer for, is out of reach: nothing under the folder the table still holds for it is listed, whatever is there now")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFoundDiskTheDriverDoesNotVouchForIsOutOfReach(bool answered)
+    {
+        using var disks = new TempTree();
+        disks.Holding("shelf-a/carina/another-disks.ts", 7);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => answered ? OutputRootSecondLook.Unseen : OutputRootSecondLook.Unanswered;
+
+        RootListing listing = await Survey(mounts).ListAsync(Shelf, Cancel);
+
+        Assert.False(listing.Reachable);
+        Assert.Empty(listing.Files);
+        Assert.Equal([Shelf], mounts.LookedAgainAt);
+    }
+
+    [Fact(DisplayName = "a found disk the driver now names in another folder is walked there, not where the table had it")]
+    public async Task AFoundDiskIsWalkedWhereTheDriverNowNamesIt()
+    {
+        using var disks = new TempTree();
+        disks.Holding("shelf-a/carina/another-disks.ts", 7).Holding("shelf-b/carina/one.ts", 100);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(disks.Under("shelf-b", "carina"));
+
+        RootListing listing = await Survey(mounts).ListAsync(Shelf, Cancel);
+
+        Assert.True(listing.Reachable);
+        Assert.Equal(["one.ts"], listing.Files.Select(file => file.Path));
+    }
+
+    [Fact(DisplayName = "a found disk whose folder is gone is out of reach even when the driver still names it there")]
+    public async Task AFoundDiskWhoseFolderIsGoneIsOutOfReach()
+    {
+        using var disks = new TempTree();
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Shelf, disks.Under("shelf-a", "carina")));
+        mounts.SecondLook = _ => OutputRootSecondLook.Seen(disks.Under("shelf-a", "carina"));
+
+        RootListing listing = await Survey(mounts).ListAsync(Shelf, Cancel);
+
+        Assert.False(listing.Reachable);
+    }
+
+    [Fact(DisplayName = "a root nobody is asked about, a configured one or any root beside an older driver, is walked where it is held to be, and a name nothing places is out of reach")]
+    public async Task ARootNobodyIsAskedAboutIsWalkedWhereItIsHeldToBe()
+    {
+        using var tree = new TempTree();
+        tree.Holding("one.ts", 100);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Primary, tree.Root));
+        LocalRecordingFileSurvey survey = Survey(mounts);
+
+        RootListing held = await survey.ListAsync(Primary, Cancel);
+        RootListing unplaced = await survey.ListAsync(Bulk, Cancel);
+
+        Assert.True(held.Reachable);
+        Assert.Equal(["one.ts"], held.Files.Select(file => file.Path));
+        Assert.False(unplaced.Reachable);
+    }
+
+    [Fact(DisplayName = "a disk that does not answer is out of reach within the time one reading of a disk is given, and the other disks are walked as before")]
+    public async Task ADiskThatDoesNotAnswerIsOutOfReach()
+    {
+        using var silentDisk = new TempTree();
+        using var other = new TempTree();
+        silentDisk.Holding("one.ts", 100);
+        other.Holding("two.ts", 100);
+        HeldOutputRootMounts mounts = new();
+        mounts.Hold(new StorageRootPath(Primary, silentDisk.Root), new StorageRootPath(Bulk, other.Root));
+        using DiskThatDoesNotAnswer silent = await DiskThatDoesNotAnswer.OfAsync(Primary);
+        LocalRecordingFileSurvey survey = Survey(mounts, silent.Reads);
+
+        RootListing unanswered = await survey.ListAsync(Primary, Cancel);
+        RootListing walked = await survey.ListAsync(Bulk, Cancel);
+
+        Assert.False(unanswered.Reachable);
+        Assert.Empty(unanswered.Files);
+        Assert.True(walked.Reachable);
+        Assert.Equal(["two.ts"], walked.Files.Select(file => file.Path));
+    }
+
+    [Fact(DisplayName = "a disk that holds more files than one reading takes is walked to its end, and every file is listed once")]
+    public async Task ADiskThatHoldsMoreFilesThanOneReadingTakesIsWalkedToItsEnd()
+    {
+        using var tree = new TempTree();
+        string[] held =
+        [
+            .. Enumerable.Range(0, LocalRecordingFileSurvey.FilesReadAtOnce + 1).Select(place => $"{place:D4}.ts"),
+            .. Enumerable.Range(0, LocalRecordingFileSurvey.FilesReadAtOnce).Select(place => $"below/{place:D4}.ts"),
+        ];
+
+        foreach (string file in held)
+        {
+            tree.Holding(file, 1);
+        }
+
+        RootListing listing = await Survey(new StorageRootPath(Primary, tree.Root)).ListAsync(Primary, Cancel);
+
+        Assert.True(listing.Reachable);
+        Assert.Equal(held.Order(StringComparer.Ordinal), listing.Files.Select(file => file.Path).Order(StringComparer.Ordinal));
+    }
+
+    private static LocalRecordingFileSurvey Survey(IOutputRootMounts mounts, BoundedDiskReads? reads = null)
+        => new(mounts, reads ?? new BoundedDiskReads(TimeProvider.System), NullLogger<LocalRecordingFileSurvey>.Instance);
+
     private static LocalRecordingFileSurvey Survey(params StorageRootPath[] mounted)
         => new(
-            new IntegritySettings { OutputRoots = mounted },
+            new OutputRootMounts(new IntegritySettings { OutputRoots = mounted }),
+            new BoundedDiskReads(TimeProvider.System),
             NullLogger<LocalRecordingFileSurvey>.Instance);
 }

@@ -131,6 +131,29 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
             EndpointRules.SurfacesThatDelete(Inventory()));
     }
 
+    [Fact(DisplayName = "9.3: the storage surface reads its disks and weighs a move without changing anything, everything else on it changes the table without destroying a recording, and none of it takes the delete method")]
+    public void TheStorageSurfaceSaysWhatEachOfItsWaysDoes()
+    {
+        Assert.Equal(
+            [
+                "GET /api/storage Reading",
+                "GET /api/storage/disks Reading",
+                "POST /api/storage/disks Changing",
+                "POST /api/storage/moves Changing",
+                "POST /api/storage/moves/forget Changing",
+                "POST /api/storage/moves/plan Reading",
+                "POST /api/storage/moves/stop Changing",
+                "PUT /api/storage/destination Changing",
+                "PUT /api/storage/disks/{name} Changing",
+            ],
+            Inventory()
+                .Where(surface => surface.ToString().Contains(" /api/storage", StringComparison.Ordinal))
+                .Select(surface => $"{surface} {surface.Effect}")
+                .Order(StringComparer.Ordinal)
+                .ToArray());
+        Assert.Empty(EndpointRules.SurfacesThatDeleteUnder(Inventory(), "/api/storage"));
+    }
+
     [Fact]
     public void TheOnlyWayToDeleteUnderTheRecordingSurfaceIsTheOneAPersonAsksForByHand()
     {

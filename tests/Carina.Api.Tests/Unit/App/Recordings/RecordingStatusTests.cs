@@ -22,6 +22,7 @@ public sealed class RecordingStatusTests
     [InlineData(RecordingFailure.OneIsAlreadyBeingDiscarded, StatusCodes.Status409Conflict)]
     [InlineData(RecordingFailure.TookTooLong, StatusCodes.Status409Conflict)]
     [InlineData(RecordingFailure.BeingEncoded, StatusCodes.Status409Conflict)]
+    [InlineData(RecordingFailure.BeingMoved, StatusCodes.Status409Conflict)]
     public void EveryWayARecordingRequestCanFailIsAnsweredWithTheStatusItWasGiven(
         RecordingFailure failure,
         int status)
@@ -45,6 +46,7 @@ public sealed class RecordingStatusTests
             RecordingFailure.OneIsAlreadyBeingDiscarded,
             RecordingFailure.TookTooLong,
             RecordingFailure.BeingEncoded,
+            RecordingFailure.BeingMoved,
         ];
 
         Assert.Equal(Enum.GetValues<RecordingFailure>().Order().ToArray(), named.Order().ToArray());
