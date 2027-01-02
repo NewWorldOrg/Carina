@@ -98,6 +98,7 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
                 "DELETE /api/recordings/{id}",
                 "DELETE /api/reservations/{id:guid}",
                 "DELETE /api/rules/{id:guid}",
+                "DELETE /api/segments/speech-models/{id}",
                 "DELETE /api/services/{networkId:int}-{serviceId:int}/candidate-channels/{candidateChannelId:guid}",
                 "POST /api/auth/password",
                 "POST /api/epg/archive/forget-service",
@@ -126,6 +127,8 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
                 "DELETE /api/recordings/{id}",
                 "DELETE /api/reservations/{id:guid}",
                 "DELETE /api/rules/{id:guid}",
+                "DELETE /api/segments/speech-models/{id}",
+                "DELETE /api/segments/speech-models/{id}/download",
                 "DELETE /api/services/{networkId:int}-{serviceId:int}/candidate-channels/{candidateChannelId:guid}",
             ],
             EndpointRules.SurfacesThatDelete(Inventory()));
@@ -270,22 +273,23 @@ public sealed class RoutedSurfaceTests(TestingWebApplicationFactory factory)
             notifications.Select(surface => $"{surface} {surface.Effect}").ToArray());
     }
 
-    [Fact(DisplayName = "BR-CS-003: the segment surfaces are the settings read and changed and the status read, none of them chooses the version in use, and none discards anything")]
-    public void TheSegmentSurfacesAreTheSettingsAndTheStatus()
+    [Fact(DisplayName = "BR-CS-003, BR-CD-039: the segment surfaces are the settings read and changed, the status read and the speech models asked for, called off and deleted, none of them chooses the version in use, and only deleting a speech model discards anything")]
+    public void TheSegmentSurfacesAreTheSettingsTheStatusAndTheSpeechModels()
     {
-        RoutedSurface[] segments =
-        [
-            .. Inventory()
+        Assert.Equal(
+            [
+                "DELETE /api/segments/speech-models/{id} Destructive",
+                "DELETE /api/segments/speech-models/{id}/download Changing",
+                "GET /api/segments/settings Reading",
+                "GET /api/segments/status Reading",
+                "PATCH /api/segments/settings Changing",
+                "POST /api/segments/speech-models/{id}/download Changing",
+            ],
+            Inventory()
                 .Where(surface => surface.Pattern.StartsWith("/api/segments", StringComparison.Ordinal))
-                .OrderBy(surface => surface.ToString(), StringComparer.Ordinal),
-        ];
-
-        Assert.Equal(
-            ["GET /api/segments/settings", "GET /api/segments/status", "PATCH /api/segments/settings"],
-            segments.Select(surface => surface.ToString()).ToArray());
-        Assert.Equal(
-            [EndpointEffect.Reading, EndpointEffect.Reading, EndpointEffect.Changing],
-            segments.Select(surface => surface.Effect).ToArray());
+                .Select(surface => $"{surface} {surface.Effect}")
+                .Order(StringComparer.Ordinal)
+                .ToArray());
     }
 
     [Fact(DisplayName = "BR-CS-003: a change that names the version in use is not answered any more: nothing is found where it was taken")]

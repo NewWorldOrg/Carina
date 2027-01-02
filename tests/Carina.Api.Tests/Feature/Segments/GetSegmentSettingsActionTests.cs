@@ -26,7 +26,7 @@ public sealed class GetSegmentSettingsActionTests
 
     [Theory(DisplayName = "BR-CD-039: the speech model reads as the one chosen, and as the standard one while the row names one that is not listed")]
     [InlineData("second", "second")]
-    [InlineData("third", "first")]
+    [InlineData("fourth", "first")]
     [InlineData("a model of a later version", "first")]
     public async Task TheSpeechModelReadsAsTheOneChosen(string held, string read)
     {

@@ -143,7 +143,7 @@ public sealed class GetSegmentStatusActionTests
         feature.Standings.Standings =
         [
             new SpeechModelStanding(MadeUpSpeechModels.First, SpeechModelState.Failed, null, new SpeechModelSetback(failure, lacking)),
-            new SpeechModelStanding(MadeUpSpeechModels.Second, SpeechModelState.Idle),
+            new SpeechModelStanding(MadeUpSpeechModels.Second, SpeechModelState.Missing),
         ];
 
         (HttpStatusCode status, JsonElement data) = await feature.DataAsync();
@@ -151,8 +151,26 @@ public sealed class GetSegmentStatusActionTests
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains($""" "state":"failed","received":null,{answered.Trim()} """.Trim(), models[0].GetRawText(), StringComparison.Ordinal);
-        Assert.Equal("idle", models[1].GetProperty("state").GetString());
+        Assert.Equal("missing", models[1].GetProperty("state").GetString());
         Assert.Equal(["first"], feature.Hearings.CountedWith);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: every state a speech model can stand in is answered by its name")]
+    [InlineData(SpeechModelState.Missing, "missing")]
+    [InlineData(SpeechModelState.Waiting, "waiting")]
+    [InlineData(SpeechModelState.Downloading, "downloading")]
+    [InlineData(SpeechModelState.Failed, "failed")]
+    [InlineData(SpeechModelState.Checking, "checking")]
+    [InlineData(SpeechModelState.Ready, "ready")]
+    [InlineData(SpeechModelState.InUse, "inUse")]
+    public async Task EveryStateIsAnsweredByItsName(SpeechModelState state, string answered)
+    {
+        await using SegmentStatusFeature feature = new();
+        feature.Standings.Standings = [new SpeechModelStanding(MadeUpSpeechModels.First, state)];
+
+        (_, JsonElement data) = await feature.DataAsync();
+
+        Assert.Equal(answered, data.GetProperty("speech").GetProperty("models")[0].GetProperty("state").GetString());
     }
 
     [Fact(DisplayName = "BR-CD-032, BR-CD-039: a machine that can run no speech model is answered an empty list, and no recording is counted")]

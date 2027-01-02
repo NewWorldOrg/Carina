@@ -166,8 +166,8 @@ public sealed class SpeechModelFolderTests : IDisposable
         SpeechModelFiles after = kernel.StandingOf(unremovable);
         await kernel.CheckAsync(unremovable, Cancel);
         SpeechModelFetched? inTheWay = kernel.MakeWayFor(unremovable);
-        kernel.Delete(unremovable);
 
+        Assert.False(kernel.Delete(unremovable));
         Assert.Equal(SpeechModelFiles.Missing, after);
         Assert.Single(log.Lines, line => line.Failure is not null);
         Assert.Equal(SpeechModelFailure.NotWritable, inTheWay?.Failure);
@@ -200,7 +200,7 @@ public sealed class SpeechModelFolderTests : IDisposable
     public void APartThatCannotBePutInPlaceIsSaidSo()
         => Assert.Equal(SpeechModelFailure.NotWritable, folder.Put(Model.Files[0]).Failure);
 
-    [Fact(DisplayName = "BR-CD-039: deleting a model takes its files and nothing else")]
+    [Fact(DisplayName = "BR-CD-039: deleting a model takes its files and nothing else, and with none of them there it is as good as deleted")]
     public async Task DeletingAModelTakesItsFilesAndNothingElse()
     {
         Hold("first-encoder.bin");
@@ -209,10 +209,25 @@ public sealed class SpeechModelFolderTests : IDisposable
         Hold("a file of someone else.bin");
         await folder.CheckAsync(Model, Cancel);
 
-        folder.Delete(Model);
+        Assert.True(folder.Delete(Model));
+        Assert.True(folder.Delete(Model));
 
         Assert.Equal(["a file of someone else.bin", "second-encoder.bin"], Files());
         Assert.Equal(SpeechModelFiles.Missing, folder.StandingOf(Model));
+    }
+
+    [Fact(DisplayName = "BR-CD-039: deleting a model put in by hand as a link takes the link and leaves the file it leads to")]
+    public async Task DeletingALinkLeavesWhatItLeadsTo()
+    {
+        Hold("first-encoder.bin");
+        Hold("kept elsewhere.bin", MadeUpSpeechModels.Content("first-decoder.bin"), TimeSpan.FromHours(1));
+        File.CreateSymbolicLink(tree.Under("first-decoder.bin"), tree.Under("kept elsewhere.bin"));
+        await folder.CheckAsync(Model, Cancel);
+        Assert.Equal(SpeechModelFiles.Checked, folder.StandingOf(Model));
+
+        Assert.True(folder.Delete(Model));
+
+        Assert.Equal(["kept elsewhere.bin"], Files());
     }
 
     [Fact(DisplayName = "BR-CD-039: the folder is made when it is not there, and one that cannot be made says it cannot be written")]

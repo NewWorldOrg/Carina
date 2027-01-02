@@ -1,5 +1,6 @@
 using Carina.Api.Common;
 using Carina.Api.Services;
+using Carina.Api.Tests.Support;
 using Carina.Domain.Segments;
 using Carina.Infrastructure.Persistence;
 using Carina.Infrastructure.Segments;
@@ -12,25 +13,39 @@ namespace Carina.Api.Tests.DbIntegration.App.Segments;
 
 [Collection(AppDatabaseCollection.Name)]
 [Trait("Category", "DbIntegration")]
-public sealed class SegmentSettingsServiceTests(AppDatabase database) : IAsyncLifetime
+public sealed class SegmentSettingsServiceTests : IAsyncLifetime
 {
     private static readonly CancellationToken Cancel = CancellationToken.None;
 
-    private readonly RaisedApplication application = database.Application(
-        new HandTurnedClock(),
-        "https://screens.example",
-        services => services.AddSingleton(new SpeechModels([MadeUpSpeechModels.First, MadeUpSpeechModels.Second])));
+    private readonly SpeechModelsOnDisk files = new();
+
+    private readonly RaisedApplication application;
+
+    public SegmentSettingsServiceTests(AppDatabase database)
+        => application = database.Application(
+            new HandTurnedClock(),
+            "https://screens.example",
+            services =>
+            {
+                services.AddSingleton(new SpeechModels([MadeUpSpeechModels.First, MadeUpSpeechModels.Second]));
+                services.AddSingleton(files.Settings);
+            });
 
     public async Task InitializeAsync()
     {
         await using AsyncServiceScope scope = application.Services.CreateAsyncScope();
 
         await scope.ServiceProvider.GetRequiredService<CarinaDbContext>().Set<SegmentSettings>().ExecuteDeleteAsync(Cancel);
+        files.Hold(application.Services, MadeUpSpeechModels.First, MadeUpSpeechModels.Second);
     }
 
-    public async Task DisposeAsync() => await application.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await application.DisposeAsync();
+        files.Dispose();
+    }
 
-    [Fact(DisplayName = "BR-CD-039: whoever waits for a speech model to be chosen is told once the choice can be read, and is told again when the same one is chosen once more")]
+    [Fact(DisplayName = "BR-CD-039: whoever waits for a speech model to be chosen is told once the choice can be read, and is not told when the same one is chosen once more")]
     public async Task WhoeverWaitsIsToldOnceTheChoiceCanBeRead()
     {
         Task<string?> seen = WaitAndReadAsync();
@@ -39,10 +54,9 @@ public sealed class SegmentSettingsServiceTests(AppDatabase database) : IAsyncLi
         Assert.Equal("second", changed.Data!.SpeechModel.Id.Value);
         Assert.Equal("second", await seen.WaitAsync(Eventually.Patience));
 
-        Task<string?> again = WaitAndReadAsync();
         await ChangeAsync(null, "second");
 
-        Assert.Equal("second", await again.WaitAsync(Eventually.Patience));
+        Assert.False(application.Services.GetRequiredService<ChosenAtOnce>().TryTake());
     }
 
     [Fact(DisplayName = "BR-CD-039: the threshold and the speech model chosen together are kept in one row, each staying when only the other moves")]

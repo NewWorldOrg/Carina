@@ -166,9 +166,10 @@ walks past it.
   directory `Hearing__Models` names, which the check does not walk, and writes,
   replaces and removes there only the files its own list of models names, one
   placed by hand under such a name included, and the `.part` files it downloads
-  them into. It removes the files of a model that is not the one chosen once the
-  chosen one can be used, and a file that is not the one published once nothing
-  was written to it for two minutes; a file it cannot read it keeps.
+  them into. It removes the files of a model only when a person asks for it, and
+  never those of the one chosen or in use, and it removes a file that is not the
+  one published once nothing was written to it for two minutes; a file it cannot
+  read it keeps.
 - **The version is declared once, in `Directory.Build.props`.** Every assembly
   built here carries it, the application answers with what it was built as, and a
   test holds the two together. The contract package carries the driver's version,

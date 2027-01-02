@@ -4,6 +4,7 @@ using System.Text.Json;
 using Carina.Api.Services;
 using Carina.Api.Tests.Support;
 using Carina.Domain.Segments;
+using Carina.Infrastructure.Segments;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
@@ -185,7 +186,7 @@ public sealed class PatchSegmentSettingsActionTests
     [InlineData("""{"speechModel":"a model of a later version"}""", "speechModel")]
     [InlineData("""{"speechModel":""}""", "speechModel")]
     [InlineData("""{"speechModel":"Second"}""", "speechModel")]
-    [InlineData("""{"speechModel":"third"}""", "speechModel")]
+    [InlineData("""{"speechModel":"fourth"}""", "speechModel")]
     [InlineData("""{"speechModel":2}""", "speechModel")]
     [InlineData("""{"skipThreshold":0.8,"speechModel":"a model of a later version"}""", "speechModel")]
     [InlineData("""{"skipThreshold":0.2,"speechModel":"second"}""", "skipThreshold")]
@@ -201,55 +202,106 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(0, feature.Settings.Turns);
     }
 
-    [Fact(DisplayName = "BR-CD-039: choosing the speech model already chosen writes nothing and wakes the download again")]
+    [Fact(DisplayName = "BR-CD-039: choosing the speech model already chosen writes nothing and wakes no download, even while its file is not there")]
     public async Task ChoosingTheSpeechModelAlreadyChosenWritesNothing()
     {
         await using var feature = new SegmentSettingsFeature();
         await feature.PatchAsync(new { speechModel = "second" });
         Assert.True(feature.Told.TryTake());
+        feature.Files.Lose(SegmentSettingsFeature.Second);
 
         (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "second" });
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("second", body.GetProperty("data").GetProperty("speechModel").GetString());
         Assert.Equal(1, feature.Settings.Saves);
-        Assert.True(feature.Told.TryTake());
+        Assert.False(feature.Told.TryTake());
+
+        await feature.PatchAsync(new { skipThreshold = 0.8, speechModel = "second" });
+
+        Assert.Equal((0.8, new SpeechModelId("second")), await KeptAsync(feature));
     }
 
-    [Fact(DisplayName = "BR-CD-039: sending the standard speech model while nobody has chosen stores no choice, answers with it and wakes the download")]
+    [Fact(DisplayName = "BR-CD-039: sending the standard speech model while nobody has chosen stores no choice and answers with it, even while its file is not there")]
     public async Task SendingTheStandardSpeechModelWhileNobodyHasChosenStoresNoChoice()
     {
         await using var feature = new SegmentSettingsFeature();
+        feature.Files.Lose(SegmentSettingsFeature.First);
 
         (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "first" });
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("first", body.GetProperty("data").GetProperty("speechModel").GetString());
         Assert.Equal(0, feature.Settings.Saves);
-        Assert.True(feature.Told.TryTake());
 
         await feature.PatchAsync(new { skipThreshold = 0.8, speechModel = "first" });
 
         Assert.Equal((0.8, null), await KeptAsync(feature));
     }
 
-    [Theory(DisplayName = "BR-CD-039: sending a speech model wakes the download, the one already chosen included, and sending the threshold alone or something refused does not")]
+    [Theory(DisplayName = "BR-CD-039: choosing another speech model wakes whoever downloads, and sending the one chosen, the threshold alone or something refused does not")]
     [InlineData("""{"speechModel":"second"}""", true)]
-    [InlineData("""{"speechModel":"first"}""", true)]
     [InlineData("""{"skipThreshold":0.8,"speechModel":"second"}""", true)]
+    [InlineData("""{"speechModel":"first"}""", false)]
     [InlineData("""{"skipThreshold":0.8}""", false)]
     [InlineData("""{"skipThreshold":0.8,"speechModel":null}""", false)]
     [InlineData("""{"speechModel":"third"}""", false)]
+    [InlineData("""{"speechModel":"fourth"}""", false)]
     [InlineData("""{"skipThreshold":0.2,"speechModel":"second"}""", false)]
-    public async Task SendingASpeechModelWakesTheDownload(string json, bool wakes)
+    public async Task ChoosingAnotherSpeechModelWakesWhoeverDownloads(string json, bool wakes)
     {
         await using var feature = new SegmentSettingsFeature();
-        await feature.PatchAsync(new { speechModel = "first" });
-        Assert.True(feature.Told.TryTake());
 
         await feature.PatchAsync(json);
 
         Assert.Equal(wakes, feature.Told.TryTake());
+    }
+
+    [Fact(DisplayName = "BR-CD-039: the speech model chosen hears from the moment the choice is answered")]
+    public async Task TheSpeechModelChosenHearsAtOnce()
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        await feature.PatchAsync(new { speechModel = "second" });
+
+        Assert.Equal(new SpeechModelInUse(SegmentSettingsFeature.Second, true), feature.Board.InUse);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: a speech model that was not downloaded, or whose file is still being checked, cannot be chosen: it is a conflict that says so, and nothing is written, the threshold beside it included")]
+    [InlineData("""{"speechModel":"third"}""", false)]
+    [InlineData("""{"speechModel":"third"}""", true)]
+    [InlineData("""{"skipThreshold":0.8,"speechModel":"third"}""", false)]
+    public async Task ASpeechModelThatIsNotReadyCannotBeChosen(string json, bool isBeingChecked)
+    {
+        await using var feature = new SegmentSettingsFeature();
+
+        if (isBeingChecked)
+        {
+            feature.Files.PutInByHand(SegmentSettingsFeature.Third, SegmentSettingsFeature.Noon);
+        }
+
+        (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(json);
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("third", body.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Equal("""{"refusal":"notReady"}""", body.GetProperty("data").GetRawText());
+        Assert.Equal(0, feature.Settings.Saves);
+        Assert.Empty(feature.Heard.By<SegmentSettingsService>());
+    }
+
+    [Fact(DisplayName = "BR-CD-039: the speech model that stands in for the one chosen can be chosen itself, and the one before goes on being downloaded")]
+    public async Task TheSpeechModelThatStandsInCanBeChosen()
+    {
+        await using var feature = new SegmentSettingsFeature();
+        feature.Files.Lose(SegmentSettingsFeature.First);
+        feature.Board.Ask(SegmentSettingsFeature.First);
+        SpeechModelDownload? download = feature.Board.Next();
+
+        (HttpStatusCode status, _) = await feature.PatchAsync(new { speechModel = "second" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal((SegmentSettingsFeature.First, false), (download?.Model, download?.IsCalledOff));
+        Assert.Equal(SpeechModelState.Downloading, feature.Board.Of(SegmentSettingsFeature.First).State);
     }
 
     [Theory(DisplayName = "a change naming the threshold as anything but a number is refused naming it")]

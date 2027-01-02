@@ -16,6 +16,8 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
     private const string Second = "second-model.bin";
 
+    private const string Third = "third-model.bin";
+
     private const long Spare = 256L * 1024 * 1024;
 
     private static readonly long Size = MadeUpSpeechModels.First.Bytes;
@@ -26,14 +28,16 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await harness.DisposeAsync();
 
-    [Fact(DisplayName = "BR-CD-039: while nobody has chosen, the standard model is downloaded into the folder and is in use")]
+    [Fact(DisplayName = "BR-CD-039: while nobody has chosen, the standard model is downloaded into the folder by itself and is in use, and no other is downloaded")]
     public async Task TheStandardModelIsDownloaded()
     {
         await using SpeechModelRun run = harness.Start();
 
+        Assert.True(await run.LookAsync());
         Assert.False(await run.LookAsync());
 
         Assert.Equal("first", run.InUse);
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Missing, SpeechModelState.Missing], run.States);
         Assert.Equal([First], harness.Files);
         Assert.Equal([First], harness.Asked);
         Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
@@ -98,40 +102,32 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
     }
 
-    [Fact(DisplayName = "BR-CD-039: going from one model to another and back, with the app started again in between, always ends with the one chosen in use and its file alone, the one before staying in use until then")]
+    [Fact(DisplayName = "BR-CD-039: a model asked for is downloaded while the one chosen stays in use, and going to it and back, with the app started again in between, downloads nothing more and deletes nothing")]
     public async Task GoingToAnotherModelAndBack()
     {
         await using (SpeechModelRun run = harness.Start())
         {
-            await run.LookAsync();
-            await run.ChooseAsync("second");
+            await run.SettleAsync();
+            run.Ask("second");
             TaskCompletionSource<string?> meanwhile = InUseWhileDownloading(run);
-            await run.LookAsync();
+            await run.SettleAsync();
+            Assert.Equal(("first", "first"), (await meanwhile.Task.WaitAsync(Eventually.Patience), run.InUse));
 
-            Assert.Equal("first meanwhile", await meanwhile.Task);
+            await run.ChooseAsync("second");
+            await run.SettleAsync();
             Assert.Equal("second", run.InUse);
-            Assert.Equal([Second], harness.Files);
         }
 
-        await using (SpeechModelRun again = harness.Start())
-        {
-            Assert.Null(again.InUse);
-            await again.LookAsync();
-            Assert.Equal("second", again.InUse);
-            Assert.Equal([First, Second], harness.Asked);
+        await using SpeechModelRun again = harness.Start();
+        Assert.Null(again.InUse);
+        await again.SettleAsync();
+        Assert.Equal("second", again.InUse);
 
-            await again.ChooseAsync("first");
-            await StopPartWayAsync(again);
-        }
-
-        await using SpeechModelRun last = harness.Start();
-        TaskCompletionSource<string?> waiting = InUseWhileDownloading(last);
-        await last.LookAsync();
-
-        Assert.Equal("second meanwhile", await waiting.Task);
-        Assert.Equal("first", last.InUse);
-        Assert.Equal([First], harness.Files);
-        Assert.Equal([First, Second, First, First], harness.Asked);
+        await again.ChooseAsync("first");
+        await again.SettleAsync();
+        Assert.Equal("first", again.InUse);
+        Assert.Equal([First, Second], harness.Files);
+        Assert.Equal([First, Second], harness.Asked);
     }
 
     public static TheoryData<string, string[], string[], string?> WhereTheAppStopped => new()
@@ -146,7 +142,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         { "with nothing left of either", ["second-encoder.bin.part"], ["second-encoder.bin", "second-decoder.bin"], null },
     };
 
-    [Theory(DisplayName = "BR-CD-039: wherever the app stopped on the way to another model, starting it again ends with that model in use and its files alone, asking only for the files not there")]
+    [Theory(DisplayName = "BR-CD-039: wherever the app stopped on the way to the model chosen, starting it again ends with that model in use, no part left and the files of the other as they were, asking only for the files not there")]
     [MemberData(nameof(WhereTheAppStopped))]
     public async Task WhereverTheAppStoppedItEndsTheSameWay(string stopped, string[] left, string[] asked, string? meanwhile)
     {
@@ -160,12 +156,12 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
         await using SpeechModelRun run = two.Start();
         TaskCompletionSource<string?> during = InUseWhileDownloading(run, two);
-        await run.LookAsync();
+        await run.SettleAsync();
 
         Assert.True(run.InUse is "second", stopped);
-        Assert.Equal(["second-decoder.bin", "second-encoder.bin"], two.Files);
+        Assert.Equal([.. left.Where(file => file.StartsWith("first", StringComparison.Ordinal)).Order(StringComparer.Ordinal), "second-decoder.bin", "second-encoder.bin"], two.Files);
         Assert.Equal(asked, two.Asked);
-        Assert.Equal(meanwhile, asked.Length is 0 ? null : await during.Task);
+        Assert.Equal(meanwhile, asked.Length is 0 ? null : await during.Task.WaitAsync(Eventually.Patience));
     }
 
     [Fact(DisplayName = "BR-CD-039: how much has come counts the files of the model already there")]
@@ -193,52 +189,170 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal(SpeechModelState.InUse, run.Of("first").State);
     }
 
-    [Fact(DisplayName = "BR-CD-039: choosing another model breaks the download off, leaves no part of it, and the other is looked at once")]
-    public async Task ChoosingAnotherBreaksTheDownloadOff()
+    [Fact(DisplayName = "BR-CD-039: models asked for are downloaded one at a time in the order they were asked for, before the one chosen that is missing")]
+    public async Task ModelsAskedForAreDownloadedInOrder()
+    {
+        await using SpeechModelRun run = harness.Start();
+        int atOnce = 0;
+        int most = 0;
+        harness.Server.Answer = async (asked, to, cancel) =>
+        {
+            most = Math.Max(most, Interlocked.Increment(ref atOnce));
+            await ModelServer.WholeAsync(asked, to, cancel);
+            Interlocked.Decrement(ref atOnce);
+        };
+
+        run.Ask("third");
+        run.Ask("second");
+        await run.SettleAsync();
+
+        Assert.Equal([Third, Second, First], harness.Asked);
+        Assert.Equal(1, most);
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Ready, SpeechModelState.Ready], run.States);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: choosing another model during a download is followed at once and lets the download go on to its end")]
+    public async Task ChoosingAnotherLetsTheDownloadGoOn()
+    {
+        harness.Holding(Second);
+        await using SpeechModelRun run = harness.Start();
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
+
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
+        Assert.Equal("second meanwhile", run.InUse);
+        await run.ChooseAsync("second");
+        await Eventually.Happens(() => run.InUse is "second", "the choice is followed");
+        Assert.Equal(new SpeechModelStanding(harness.Model("first"), SpeechModelState.Downloading, 100), run.Of("first"));
+        going.SetResult();
+        await looking;
+
+        Assert.Equal([SpeechModelState.Ready, SpeechModelState.InUse, SpeechModelState.Missing], run.States);
+        Assert.Equal([First], harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: asking for the model being downloaded does not start it over")]
+    public async Task AskingForTheModelBeingDownloadedDoesNotStartItOver()
+    {
+        await using SpeechModelRun run = harness.Start();
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
+
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
+        int read = harness.Settings.Reads;
+        Assert.Equal(new SpeechModelStanding(harness.Model("first"), SpeechModelState.Downloading, 100), run.Ask("first"));
+        run.Tell();
+        await Eventually.Happens(() => harness.Settings.Reads > read, "the call is heard");
+        going.SetResult();
+        await looking;
+        await run.SettleAsync();
+
+        Assert.Equal("first", run.InUse);
+        Assert.Equal([First], harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a download called off is missing at once, is broken off, leaves no part, and the one that waited follows, while the model chosen is not downloaded by itself again")]
+    public async Task ADownloadCalledOffIsBrokenOff()
     {
         await using SpeechModelRun run = harness.Start();
         harness.Server.Answer = StallAsync;
 
         Task<bool> looking = run.LookAsync();
         await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
-        await run.ChooseAsync("second");
+        run.Ask("second");
+        Assert.Equal(new SpeechModelStanding(harness.Model("first"), SpeechModelState.Missing), run.CallOff("first"));
+        Assert.Equal(SpeechModelState.Downloading, run.Of("second").State);
 
         Assert.True(await looking);
         Assert.Empty(harness.Files);
 
         harness.Server.Answer = ModelServer.WholeAsync;
-        await run.LookAsync();
-
-        Assert.Equal("second", run.InUse);
+        await run.SettleAsync();
+        await AfterAsync(run, TimeSpan.FromDays(30), asked: 2);
+        Assert.Equal([SpeechModelState.Missing, SpeechModelState.InUse, SpeechModelState.Missing], run.States);
         Assert.Equal([First, Second], harness.Asked);
+        Assert.DoesNotContain(harness.Log.Lines, line => line.Level >= LogLevel.Warning);
+
+        run.Ask("first");
+        await run.SettleAsync();
+        Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "BR-CD-039: choosing the model being downloaded once more does not start it over")]
-    public async Task ChoosingTheModelBeingDownloadedDoesNotStartItOver()
+    [Fact(DisplayName = "BR-CD-039: the model chosen that was called off is downloaded by itself again once the app has started again")]
+    public async Task AModelCalledOffIsDownloadedAgainAfterARestart()
+    {
+        await using (SpeechModelRun run = harness.Start())
+        {
+            run.Ask("first");
+            run.CallOff("first");
+            await run.SettleAsync();
+            Assert.Empty(harness.Asked);
+        }
+
+        await using SpeechModelRun again = harness.Start();
+        await again.SettleAsync();
+
+        Assert.Equal("first", again.InUse);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a model that waits and is called off is never asked for, and the download before it goes on")]
+    public async Task AModelThatWaitsAndIsCalledOffIsNeverAskedFor()
     {
         await using SpeechModelRun run = harness.Start();
-        TaskCompletionSource going = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        harness.Server.Answer = async (asked, to, cancel) =>
-        {
-            await ModelServer.FirstBytesAsync(asked, to, 100, cancel);
-            await going.Task.WaitAsync(cancel);
-            await to.WriteAsync(MadeUpSpeechModels.Content(First).AsMemory(100), cancel);
-        };
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
 
         Task<bool> looking = run.LookAsync();
         await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
-        int read = harness.Settings.Reads;
-        await run.ChooseAsync("first");
-        await Eventually.Happens(() => harness.Settings.Reads >= read + 2, "the choice is read again");
+        Assert.Equal(SpeechModelState.Waiting, run.Ask("second").State);
+        Assert.Equal(SpeechModelState.Missing, run.CallOff("second").State);
         going.SetResult();
+        await looking;
+        await run.SettleAsync();
 
-        Assert.False(await looking);
-        Assert.Equal("first", run.InUse);
         Assert.Equal([First], harness.Asked);
+        Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "BR-CD-039: a model chosen while the files of the one before are being checked keeps its own files, and is looked at once")]
-    public async Task AModelChosenDuringTheCheckKeepsItsFiles()
+    [Fact(DisplayName = "BR-CD-039: a download called off and asked for again at once begins anew once the one before has stopped, and only one is under way at a time")]
+    public async Task ADownloadAskedForAgainAtOnceBeginsAnew()
+    {
+        await using SpeechModelRun run = harness.Start();
+        harness.Server.Answer = StallAsync;
+
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
+        harness.Server.Answer = ModelServer.WholeAsync;
+        run.CallOff("first");
+        Assert.Equal(new SpeechModelStanding(harness.Model("first"), SpeechModelState.Downloading, 0), run.Ask("first"));
+
+        Assert.True(await looking);
+        Assert.Empty(harness.Files);
+        await run.SettleAsync();
+
+        Assert.Equal("first", run.InUse);
+        Assert.Equal([First, First], harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: what was called off while its room was being measured does not begin, and is not said to have failed")]
+    public async Task ADownloadCalledOffBeforeItBeginsDoesNotBegin()
+    {
+        harness.Room.Free = 0;
+        await using SpeechModelRun run = harness.Start();
+        harness.Room.OnAsking = () =>
+        {
+            harness.Room.OnAsking = null;
+            run.CallOff("first");
+        };
+
+        await run.SettleAsync();
+
+        Assert.Equal(SpeechModelState.Missing, run.Of("first").State);
+        Assert.Empty(harness.Asked);
+        Assert.DoesNotContain(harness.Log.Lines, line => line.Level >= LogLevel.Warning);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a choice made while the files are being checked is followed at the next look, and both models keep their files")]
+    public async Task AModelChosenDuringTheCheckIsFollowed()
     {
         harness.Holding(First).Holding(Second);
         await harness.ChooseAsync("second");
@@ -249,13 +363,154 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
             await run.ChooseAsync("first");
         };
 
-        Assert.True(await run.LookAsync());
+        await run.LookAsync();
+        await run.LookAsync();
+
+        Assert.Equal("first", run.InUse);
+        Assert.Equal([First, Second], harness.Files);
+        Assert.Empty(harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: every model offered is checked at each look, the ones not chosen included, and a wrong file of one is deleted without being downloaded")]
+    public async Task EveryModelIsCheckedAtEachLook()
+    {
+        harness.Holding(First).Holding(Second).Holding(Third, firstBytes: 100);
+        await using SpeechModelRun run = harness.Start();
+        Assert.Equal([SpeechModelState.Checking, SpeechModelState.Checking, SpeechModelState.Missing], run.States);
+
+        await run.SettleAsync();
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Ready, SpeechModelState.Missing], run.States);
         Assert.Equal([First, Second], harness.Files);
 
-        Assert.False(await run.LookAsync());
-        Assert.Equal("first", run.InUse);
-        Assert.Equal([First], harness.Files);
+        harness.Holding(Third);
+        Assert.Equal(SpeechModelState.Checking, run.Of("third").State);
+        await run.SettleAsync();
+
+        Assert.Equal(SpeechModelState.Ready, run.Of("third").State);
         Assert.Empty(harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a model asked for after the app has started again, before its file was checked, is not downloaded once more")]
+    public async Task AModelAskedForBeforeItsFileWasCheckedIsNotDownloadedOnceMore()
+    {
+        harness.Holding(First).Holding(Second);
+        await using SpeechModelRun run = harness.Start();
+
+        Assert.Equal(SpeechModelState.Checking, run.Ask("second").State);
+        await run.SettleAsync();
+
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Ready, SpeechModelState.Missing], run.States);
+        Assert.Empty(harness.Asked);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: while the file of the model chosen is wrong or gone another that is ready stands in for it, and the one chosen is downloaded by itself and takes its place")]
+    [InlineData(100)]
+    [InlineData(null)]
+    public async Task AnotherStandsInWhileTheChosenOneIsWrongOrGone(int? firstBytes)
+    {
+        harness.Holding(Second);
+
+        if (firstBytes is not null)
+        {
+            harness.Holding(First, firstBytes);
+        }
+
+        await using SpeechModelRun run = harness.Start();
+        TaskCompletionSource<string?> meanwhile = InUseWhileDownloading(run);
+        await run.SettleAsync();
+
+        Assert.Equal(("second meanwhile", "first"), (await meanwhile.Task.WaitAsync(Eventually.Patience), run.InUse));
+        Assert.Equal([First, Second], harness.Files);
+        Assert.Equal([First], harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a file put in by hand during a download is checked at the next look, and the model chosen whose file was lost meanwhile waits and is downloaded next")]
+    public async Task TheFilesAreLookedAtDuringADownload()
+    {
+        harness.Holding(First);
+        await using SpeechModelRun run = harness.Start();
+        await run.SettleAsync();
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
+        run.Ask("second");
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("second").Received is 100, "the first bytes come");
+
+        File.Delete(Path.Combine(harness.Path, First));
+        harness.Holding(Third);
+        Assert.Equal([SpeechModelState.Missing, SpeechModelState.Downloading, SpeechModelState.Checking], run.States);
+        await Eventually.Happens(() => harness.Clock.Pending >= 2, "the job waits for the next look beside the download");
+        harness.Clock.Turn(TimeSpan.FromSeconds(59));
+        Assert.Equal(SpeechModelState.Checking, run.Of("third").State);
+        run.Tell();
+        await Eventually.Happens(() => run.InUse is "third meanwhile", "the file put in by hand is checked");
+        await Eventually.Happens(() => run.Of("first").State is SpeechModelState.Waiting, "the model chosen is in line");
+
+        going.SetResult();
+        await looking;
+        await run.SettleAsync();
+
+        Assert.Equal([Second, First], harness.Asked);
+        Assert.Equal("first", run.InUse);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a look during a download leaves the file of the model being downloaded alone, and what was downloaded takes its place")]
+    public async Task ALookDuringADownloadLeavesItsFileAlone()
+    {
+        await using SpeechModelRun run = harness.Start();
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
+
+        harness.Holding(First, firstBytes: 50).Holding(Third);
+        run.Tell();
+        await Eventually.Happens(() => run.InUse is "third meanwhile", "the other files are checked");
+        Assert.Equal(50, new FileInfo(Path.Combine(harness.Path, First)).Length);
+        going.SetResult();
+        await looking;
+
+        Assert.Equal("first", run.InUse);
+        Assert.Equal(MadeUpSpeechModels.Content(First), await File.ReadAllBytesAsync(Path.Combine(harness.Path, First)));
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a look during a download that cannot read the settings does not break the download off")]
+    public async Task ALookThatFailsDuringADownloadLeavesItAlone()
+    {
+        await using SpeechModelRun run = harness.Start();
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("first").Received is 100, "the first bytes come");
+
+        harness.Settings.AfterReading = _ => throw new InvalidOperationException("the database is away");
+        run.Tell();
+        await Eventually.Happens(() => harness.Log.Lines.Any(line => line.Level is LogLevel.Error), "the look fails");
+        harness.Settings.AfterReading = null;
+        going.SetResult();
+        await looking;
+
+        Assert.Equal("first", run.InUse);
+        Assert.Equal([First], harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: stopping the app during a download leaves no part, and after it has started again only the model chosen is downloaded by itself")]
+    public async Task StoppingTheAppDuringADownloadLeavesNoPart()
+    {
+        harness.Holding(First);
+
+        await using (SpeechModelRun run = harness.Start())
+        {
+            await run.SettleAsync();
+            run.Ask("second");
+            run.Ask("third");
+            await StopPartWayAsync(run);
+            Assert.Equal([First], harness.Files);
+        }
+
+        harness.Server.Answer = ModelServer.WholeAsync;
+        await using SpeechModelRun again = harness.Start();
+        await again.SettleAsync();
+
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Missing, SpeechModelState.Missing], again.States);
+        Assert.Equal([Second], harness.Asked);
     }
 
     [Fact(DisplayName = "BR-CD-039: a call that comes during a look is not lost: the running job looks again without waiting")]
@@ -275,7 +530,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await run.Job.StartAsync(CancellationToken.None);
         await Eventually.Happens(() => harness.Clock.Pending is 1, "the job waits for its first look");
         harness.Clock.Turn(SpeechModelDownloadSettings.Default.BeforeFirstLook);
-        await Eventually.Happens(() => run.InUse is "second" && harness.Files is [Second], "the job follows the choice made during its look");
+        await Eventually.Happens(() => run.InUse is "second", "the job follows the choice made during its look");
         await run.Job.StopAsync(CancellationToken.None);
     }
 
@@ -292,7 +547,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await Eventually.Happens(() => run.InUse is "first", "the job looks when told");
 
         harness.Server.Answer = StallAsync;
-        await run.ChooseAsync("second");
+        run.Ask("second");
         await Eventually.Happens(() => run.Of("second").Received is 100, "the other is being downloaded");
         await run.Job.StopAsync(CancellationToken.None).WaitAsync(Eventually.Patience);
 
@@ -300,7 +555,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.DoesNotContain(harness.Log.Lines, line => line.Level >= LogLevel.Warning);
     }
 
-    [Fact(DisplayName = "BR-CD-039: a disk with too little room is not begun on: what lacks is told, and it is tried again an hour later, or as soon as the model is chosen once more")]
+    [Fact(DisplayName = "BR-CD-039: a disk with too little room is not begun on: what lacks is told, and it is tried again an hour later, or as soon as the model is asked for")]
     public async Task ADiskWithTooLittleRoomIsNotBegunOn()
     {
         harness.Room.Free = Size + Spare - 1;
@@ -315,7 +570,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await run.LookAsync();
         Assert.Empty(harness.Asked);
 
-        run.Tell();
+        run.Ask("first");
         await run.LookAsync();
         Assert.Equal("first", run.InUse);
     }
@@ -393,7 +648,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal("first", run.InUse);
     }
 
-    [Fact(DisplayName = "BR-CD-039: a model chosen once more is downloaded at the next look, also when the look that was told could not read the settings")]
+    [Fact(DisplayName = "BR-CD-039: a model asked for is downloaded at the next look, also when the look that was told could not read the settings")]
     public async Task ACallIsNotLostWhenTheSettingsCannotBeRead()
     {
         await using SpeechModelRun run = harness.Start();
@@ -401,7 +656,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await run.LookAsync();
         harness.Server.Answer = ModelServer.WholeAsync;
 
-        run.Board.LookAgain();
+        run.Ask("first");
         harness.Settings.AfterReading = _ => throw new InvalidOperationException("the database is away");
         await Assert.ThrowsAsync<InvalidOperationException>(run.LookAsync);
         harness.Settings.AfterReading = null;
@@ -439,8 +694,41 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         await AfterAsync(run, TimeSpan.FromHours(1), asked: 4);
 
         Assert.Equal("second", run.InUse);
-        Assert.Equal([Second], harness.Files);
+        Assert.Equal([First, Second], harness.Files);
         Assert.Equal(2, harness.Log.Lines.Count(line => line.Level is LogLevel.Warning));
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a model that was only asked for and failed is not tried again by itself, whatever it failed of, and is as soon as it is asked for again")]
+    public async Task AModelOnlyAskedForIsNotTriedAgainByItself()
+    {
+        harness.Holding(First);
+        await using SpeechModelRun run = harness.Start();
+        harness.Server.Answer = Unreachable;
+        run.Ask("second");
+        await run.SettleAsync();
+        Assert.Equal(new SpeechModelSetback(SpeechModelFailure.Unreachable), run.Of("second").Setback);
+
+        harness.Server.Answer = ModelServer.WholeAsync;
+        await AfterAsync(run, TimeSpan.FromDays(30), asked: 1);
+        Assert.Equal((SpeechModelState.Failed, "first"), (run.Of("second").State, run.InUse));
+
+        run.Ask("second");
+        await run.SettleAsync();
+        Assert.Equal(SpeechModelState.Ready, run.Of("second").State);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a failed download does not hold up the next in line")]
+    public async Task AFailedDownloadDoesNotHoldUpTheNext()
+    {
+        await using SpeechModelRun run = harness.Start();
+        harness.Server.Answer = (asked, to, cancel) => asked.Path == $"/{Second}" ? Unreachable(asked, to, cancel) : ModelServer.WholeAsync(asked, to, cancel);
+        run.Ask("second");
+        run.Ask("third");
+
+        await run.SettleAsync();
+
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Failed, SpeechModelState.Ready], run.States);
+        Assert.Equal([Second, Third, First], harness.Asked);
     }
 
     [Fact(DisplayName = "BR-CD-039: a file put in by hand after a failed download ends the wait, and once it is taken away again the model is asked for at the next look")]
@@ -470,24 +758,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
         await run.LookAsync();
 
-        Assert.Equal(["a model of a later version.bin", "a model of a later version.bin.part", Second], harness.Files);
-    }
-
-    [Fact(DisplayName = "BR-CD-039: a file of the other model that cannot be deleted changes nothing about the model in use, and is told of once")]
-    public async Task AFileThatCannotBeDeletedChangesNothing()
-    {
-        harness.Holding(First).Holding(Second);
-        await harness.ChooseAsync("second");
-        await using SpeechModelRun run = harness.Start();
-        File.SetUnixFileMode(harness.Path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-
-        await run.LookAsync();
-        await run.LookAsync();
-        string? inUse = run.InUse;
-        File.SetUnixFileMode(harness.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
-        Assert.Equal("second", inUse);
-        Assert.Equal(Environment.IsPrivilegedProcess ? 0 : 1, harness.FolderLog.Lines.Count(line => line.Level is LogLevel.Warning));
+        Assert.Equal(["a model of a later version.bin", "a model of a later version.bin.part", First, Second], harness.Files);
     }
 
     [Fact(DisplayName = "BR-CD-039: with no model this machine can run the job ends at once and touches nothing")]
@@ -530,6 +801,20 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         {
             await Task.Delay(TimeSpan.FromMilliseconds(5), cancellationToken);
         }
+    }
+
+    private TaskCompletionSource HeldAfterTheFirstBytes()
+    {
+        TaskCompletionSource going = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        harness.Server.Answer = async (asked, to, cancel) =>
+        {
+            await ModelServer.FirstBytesAsync(asked, to, 100, cancel);
+            await going.Task.WaitAsync(cancel);
+            await to.WriteAsync(MadeUpSpeechModels.Content(asked.Path.TrimStart('/')).AsMemory(100), cancel);
+        };
+
+        return going;
     }
 
     private async Task StopPartWayAsync(SpeechModelRun run)

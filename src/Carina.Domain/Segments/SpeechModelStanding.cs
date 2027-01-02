@@ -2,13 +2,19 @@ namespace Carina.Domain.Segments;
 
 public enum SpeechModelState
 {
-    Idle = 0,
+    Missing = 0,
 
-    InUse = 1,
+    Waiting = 1,
 
     Downloading = 2,
 
     Failed = 3,
+
+    Checking = 4,
+
+    Ready = 5,
+
+    InUse = 6,
 }
 
 public enum SpeechModelFailure
@@ -24,4 +30,7 @@ public enum SpeechModelFailure
 
 public sealed record SpeechModelSetback(SpeechModelFailure Failure, long? Short = null);
 
-public sealed record SpeechModelStanding(SpeechModel Model, SpeechModelState State, long? Received = null, SpeechModelSetback? Setback = null);
+public sealed record SpeechModelStanding(SpeechModel Model, SpeechModelState State, long? Received = null, SpeechModelSetback? Setback = null)
+{
+    public bool CanBeChosen => State is SpeechModelState.Ready or SpeechModelState.InUse;
+}

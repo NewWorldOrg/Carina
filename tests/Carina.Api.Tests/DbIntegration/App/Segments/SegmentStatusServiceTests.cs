@@ -53,7 +53,7 @@ public sealed class SegmentStatusServiceTests(AppDatabase database) : IAsyncLife
         Assert.Equal((untried, untried), (status.Opening, status.Ending));
         Assert.Equal(SegmentSettingsStanding.Unset, status.Settings);
         Assert.Equal(("first", HearingCounts.None), (status.Speech.Chosen.Id.Value, status.Speech.Counts));
-        Assert.Equal([SpeechModelState.Idle, SpeechModelState.Idle], status.Speech.Models.Select(model => model.State));
+        Assert.Equal([SpeechModelState.Missing, SpeechModelState.Missing], status.Speech.Models.Select(model => model.State));
     }
 
     [Fact(DisplayName = "BR-CD-032, BR-CD-039: the speech model the tables name as chosen is read into the status, and one this version does not know is the standard one")]

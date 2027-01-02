@@ -59,6 +59,11 @@ public sealed record SpeechModelResponder(
     }
 }
 
+public sealed record SpeechModelRefusedResponder(SpeechModelRefusal Refusal)
+{
+    public static SpeechModelRefusedResponder Of(SpeechModelRefusal refusal) => new(refusal);
+}
+
 public sealed record SpeechResponder(string Chosen, IReadOnlyList<SpeechModelResponder> Models, int Recordings, int Heard)
 {
     public static SpeechResponder Of(SpeechStatus speech)

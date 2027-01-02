@@ -61,7 +61,21 @@ internal sealed class SpeechModelRun(SpeechModelHarness harness, ServiceProvider
 
     public SpeechModelStanding Of(string id) => Assert.Single(Board.Read(), standing => standing.Model.Id.Value == id);
 
+    public SpeechModelState[] States => [.. Board.Read().Select(standing => standing.State)];
+
+    public async Task SettleAsync()
+    {
+        while (await LookAsync())
+        {
+            await Task.Yield();
+        }
+    }
+
     public void Tell() => services.GetRequiredService<ChosenAtOnce>().Tell();
+
+    public SpeechModelStanding Ask(string id) => Board.Ask(harness.Model(id));
+
+    public SpeechModelStanding CallOff(string id) => Board.CallOff(harness.Model(id));
 
     public async Task ChooseAsync(string id)
     {
@@ -81,7 +95,9 @@ internal sealed class SpeechModelHarness : IAsyncDisposable
     private readonly TempTree tree = new();
 
     public SpeechModelHarness(params string[] parts)
-        => Models = new SpeechModels([MadeUpSpeechModels.Of("first", from: Server.Address, parts: parts), MadeUpSpeechModels.Of("second", from: Server.Address, parts: parts)]);
+        => Models = new SpeechModels([.. Ids.Select(id => MadeUpSpeechModels.Of(id, from: Server.Address, parts: parts))]);
+
+    public static IReadOnlyList<string> Ids { get; } = ["first", "second", "third"];
 
     public ModelServer Server { get; } = new();
 
@@ -122,6 +138,8 @@ internal sealed class SpeechModelHarness : IAsyncDisposable
                 .AddSingleton<Microsoft.Extensions.Logging.ILogger<SpeechModelJob>>(Log)
                 .AddSingleton<Microsoft.Extensions.Logging.ILogger<SpeechModelFolder>>(FolderLog)
                 .BuildServiceProvider());
+
+    public SpeechModel Model(string id) => Models.Find(new SpeechModelId(id))!;
 
     public async Task ChooseAsync(string id)
     {

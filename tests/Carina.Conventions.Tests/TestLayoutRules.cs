@@ -93,6 +93,7 @@ public static class TestLayoutRules
         new("Segments", "src/Carina.Api/Responder/Segments/SegmentStatusResponder.cs"),
         new("Segments", "src/Carina.Api/Services/SegmentSettingsService.cs"),
         new("Segments", "src/Carina.Api/Services/SegmentStatusService.cs"),
+        new("Segments", "src/Carina.Api/Services/SpeechModelService.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261018181106_SkipButtonsAreOfferedFromAThresholdTheSettingsKeep.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261018215453_CatalogEntriesSayWhichVersionOfTheKindEstimationTheyWereEstimatedWith.cs"),
         new("Segments", "src/Carina.Db/Migrations/20261019102212_SegmentsAreNotAnsweredByHand.cs"),

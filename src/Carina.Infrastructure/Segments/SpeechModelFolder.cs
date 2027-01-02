@@ -108,15 +108,30 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, TimeProvide
         }
     }
 
-    public void Delete(SpeechModel model)
+    public bool Delete(SpeechModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
 
+        bool isGone = true;
+
         foreach (SpeechModelFile file in model.Files.Where(file => File.Exists(PathOf(file))))
         {
-            looked.TryRemove(file.Name, out _);
-            Delete(PathOf(file));
+            isGone &= TryDelete(file);
         }
+
+        return isGone;
+    }
+
+    private bool TryDelete(SpeechModelFile file)
+    {
+        if (Delete(PathOf(file)) is not null)
+        {
+            return false;
+        }
+
+        looked.TryRemove(file.Name, out _);
+
+        return true;
     }
 
     private async Task CheckAsync(SpeechModel model, SpeechModelFile file, Stamp stamp, CancellationToken cancellationToken)
@@ -132,7 +147,7 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, TimeProvide
 
         if (content is Content.Wrong)
         {
-            logger.LogWarning("The file {File} is not the one the model {Model} is made of; it is deleted and downloaded again.", file.Name, model.Id.Value);
+            logger.LogWarning("The file {File} is not the one the model {Model} is made of; it is deleted.", file.Name, model.Id.Value);
             Delete(PathOf(file));
         }
     }
@@ -144,6 +159,10 @@ public sealed class SpeechModelFolder(WordsHearingSettings settings, TimeProvide
             await using FileStream reading = File.OpenRead(PathOf(file));
 
             return Convert.ToHexStringLower(await SHA256.HashDataAsync(reading, cancellationToken)) == file.Sha256 ? Content.Right : Content.Wrong;
+        }
+        catch (FileNotFoundException)
+        {
+            return Content.Unread;
         }
         catch (Exception refusal) when (refusal is IOException or UnauthorizedAccessException)
         {

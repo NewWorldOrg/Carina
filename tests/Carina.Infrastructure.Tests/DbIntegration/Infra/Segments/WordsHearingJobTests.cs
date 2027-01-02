@@ -137,6 +137,31 @@ public sealed class WordsHearingJobTests : IClassFixture<MigratedRepositoryDatab
         await HeardAndQuietAsync(third, id, heard: 0, asked: 4, model: "first");
     }
 
+    [Fact(DisplayName = "BR-CD-039: deleting the model that is not in use leaves what was heard as it is: nothing is heard or detected again")]
+    public async Task DeletingAModelThatIsNotInUseChangesNothingHeard()
+    {
+        RecordingId id = await KeptAsync();
+        using TempTree folder = new();
+        SpeechModels models = MadeUpSpeechModels.Both();
+
+        foreach (SpeechModelFile file in models.Offered.SelectMany(model => model.Files))
+        {
+            folder.Holding(file.Name, MadeUpSpeechModels.Content(file.Name));
+        }
+
+        await using ServiceProvider app = WithModels(models, folder);
+        SpeechModelBoard board = app.GetRequiredService<SpeechModelBoard>();
+        await app.GetRequiredService<SpeechModelJob>().LookAsync(Cancel);
+        await DetectAsync(app);
+        await HeardAndQuietAsync(app, id, heard: 2, asked: 2, model: "first");
+
+        Assert.Null(board.Delete(models.Offered[1], models.Offered[0]));
+
+        Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare), await HearAsync(app));
+        Assert.Null(await DetectAsync(app));
+        Assert.Equal((SpeechModelState.InUse, SpeechModelState.Missing, 2), (board.Of(models.Offered[0]).State, board.Of(models.Offered[1]).State, made.Listener.Asked.Count));
+    }
+
     private async Task HeardAndQuietAsync(ServiceProvider app, RecordingId id, int heard, int asked, string model)
     {
         Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare, id, heard, true), await HearAsync(app));

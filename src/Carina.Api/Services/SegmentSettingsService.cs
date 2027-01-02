@@ -9,6 +9,13 @@ namespace Carina.Api.Services;
 
 public sealed record SegmentSettingsInForce(SegmentSettingsStanding Standing, SpeechModel SpeechModel);
 
+public enum SegmentSettingsRefusal
+{
+    NotUnderstood = 1,
+
+    SpeechModelNotReady = 2,
+}
+
 public sealed class SegmentSettingsService(
     ISegmentSettingsRepository rows,
     SpeechModels models,
@@ -26,27 +33,29 @@ public sealed class SegmentSettingsService(
         "speechModel: expected the id of a speech model that GET /api/segments/status lists.";
 
     public async Task<ServiceResult<SegmentSettingsInForce>> ReadAsync(CancellationToken cancellationToken)
-        => InForce(await StandingAsync(cancellationToken));
+        => ServiceResult<SegmentSettingsInForce>.Success(InForce(await StandingAsync(cancellationToken)));
 
-    public async Task<ServiceResult<SegmentSettingsInForce>> ChangeAsync(double? skipThreshold, string? speechModel, CancellationToken cancellationToken)
+    public async Task<ServiceResult<SegmentSettingsInForce, SegmentSettingsRefusal>> ChangeAsync(double? skipThreshold, string? speechModel, CancellationToken cancellationToken)
     {
         if (!IsUnderstood(skipThreshold, speechModel, out string? refusal))
         {
-            return ServiceResult<SegmentSettingsInForce>.Failure(refusal);
+            return ServiceResult<SegmentSettingsInForce, SegmentSettingsRefusal>.Failure(refusal, SegmentSettingsRefusal.NotUnderstood);
         }
 
         double? threshold = skipThreshold is { } asked ? SegmentSettingsStanding.SkipThresholdOf(asked) : null;
         SpeechModelId? model = speechModel is null ? null : new SpeechModelId(speechModel);
-        Change change = await writes.AllOrNothingAsync(token => WriteAsync(threshold, model, token), cancellationToken);
 
-        Tell(change);
-
-        if (model is not null)
+        if (await writes.AllOrNothingAsync(token => WriteAsync(threshold, model, token), cancellationToken) is not { } change)
         {
-            board.LookAgain();
+            return ServiceResult<SegmentSettingsInForce, SegmentSettingsRefusal>.Failure(
+                $"{speechModel} cannot be chosen before it is downloaded and checked.",
+                SegmentSettingsRefusal.SpeechModelNotReady);
         }
 
-        return InForce(change.After);
+        Follow(change);
+        Tell(change);
+
+        return ServiceResult<SegmentSettingsInForce, SegmentSettingsRefusal>.Success(InForce(change.After));
     }
 
     private bool IsUnderstood(double? skipThreshold, string? speechModel, [NotNullWhen(false)] out string? refusal)
@@ -62,7 +71,7 @@ public sealed class SegmentSettingsService(
         return refusal is null;
     }
 
-    private async Task<Change> WriteAsync(double? threshold, SpeechModelId? model, CancellationToken cancellationToken)
+    private async Task<Change?> WriteAsync(double? threshold, SpeechModelId? model, CancellationToken cancellationToken)
     {
         await rows.TakeTurnAsync(cancellationToken);
 
@@ -70,6 +79,11 @@ public sealed class SegmentSettingsService(
         SegmentSettings? set = threshold is { } asked ? before.Set(asked, clock.GetUtcNow().UtcDateTime) : null;
         SegmentSettingsStanding between = set is null ? before : SegmentSettingsStanding.Over(set);
         SegmentSettings? chosen = model is null ? null : between.Choose(model, models);
+
+        if (chosen is not null && !board.Of(models.Chosen(model)).CanBeChosen)
+        {
+            return null;
+        }
 
         if ((chosen ?? set) is not { } moved)
         {
@@ -79,6 +93,17 @@ public sealed class SegmentSettingsService(
         await rows.SaveAsync(moved, cancellationToken);
 
         return new Change(before, SegmentSettingsStanding.Over(moved));
+    }
+
+    private void Follow(Change change)
+    {
+        SpeechModel chosen = models.Chosen(change.After.SpeechModel);
+
+        if (chosen != models.Chosen(change.Before.SpeechModel))
+        {
+            board.Choose(chosen);
+            board.LookAgain();
+        }
     }
 
     private void Tell(Change change)
@@ -96,8 +121,7 @@ public sealed class SegmentSettingsService(
         }
     }
 
-    private ServiceResult<SegmentSettingsInForce> InForce(SegmentSettingsStanding standing)
-        => ServiceResult<SegmentSettingsInForce>.Success(new SegmentSettingsInForce(standing, models.Chosen(standing.SpeechModel)));
+    private SegmentSettingsInForce InForce(SegmentSettingsStanding standing) => new(standing, models.Chosen(standing.SpeechModel));
 
     private async Task<SegmentSettingsStanding> StandingAsync(CancellationToken cancellationToken)
         => SegmentSettingsStanding.Over(await rows.ReadAsync(cancellationToken));

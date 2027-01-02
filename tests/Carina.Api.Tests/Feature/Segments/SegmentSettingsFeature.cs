@@ -22,26 +22,34 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
 
     public static readonly DateTime Noon = new(2026, 10, 7, 12, 0, 0, DateTimeKind.Utc);
 
+    public static readonly SpeechModel First = MadeUpSpeechModels.First;
+
+    public static readonly SpeechModel Second = MadeUpSpeechModels.Second;
+
+    public static readonly SpeechModel Third = MadeUpSpeechModels.Of("third");
+
     private readonly TestingWebApplicationFactory factory = new();
+
+    private readonly WebApplicationFactory<global::Program> host;
 
     public SegmentSettingsFeature()
     {
-        Built = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IHostedService>();
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<ISegmentSettingsRepository>(Settings);
             services.AddSingleton<IAtomicWrite, UnguardedWrites>();
             services.AddSingleton(Models);
+            services.AddSingleton(Files.Settings);
             services.AddSingleton(Told);
             services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Heard);
-        }));
+        })).WithTestScheme();
 
-        Client = Built.WithTestScheme().CreateClient();
+        Client = host.CreateClient();
         Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthenticationHandler.SchemeName, "anything");
+        Hold(First, Second);
     }
-
-    public WebApplicationFactory<global::Program> Built { get; }
 
     public HttpClient Client { get; }
 
@@ -51,11 +59,26 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
 
     public HeldSegmentSettings Settings { get; } = new();
 
-    public SpeechModels Models { get; } = new([MadeUpSpeechModels.First, MadeUpSpeechModels.Second, MadeUpSpeechModels.Of("third", runsHere: false)]);
+    public SpeechModels Models { get; } = new([First, Second, Third, MadeUpSpeechModels.Of("fourth", runsHere: false)]);
+
+    public SpeechModelsOnDisk Files { get; } = new();
+
+    public SpeechModelBoard Board => host.Services.GetRequiredService<SpeechModelBoard>();
 
     public ChosenAtOnce Told { get; } = new();
 
-    public HttpClient Anonymous() => Built.WithTestScheme().CreateClient();
+    public HttpClient Anonymous() => host.CreateClient();
+
+    public void Hold(params SpeechModel[] models) => Files.Hold(host.Services, models);
+
+    public async Task<(HttpStatusCode Status, JsonElement Body)> SendAsync(HttpMethod method, string path)
+    {
+        using HttpRequestMessage request = new(method, new Uri(path, UriKind.Relative));
+        request.Content = method == HttpMethod.Post ? new StringContent(string.Empty, System.Text.Encoding.UTF8, "application/json") : null;
+        using HttpResponseMessage response = await Client.SendAsync(request);
+
+        return await ReadAsync(response);
+    }
 
     public async Task<(HttpStatusCode Status, JsonElement Body)> GetAsync()
     {
@@ -83,6 +106,7 @@ internal sealed class SegmentSettingsFeature : IAsyncDisposable
     {
         Client.Dispose();
         await factory.DisposeAsync();
+        Files.Dispose();
     }
 
     private static async Task<(HttpStatusCode Status, JsonElement Body)> ReadAsync(HttpResponseMessage response)

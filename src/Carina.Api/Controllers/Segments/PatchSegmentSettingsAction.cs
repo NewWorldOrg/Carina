@@ -4,6 +4,7 @@ using Carina.Api.Requests;
 using Carina.Api.Responder;
 using Carina.Api.Responder.Segments;
 using Carina.Api.Services;
+using Carina.Domain.Segments;
 
 using Microsoft.AspNetCore.Mvc;
 
@@ -18,14 +19,24 @@ public sealed class PatchSegmentSettingsAction(SegmentSettingsService settings) 
     [Consumes("application/json")]
     [ProducesResponseType<BaseResponder<SegmentSettingsResponder>>(StatusCodes.Status200OK)]
     [ProducesResponseType<BaseResponder<SegmentSettingsResponder>>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<BaseResponder<SpeechModelRefusedResponder>>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Invoke(
         [FromBody] PatchSegmentSettingsRequest? request,
         CancellationToken cancellationToken)
     {
-        ServiceResult<SegmentSettingsInForce> changed = await settings.ChangeAsync(request?.SkipThreshold, request?.SpeechModel, cancellationToken);
+        ServiceResult<SegmentSettingsInForce, SegmentSettingsRefusal> changed =
+            await settings.ChangeAsync(request?.SkipThreshold, request?.SpeechModel, cancellationToken);
 
-        return changed.Data is { } settled
-            ? Ok(BaseResponder<SegmentSettingsResponder>.Success(SegmentSettingsResponder.Of(settled)))
+        if (changed.Data is { } settled)
+        {
+            return Ok(BaseResponder<SegmentSettingsResponder>.Success(SegmentSettingsResponder.Of(settled)));
+        }
+
+        return changed.ErrorType is SegmentSettingsRefusal.SpeechModelNotReady
+            ? Conflict(new BaseResponder<SpeechModelRefusedResponder>(
+                false,
+                changed.ErrorMessage!,
+                SpeechModelRefusedResponder.Of(SpeechModelRefusal.NotReady)))
             : BadRequest(BaseResponder<SegmentSettingsResponder>.Error(changed.ErrorMessage!));
     }
 }

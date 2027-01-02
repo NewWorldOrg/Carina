@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 
+using Carina.Api.Authentication;
 using Carina.Api.Tests.Support;
 
 using Microsoft.AspNetCore.Http;
@@ -27,13 +28,14 @@ public sealed class DeletionTakesOneRecordingWholeTests(TestingWebApplicationFac
         Assert.NotEmpty(AboutARecording());
     }
 
-    [Fact]
+    [Fact(DisplayName = "every surface that takes the delete method ends with the name of the one thing it deletes, except the one that calls off the download of the speech model it names, which discards nothing that was kept")]
     public void EverySurfaceThatDeletesNamesTheOneThingItDeletes()
     {
-        Assert.Empty(Deleting()
-            .Where(surface => !surface.Pattern.EndsWith('}'))
-            .Select(surface => surface.ToString())
-            .Order(StringComparer.Ordinal));
+        RoutedSurface calledOff = Assert.Single(Deleting(), surface => !surface.Pattern.EndsWith('}'));
+
+        Assert.Equal(
+            ("DELETE /api/segments/speech-models/{id}/download", EndpointEffect.Changing),
+            (calledOff.ToString(), calledOff.Effect));
     }
 
     [Fact]

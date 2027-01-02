@@ -6,98 +6,276 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
 {
     private readonly Lock gate = new();
 
+    private readonly List<SpeechModel> asked = [];
+
+    private readonly HashSet<SpeechModelId> calledOff = [];
+
+    private readonly Dictionary<SpeechModelId, SpeechModelPutOff> failures = [];
+
     private SpeechModel? chosen;
 
-    private long? received;
+    private SpeechModel? wanted;
 
-    private SpeechModelSetback? setback;
+    private SpeechModelDownload? going;
+
+    private long received;
 
     public SpeechModelInUse? InUse
     {
         get
         {
-            SpeechModel? now;
-
             lock (gate)
             {
-                now = chosen;
+                return InUseOf(Files());
             }
-
-            return now is null ? null : SpeechModelInUse.Of(now, models.Offered, models.Offered.ToDictionary(model => model.Id, folder.StandingOf));
         }
     }
 
     public IReadOnlyList<SpeechModelStanding> Read()
     {
-        SpeechModelId? inUse = InUse?.Model.Id;
-
         lock (gate)
         {
-            return [.. models.Offered.Select(model => model.Id.Equals(inUse) ? new SpeechModelStanding(model, SpeechModelState.InUse) : NotInUse(model))];
+            return Standings();
         }
     }
 
-    public void LookAgain()
-    {
-        lock (gate)
-        {
-            setback = null;
-        }
-
-        told.Tell();
-    }
-
-    public bool Choose(SpeechModel model)
+    public SpeechModelStanding Of(SpeechModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
 
         lock (gate)
         {
-            if (model.Id.Equals(chosen?.Id))
+            return StandingOf(model);
+        }
+    }
+
+    public void LookAgain() => told.Tell();
+
+    public void Choose(SpeechModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        lock (gate)
+        {
+            Follow(model);
+        }
+    }
+
+    public SpeechModelStanding Ask(SpeechModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        lock (gate)
+        {
+            if (!IsGoing(model) && !asked.Contains(model) && folder.StandingOf(model) is not SpeechModelFiles.Checked)
+            {
+                Forget(model);
+                asked.Add(model);
+                told.Tell();
+            }
+
+            return StandingOf(model);
+        }
+    }
+
+    public SpeechModelStanding CallOff(SpeechModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        lock (gate)
+        {
+            if ((IsGoing(model) || IsInLine(model)) && folder.StandingOf(model) is not SpeechModelFiles.Checked)
+            {
+                StopGoing(model);
+                Forget(model);
+                calledOff.Add(model.Id);
+            }
+
+            return StandingOf(model);
+        }
+    }
+
+    public SpeechModelRefusal? Delete(SpeechModel model, SpeechModel chosenNow)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(chosenNow);
+
+        lock (gate)
+        {
+            Follow(chosenNow);
+
+            if (WhyKept(model) is { } refusal)
+            {
+                return refusal;
+            }
+
+            if (!folder.Delete(model))
+            {
+                return SpeechModelRefusal.NotDeleted;
+            }
+
+            Forget(model);
+
+            return null;
+        }
+    }
+
+    public void TakeStock(DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            foreach (SpeechModel ready in models.Offered.Where(model => folder.StandingOf(model) is SpeechModelFiles.Checked))
+            {
+                Forget(ready);
+            }
+
+            wanted = chosen is { } model && IsWanted(model, now) ? model : null;
+        }
+    }
+
+    public bool IsBeingDownloaded(SpeechModel model)
+    {
+        lock (gate)
+        {
+            return going?.Model == model;
+        }
+    }
+
+    public SpeechModelDownload? Next()
+    {
+        lock (gate)
+        {
+            if (HeadOfTheLine(Files()) is not { } next)
+            {
+                return null;
+            }
+
+            LeaveTheLine(next);
+            received = 0;
+            going = new SpeechModelDownload(next);
+
+            return going;
+        }
+    }
+
+    public void Receive(SpeechModelDownload download, long bytes)
+    {
+        ArgumentNullException.ThrowIfNull(download);
+
+        lock (gate)
+        {
+            if (going == download)
+            {
+                received = bytes;
+            }
+        }
+    }
+
+    public SpeechModelFetched? PutInPlace(SpeechModelDownload download, SpeechModelFile file)
+    {
+        ArgumentNullException.ThrowIfNull(download);
+
+        lock (gate)
+        {
+            return download.IsCalledOff ? null : folder.Put(file);
+        }
+    }
+
+    public bool End(SpeechModelDownload download, SpeechModelPutOff? putOff = null)
+    {
+        ArgumentNullException.ThrowIfNull(download);
+
+        lock (gate)
+        {
+            going = null;
+
+            if (download.IsCalledOff || putOff is null)
             {
                 return false;
             }
 
-            chosen = model;
-            received = null;
-            setback = null;
+            bool isNews = failures.GetValueOrDefault(download.Model.Id)?.Setback.Failure != putOff.Setback.Failure;
 
-            return true;
+            failures[download.Model.Id] = putOff;
+
+            return isNews;
         }
     }
 
-    public void Receive(long bytes)
+    private void Follow(SpeechModel model)
     {
-        lock (gate)
-        {
-            received = bytes;
-            setback = null;
-        }
+        chosen = model;
+        wanted = wanted == model ? wanted : null;
     }
 
-    public void End(SpeechModelSetback? withSetback = null)
+    private void StopGoing(SpeechModel model)
     {
-        lock (gate)
+        if (IsGoing(model))
         {
-            received = null;
-            setback = withSetback;
+            going!.CallOff();
         }
     }
 
-    private SpeechModelStanding NotInUse(SpeechModel model)
+    private void Forget(SpeechModel model)
     {
-        if (!model.Id.Equals(chosen?.Id))
-        {
-            return new SpeechModelStanding(model, SpeechModelState.Idle);
-        }
-
-        if (received is not null)
-        {
-            return new SpeechModelStanding(model, SpeechModelState.Downloading, received);
-        }
-
-        return setback is null
-            ? new SpeechModelStanding(model, SpeechModelState.Idle)
-            : new SpeechModelStanding(model, SpeechModelState.Failed, null, setback);
+        LeaveTheLine(model);
+        calledOff.Remove(model.Id);
+        failures.Remove(model.Id);
     }
+
+    private void LeaveTheLine(SpeechModel model)
+    {
+        asked.Remove(model);
+        wanted = wanted == model ? null : wanted;
+    }
+
+    private bool IsWanted(SpeechModel model, DateTimeOffset now)
+        => folder.StandingOf(model) is SpeechModelFiles.Missing
+           && !IsGoing(model)
+           && !asked.Contains(model)
+           && !calledOff.Contains(model.Id)
+           && !(failures.GetValueOrDefault(model.Id)?.Until > now);
+
+    private bool IsGoing(SpeechModel model) => going is { IsCalledOff: false } download && download.Model == model;
+
+    private bool IsInLine(SpeechModel model) => wanted == model || asked.Contains(model);
+
+    private SpeechModel? HeadOfTheLine(Dictionary<SpeechModelId, SpeechModelFiles> files)
+        => asked.Append(wanted).FirstOrDefault(model => model is not null && files[model.Id] is SpeechModelFiles.Missing);
+
+    private SpeechModelRefusal? WhyKept(SpeechModel model) => StandingOf(model).State switch
+    {
+        _ when model == chosen => SpeechModelRefusal.Chosen,
+        SpeechModelState.InUse => SpeechModelRefusal.InUse,
+        SpeechModelState.Downloading => SpeechModelRefusal.Downloading,
+        SpeechModelState.Waiting => SpeechModelRefusal.Waiting,
+        SpeechModelState.Checking when IsInLine(model) => SpeechModelRefusal.Waiting,
+        _ => null,
+    };
+
+    private SpeechModelStanding StandingOf(SpeechModel model) => Standings().Single(standing => standing.Model == model);
+
+    private IReadOnlyList<SpeechModelStanding> Standings()
+    {
+        Dictionary<SpeechModelId, SpeechModelFiles> files = Files();
+        SpeechModel? inUse = InUseOf(files)?.Model;
+        SpeechModel? head = going is { IsCalledOff: false } download ? download.Model : HeadOfTheLine(files);
+
+        return [.. models.Offered.Select(model => model == inUse ? new SpeechModelStanding(model, SpeechModelState.InUse) : NotInUse(model, files[model.Id], head))];
+    }
+
+    private SpeechModelStanding NotInUse(SpeechModel model, SpeechModelFiles files, SpeechModel? head) => files switch
+    {
+        SpeechModelFiles.Checked => new SpeechModelStanding(model, SpeechModelState.Ready),
+        _ when model == head => new SpeechModelStanding(model, SpeechModelState.Downloading, IsGoing(model) ? received : 0),
+        SpeechModelFiles.Unchecked => new SpeechModelStanding(model, SpeechModelState.Checking),
+        _ when IsInLine(model) => new SpeechModelStanding(model, SpeechModelState.Waiting),
+        _ when failures.GetValueOrDefault(model.Id) is { } putOff => new SpeechModelStanding(model, SpeechModelState.Failed, null, putOff.Setback),
+        _ => new SpeechModelStanding(model, SpeechModelState.Missing),
+    };
+
+    private SpeechModelInUse? InUseOf(Dictionary<SpeechModelId, SpeechModelFiles> files)
+        => chosen is null ? null : SpeechModelInUse.Of(chosen, models.Offered, files);
+
+    private Dictionary<SpeechModelId, SpeechModelFiles> Files() => models.Offered.ToDictionary(model => model.Id, folder.StandingOf);
 }
