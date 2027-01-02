@@ -201,17 +201,19 @@ public sealed class PatchSegmentSettingsActionTests
         Assert.Equal(0, feature.Settings.Turns);
     }
 
-    [Fact(DisplayName = "BR-CD-039: choosing the speech model already chosen writes nothing")]
+    [Fact(DisplayName = "BR-CD-039: choosing the speech model already chosen writes nothing and wakes the download again")]
     public async Task ChoosingTheSpeechModelAlreadyChosenWritesNothing()
     {
         await using var feature = new SegmentSettingsFeature();
         await feature.PatchAsync(new { speechModel = "second" });
+        Assert.True(feature.Told.TryTake());
 
         (HttpStatusCode status, JsonElement body) = await feature.PatchAsync(new { speechModel = "second" });
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("second", body.GetProperty("data").GetProperty("speechModel").GetString());
         Assert.Equal(1, feature.Settings.Saves);
+        Assert.True(feature.Told.TryTake());
     }
 
     [Fact(DisplayName = "BR-CD-039: sending the standard speech model while nobody has chosen stores no choice, answers with it and wakes the download")]
