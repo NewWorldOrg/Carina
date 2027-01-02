@@ -18,6 +18,7 @@ public enum SegmentSettingsRefusal
 
 public sealed class SegmentSettingsService(
     ISegmentSettingsRepository rows,
+    SpeechModelDomainService decisions,
     SpeechModels models,
     IAtomicWrite writes,
     SpeechModelBoard board,
@@ -75,15 +76,15 @@ public sealed class SegmentSettingsService(
     {
         await rows.TakeTurnAsync(cancellationToken);
 
+        if (model is not null && await decisions.WhyNotChosenAsync(models.Chosen(model), models, cancellationToken) is not null)
+        {
+            return null;
+        }
+
         SegmentSettingsStanding before = await StandingAsync(cancellationToken);
         SegmentSettings? set = threshold is { } asked ? before.Set(asked, clock.GetUtcNow().UtcDateTime) : null;
         SegmentSettingsStanding between = set is null ? before : SegmentSettingsStanding.Over(set);
         SegmentSettings? chosen = model is null ? null : between.Choose(model, models);
-
-        if (chosen is not null && !board.Of(models.Chosen(model)).CanBeChosen)
-        {
-            return null;
-        }
 
         if ((chosen ?? set) is not { } moved)
         {

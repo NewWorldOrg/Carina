@@ -304,6 +304,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CatalogMatchingDomainService>();
         services.AddScoped<NextProgrammeDomainService>();
         services.AddScoped<SegmentContextDomainService>();
+        services.AddScoped<SpeechModelDomainService>();
         services.AddScoped<CaptionTrackMux>();
         services.AddScoped<ICaptionTrackWorklist, CaptionTrackWorklist>();
         services.AddScoped<IArtefactCaptioning, ArtefactCaptionTracks>();

@@ -14,5 +14,11 @@ public sealed class SpeechModelDownload(SpeechModel model)
 
     public bool IsCalledOff => calledOff.Task.IsCompleted;
 
+    internal bool IsInPlace { get; private set; }
+
+    internal bool IsGoing => !IsCalledOff && !IsInPlace;
+
     internal void CallOff() => calledOff.TrySetResult();
+
+    internal void ComeIntoPlace() => IsInPlace = true;
 }

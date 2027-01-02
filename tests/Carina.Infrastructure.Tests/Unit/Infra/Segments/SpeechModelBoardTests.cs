@@ -239,6 +239,47 @@ public sealed class SpeechModelBoardTests : IDisposable
         Assert.Equal(Downloading, board.Of(First).State);
     }
 
+    [Fact(DisplayName = "BR-CD-039: a download whose last file was put in place no longer counts as going: the next in line moves up, and the model is deleted, missing at once, and takes its place in line when it is asked for again")]
+    public void ADownloadThatHasComeNoLongerCountsAsGoing()
+    {
+        board.Ask(InTwo);
+        board.Ask(Third);
+        SpeechModelDownload download = Begin();
+        PlacePart(InTwo);
+        board.PutInPlace(download, InTwo.Files[0]);
+        Assert.Equal([Missing, Missing, Waiting, Downloading], States());
+        board.PutInPlace(download, InTwo.Files[1]);
+        Assert.Equal([Missing, Missing, Downloading, Ready], States());
+
+        Assert.Null(board.Delete(InTwo));
+        Assert.Equal(new SpeechModelStanding(InTwo, Missing), board.Of(InTwo));
+        Assert.Equal(new SpeechModelStanding(InTwo, Waiting), board.Ask(InTwo));
+        PlacePart(InTwo);
+        Assert.Null(board.PutInPlace(download, InTwo.Files[0]));
+        Assert.False(board.End(download));
+
+        Assert.Equal(Third, Begin().Model);
+        Assert.Equal(Waiting, board.Of(InTwo).State);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: a model whose files were put back by hand during its download is ready, and once it is deleted nothing of that download comes any more")]
+    public async Task AModelPutBackByHandDuringItsDownloadIsDeleted()
+    {
+        await HoldAsync(Second);
+        string file = tree.Under(Second.Files[0].Name);
+        File.Move(file, tree.Under("kept elsewhere.bin"));
+        board.Ask(Second);
+        SpeechModelDownload download = Begin();
+        File.Move(tree.Under("kept elsewhere.bin"), file);
+        Assert.Equal(Ready, board.Of(Second).State);
+
+        Assert.Null(board.Delete(Second));
+        Assert.Equal(new SpeechModelStanding(Second, Missing), board.Of(Second));
+        PlacePart(Second);
+        Assert.Null(board.PutInPlace(download, Second.Files[0]));
+        Assert.Equal(new SpeechModelStanding(Second, Downloading, 0), board.Ask(Second));
+    }
+
     [Fact(DisplayName = "BR-CD-039: a model of two files called off after the first stays missing, keeps that file, and takes up no more")]
     public void AModelCalledOffBetweenItsFilesIsMissing()
     {
@@ -418,42 +459,49 @@ public sealed class SpeechModelBoardTests : IDisposable
         Assert.Equal([InUse, Missing, Downloading, Missing], States());
     }
 
-    [Fact(DisplayName = "BR-CD-039: the model chosen, the one that stands in for it, one being downloaded and one that waits are kept, each with the reason, and every other is deleted")]
-    public async Task WhatIsNeededIsKept()
+    [Fact(DisplayName = "BR-CD-039: a model being downloaded and one that waits are kept, each with the reason, and every other is deleted")]
+    public async Task AModelBeingDownloadedOrInLineIsKept()
     {
         await HoldAsync(Second);
         await HoldAsync(Third);
         Look(First);
         board.Ask(InTwo);
 
-        Assert.Equal(SpeechModelRefusal.Chosen, board.Delete(First, First));
-        Assert.Equal(SpeechModelRefusal.InUse, board.Delete(Second, First));
-        Assert.Equal(SpeechModelRefusal.Downloading, board.Delete(InTwo, First));
-        Assert.Null(board.Delete(Third, First));
-        Assert.Null(board.Delete(Third, First));
+        Assert.Equal(SpeechModelRefusal.Waiting, board.Delete(First));
+        Assert.Equal(SpeechModelRefusal.Downloading, board.Delete(InTwo));
+        Assert.Null(board.Delete(Third));
+        Assert.Null(board.Delete(Third));
 
         SpeechModelDownload download = Begin();
-        Assert.Equal(SpeechModelRefusal.Downloading, board.Delete(InTwo, First));
+        Assert.Equal(SpeechModelRefusal.Downloading, board.Delete(InTwo));
         board.Ask(Third);
-        Assert.Equal(SpeechModelRefusal.Waiting, board.Delete(Third, First));
+        Assert.Equal(SpeechModelRefusal.Waiting, board.Delete(Third));
         board.CallOff(InTwo);
-        Assert.Null(board.Delete(InTwo, First));
+        Assert.Null(board.Delete(InTwo));
         board.End(download);
 
         Assert.Equal([Second.Files[0].Name], Files());
     }
 
-    [Fact(DisplayName = "BR-CD-039: the model just left behind is deleted by the choice handed in, whatever was last read, and what hears no longer counts it as in use")]
-    public async Task TheModelLeftBehindIsDeletedByTheChoiceHandedIn()
+    [Fact(DisplayName = "BR-CD-039: how a model stands is told by the choice handed in, whatever was last read: the one just left behind is ready, and what hears no longer counts it as in use")]
+    public async Task HowAModelStandsIsToldByTheChoiceHandedIn()
     {
         await HoldAsync(First);
         await HoldAsync(Second);
         Look(First);
 
-        Assert.Null(board.Delete(First, Second));
+        Assert.Equal(new SpeechModelStanding(First, Ready), board.Of(First, Second));
+        Assert.Equal(new SpeechModelInUse(Second, true), board.InUse);
+    }
 
-        Assert.Equal(Second, board.InUse?.Model);
-        Assert.Equal([Second.Files[0].Name], Files());
+    [Fact(DisplayName = "BR-CD-039: the model just left behind that only waited by itself is missing by the choice handed in")]
+    public void AModelThatWaitedByItselfIsMissingByTheChoiceHandedIn()
+    {
+        Look(First);
+        board.Ask(Third);
+        Assert.Equal(Waiting, board.Of(First).State);
+
+        Assert.Equal(new SpeechModelStanding(First, Missing), board.Of(First, Second));
     }
 
     [Fact(DisplayName = "BR-CD-039: a model whose file is still being checked is deleted as well, unless it is in line too")]
@@ -464,8 +512,8 @@ public sealed class SpeechModelBoardTests : IDisposable
         board.Ask(Third);
 
         Assert.Equal([Missing, Checking, Checking, Missing], States());
-        Assert.Null(board.Delete(Second, First));
-        Assert.Equal(SpeechModelRefusal.Waiting, board.Delete(Third, First));
+        Assert.Null(board.Delete(Second));
+        Assert.Equal(SpeechModelRefusal.Waiting, board.Delete(Third));
         Assert.Equal([Third.Files[0].Name], Files());
     }
 
@@ -479,7 +527,7 @@ public sealed class SpeechModelBoardTests : IDisposable
         board.End(download, new SpeechModelPutOff(Unreachable, clock.GetUtcNow()));
         Assert.Equal(Failed, board.Of(InTwo).State);
 
-        Assert.Null(board.Delete(InTwo, First));
+        Assert.Null(board.Delete(InTwo));
 
         Assert.Equal(Missing, board.Of(InTwo).State);
         Assert.Equal([InTwo.Files[1].Name + SpeechModelFolder.PartExtension], Files());
@@ -493,7 +541,7 @@ public sealed class SpeechModelBoardTests : IDisposable
         Look(First);
         File.SetUnixFileMode(tree.Root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-        SpeechModelRefusal? refusal = board.Delete(Second, First);
+        SpeechModelRefusal? refusal = board.Delete(Second);
         SpeechModelState after = board.Of(Second).State;
         File.SetUnixFileMode(tree.Root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 

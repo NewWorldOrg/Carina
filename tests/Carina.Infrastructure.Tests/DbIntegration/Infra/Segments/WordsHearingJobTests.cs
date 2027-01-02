@@ -155,7 +155,7 @@ public sealed class WordsHearingJobTests : IClassFixture<MigratedRepositoryDatab
         await DetectAsync(app);
         await HeardAndQuietAsync(app, id, heard: 2, asked: 2, model: "first");
 
-        Assert.Null(board.Delete(models.Offered[1], models.Offered[0]));
+        Assert.Null(board.Delete(models.Offered[1]));
 
         Assert.Equal(new WordsHearingLook(SpareTimeVerdict.Spare), await HearAsync(app));
         Assert.Null(await DetectAsync(app));

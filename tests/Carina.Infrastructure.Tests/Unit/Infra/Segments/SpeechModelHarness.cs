@@ -77,6 +77,8 @@ internal sealed class SpeechModelRun(SpeechModelHarness harness, ServiceProvider
 
     public SpeechModelStanding CallOff(string id) => Board.CallOff(harness.Model(id));
 
+    public SpeechModelRefusal? Delete(string id) => Board.Delete(harness.Model(id));
+
     public async Task ChooseAsync(string id)
     {
         await harness.ChooseAsync(id);

@@ -156,6 +156,18 @@ public sealed class SpeechModelFolderTests : IDisposable
         Assert.Equal(SpeechModelFiles.Checked, folder.StandingOf(Model));
     }
 
+    [Fact(DisplayName = "BR-CD-039: a file that was there when it was looked for and is gone when it is opened counts as missing without a word")]
+    public async Task AFileGoneWhenItIsOpenedIsNotToldOf()
+    {
+        SpeechModelFolder going = SeeingAFileThatCannotBeOpened("first-decoder.bin");
+        Assert.Equal(SpeechModelFiles.Unchecked, going.StandingOf(Model.Files[1]));
+
+        await going.CheckAsync(Model, Cancel);
+
+        Assert.Equal(SpeechModelFiles.Missing, going.StandingOf(Model.Files[1]));
+        Assert.Empty(log.Lines);
+    }
+
     [Fact(DisplayName = "BR-CD-039: a wrong file that cannot be deleted counts as missing instead of being read over and over, and is told of once")]
     public async Task AWrongFileThatCannotBeDeletedCountsAsMissing()
     {
@@ -279,6 +291,16 @@ public sealed class SpeechModelFolderTests : IDisposable
         FileSystemInfo link = File.CreateSymbolicLink(tree.Under(name), target);
 
         return At(tree.Root, new HandTurnedClock(new DateTimeOffset(link.LastWriteTimeUtc).AddHours(1)));
+    }
+
+    private SpeechModelFolder SeeingAFileThatCannotBeOpened(string name)
+    {
+        Hold(name);
+        tree.HoldingDirectory("kept/elsewhere");
+        Directory.CreateSymbolicLink(tree.Under("models"), tree.Under("kept", "elsewhere"));
+        File.CreateSymbolicLink(tree.Under("models", name), $"../{name}");
+
+        return At(tree.Under("models"));
     }
 
     private void Hold(string name, TimeSpan? ago = null) => Hold(name, MadeUpSpeechModels.Content(name), ago ?? TimeSpan.FromHours(1));

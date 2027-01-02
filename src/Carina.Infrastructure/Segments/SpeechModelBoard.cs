@@ -49,6 +49,19 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
         }
     }
 
+    public SpeechModelStanding Of(SpeechModel model, SpeechModel chosenNow)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(chosenNow);
+
+        lock (gate)
+        {
+            Follow(chosenNow);
+
+            return StandingOf(model);
+        }
+    }
+
     public void LookAgain() => told.Tell();
 
     public void Choose(SpeechModel model)
@@ -95,16 +108,13 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
         }
     }
 
-    public SpeechModelRefusal? Delete(SpeechModel model, SpeechModel chosenNow)
+    public SpeechModelRefusal? Delete(SpeechModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        ArgumentNullException.ThrowIfNull(chosenNow);
 
         lock (gate)
         {
-            Follow(chosenNow);
-
-            if (WhyKept(model) is { } refusal)
+            if (WhyBusy(model) is { } refusal)
             {
                 return refusal;
             }
@@ -114,6 +124,7 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
                 return SpeechModelRefusal.NotDeleted;
             }
 
+            StopGoing(model);
             Forget(model);
 
             return null;
@@ -177,7 +188,19 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
 
         lock (gate)
         {
-            return download.IsCalledOff ? null : folder.Put(file);
+            if (download.IsCalledOff)
+            {
+                return null;
+            }
+
+            SpeechModelFetched put = folder.Put(file);
+
+            if (folder.StandingOf(download.Model) is SpeechModelFiles.Checked)
+            {
+                download.ComeIntoPlace();
+            }
+
+            return put;
         }
     }
 
@@ -210,9 +233,9 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
 
     private void StopGoing(SpeechModel model)
     {
-        if (IsGoing(model))
+        if (going is { } download && download.Model == model)
         {
-            going!.CallOff();
+            download.CallOff();
         }
     }
 
@@ -236,17 +259,15 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
            && !calledOff.Contains(model.Id)
            && !(failures.GetValueOrDefault(model.Id)?.Until > now);
 
-    private bool IsGoing(SpeechModel model) => going is { IsCalledOff: false } download && download.Model == model;
+    private bool IsGoing(SpeechModel model) => going is { IsGoing: true } download && download.Model == model;
 
     private bool IsInLine(SpeechModel model) => wanted == model || asked.Contains(model);
 
     private SpeechModel? HeadOfTheLine(Dictionary<SpeechModelId, SpeechModelFiles> files)
         => asked.Append(wanted).FirstOrDefault(model => model is not null && files[model.Id] is SpeechModelFiles.Missing);
 
-    private SpeechModelRefusal? WhyKept(SpeechModel model) => StandingOf(model).State switch
+    private SpeechModelRefusal? WhyBusy(SpeechModel model) => StandingOf(model).State switch
     {
-        _ when model == chosen => SpeechModelRefusal.Chosen,
-        SpeechModelState.InUse => SpeechModelRefusal.InUse,
         SpeechModelState.Downloading => SpeechModelRefusal.Downloading,
         SpeechModelState.Waiting => SpeechModelRefusal.Waiting,
         SpeechModelState.Checking when IsInLine(model) => SpeechModelRefusal.Waiting,
@@ -259,7 +280,7 @@ public sealed class SpeechModelBoard(SpeechModels models, SpeechModelFolder fold
     {
         Dictionary<SpeechModelId, SpeechModelFiles> files = Files();
         SpeechModel? inUse = InUseOf(files)?.Model;
-        SpeechModel? head = going is { IsCalledOff: false } download ? download.Model : HeadOfTheLine(files);
+        SpeechModel? head = going is { IsGoing: true } download ? download.Model : HeadOfTheLine(files);
 
         return [.. models.Offered.Select(model => model == inUse ? new SpeechModelStanding(model, SpeechModelState.InUse) : NotInUse(model, files[model.Id], head))];
     }

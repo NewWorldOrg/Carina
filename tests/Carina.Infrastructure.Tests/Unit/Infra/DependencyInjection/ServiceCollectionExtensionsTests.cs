@@ -495,6 +495,7 @@ public sealed class ServiceCollectionExtensionsTests
                 nameof(NextProgrammeDomainService),
                 nameof(SegmentContextDomainService),
                 nameof(SegmentLearningRoundDomainService),
+                nameof(SpeechModelDomainService),
                 nameof(ViewerActionIntakeDomainService),
             ],
             services

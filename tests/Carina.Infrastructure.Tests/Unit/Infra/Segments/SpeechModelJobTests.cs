@@ -333,10 +333,48 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         Assert.Equal([First, First], harness.Asked);
     }
 
-    [Fact(DisplayName = "BR-CD-039: what was called off while its room was being measured does not begin, and is not said to have failed")]
-    public async Task ADownloadCalledOffBeforeItBeginsDoesNotBegin()
+    [Theory(DisplayName = "BR-CD-039: a model deleted after the last of its file came and before its download has ended is missing at once, and asked for again right then it is downloaded once more")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AModelDeletedBeforeItsDownloadHasEndedIsDownloadedOnceMore(bool byHand)
     {
-        harness.Room.Free = 0;
+        harness.Holding(First);
+        await using SpeechModelRun run = harness.Start();
+        await run.SettleAsync();
+        TaskCompletionSource going = HeldAfterTheFirstBytes();
+        run.Ask("second");
+        Task<bool> looking = run.LookAsync();
+        await Eventually.Happens(() => run.Of("second").Received is 100, "the first bytes come");
+        TaskCompletionSource ending = await HeldBeforeItEndsAsync(run);
+        going.SetResult();
+        await Eventually.Happens(() => run.Of("second").State is SpeechModelState.Ready, "the file is put in place");
+
+        if (byHand)
+        {
+            File.Delete(Path.Combine(harness.Path, Second));
+        }
+        else
+        {
+            Assert.Null(run.Delete("second"));
+        }
+
+        Assert.Equal(new SpeechModelStanding(harness.Model("second"), SpeechModelState.Missing), run.Of("second"));
+        Assert.Equal(new SpeechModelStanding(harness.Model("second"), SpeechModelState.Downloading, 0), run.Ask("second"));
+        Assert.False(looking.IsCompleted);
+        ending.SetResult();
+        Assert.True(await looking);
+        await run.SettleAsync();
+
+        Assert.Equal([SpeechModelState.InUse, SpeechModelState.Ready, SpeechModelState.Missing], run.States);
+        Assert.Equal([Second, Second], harness.Asked);
+    }
+
+    [Theory(DisplayName = "BR-CD-039: what was called off while its room was being measured does not begin and is not said to have failed, whether there is room or not")]
+    [InlineData(long.MaxValue)]
+    [InlineData(0L)]
+    public async Task ADownloadCalledOffBeforeItBeginsDoesNotBegin(long free)
+    {
+        harness.Room.Free = free;
         await using SpeechModelRun run = harness.Start();
         harness.Room.OnAsking = () =>
         {
@@ -348,7 +386,7 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
         Assert.Equal(SpeechModelState.Missing, run.Of("first").State);
         Assert.Empty(harness.Asked);
-        Assert.DoesNotContain(harness.Log.Lines, line => line.Level >= LogLevel.Warning);
+        Assert.Empty(harness.Log.Lines);
     }
 
     [Fact(DisplayName = "BR-CD-039: a choice made while the files are being checked is followed at the next look, and both models keep their files")]
@@ -388,6 +426,19 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
 
         Assert.Equal(SpeechModelState.Ready, run.Of("third").State);
         Assert.Empty(harness.Asked);
+    }
+
+    [Fact(DisplayName = "BR-CD-039: the files of the model chosen are checked before those of the others, whatever its place in the list")]
+    public async Task TheModelChosenIsCheckedFirst()
+    {
+        harness.Holding(First, firstBytes: 100).Holding(Second, firstBytes: 100).Holding(Third, firstBytes: 100);
+        await harness.ChooseAsync("third");
+        await using SpeechModelRun run = harness.Start();
+
+        await run.LookAsync();
+
+        string[] told = [.. harness.FolderLog.Lines.Select(line => line.Line)];
+        Assert.Equal([Third, First, Second], told.Select(line => Assert.Single([First, Second, Third], file => line.Contains(file, StringComparison.Ordinal))));
     }
 
     [Fact(DisplayName = "BR-CD-039: a model asked for after the app has started again, before its file was checked, is not downloaded once more")]
@@ -815,6 +866,22 @@ public sealed class SpeechModelJobTests : IAsyncLifetime
         };
 
         return going;
+    }
+
+    private async Task<TaskCompletionSource> HeldBeforeItEndsAsync(SpeechModelRun run)
+    {
+        TaskCompletionSource beside = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource ending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Settings.AfterReading = async _ =>
+        {
+            harness.Settings.AfterReading = null;
+            beside.SetResult();
+            await ending.Task;
+        };
+        run.Tell();
+        await beside.Task.WaitAsync(Eventually.Patience);
+
+        return ending;
     }
 
     private async Task StopPartWayAsync(SpeechModelRun run)

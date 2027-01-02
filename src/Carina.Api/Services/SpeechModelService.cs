@@ -7,6 +7,7 @@ namespace Carina.Api.Services;
 
 public sealed class SpeechModelService(
     ISegmentSettingsRepository rows,
+    SpeechModelDomainService decisions,
     SpeechModels models,
     IAtomicWrite writes,
     SpeechModelBoard board,
@@ -76,7 +77,7 @@ public sealed class SpeechModelService(
     {
         await rows.TakeTurnAsync(cancellationToken);
 
-        return board.Delete(model, models.Chosen((await rows.ReadAsync(cancellationToken))?.SpeechModel));
+        return await decisions.WhyNotDeletedAsync(model, models, cancellationToken) ?? board.Delete(model);
     }
 
     private static ServiceResult<SpeechModelStanding, SpeechModelRefusal> Refused(string id, SpeechModelRefusal refusal)
